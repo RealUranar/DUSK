@@ -90,8 +90,17 @@ J/K-only, nonsymmetric K, save/load with stale-file check, difference-density sk
 delete molscf's `StoredJK`.
 
 PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
-- RUNNING: step 4a benchmark harness + baseline profile + occ timing (sonnet, main checkout, no worktree;
-  nothing else may run benchmarks at the same time).
+- Step 4a DONE (a0c3ef9): timers, `molscf_bench`, `bench\run_bench.py`, geometries, INDICATIVE profile in
+  `docs\performance-baseline.md` (machine was loaded). Full table for the idle window:
+  `python -I bench\run_bench.py --table full --tag idle` (never run end to end yet).
+  Findings: DFT XC ~1.2 s/pass for alanine (far too slow); alanine PBE RI-J energy rises 8.6 Eh at
+  iteration 2 and trips Auto into second order (defect); RI-K dominated by dgemm/dsyrk/unpack; gly15 RI
+  26 GB; direct HF = gtoint build_jk (sucrose 8.9 s/build). gtoint share sent to libgtoint.
+- `extern\gtoint` = libgtoint main b6bbdf1 (all six requests incl. ECP, COSX, J/K gradient, pnucp).
+- RUNNING since 2026-11-26 ~17:00 (worktrees): XC speed + DFT convergence defect (opus; `src\dft\`, iteration
+  logic), ECP support + occ check HI/AgH/RbH (sonnet; setup code, data, `tests\test_ecp.cpp`), RI-K rework
+  (opus; `src\integrals\`, J/K call in `fock.cpp`). All three touch `scf.cpp`/`fock.cpp`: expect merge work.
+  After merging: ask libgtoint for the idle window, run the full table, send ECP numbers to libgtoint.
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP
   lands. `build.ps1 -Test` is fast-only now; `-Slow` adds the slow label.

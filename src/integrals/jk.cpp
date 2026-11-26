@@ -56,16 +56,17 @@ OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::Poi
 
 std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
                                    double omega) {
-  // shortcut: range-separated K is always integral-direct (stored integrals and the fitter are built for 1/r);
-  // route it through RI-K when the fitted tensor from gtoint is in
-  if (omega != 0.0) return std::make_unique<DirectJK>(basis, opt, omega);
-  switch (resolve_jk_method(basis.nbf(), aux != nullptr, opt)) {
-    case JKMethod::Stored: return std::make_unique<StoredJK>(basis, opt);
-    case JKMethod::RI:
-      if (!aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
-      return std::make_unique<RIJBuilder>(basis, *aux, opt, std::make_unique<DirectJK>(basis, opt, 0.0));
-    default: return std::make_unique<DirectJK>(basis, opt, 0.0);
+  const JKMethod m = resolve_jk_method(basis.nbf(), aux != nullptr, opt);
+  if (m == JKMethod::RI && !aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
+  if (m == JKMethod::RI) {
+    auto ri = std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega));
+    // range-separated K needs B in core: the fitter alone does nothing for it
+    if (omega == 0.0 || ri->in_core()) return ri;
   }
+  // shortcut: range-separated K is integral-direct unless RI with B in core (the stored tensor is for 1/r only)
+  if (omega != 0.0) return std::make_unique<DirectJK>(basis, opt, omega);
+  if (m == JKMethod::Stored) return std::make_unique<StoredJK>(basis, opt);
+  return std::make_unique<DirectJK>(basis, opt, 0.0);
 }
 
 }  // namespace molscf

@@ -60,8 +60,14 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   1.8e-6 Eh on all 5 cases (asserted 5e-6). r2scan up to 3.2e-5 (ethane): molscf converged to 2e-6 across
   levels 4-5, occ moves 8e-5 between its grids -> most likely occ's grid, not proven (asserted 5e-5).
   Hybrids still loose (3e-4) until RI-K is merged. `examples\dft_vs_occ` is the CSV driver.
-- RUNNING (worktrees): convergence agent (opus: ADIIS, dynamic damping, TRAH, small-basis guess; owns
-  `src\scf\`, `src\guess\`), RI-K agent (sonnet; owns `src\integrals\`, builds against `extern\gtoint-next`).
+- RI-K: DONE, merged (efbc513). In-core B (packed), K via eigen-factorised density + dgemm/dsyrk; range-
+  separated K through its own fitter. vs occ DF refs: HF water -9e-11, ethane -8e-11, alanine -1.4e-9 Eh;
+  water b3lyp +4e-8, pbe0 -2e-8, wb97x +1.1e-6. Indicative alanine/def2-SVP RHF: Direct 1.31 s, Stored
+  0.69 s, RI-JK 0.60 s. If B does not fit memory: RI-J + exact K (upgrade: `b_tensor_pairs`).
+  Speed-phase notes: driver should pass occupied orbitals; ask libgtoint for `[Q][pair]` layout or a
+  half-transform primitive. `extern\gtoint` now = libgtoint with items 1-3; `gtoint-next` deleted.
+- RUNNING (worktree): convergence agent (opus: ADIIS, dynamic damping, TRAH, small-basis guess; owns
+  `src\scf\`, `src\guess\`).
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP
   lands. `build.ps1 -Test` is fast-only now; `-Slow` adds the slow label.

@@ -55,9 +55,16 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   (Mura-Knowles radial, Lebedev, Becke + Treutler-Ahlrichs adjustment). vs occ (exact J/K here, DF there):
   2.5e-5..9e-5 Eh, consistent across pure functionals; r2scan stands out on ethane (+3.4e-5), under test.
   `extern\gtoint` re-installed with `nonsymmetric_k` (caught libgtoint mid-edit on item 2; builds and passes).
-- RUNNING (worktrees, started 2026-11-26 ~14:00): convergence agent (opus: ADIIS, dynamic damping, TRAH,
-  small-basis guess; owns `src\scf\`, `src\guess\`), tight DFT comparison with RI-J (sonnet; owns
-  `tests\test_dft.cpp`), C interface (sonnet; `include\molscf\molscf.h`, `src\capi\`).
+- C interface: DONE, merged (a400add). Python ctypes sketch untested (no shared build).
+- Tight DFT comparison: DONE, merged (63f25bf). With RI-J, level 5 vs occ fine: lda/pbe/blyp/tpss within
+  1.8e-6 Eh on all 5 cases (asserted 5e-6). r2scan up to 3.2e-5 (ethane): molscf converged to 2e-6 across
+  levels 4-5, occ moves 8e-5 between its grids -> most likely occ's grid, not proven (asserted 5e-5).
+  Hybrids still loose (3e-4) until RI-K is merged. `examples\dft_vs_occ` is the CSV driver.
+- RUNNING (worktrees): convergence agent (opus: ADIIS, dynamic damping, TRAH, small-basis guess; owns
+  `src\scf\`, `src\guess\`), RI-K agent (sonnet; owns `src\integrals\`, builds against `extern\gtoint-next`).
+- libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
+  progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP
+  lands. `build.ps1 -Test` is fast-only now; `-Slow` adds the slow label.
 - JK back-ends: DONE, merged (eb9ad42). RI-J error water/def2-SVP -2.93e-5 Eh (jkfit), AutoAux -2.22e-5 Eh.
   RI-K still exact direct K (waits for libgtoint item 2). Finding for Lukas: NoSpherA2's `gen_auto_aux` uses
   `gaussian_int(2l+2)`, which makes a_eff constant; the port uses 2l+3 (radial <r>). Possible NoSpherA2 bug.

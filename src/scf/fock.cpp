@@ -1,19 +1,29 @@
 #include "scf/fock.hpp"
 
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
 
 namespace molscf {
 
 FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
                      const Matrix& H, const std::vector<Term>& terms, bool unrestricted)
     : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()) {
-  jk_ = make_jk(basis, aux, opt);
+  {
+    Timer tm("jk_setup");
+    jk_ = make_jk(basis, aux, opt);
+  }
   // Kohn-Sham: exact exchange ax K(1/r) + bx K(erfc(omega r)/r), plus Vxc; HF is ax = 1
   if (opt.method != "hf") {
-    xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads);
+    {
+      Timer tm("xc_setup");  // grid_build is timed inside
+      xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads);
+    }
     const dft::Functional& f = xc_->functional();
     ax_ = f.alpha, bx_ = f.beta;
-    if (bx_ != 0) jk_sr_ = make_jk(basis, aux, opt, -f.omega);
+    if (bx_ != 0) {
+      Timer tm("jk_setup");
+      jk_sr_ = make_jk(basis, aux, opt, -f.omega);
+    }
   }
 }
 
@@ -25,8 +35,11 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   std::vector<Matrix> dd = D, J, K, KS;
   if (!full)
     for (int s = 0; s < ns; ++s) la::axpy(dd[s], -1.0, Dbuilt_[s]);
-  jk_->build(dd, &J, ax_ != 0 ? &K : nullptr);
-  if (jk_sr_) jk_sr_->build(dd, nullptr, &KS);
+  {
+    Timer tm("jk_build");
+    jk_->build(dd, &J, ax_ != 0 ? &K : nullptr);
+    if (jk_sr_) jk_sr_->build(dd, nullptr, &KS);
+  }
   auto accumulate = [&](std::vector<Matrix>& acc, std::vector<Matrix>& part) {
     if (full) acc = std::move(part);
     else for (std::size_t s = 0; s < part.size(); ++s) la::axpy(acc[s], 1.0, part[s]);
@@ -36,7 +49,10 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   accumulate(KSacc_, KS);
   Dbuilt_ = D;
   double exc = 0;
-  if (xc_) exc = xc_->evaluate(D, Vxc_);
+  if (xc_) {
+    Timer tm("xc");
+    exc = xc_->evaluate(D, Vxc_);
+  }
   Matrix Jt = Jacc_[0];
   if (uhf_) la::axpy(Jt, 1.0, Jacc_[1]); else la::axpy(Jt, 1.0, Jacc_[0]);
   F.assign(ns, Matrix());
@@ -60,6 +76,7 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   double epert = 0;
   for (const auto& t : terms_) {
     if (!with_terms) break;
+    Timer tm("perturbation_eval");
     Matrix Fp(n, n);
     epert += t.strength * t.p->evaluate(Dt, Fp);
     for (int s = 0; s < ns; ++s) la::axpy(F[s], t.strength, Fp);
@@ -75,9 +92,15 @@ void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>
   const std::size_t n = H_.rows;
   // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
   std::vector<Matrix> J, K, KS, dV;
-  jk_->build(dD, &J, ax_ != 0 ? &K : nullptr);
-  if (jk_sr_) jk_sr_->build(dD, nullptr, &KS);
-  if (xc_) xc_->response(D, dD, dV);
+  {
+    Timer tm("jk_build");
+    jk_->build(dD, &J, ax_ != 0 ? &K : nullptr);
+    if (jk_sr_) jk_sr_->build(dD, nullptr, &KS);
+  }
+  if (xc_) {
+    Timer tm("xc_response");
+    xc_->response(D, dD, dV);
+  }
   Matrix Jt = J[0];
   la::axpy(Jt, 1.0, J[uhf_ ? 1 : 0]);
   dF.assign(ns, Jt);

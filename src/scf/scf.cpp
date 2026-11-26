@@ -11,6 +11,7 @@
 #include "guess/small_basis.hpp"
 #include "scf/diis.hpp"
 #include "scf/fock.hpp"
+#include "scf/timers.hpp"
 #include "scf/trah.hpp"
 
 namespace molscf {
@@ -62,9 +63,21 @@ void canonicalise(Matrix& C, const Matrix& F, int nocc, std::vector<double>& eps
   C = std::move(out);
 }
 
+TimerTable& last_timers() {
+  thread_local TimerTable t;
+  return t;
+}
+
+void print_timers(const TimerTable& t) {
+  std::printf("%-22s %8s %12s %12s\n", "section", "calls", "excl_s", "incl_s");
+  for (const auto& e : t.entries())
+    std::printf("%-22s %8ld %12.4f %12.4f%s\n", e.name, e.calls, e.excl, e.incl, e.cpu ? "  (cpu-s summed over threads)" : "");
+}
+
 }  // namespace
 
 struct SCF::Impl {
+  TimerTable timers;  // first member: used by the constructor body and by run()
   Molecule mol;
   gtoint::Basis basis;
   Options opt;
@@ -82,6 +95,8 @@ struct SCF::Impl {
     nbeta = nel - nalpha;
     std::vector<gtoint::PointCharge> nuclei;
     for (const auto& a : mol.atoms) nuclei.push_back({double(a.Z), a.position});
+    const TimerScope scope(timers);
+    Timer tm("one_electron");
     OneElectron oe = one_electron(basis, nuclei, opt);
     S = std::move(oe.S);
     H = std::move(oe.T);
@@ -92,6 +107,7 @@ struct SCF::Impl {
 };
 
 Result SCF::Impl::run() {
+  const TimerScope scope(timers);
   const bool uhf = opt.reference == Reference::Unrestricted;
   if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
@@ -105,6 +121,7 @@ Result SCF::Impl::run() {
   std::vector<std::vector<double>> eps(ns);
 
   auto diagonalise = [&](int s, const Matrix& Fs, double shift) {
+    Timer tm("fock_diag");
     Matrix Fl = Fs;
     if (shift != 0.0) {  // raise the virtual space: S (1 - D S) = S - S D S
       const Matrix SD = la::gemm(S, false, D[s], false);
@@ -133,6 +150,7 @@ Result SCF::Impl::run() {
       if (second) full_orbitals(s);
     }
   } else {
+    Timer tm("guess");  // includes the guess Fock build; its jk_build, xc, ... are timed inside as well
     if (opt.guess == Guess::SAD) {
       const Matrix Dt = sad_density(mol, basis, opt);
       for (int s = 0; s < ns; ++s) {
@@ -169,6 +187,7 @@ Result SCF::Impl::run() {
     // commutator FDS - SDF in the orthogonal basis (concatenated over spins), and max occupied-virtual Fock element
     std::vector<double> fvec, dvec, evec;
     double comm = 0, grad = 0;
+    std::optional<Timer> tcomm(std::in_place, "commutator");
     for (int s = 0; s < ns; ++s) {
       const Matrix FDS = la::gemm(la::gemm(F[s], false, D[s], false), false, S, false);
       Matrix err = FDS;
@@ -183,11 +202,14 @@ Result SCF::Impl::run() {
       for (int i = 0; i < nocc[s]; ++i)
         for (std::size_t a = nocc[s]; a < M.cols; ++a) grad = std::max(grad, std::abs(M(i, a)));
     }
+    tcomm.reset();
     // density change: under DIIS from the previous iteration, under second order the step still to come
     // (NoSpherA2: the last rotation says nothing about how far the density is from converged)
     std::vector<Matrix> dD(ns);
     double drms = 1, dmax = 1;
     if (second || !Dprev.empty()) {
+      std::optional<Timer> tprev;
+      if (second) tprev.emplace("second_order");
       const std::vector<Matrix> Dn = second ? trah.preview(C, F) : D;
       double sq = 0;
       dmax = 0;
@@ -208,7 +230,9 @@ Result SCF::Impl::run() {
     Eprev = E;
 
     if (second) {
+      std::optional<Timer> tso(std::in_place, "second_order");
       const Trah::Outcome o = trah.step(E, C, D, F);
+      tso.reset();
       if (o == Trah::Outcome::GiveUp) {
         if (opt.verbosity >= 1) std::printf("     second order: no decrease at the smallest trust radius, back to DIIS\n");
         second = false;
@@ -261,8 +285,10 @@ Result SCF::Impl::run() {
     Dprev = D;
     dDprev = dD;
 
+    std::optional<Timer> tdiis(std::in_place, "diis");
     diis.push(std::move(fvec), std::move(dvec), std::move(evec));
     const std::vector<double> fx = opt.adiis && comm > opt.adiis_threshold ? diis.adiis() : diis.cdiis();
+    tdiis.reset();
     const double damp = opt.damping > 0 ? opt.damping : alpha;
     for (int s = 0; s < ns; ++s) {
       Matrix Fs(n, n);
@@ -277,11 +303,13 @@ Result SCF::Impl::run() {
     }
   }
   r.iterations = it;
+  if (opt.verbosity >= 2) print_timers(timers);
   if (second)  // rotated orbitals are not canonical
     for (int s = 0; s < ns; ++s) canonicalise(C[s], F[s], nocc[s], eps[s]);
   // stability of a second-order solution within its own parametrisation (RHF->RHF, UHF->UHF): a negative lowest
   // eigenvalue marks a saddle point. shortcut: not a public field, stored as a component (not an energy term)
   if (r.converged && used_second) {
+    Timer tso("second_order");
     trah.set_reference(C, D, F);
     r.components["lowest_hessian_eigenvalue"] = trah.lowest_eigenvalue();
   }
@@ -312,7 +340,12 @@ std::size_t SCF::add_perturbation(std::shared_ptr<Perturbation> p, double streng
 }
 void SCF::set_strength(std::size_t i, double strength) { impl_->terms.at(i).strength = strength; }
 double SCF::strength(std::size_t i) const { return impl_->terms.at(i).strength; }
-Result SCF::run() { return impl_->run(); }
+Result SCF::run() {
+  Result r = impl_->run();
+  last_timers() = impl_->timers;  // copy for scf_last_timers(); the public header stays unchanged
+  return r;
+}
+const TimerTable& scf_last_timers() { return last_timers(); }
 const Molecule& SCF::molecule() const { return impl_->mol; }
 const gtoint::Basis& SCF::basis() const { return impl_->basis; }
 const Matrix& SCF::overlap() const { return impl_->S; }

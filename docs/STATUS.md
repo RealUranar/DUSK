@@ -35,8 +35,15 @@ local commits per verified milestone, staged by name, no push.
   `[packed_pair_index(mu,nu)][Q]`, `b_tensor_pairs`, `inverse_root`. Installed to `extern\gtoint-next` (NOT
   `extern\gtoint`, which running agents use). RI-K agent (sonnet, worktree) builds against gtoint-next.
   TODO when all running agents are merged: install the same build to `extern\gtoint`, delete gtoint-next.
-- libgtoint stopped after items 1-3 to report to Lukas; items 5, 6 wait for his go, item 4 (ECP/pnucp) for
-  his scope decision.
+- 2026-11-26 items 5 (COSX: `gtoint/point_potential.hpp`, `contract_point_potential`), 6 (J/K gradient:
+  `coulomb_4c_gradient`) and pnucp (`gtoint/relativistic.hpp`) merged on libgtoint main. ECP in progress.
+  2026-11-26 ECP merged too (fede1d9): `gtoint/ecp.hpp` (`ecp`, `ecp_gradient`, `EcpCenter`),
+  `load_gaussian94_ecp`, `make_ecp`; ncore subtracted by us; no screening, slow (quadrature). All six
+  requests are in libgtoint main. Next step here: ECP in the driver + occ check (HI, AgH, RbH def2-SVP,
+  1e-7 Eh) and send numbers to libgtoint. def2 ECP parameters: convert from occ's local
+  `NoSpherA2_TEST\occ\share\basis` JSON (no download). A faster ao_values (2-4x) comes with its next merge.
+  NOT yet re-installed here: wait until the benchmark agent has finished (a re-install mid-benchmark
+  invalidates its A/B runs). None of the three is optimised (see its docs/optimization-backlog.md).
 
 libgtoint works in order: AO-on-grid, non-symmetric K, B tensor `[pair(mu>=nu)][Q]`
 (blocked over pair ranges), COSX potentials, ECP/pnucp (scope to be confirmed by Lukas there), 4c gradients.
@@ -73,6 +80,14 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   UHF stretched water lands on a saddle (eigenvalue -0.61): no instability following; RI-JK under second
   order untested; UHF RI-K with two densities and thread-count independence untested; no diffuse basis
   bundled; debug preset never built; Molden sign convention unchecked by a third-party reader.
+
+TIMING PROTOCOL with libgtoint (agreed 2026-11-26): the machine is shared; its agents compile and benchmark.
+No timing result counts unless taken in a coordinated idle window. Sequence: libgtoint says its agents are
+stopped -> tell it the expected duration -> run `bench\run_bench.py` full table -> tell it when finished ->
+it runs its ao_values A/B (~10 min) -> no builds from this side during its window.
+libgtoint request 7 (accepted there, after ECP): native stored-integral J/K object (several densities,
+J/K-only, nonsymmetric K, save/load with stale-file check, difference-density skipping). When it lands,
+delete molscf's `StoredJK`.
 
 PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
 - RUNNING: step 4a benchmark harness + baseline profile + occ timing (sonnet, main checkout, no worktree;

@@ -9,6 +9,7 @@
 
 #include <gtoint/engine.hpp>
 
+#include "core/timer.hpp"
 #include "integrals/jk_builders.hpp"
 
 namespace molscf {
@@ -69,6 +70,7 @@ JKMethod resolve_jk_method(std::size_t nbf, bool has_aux, const Options& opt) {
 }
 
 StoredJK::StoredJK(const gtoint::Basis& basis, const Options& opt) : basis_(basis), threshold_(opt.integral_threshold), threads_(nthreads(opt)) {
+  Timer tm("stored_eri_setup");
   const std::size_t n = basis.nbf(), ns = basis.nshell(), npk = n * (n + 1) / 2;
   const int nt = threads_;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> sp;

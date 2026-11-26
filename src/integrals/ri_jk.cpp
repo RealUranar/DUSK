@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
 #include "integrals/jk_builders.hpp"
 
 namespace molscf {
@@ -22,6 +24,11 @@ gtoint::FitOptions fit_options(const Options& opt, double omega) {
   return f;
 }
 
+gtoint::DensityFitter make_fitter(const gtoint::Basis& aux, const Options& opt, double omega) {
+  Timer tm("ri_fitter");  // metric and its factorisation
+  return gtoint::DensityFitter(aux, fit_options(opt, omega));
+}
+
 // Threaded MKL is called from serial code only; this sets the thread count of the calling thread for its scope.
 struct MklThreads {
   int old = 0;
@@ -34,15 +41,19 @@ struct MklThreads {
 RIBuilder::RIBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, double omega,
                      std::unique_ptr<JKBuilder> exact)
     : basis_(basis), threads_(opt.threads), temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)),
-      fitter_(aux, fit_options(opt, omega)), exact_(std::move(exact)) {
+      fitter_(make_fitter(aux, opt, omega)), exact_(std::move(exact)) {
   const double n = static_cast<double>(basis.nbf());
   const double bytes = 8.0 * n * (n + 1) / 2 * static_cast<double>(fitter_.naux());
   // shortcut: B must fit in core; for larger systems J stays on the fitter and K exact (in_core() is false), upgrade:
   // build B in batches of shell pairs with DensityFitter::b_tensor_pairs and run the half-transform per batch
-  if (bytes <= 0.75 * opt.memory_mb * kMB) B_ = fitter_.b_tensor_packed(basis);
+  if (bytes <= 0.75 * opt.memory_mb * kMB) {
+    Timer tm("ri_btensor");
+    B_ = fitter_.b_tensor_packed(basis);
+  }
 }
 
 void RIBuilder::coulomb(const Matrix& D, Matrix& J) const {
+  Timer tm("ri_j");
   const std::size_t n = basis_.nbf(), np = n * (n + 1) / 2, na = fitter_.naux();
   std::vector<double> d(np), gamma(na), j(np);
   for (std::size_t m = 0, p = 0; m < n; ++m)
@@ -55,6 +66,8 @@ void RIBuilder::coulomb(const Matrix& D, Matrix& J) const {
 }
 
 void RIBuilder::exchange(const Matrix& D, Matrix& K) const {
+  Timer tm("ri_k");
+  std::optional<Timer> tfac(std::in_place, "ri_k_factor");  // symmetrise, eigh, scaled occupied-like vectors
   const std::size_t n = basis_.nbf(), na = fitter_.naux(), q0 = fitter_.info().ndropped;
   Matrix Ds = D;
   for (std::size_t i = 0; i < n; ++i)
@@ -75,6 +88,7 @@ void RIBuilder::exchange(const Matrix& D, Matrix& K) const {
     for (std::size_t c = 0; c < idx.size(); ++c)
       for (std::size_t i = 0; i < n; ++i) W[sgn](i, c) = V(i, idx[c]) * std::sqrt(std::abs(lam[idx[c]]));
   }
+  tfac.reset();
   K = Matrix(n, n);
   const std::size_t rmax = std::max(r[0], r[1]);
   if (rmax == 0) return;
@@ -83,18 +97,27 @@ void RIBuilder::exchange(const Matrix& D, Matrix& K) const {
   std::vector<double> Bf(n * nq * n), Z(n * nq * rmax);  // Bf[mu][q][nu], Z[mu][q][i]
   for (std::size_t qb = q0; qb < na; qb += nq) {
     const std::size_t q = std::min(nq, na - qb);
+    {
+      Timer tm("ri_k_unpack");
 #pragma omp parallel for schedule(dynamic, 4) num_threads(threads_ > 0 ? threads_ : omp_get_max_threads())
-    for (std::ptrdiff_t m = 0; m < (std::ptrdiff_t)n; ++m)
-      for (std::size_t v = 0; v <= (std::size_t)m; ++v) {
-        const double* src = &B_[((std::size_t)m * (m + 1) / 2 + v) * na + qb];
-        for (std::size_t c = 0; c < q; ++c) Bf[(m * q + c) * n + v] = Bf[(v * q + c) * n + m] = src[c];
-      }
+      for (std::ptrdiff_t m = 0; m < (std::ptrdiff_t)n; ++m)
+        for (std::size_t v = 0; v <= (std::size_t)m; ++v) {
+          const double* src = &B_[((std::size_t)m * (m + 1) / 2 + v) * na + qb];
+          for (std::size_t c = 0; c < q; ++c) Bf[(m * q + c) * n + v] = Bf[(v * q + c) * n + m] = src[c];
+        }
+    }
     for (int sgn = 0; sgn < 2; ++sgn) {
       if (r[sgn] == 0) continue;
-      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)(n * q), (MKL_INT)r[sgn], (MKL_INT)n, 1.0, Bf.data(),
-                  (MKL_INT)n, W[sgn].data(), (MKL_INT)r[sgn], 0.0, Z.data(), (MKL_INT)r[sgn]);
-      cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)(q * r[sgn]), sgn ? -1.0 : 1.0, Z.data(),
-                  (MKL_INT)(q * r[sgn]), 1.0, K.data(), (MKL_INT)n);
+      {
+        Timer tm("ri_k_dgemm");
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)(n * q), (MKL_INT)r[sgn], (MKL_INT)n, 1.0, Bf.data(),
+                    (MKL_INT)n, W[sgn].data(), (MKL_INT)r[sgn], 0.0, Z.data(), (MKL_INT)r[sgn]);
+      }
+      {
+        Timer tm("ri_k_dsyrk");
+        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)(q * r[sgn]), sgn ? -1.0 : 1.0, Z.data(),
+                    (MKL_INT)(q * r[sgn]), 1.0, K.data(), (MKL_INT)n);
+      }
     }
   }
   for (std::size_t i = 0; i < n; ++i)
@@ -107,11 +130,15 @@ void RIBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std:
     if (J) {
       std::vector<double> d(nd * nn), j(nd * nn);
       for (std::size_t s = 0; s < nd; ++s) std::copy(D[s].a.begin(), D[s].a.end(), d.begin() + s * nn);
+      Timer tm("ri_fit_coulomb");  // B not in core: J by the fitter
       fitter_.coulomb_matrix(basis_, nd, d.data(), j.data());
       J->assign(nd, Matrix(n, n));
       for (std::size_t s = 0; s < nd; ++s) std::copy(j.begin() + s * nn, j.begin() + (s + 1) * nn, (*J)[s].a.begin());
     }
-    if (K) exact_->build(D, nullptr, K);
+    if (K) {
+      Timer tm("exact_k");
+      exact_->build(D, nullptr, K);
+    }
     return;
   }
   const MklThreads guard(threads_);

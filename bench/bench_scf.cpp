@@ -1,0 +1,102 @@
+// molscf_bench <xyz> <basis> <method> <jk: direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]
+// One CSV line per repeat (molscf_bench --header prints the column names). Times in seconds.
+//   wall_total  SCF construction + run (basis/xyz reading excluded), wall clock
+//   wall_run    SCF::run only
+//   npts        DFT grid points at this grid level (0 for HF)
+//   t_<name>    exclusive wall time of a library section (see src/core/timer.hpp), i_<name> inclusive for a few
+//   c_<name>    CPU seconds summed over the threads of the XC block loop (not wall time)
+//   t_untimed   wall_total minus the sum of the exclusive t_ columns
+//   peak_ws_mb / peak_commit_mb  process peak working set / pagefile use so far (run one repeat per process for a per-run peak)
+// memory_mb: Options::memory_mb (default 8000; the RI tensor and the stored integrals must fit in it)
+// conv: default | occ:<E_elec>  (occ's rule: |dE| < 1e-6 |E_elec|, commutator < 1e-5; gradient and density criteria off)
+// threads caps OpenMP and MKL for the whole process (the dense linear algebra of the library ignores Options::threads).
+#include <windows.h>
+#include <psapi.h>
+
+#include <mkl_service.h>
+#include <omp.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "molscf/scf.hpp"
+#include "dft/grid.hpp"
+#include "scf/timers.hpp"
+
+namespace {
+const char* kWall[] = {"one_electron", "guess", "jk_setup", "ri_fitter", "ri_btensor", "stored_eri_setup", "grid_build",
+                       "xc_setup", "jk_build", "ri_j", "ri_k", "ri_k_factor", "ri_k_unpack", "ri_k_dgemm", "ri_k_dsyrk",
+                       "ri_fit_coulomb", "exact_k", "xc", "xc_alloc", "xc_blocks", "xc_reduce", "xc_response", "fock_diag",
+                       "commutator", "diis", "second_order", "perturbation_eval"};
+const char* kIncl[] = {"guess", "jk_setup", "xc_setup", "jk_build", "xc", "xc_response", "second_order", "ri_k"};
+const char* kCpu[] = {"xc_cpu_ao_values", "xc_cpu_density", "xc_cpu_libxc", "xc_cpu_vxc_assembly"};
+
+void header() {
+  std::printf("xyz,basis,method,jk,aux,threads,grid,rep,nbf,naux,npts,converged,iterations,energy,enuc,wall_total,wall_run");
+  for (auto n : kWall) std::printf(",t_%s", n);
+  for (auto n : kIncl) std::printf(",i_%s", n);
+  for (auto n : kCpu) std::printf(",c_%s", n + 7);
+  std::printf(",t_untimed,peak_ws_mb,peak_commit_mb\n");
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  using namespace molscf;
+  if (argc == 2 && !std::strcmp(argv[1], "--header")) return header(), 0;
+  if (argc < 9) {
+    std::puts("usage: molscf_bench <xyz> <basis> <method> <direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]");
+    return 2;
+  }
+  try {
+    const std::string xyz = argv[1], bas = argv[2], method = argv[3], jk = argv[4], aux = argv[5], conv = argc > 9 ? argv[9] : "default";
+    const int threads = std::atoi(argv[6]), grid = std::atoi(argv[7]), reps = std::atoi(argv[8]);
+    omp_set_num_threads(threads);
+    mkl_set_num_threads(threads);
+    Options o;
+    o.method = method;
+    o.jk = jk == "direct" ? JKMethod::Direct : jk == "stored" ? JKMethod::Stored : JKMethod::RI;
+    o.threads = threads;
+    o.grid_level = grid;
+    if (argc > 10) o.memory_mb = std::atof(argv[10]);
+    o.verbosity = std::getenv("BENCH_VERBOSITY") ? std::atoi(std::getenv("BENCH_VERBOSITY")) : 0;  // debugging only
+    if (conv.rfind("occ:", 0) == 0) {
+      o.convergence.energy = 1e-6 * std::abs(std::atof(conv.c_str() + 4));
+      o.convergence.commutator = 1e-5;
+      o.convergence.gradient = o.convergence.density_rms = o.convergence.density_max = 1e30;
+    }
+    const Molecule mol = read_xyz(xyz);
+    const gtoint::Basis basis = load_basis(mol, bas);
+    std::vector<gtoint::Basis> auxb;
+    if (aux != "-") auxb.push_back(load_basis(mol, aux));
+    const std::size_t npts = method == "hf" ? 0 : dft::make_grid(mol, grid).size();  // not timed
+    for (int rep = 1; rep <= reps; ++rep) {
+      const auto t0 = std::chrono::steady_clock::now();
+      SCF scf(mol, basis, o);
+      if (!auxb.empty()) scf.set_aux_basis(auxb[0]);
+      const auto t1 = std::chrono::steady_clock::now();
+      const Result r = scf.run();
+      const auto t2 = std::chrono::steady_clock::now();
+      const double total = std::chrono::duration<double>(t2 - t0).count(), run = std::chrono::duration<double>(t2 - t1).count();
+      const TimerTable& T = scf_last_timers();
+      PROCESS_MEMORY_COUNTERS pmc{};
+      GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc);
+      std::printf("%s,%s,%s,%s,%s,%d,%d,%d,%zu,%zu,%zu,%d,%d,%.17g,%.17g,%.4f,%.4f", xyz.c_str(), bas.c_str(), method.c_str(), jk.c_str(),
+                  aux.c_str(), threads, grid, rep, basis.nbf(), auxb.empty() ? 0 : auxb[0].nbf(), npts, (int)r.converged, r.iterations,
+                  r.energy, r.components.at("nuclear"), total, run);
+      double timed = 0;
+      for (auto n : kWall) std::printf(",%.5f", T.wall(n)), timed += T.wall(n);
+      for (auto n : kIncl) std::printf(",%.5f", T.incl(n));
+      for (auto n : kCpu) std::printf(",%.5f", T.wall(n));
+      std::printf(",%.5f,%.1f,%.1f\n", total - timed, pmc.PeakWorkingSetSize / 1048576.0, pmc.PeakPagefileUsage / 1048576.0);
+      std::fflush(stdout);
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "error: %s\n", e.what());
+    return 2;
+  }
+}

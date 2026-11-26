@@ -57,6 +57,13 @@ add_executable(run_scf examples/run_scf.cpp)
 target_link_libraries(run_scf PRIVATE molscf::molscf)
 add_executable(field_scan examples/field_scan.cpp)
 target_link_libraries(field_scan PRIVATE molscf::molscf)
+add_executable(molscf_bench bench/bench_scf.cpp)
+target_include_directories(molscf_bench PRIVATE src)
+target_link_libraries(molscf_bench PRIVATE molscf::molscf psapi)
+if(gtoint_OPENMP_RUNTIME AND EXISTS "${gtoint_OPENMP_RUNTIME}")
+  add_custom_command(TARGET molscf_bench POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${gtoint_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:molscf_bench>")
+endif()
 if(NOT CMAKE_C_COMPILER_LOADED)  # libxc (above) already enables C
   enable_language(C)
 endif()

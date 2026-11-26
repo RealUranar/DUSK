@@ -1,0 +1,42 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "environment": {
+        "PATH": "D:/Claude_Integration/.mambaenv/llvm/Library/bin;D:/Claude_Integration/.mambaenv/env/Library/bin;D:/Claude_Integration/.mambaenv/env;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/clang-cl.exe",
+        "CMAKE_CXX_COMPILER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/clang-cl.exe",
+        "CMAKE_LINKER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/lld-link.exe",
+        "CMAKE_AR": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/llvm-lib.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/Claude_Integration/.mambaenv/env/Library/bin/ninja.exe",
+        "MOLSCF_ENV_PREFIX": "D:/Claude_Integration/.mambaenv/env"
+      }
+    },
+    {
+      "name": "win-clang-debug",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "win-clang-release",
+      "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-clang-debug", "configurePreset": "win-clang-debug" },
+    { "name": "win-clang-release", "configurePreset": "win-clang-release" }
+  ],
+  "testPresets": [
+    { "name": "win-clang-debug", "configurePreset": "win-clang-debug", "output": { "outputOnFailure": true } },
+    { "name": "win-clang-release", "configurePreset": "win-clang-release", "output": { "outputOnFailure": true } }
+  ]
+}

@@ -26,6 +26,9 @@ class JKBuilder {
 
 /// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument; Stored
 /// throws std::runtime_error if it does not fit Options::memory_mb. Both bases must outlive the builder.
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt);
+/// omega selects the operator as in gtoint::ExecOptions: 0 = 1/r, > 0 erf(omega r)/r, < 0 erfc(|omega| r)/r
+/// (range-separated exchange); a builder for omega != 0 is always integral-direct.
+std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+                                   double omega = 0.0);
 
 }  // namespace molscf

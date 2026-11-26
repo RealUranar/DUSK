@@ -24,7 +24,9 @@ Matrix wrap(const gtoint::Basis& b, std::vector<double> v) {
 
 class DirectJK final : public JKBuilder {
  public:
-  DirectJK(const gtoint::Basis& basis, const Options& opt) : basis_(basis), exec_(exec(opt)) {}
+  DirectJK(const gtoint::Basis& basis, const Options& opt, double omega) : basis_(basis), exec_(exec(opt)) {
+    exec_.omega = omega;
+  }
 
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override {
     const std::size_t n = basis_.nbf(), nd = D.size(), nn = n * n;
@@ -52,13 +54,17 @@ OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::Poi
           wrap(basis, gtoint::nuclear(basis, nuclei, e))};
 }
 
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt) {
+std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+                                   double omega) {
+  // shortcut: range-separated K is always integral-direct (stored integrals and the fitter are built for 1/r);
+  // route it through RI-K when the fitted tensor from gtoint is in
+  if (omega != 0.0) return std::make_unique<DirectJK>(basis, opt, omega);
   switch (resolve_jk_method(basis.nbf(), aux != nullptr, opt)) {
     case JKMethod::Stored: return std::make_unique<StoredJK>(basis, opt);
     case JKMethod::RI:
       if (!aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
-      return std::make_unique<RIJBuilder>(basis, *aux, opt, std::make_unique<DirectJK>(basis, opt));
-    default: return std::make_unique<DirectJK>(basis, opt);
+      return std::make_unique<RIJBuilder>(basis, *aux, opt, std::make_unique<DirectJK>(basis, opt, 0.0));
+    default: return std::make_unique<DirectJK>(basis, opt, 0.0);
   }
 }
 

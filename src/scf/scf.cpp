@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 #include "core/linalg.hpp"
 #include "guess/sad.hpp"
@@ -67,6 +68,21 @@ void canonicalise(Matrix& C, const Matrix& F, int nocc, std::vector<double>& eps
   C = std::move(out);
 }
 
+// Options that would divide by zero, loop forever or silently mean something else are rejected here, for the C++ and the C API alike
+void validate(const Options& o) {
+  auto bad = [](const char* what) { throw std::invalid_argument(std::string("Options: ") + what); };
+  if (o.max_iterations < 1) bad("max_iterations must be >= 1");
+  if (o.diis_size < 1) bad("diis_size must be >= 1");
+  if (o.full_rebuild_every < 1) bad("full_rebuild_every must be >= 1");  // (it - 1) % 0 otherwise
+  if (!(o.damping >= 0 && o.damping < 1)) bad("damping must be in [0, 1)");
+  if (!(o.level_shift >= 0)) bad("level_shift must be >= 0");
+  if (o.threads < 0) bad("threads must be >= 0 (0 = OpenMP default)");
+  if (!(o.memory_mb > 0)) bad("memory_mb must be > 0");
+  if (!(o.integral_threshold > 0)) bad("integral_threshold must be > 0");
+  if (!(o.linear_dependence >= 0)) bad("linear_dependence must be >= 0");
+  if (o.method.empty()) bad("method is empty");
+}
+
 TimerTable& last_timers() {
   thread_local TimerTable t;
   return t;
@@ -117,6 +133,15 @@ struct SCF::Impl {
       throw std::invalid_argument("charge and multiplicity do not fit the number of electrons");
     nalpha = (nel + unpaired) / 2;
     nbeta = nel - nalpha;
+    for (std::size_t i = 0; i < mol.atoms.size(); ++i) {
+      for (double x : mol.atoms[i].position)
+        if (!std::isfinite(x)) throw std::invalid_argument("atom " + std::to_string(i) + " has a non-finite coordinate");
+      for (std::size_t j = 0; j < i; ++j) {
+        double r2 = 0;
+        for (int k = 0; k < 3; ++k) r2 += std::pow(mol.atoms[i].position[k] - mol.atoms[j].position[k], 2);
+        if (r2 < 1e-12) throw std::invalid_argument("atoms " + std::to_string(j) + " and " + std::to_string(i) + " coincide");
+      }
+    }
     std::vector<gtoint::PointCharge> nuclei;
     for (std::size_t i = 0; i < mol.atoms.size(); ++i) nuclei.push_back({mol.z_eff(i), mol.atoms[i].position});
     const TimerScope scope(timers);
@@ -140,6 +165,7 @@ struct SCF::Impl {
 
 Result SCF::Impl::run() {
   const TimerScope scope(timers);
+  validate(opt);
   const bool uhf = opt.reference == Reference::Unrestricted;
   if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
@@ -366,11 +392,11 @@ Result SCF::Impl::run() {
   if (second)  // rotated orbitals are not canonical
     for (int s = 0; s < ns; ++s) canonicalise(C[s], F[s], nocc[s], eps[s]);
   // stability of a second-order solution within its own parametrisation (RHF->RHF, UHF->UHF): a negative lowest
-  // eigenvalue marks a saddle point. shortcut: not a public field, stored as a component (not an energy term)
+  // eigenvalue marks a saddle point
   if (r.converged && used_second) {
     Timer tso("second_order");
     trah.set_reference(C, D, F);
-    r.components["lowest_hessian_eigenvalue"] = trah.lowest_eigenvalue();
+    r.lowest_hessian_eigenvalue = trah.lowest_eigenvalue();
   }
 
   Wavefunction& wf = r.wfn;
@@ -394,7 +420,18 @@ Options& SCF::options() { return impl_->opt; }
 void SCF::set_aux_basis(gtoint::Basis aux) { impl_->aux = std::move(aux); }
 void SCF::set_ecp(std::vector<gtoint::EcpCenter> centers) { impl_->set_ecp(std::move(centers)); }
 const std::vector<gtoint::EcpCenter>& SCF::ecp() const { return impl_->ecp; }
-void SCF::set_guess(const Wavefunction& wfn) { impl_->start = wfn; }
+void SCF::set_guess(const Wavefunction& wfn) {
+  // a wavefunction of another basis (e.g. after a geometry or basis change) is refused here, not in run()
+  const std::size_t n = impl_->basis.nbf();
+  for (int s = 0; s < (wfn.unrestricted ? 2 : 1); ++s) {
+    const Matrix& C = wfn.C[s];
+    if (C.rows != n || C.a.size() != C.rows * C.cols || C.cols < (std::size_t)(s ? impl_->nbeta : impl_->nalpha))
+      throw std::invalid_argument("set_guess: orbitals have " + std::to_string(C.rows) + " x " + std::to_string(C.cols) +
+                                  " coefficients, this SCF has nbf = " + std::to_string(n) + " and needs at least " +
+                                  std::to_string(s ? impl_->nbeta : impl_->nalpha) + " orbitals");
+  }
+  impl_->start = wfn;
+}
 std::size_t SCF::add_perturbation(std::shared_ptr<Perturbation> p, double strength) {
   impl_->terms.push_back({std::move(p), strength});
   return impl_->terms.size() - 1;

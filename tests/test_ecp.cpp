@@ -201,7 +201,12 @@ static int compare_occ_ecp(const char* file, const std::function<bool(const std:
   return checked;
 }
 
-TEST_CASE("ecp: occ reference energies, HI AgH RbH AuH I2 CH3I ICl RbCl def2-SVP (RHF exact and RI-JK), PBE and B3LYP for HI") {
+// fast: HI, AgH, RbH (8 of the 18 entries); the whole set is in the slow case
+TEST_CASE("ecp: occ reference energies, HI AgH RbH def2-SVP (RHF exact and RI-JK), PBE and B3LYP for HI") {
+  const int n = compare_occ_ecp("occ_ecp.json", [](const std::string& name) { return name == "hi" || name == "agh" || name == "rbh"; });
+  CHECK(n == 8);
+}
+TEST_CASE("slow-ecp: occ reference energies, HI AgH RbH AuH I2 CH3I ICl RbCl def2-SVP (RHF exact and RI-JK), PBE and B3LYP for HI") {
   const int n = compare_occ_ecp("occ_ecp.json", [](const std::string&) { return true; });
   CHECK(n == 18);
 }
@@ -210,12 +215,12 @@ TEST_CASE("ecp: occ reference energies, HI AgH RbH AuH I2 CH3I ICl RbCl def2-SVP
 // VeryTightSCF, orbital basis and ECP verified identical to data/basis by that script) and occ (exact four-centre
 // HF through the MP2 path), all exact integrals. MOLSCF_THREEWAY_OUT=<file> makes the test write molscf's numbers
 // (read by tools\make_threeway.py, which writes tests/ref/ecp_threeway.json).
-TEST_CASE("ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP (water as no-ECP control)") {
+static void three_way(const std::vector<const char*>& names) {
   const std::string orca = slurp(ref_dir() / "orca_ecp.json"), occ = slurp(ref_dir() / "occ_ecp.json");
   const char* outp = std::getenv("MOLSCF_THREEWAY_OUT");
   std::ofstream out;
   if (outp) out.open(outp);
-  for (const char* name : {"water", "hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl"}) {
+  for (const char* name : names) {
     // the ORCA object of this case: from "name" to the next "name"
     const std::size_t a = orca.find(std::string("\"name\": \"") + name + "\"");
     REQUIRE(a != std::string::npos);
@@ -250,6 +255,13 @@ TEST_CASE("ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP (water as no-E
     // up to 6.6e-8 (1.5e-7 for the I2 excited state). ORCA is the judge: asserted at 5e-8 (ECP) and 1e-8 (water).
     CHECK(std::abs(r.energy - e_orca) < (has_ecp ? 5e-8 : 1e-8));
   }
+}
+
+TEST_CASE("ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP (water as no-ECP control), HI and AgH") {
+  three_way({"water", "hi", "agh"});
+}
+TEST_CASE("slow-ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP, all molecules and iodobenzene") {
+  three_way({"water", "hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl", "iodobenzene"});
 }
 
 TEST_CASE("ecp: core Hamiltonian is symmetric, electron count is Z - ncore - charge") {
@@ -528,15 +540,53 @@ TEST_CASE("slow-ecp: ECP matrix wall time (report only): HI, AgH, CH3I, iodobenz
   }
 }
 
-TEST_CASE("ecp: occ narrowing cases (I atom UHF, AgI two different ECP centres, HI + far H2, I2 PBE), RI-JK") {
+TEST_CASE("ecp: occ narrowing cases (I atom UHF, AgI two different ECP centres), RI-JK") {
+  const int n = compare_occ_ecp("occ_ecp_narrow.json", [](const std::string& name) { return name == "i_atom" || name == "agi"; });
+  CHECK(n == 2);
+}
+TEST_CASE("slow-ecp: occ narrowing cases (I atom UHF, AgI two different ECP centres, HI + far H2, I2 PBE), RI-JK") {
   const int n = compare_occ_ecp("occ_ecp_narrow.json", [](const std::string& name) {
     return name == "i_atom" || name == "agi" || name == "hi_h2" || name == "i2";
   });
   CHECK(n == 4);
 }
 
-// KNOWN FAILURE, reported by "may_fail" instead of being loosened: two HI molecules 10 angstrom apart. gtoint::ecp
-// throws "radial quadrature did not converge with 1024 points" for many pair geometries (see the report of the ECP work).
-TEST_CASE("ecp: occ 2 x HI far apart, known failure (gtoint::ecp throws)" * doctest::may_fail()) {
-  compare_occ_ecp("occ_ecp_narrow.json", [](const std::string& name) { return name == "hi_hi"; });
+// Was a known failure (gtoint::ecp threw "radial quadrature did not converge with 1024 points" for many pair geometries) until
+// gtoint 9ae8fb1: two HI molecules 10 angstrom apart, two ECP centres, no bond between them.
+TEST_CASE("ecp: occ 2 x HI far apart (formerly a known failure: gtoint::ecp threw)") {
+  const int n = compare_occ_ecp("occ_ecp_narrow.json", [](const std::string& name) { return name == "hi_hi"; });
+  CHECK(n == 1);
+}
+
+// The geometries that used to throw: I-H, I-C and I-I pair distances 2..14 bohr, and iodobenzene with C-I 2.07..2.14 A. Only
+// the ECP matrix is built; it must not throw, be symmetric and finite.
+TEST_CASE("slow-ecp: ECP matrix does not throw for I-H, I-C, I-I at 2..14 bohr and iodobenzene at C-I 2.07..2.14 A") {
+  const double b = gtoint::bohr_per_angstrom;
+  auto try_mol = [&](const std::string& label, const Molecule& m, int& tried, int& failed) {
+    ++tried;
+    try {
+      const gtoint::Basis basis = load_basis(m, "def2-svp");
+      gtoint::ExecOptions e;
+      const std::vector<double> U = gtoint::ecp(basis, load_ecp(m, "def2-svp"), e);
+      const std::size_t n = basis.nbf();
+      double asym = 0;
+      bool finite = true;
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) asym = std::max(asym, std::abs(U[i * n + j] - U[j * n + i])), finite = finite && std::isfinite(U[i * n + j]);
+      CHECK_MESSAGE(finite, label);
+      CHECK_MESSAGE(asym < 1e-10, label, " asymmetry ", asym);
+    } catch (const std::exception& ex) {
+      ++failed;
+      CHECK_MESSAGE(false, label, " threw: ", ex.what());
+    }
+  };
+  int tried = 0, failed = 0;
+  for (double r = 2.0; r <= 14.0 + 1e-9; r += 0.5) {
+    const double a = r / b;
+    try_mol("I-H " + std::to_string(r), make_mol({{53, {0, 0, 0}}, {1, {0, 0, a}}}), tried, failed);
+    try_mol("I-C " + std::to_string(r), make_mol({{53, {0, 0, 0}}, {6, {0, 0, a}}}), tried, failed);
+    try_mol("I-I " + std::to_string(r), make_mol({{53, {0, 0, 0}}, {53, {0, 0, a}}}), tried, failed);
+  }
+  for (int k = 7; k <= 14; ++k) try_mol("iodobenzene C-I " + std::to_string(2.0 + 0.01 * k), iodobenzene(2.0 + 0.01 * k), tried, failed);
+  MESSAGE("ECP matrices built: ", tried, ", threw: ", failed);
 }

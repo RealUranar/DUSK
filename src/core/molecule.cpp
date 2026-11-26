@@ -55,11 +55,13 @@ Molecule read_xyz(const std::filesystem::path& file, int charge, int multiplicit
     if (!(ls >> sym >> x >> y >> z) || (ls >> extra && extra[0] != '#' && extra[0] != '!'))
       fail(line, "expected: symbol x y z");
     int Z = 0;
+    bool known = true;
     try {
       Z = gtoint::atomic_number(sym);
     } catch (const std::invalid_argument&) {
-      fail(line, "unknown element '" + sym + "'");
+      known = false;  // thrown below, outside the handler: a throw inside a catch block crashes VCRUNTIME under AddressSanitizer
     }
+    if (!known) fail(line, "unknown element '" + sym + "'");
     const double f = gtoint::bohr_per_angstrom;
     mol.atoms.push_back({Z, {x * f, y * f, z * f}});
   }

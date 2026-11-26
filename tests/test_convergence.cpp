@@ -193,13 +193,14 @@ TEST_CASE("convergence: second order from the start reaches the DIIS energy") {
     const Run a = run_counted(c.mol, basis, diis), b = run_counted(c.mol, basis, so);
     MESSAGE(std::string(c.name), ": DIIS ", a.r.energy, " (", a.r.iterations, " it, ", a.builds, " Fock builds), second order ",
             b.r.energy, " (", b.r.iterations, " it, ", b.builds, " Fock builds), lowest Hessian eigenvalue ",
-            b.r.components.count("lowest_hessian_eigenvalue") ? b.r.components.at("lowest_hessian_eigenvalue") : NAN, " (", b.check, " more builds)");
+            b.r.lowest_hessian_eigenvalue, " (", b.check, " more builds)");
     CAPTURE(std::string(c.name));
     CHECK(a.r.converged);
     CHECK(b.r.converged);
     CHECK(std::abs(a.r.energy - b.r.energy) < 1e-8);
-    REQUIRE(b.r.components.count("lowest_hessian_eigenvalue"));
-    CHECK(b.r.components.at("lowest_hessian_eigenvalue") > 0);
+    REQUIRE(!std::isnan(b.r.lowest_hessian_eigenvalue));
+    CHECK(b.r.lowest_hessian_eigenvalue > 0);
+    CHECK(b.r.components.count("lowest_hessian_eigenvalue") == 0);
   }
 }
 
@@ -228,11 +229,11 @@ TEST_CASE("convergence: hard cases with CDIIS, ADIIS+CDIIS, Auto and second orde
       o.adiis = m > 0;
       o.second_order = m < 2 ? SecondOrder::Off : m == 2 ? SecondOrder::Auto : SecondOrder::On;
       res[m] = run_counted(c.mol, basis, o);
-      const auto& k = res[m].r.components;
+      const double lam = res[m].r.lowest_hessian_eigenvalue;
       char line[300];
       std::snprintf(line, sizeof line, "| %s | %s | %s | %d | %d | %d | %.10f | %s (%d) |\n", c.name, label[m],
                     res[m].r.converged ? "yes" : "no", res[m].r.iterations, res[m].builds, res[m].rejected, res[m].r.energy,
-                    k.count("lowest_hessian_eigenvalue") ? fmt(k.at("lowest_hessian_eigenvalue")).c_str() : "-", res[m].check);
+                    std::isnan(lam) ? "-" : fmt(lam).c_str(), res[m].check);
       table << line;
     }
     CAPTURE(std::string(c.name));
@@ -361,12 +362,12 @@ TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise 
       r[k] = scf.run();
     }
     MESSAGE("alanine ", std::string(m), "/def2-SVP RI: E2 - E1 = ", r[1].energy - r[0].energy, ", ", r[2].iterations, " iterations, second order ",
-            std::string(r[2].components.count("lowest_hessian_eigenvalue") ? "used" : "not used"));
+            std::string(std::isnan(r[2].lowest_hessian_eigenvalue) ? "not used" : "used"));
     CAPTURE(m);
     CHECK(r[1].energy - r[0].energy < 1e-3);
     CHECK(r[2].converged);
     CHECK(r[2].iterations <= 20);
-    CHECK(r[2].components.count("lowest_hessian_eigenvalue") == 0);  // set only when TRAH ran
+    CHECK(std::isnan(r[2].lowest_hessian_eigenvalue));  // set only when TRAH ran
   }
 }
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {

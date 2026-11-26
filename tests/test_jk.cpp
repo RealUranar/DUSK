@@ -90,8 +90,7 @@ TEST_CASE("jk: stored equals direct for random and SCF densities, water and meth
     auto stored = make_jk(basis, nullptr, with(JKMethod::Stored));
     const auto* sj = dynamic_cast<StoredJK*>(stored.get());
     REQUIRE(sj != nullptr);
-    MESSAGE(std::string(is_water ? "water" : "methyl"), " def2-SVP: nbf = ", n, ", pairs kept = ", sj->npairs(), " of ", n * (n + 1) / 2,
-            ", StoredJK = ", sj->bytes(), " bytes");
+    MESSAGE(std::string(is_water ? "water" : "methyl"), " def2-SVP: nbf = ", n, ", StoredJK = ", sj->bytes(), " bytes");
 
     const std::vector<Matrix> Dr = {random_symmetric(n, 1), random_symmetric(n, 2)};
     const Built a = build(*direct, Dr), b = build(*stored, Dr);
@@ -213,17 +212,18 @@ TEST_CASE("jk: Auto policy picks RI with an aux basis, Stored when it fits, Dire
   const Molecule mol = water();
   const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   Options o = with(JKMethod::Auto);
-  CHECK(resolve_jk_method(basis.nbf(), true, o) == JKMethod::RI);
+  CHECK(resolve_jk_method(basis, true, o) == JKMethod::RI);
   CHECK(dynamic_cast<RIBuilder*>(make_jk(basis, &aux, o).get()) != nullptr);
-  CHECK(resolve_jk_method(basis.nbf(), false, o) == JKMethod::Stored);
+  CHECK(resolve_jk_method(basis, false, o) == JKMethod::Stored);
   CHECK(dynamic_cast<StoredJK*>(make_jk(basis, nullptr, o).get()) != nullptr);
-  o.memory_mb = 0.1;  // the 8*np(np+1)/2 bound of 24 functions is 0.35 MB
-  CHECK(resolve_jk_method(basis.nbf(), false, o) == JKMethod::Direct);
+  o.memory_mb = 0.1;  // water def2-SVP needs more than 0.1 MB (checked below)
+  CHECK(stored_jk_bytes(basis, o) > 0.1 * 1048576.0);
+  CHECK(resolve_jk_method(basis, false, o) == JKMethod::Direct);
   auto d = make_jk(basis, nullptr, o);
   CHECK(dynamic_cast<StoredJK*>(d.get()) == nullptr);
   CHECK(dynamic_cast<RIBuilder*>(d.get()) == nullptr);
   // an alanine-sized basis (119 functions in def2-SVP) against the default 8000 MB budget
-  MESSAGE("StoredJK upper bound, 119 functions: ", stored_jk_bytes(119) / 1048576.0, " MB");
+  MESSAGE("StoredJK for water def2-SVP: ", stored_jk_bytes(basis, o), " bytes");
 }
 
 TEST_CASE("jk: every builder is linear in the density") {
@@ -596,4 +596,48 @@ TEST_CASE("jk: range-separated RI-K (erfc and erf) against integral-direct K") {
   make_jk(basis, &aux, with(JKMethod::RI), -0.3)->build({D}, nullptr, &k2);
   MESSAGE("omega -0.3: direct RI-K vs in-core ", max_diff(k1, k2));
   CHECK(max_diff(k1, k2) < 1e-10);
+}
+
+// RI-K per-thread accumulation: slices of the density factors go to threads by a fixed rule and the private K are folded in thread
+// order, so for one thread count the result does not depend on how the threads happen to be scheduled.
+TEST_CASE("jk: RI-K is bit-reproducible run to run for a fixed thread count, 1 and 8 threads agree to 1e-10") {
+  const std::filesystem::path geom = std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "ethane.xyz";
+  // (found by this test: MklThreads used to leak its thread count into the calling thread, making the first run differ)
+  for (const bool uhf : {false, true}) {
+    const Molecule mol = uhf ? methyl() : read_xyz(geom);
+    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    auto run_with = [&](int threads, bool direct_k_only) {
+      Options o = with(JKMethod::RI, uhf);
+      o.threads = threads;
+      o.method = direct_k_only ? "hf" : "pbe0";  // pbe0 adds the same RI-K with a scaled coefficient
+      o.grid_level = 2;
+      SCF scf(mol, basis, o);
+      scf.set_aux_basis(aux);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      return r.energy;
+    };
+    for (const bool hf : {true, false}) {
+      const double a = run_with(8, hf), b = run_with(8, hf), c = run_with(8, hf), e1 = run_with(1, hf), e1b = run_with(1, hf);
+      MESSAGE(std::string(uhf ? "methyl UHF " : "ethane RHF "), std::string(hf ? "HF" : "PBE0"), ": 8 threads ", a, " runs differ by ", b - a, ", ", c - a,
+              "; 1 thread differ by ", e1b - e1, "; 1 - 8 threads ", e1 - a);
+      CHECK(std::memcmp(&a, &b, sizeof a) == 0);
+      CHECK(std::memcmp(&a, &c, sizeof a) == 0);
+      CHECK(std::memcmp(&e1, &e1b, sizeof a) == 0);
+      CHECK(std::abs(e1 - a) < 1e-10);
+    }
+  }
+  // the builder alone, several builds of one density: identical K and J
+  const Molecule mol = water();
+  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  Options o = with(JKMethod::RI);
+  o.threads = 8;
+  RIBuilder ri(basis, aux, o, 0.0);
+  const std::vector<Matrix> D = {random_symmetric(basis.nbf(), 5)};
+  const Built first = build(ri, D);
+  for (int i = 0; i < 5; ++i) {
+    const Built again = build(ri, D);
+    CHECK(identical(first.K, again.K));
+    CHECK(identical(first.J, again.J));
+  }
 }

@@ -3,6 +3,9 @@
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 
+#include <cctype>
+#include <string>
+
 namespace molscf {
 
 FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
@@ -13,7 +16,9 @@ FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoi
     jk_ = make_jk(basis, aux, opt);
   }
   // Kohn-Sham: exact exchange ax K(1/r) + bx K(erfc(omega r)/r), plus Vxc; HF is ax = 1
-  if (opt.method != "hf") {
+  std::string method_lc = opt.method;
+  for (char& c : method_lc) c = (char)std::tolower((unsigned char)c);
+  if (method_lc != "hf") {
     {
       Timer tm("xc_setup");  // grid_build is timed inside
       // shortcut: the AO cache gets a fixed quarter of memory_mb (RI-JK keeps B within the other three quarters, stored

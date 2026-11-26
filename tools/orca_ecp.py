@@ -19,7 +19,7 @@ GEOM = ROOT / "tests" / "ref" / "geom"
 WORK = ROOT / "build" / "orca"
 GBS = ROOT / "data" / "basis" / "def2-svp.gbs"
 TIMEOUT_S = 3600
-CASES = ["water", "hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl"]  # water: no-ECP validation of the route
+CASES = ["water", "hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl", "iodobenzene"]  # water: no-ECP validation of the route
 LETTERS = "spdfghi"
 
 

@@ -456,7 +456,7 @@ TEST_CASE("perturbation: JSON output") {
   };
   const std::string a = slurp(f1), b = slurp(f2), c = slurp(f3);
   for (const std::string* s : {&a, &b, &c}) CHECK(plausible_json(*s));
-  for (const char* key : {"\"energy\":", "\"converged\":true", "\"iterations\":", "\"components\":{\"coulomb\":",
+  for (const char* key : {"\"energy\":", "\"converged\":true", "\"iterations\":", "\"lowest_hessian_eigenvalue\":null", "\"components\":{\"coulomb\":",
                           "\"perturbation\":", "\"orbital_energies\":[["})
     CHECK(a.find(key) != std::string::npos);
   CHECK(a.find("\"C\":") == std::string::npos);

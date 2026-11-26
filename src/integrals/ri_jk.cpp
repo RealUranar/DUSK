@@ -37,8 +37,11 @@ gtoint::DensityFitter make_fitter(const gtoint::Basis& aux, const Options& opt, 
 // Threaded MKL is called from serial code only; this sets the thread count of the calling thread for its scope.
 struct MklThreads {
   int old = 0;
-  explicit MklThreads(int n) { if (n > 0) old = mkl_set_num_threads_local(n); }
-  ~MklThreads() { if (old > 0) mkl_set_num_threads_local(old); }
+  bool set = false;
+  explicit MklThreads(int n) { if (n > 0) old = mkl_set_num_threads_local(n), set = true; }
+  // old == 0 means "no local setting": 0 restores that. (Skipping it left the caller's thread at n for good, so the thread count of
+  // every later dgemm, and with it the last bits of the energy, depended on whether an RI build had run before.)
+  ~MklThreads() { if (set) mkl_set_num_threads_local(old); }
 };
 
 int team(int threads) { return threads > 0 ? threads : omp_get_max_threads(); }
@@ -245,7 +248,9 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
     {
       const int old = mkl_set_num_threads_local(1);
       double* kp = kpriv_.data() + (std::size_t)omp_get_thread_num() * nd * n * n;
-#pragma omp for schedule(dynamic, 1)
+      // static: slice x always goes to thread x % nt, accumulated in slice order, so the private K (and the fixed-order fold
+      // below) do not depend on thread timing: bit-reproducible for a fixed thread count. The slices have equal length.
+#pragma omp for schedule(static, 1)
       for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)sl.size(); ++x)
         cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)((sl[x].e - sl[x].a) * nq), sl[x].g->sign,
                     z_.data() + (sl[x].a - c0) * nq, (MKL_INT)(rw * nq), 1.0, kp + sl[x].g->spin * n * n, (MKL_INT)n);

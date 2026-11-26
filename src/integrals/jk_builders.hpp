@@ -12,34 +12,29 @@
 
 namespace molscf {
 
-/// All unique (mu nu|la si) in memory, addressed by the compact index of the surviving pairs (mu >= nu).
-/// Memory: 8 * np (np + 1) / 2 bytes with np <= nbf (nbf + 1) / 2 the number of pairs that survive Schwarz
-/// screening (|(mu nu|mu nu)|^1/2 * largest such root >= Options::integral_threshold).
-/// Linear in D, any matrix is accepted (it is symmetrised, as gtoint::build_jk does).
+/// Four-centre integrals held in memory: a thin wrapper over gtoint::StoredJK (gtoint/stored_jk.hpp), which owns the storage,
+/// the screening and the file format. The operator (omega) is fixed when the tensor is created. Linear in D, any matrix is
+/// accepted (it is symmetrised); results are bit-identical for every thread count. The basis need not outlive the builder.
 class StoredJK final : public JKBuilder {
  public:
-  /// Computes the integrals. Throws std::runtime_error naming the needed megabytes if they exceed opt.memory_mb.
-  StoredJK(const gtoint::Basis& basis, const Options& opt);
-  /// Reads a tensor written by save(). Throws std::runtime_error if the file is not for this basis (size,
-  /// shells, exponents, centres) and threshold, or is truncated, or does not fit opt.memory_mb.
-  StoredJK(const gtoint::Basis& basis, const Options& opt, const std::filesystem::path& file);
+  /// Computes and stores the integrals. Throws std::runtime_error naming the needed megabytes if they exceed opt.memory_mb.
+  StoredJK(const gtoint::Basis& basis, const Options& opt, double omega = 0.0);
+  /// Reads a tensor written by save(). Throws std::runtime_error (gtoint's reason) if the file is missing, truncated or
+  /// corrupt (checksum), is for another basis, geometry, omega or integral_threshold, or does not fit opt.memory_mb.
+  StoredJK(const gtoint::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
+  ~StoredJK() override;
 
   void save(const std::filesystem::path& file) const;
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
-  std::size_t bytes() const { return eri_.size() * sizeof(double); }
-  std::size_t npairs() const { return npair_; }
+  std::size_t bytes() const;
 
  private:
-  const gtoint::Basis& basis_;
-  double threshold_;
-  int threads_;
-  std::size_t npair_ = 0;                 ///< surviving pairs
-  std::vector<std::int32_t> cid_;         ///< packed pair index -> compact index, -1 if dropped
-  std::vector<double> eri_;               ///< triangle over compact indices
+  struct Impl;
+  std::unique_ptr<Impl> p_;
 };
 
-/// Upper bound (no pair dropped) of the StoredJK tensor for nbf basis functions, in bytes.
-std::size_t stored_jk_bytes(std::size_t nbf);
+/// Exact bytes a StoredJK of this basis, threshold and omega holds (gtoint::StoredJK::bytes_needed).
+std::size_t stored_jk_bytes(const gtoint::Basis& basis, const Options& opt, double omega = 0.0);
 
 /// Density-fitted J and K (Coulomb metric), (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q], B = (mu nu|P) M^-1/2.
 /// B is held as the shell-pair blocks of gtoint's b_tensor_pairs over the significant shell pairs only (pairs whose
@@ -105,7 +100,7 @@ class RIBuilder final : public JKBuilder {
   std::vector<std::vector<double>> work_;  ///< per thread gather buffers
 };
 
-/// The method make_jk will use: Auto resolved, nothing else changed. Direct, Stored or RI.
-JKMethod resolve_jk_method(std::size_t nbf, bool has_aux, const Options& opt);
+/// The method make_jk will use: Auto resolved (Stored when gtoint's bytes_needed fits memory_mb), nothing else changed.
+JKMethod resolve_jk_method(const gtoint::Basis& basis, bool has_aux, const Options& opt, double omega = 0.0);
 
 }  // namespace molscf

@@ -57,17 +57,15 @@ OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::Poi
 
 std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
                                    double omega) {
-  const JKMethod m = resolve_jk_method(basis.nbf(), aux != nullptr, opt);
+  const JKMethod m = resolve_jk_method(basis, aux != nullptr, opt, omega);
   if (m == JKMethod::RI && !aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
   // shortcut: single-precision B only through the environment (MOLSCF_RI_SINGLE=1), for measuring its error;
   // make it an option if it is ever enabled by default
   if (m == JKMethod::RI)
     return std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega),
                                        std::getenv("MOLSCF_RI_SINGLE") != nullptr);
-  // shortcut: range-separated K is integral-direct unless RI (the stored tensor is for 1/r only)
-  if (omega != 0.0) return std::make_unique<DirectJK>(basis, opt, omega);
-  if (m == JKMethod::Stored) return std::make_unique<StoredJK>(basis, opt);
-  return std::make_unique<DirectJK>(basis, opt, 0.0);
+  if (m == JKMethod::Stored) return std::make_unique<StoredJK>(basis, opt, omega);
+  return std::make_unique<DirectJK>(basis, opt, omega);
 }
 
 }  // namespace molscf

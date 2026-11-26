@@ -23,7 +23,24 @@
     {
       "name": "win-clang-debug",
       "inherits": "windows-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "CMAKE_CXX_FLAGS_DEBUG": "/Od /Zi /DMOLSCF_DEBUG_BUILD",
+        "CMAKE_C_FLAGS_DEBUG": "/Od /Zi"
+      }
+    },
+    {
+      "name": "win-clang-asan",
+      "description": "AddressSanitizer (dynamic runtime, /MD like the installed gtoint); needs clang_rt.asan_dynamic-x86_64.dll on PATH (llvm/Library/bin)",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /GR /EHsc /D_DISABLE_STL_ANNOTATION -fsanitize=address -fno-omit-frame-pointer",
+        "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS /D_DISABLE_STL_ANNOTATION -fsanitize=address -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "/libpath:D:/Claude_Integration/.mambaenv/llvm/Library/lib/clang/22/lib/windows clang_rt.asan_dynamic-x86_64.lib /wholearchive:clang_rt.asan_dynamic_runtime_thunk-x86_64.lib"
+      }
     },
     {
       "name": "win-clang-release",
@@ -33,10 +50,12 @@
   ],
   "buildPresets": [
     { "name": "win-clang-debug", "configurePreset": "win-clang-debug" },
+    { "name": "win-clang-asan", "configurePreset": "win-clang-asan" },
     { "name": "win-clang-release", "configurePreset": "win-clang-release" }
   ],
   "testPresets": [
     { "name": "win-clang-debug", "configurePreset": "win-clang-debug", "output": { "outputOnFailure": true } },
+    { "name": "win-clang-asan", "configurePreset": "win-clang-asan", "output": { "outputOnFailure": true } },
     { "name": "win-clang-release", "configurePreset": "win-clang-release", "output": { "outputOnFailure": true } }
   ]
 }

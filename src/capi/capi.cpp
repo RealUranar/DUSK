@@ -162,8 +162,8 @@ int molscf_set_options(molscf_scf* scf, const molscf_options* opt) {
       if (v < 0 || v > hi) bad(std::string("invalid ") + what);
       return v;
     };
-    auto& m = need(scf).scf->options();
-    m = molscf::Options{};
+    auto& target = need(scf).scf->options();
+    molscf::Options m;  // filled completely before it replaces the live options: a rejected enum leaves them untouched
     m.method = c.method ? c.method : "hf";
     m.reference = static_cast<molscf::Reference>(in(c.reference, 1, "reference"));
     m.jk = static_cast<molscf::JKMethod>(in(c.jk, 3, "jk"));
@@ -185,6 +185,7 @@ int molscf_set_options(molscf_scf* scf, const molscf_options* opt) {
     m.memory_mb = c.memory_mb;
     m.threads = c.threads;
     m.verbosity = c.verbosity;
+    target = std::move(m);
     return 0;
   });
 }
@@ -211,6 +212,7 @@ int molscf_run(molscf_scf* scf, molscf_result* result) {
       r.e_exchange = comp("exchange");
       r.e_xc = comp("xc");
       r.e_perturbation = comp("perturbation");
+      r.lowest_hessian_eigenvalue = h.res.lowest_hessian_eigenvalue;
       std::memcpy(result, &r, std::min(result->struct_size, sizeof r));  // caller sets struct_size
     }
     return h.res.converged ? 0 : 1;

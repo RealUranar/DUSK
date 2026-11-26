@@ -94,6 +94,7 @@ typedef struct molscf_result {
   int iterations;
   int converged;
   double e_nuclear, e_one_electron, e_coulomb, e_exchange, e_xc, e_perturbation;
+  double lowest_hessian_eigenvalue; /* NaN unless the second-order solver ran and converged; appended: older callers keep working */
 } molscf_result;
 
 /* Quantities for molscf_get_matrix; sizes in doubles (nbf, nmo from molscf_get_dims). */

@@ -245,5 +245,39 @@
     "max_abs_diff": 0.0
    }
   }
+ },
+ {
+  "name": "iodobenzene",
+  "wall_s_not_a_result": 10.2,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nC 1.3970000000 0.0000000000 0.0000000000\nC 0.6985000000 1.2098374891 0.0000000000\nC -0.6985000000 1.2098374891 0.0000000000\nC -1.3970000000 0.0000000000 0.0000000000\nC -0.6985000000 -1.2098374891 0.0000000000\nC 0.6985000000 -1.2098374891 0.0000000000\nI 3.4970000000 0.0000000000 0.0000000000\nH 1.2405000000 2.1486090268 0.0000000000\nH -1.2405000000 2.1486090268 0.0000000000\nH -2.4810000000 0.0000000000 0.0000000000\nH -1.2405000000 -2.1486090268 0.0000000000\nH 1.2405000000 -2.1486090268 0.0000000000\n*\n",
+  "energy": -526.596203775284,
+  "nuclear_repulsion": 352.119222902335,
+  "iterations": 15,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "C": {
+    "functions": 6,
+    "same_count": true,
+    "max_rel_exp": 3.2746917833098907e-10,
+    "max_abs_coef": 5.736366243125346e-11
+   },
+   "I": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 2.6943240727221616e-10,
+    "max_abs_coef": 9.252254518088421e-11
+   },
+   "I-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
  }
 ]

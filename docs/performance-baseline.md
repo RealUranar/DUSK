@@ -1,4 +1,4 @@
-# molscf performance baseline
+# dusk performance baseline
 
 **Status: INDICATIVE, MACHINE LOADED.** Every timing below was taken while other sessions compiled and ran tests and
 benchmarks on the same CPU (see "Machine and load"). Absolute numbers and any A/B reading are indicative only; the section
@@ -13,17 +13,17 @@ and the occ comparison have NOT been measured yet: see "To run on an idle machin
   (AO values, density, libxc, Vxc assembly), one clock read per stage and block, summed after the region (`xc_cpu_*`, CPU time over
   all threads, not wall time). No timer sits in an inner loop. At `Options::verbosity >= 2` the table is printed at the end of `run()`.
 - The table is reached through `scf_last_timers()` in `src\scf\timers.hpp` (internal header; a copy made at the end of `SCF::run()`).
-  Nothing in `include\molscf\` changed and `Result::components` is untouched.
+  Nothing in `include\dusk\` changed and `Result::components` is untouched.
 - Sections: `one_electron`, `guess` (includes its Fock build), `jk_setup` (`ri_fitter`, `ri_btensor`, `stored_eri_setup` inside),
   `grid_build`, `xc_setup`, `jk_build` (every J/K call), RI details `ri_j`, `ri_k` (`ri_k_factor` = symmetrise + eigh of D,
   `ri_k_unpack`, `ri_k_dgemm`, `ri_k_dsyrk`), `ri_fit_coulomb` / `exact_k` (B not in core), `xc` (evaluate), `xc_response`,
   `xc_alloc` / `xc_blocks` / `xc_reduce` (the three phases of every XC pass), `fock_diag`, `commutator`, `diis` (ADIIS/CDIIS),
   `second_order` (TRAH, its own Fock/response work excluded), `perturbation_eval`.
-- `bench\bench_scf.cpp`, target `molscf_bench`:
-  `molscf_bench <xyz> <basis> <method> <direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]`, one CSV line per
+- `bench\bench_scf.cpp`, target `dusk_bench`:
+  `dusk_bench <xyz> <basis> <method> <direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]`, one CSV line per
   repeat (`--header` prints the columns). `threads` caps OpenMP and MKL for the whole process (`la::` ignores `Options::threads`).
   `conv = occ:<E_elec>` sets |dE| < 1e-6 |E_elec| and commutator < 1e-5 with the gradient and density criteria switched off, the nearest
-  molscf equivalent of occ's rule. Peak memory is `PeakWorkingSetSize` read by the process itself (so run one repeat per process).
+  dusk equivalent of occ's rule. Peak memory is `PeakWorkingSetSize` read by the process itself (so run one repeat per process).
 - `bench\run_bench.py` (`python -I`): interleaved runs in fresh processes, CSV in `bench\results\<date>_<tag>.csv`, summary tables.
 - `bench\geom\`: `water.xyz`, `alanine.xyz` (from `tests\ref\geom`), `sucrose.xyz` (45 atoms C12H22O11, medium; a real crystal-structure
   geometry copied from `C:\Users\Lukas\source\repos\NoSpherA2_TEST\tests\sucrose_IAM_SF\sucrose.xyz`, read-only source, Olex2 export),
@@ -40,7 +40,7 @@ Seven energies (water HF direct/stored, alanine HF-RI, alanine PBE-RI, water B3L
 
 ## Machine and load
 
-i9-13900 (8 P-cores with hyper-threading + 16 E-cores = 32 logical), 128 GB, Windows 11. At the time of measuring, the libgtoint
+i9-13900 (8 P-cores with hyper-threading + 16 E-cores = 32 logical), 128 GB, Windows 11. At the time of measuring, the BITE
 session had two agents compiling and running tests/benchmarks on all cores. The driver records, per run, the whole-machine CPU
 utilisation before the run (`load_before_pct`), the mean utilisation during it (`total_load_mean_pct`) and the part not caused by
 the benchmark process (`other_load_mean_pct`, system busy time minus the child's CPU time, in % of the 32 logical CPUs). In the
@@ -84,12 +84,12 @@ spends 27 % in XC. Alanine B3LYP did (`xc_response` 10.3 s of 15.4 s).
 
 ### Share of the time by who executes it (median over runs)
 
-`xc_blocks` is split by the CPU-time shares of its four stages (AO values = gtoint call; density and Vxc assembly = MKL dgemm plus our
-loops, not separable; libxc). Timer sections of gtoint calls (`one_electron`, `ri_fitter`, `ri_btensor`, `stored_eri_setup`,
-`ri_fit_coulomb`, `exact_k`, and `jk_build` for the direct builder) are "gtoint"; `ri_j`, `ri_k_factor/dgemm/dsyrk`, `fock_diag`,
+`xc_blocks` is split by the CPU-time shares of its four stages (AO values = bite call; density and Vxc assembly = MKL dgemm plus our
+loops, not separable; libxc). Timer sections of bite calls (`one_electron`, `ri_fitter`, `ri_btensor`, `stored_eri_setup`,
+`ri_fit_coulomb`, `exact_k`, and `jk_build` for the direct builder) are "bite"; `ri_j`, `ri_k_factor/dgemm/dsyrk`, `fock_diag`,
 `commutator` are "mkl" (MKL called from our code); the rest, including untimed time, is "ours".
 
-| case | gtoint | libxc | mkl | ours |
+| case | bite | libxc | mkl | ours |
 |---|---|---|---|---|
 | alanine HF direct | 97 | 0 | 1 | 1 (+1 mixed) |
 | alanine HF RI-JK | 8 | 0 | 27 | 63 |
@@ -105,7 +105,7 @@ of region wall time).
 
 ### Ranked hot spots (indicative)
 
-Ours (molscf code, including MKL calls we make):
+Ours (dusk code, including MKL calls we make):
 1. Second-order solver under `SecondOrder::Auto` for PBE (and alanine B3LYP): 79-89 % of the run is Hessian-vector products, each a full
    XC response pass; look at why the second DIIS step rises by 8.6 Eh from the SAD guess (it hands over at iteration 2).
 2. XC density + Vxc assembly (`xc_cpu_density` + `xc_cpu_vxc_assembly`, about 59 % of XC CPU time on sucrose PBE): per-block dgemms on
@@ -117,7 +117,7 @@ Ours (molscf code, including MKL calls we make):
 5. `fock_diag` and `ri_k_factor` (eigh of the full n x n matrix) at 10-13 % in one sucrose B3LYP pass of the earlier discarded run; small in
    the final run, not a ranked item.
 
-gtoint (time inside the call, measured from outside):
+bite (time inside the call, measured from outside):
 1. `build_jk` of the direct builder: 97-100 % of every HF-direct run (sucrose def2-SVP: 8.9 s per iteration at 8 threads).
 2. `ao_values` inside the XC loop: about 40 % of XC CPU time (sucrose PBE: 333 of 837 CPU-s), recomputed in every XC pass.
 3. `b_tensor_packed` (`ri_btensor`): 4 s once per run on sucrose def2-SVP, 17 % of its HF-RI run.
@@ -147,13 +147,13 @@ tries gly15 HF-RI and B3LYP-RI at 24 threads only.
   this machine from other sessions).
 - Times: occ's log line "SCF energy converged after X seconds" (parsed as `occ_scf_s`; it covers the iteration table, with the
   packed 3-centre integrals built inside iteration 1, but not the one-electron matrices, guess or, for DFT, presumably the grid) and
-  the process wall time (`proc_wall_s`, includes start-up, basis parsing, output). molscf is compared by `wall_run` against the first
+  the process wall time (`proc_wall_s`, includes start-up, basis parsing, output). dusk is compared by `wall_run` against the first
   and `wall_total` against the second, and per iteration; the driver prints all three ratios. Thresholds: occ stops on |dE|/E_elec < 1e-6
-  and max|FDS-SDF| < 1e-5 (fixed); molscf gets `conv = occ:<E_elec>` (E_elec from occ's own warm-up run) and, as a third arm at 8
-  threads, its default Convergence, so the effect of the thresholds is visible. The DFT grids differ (molscf level 3: 135583 points for
+  and max|FDS-SDF| < 1e-5 (fixed); dusk gets `conv = occ:<E_elec>` (E_elec from occ's own warm-up run) and, as a third arm at 8
+  threads, its default Convergence, so the effect of the thresholds is visible. The DFT grids differ (dusk level 3: 135583 points for
   alanine; occ default grid: water 30172 points against 32054 at level 3), so the DFT ratios compare unequal work.
 - A two-run smoke test of the driver path (alanine HF, 8 threads, loaded machine, deleted afterwards) gave occ SCF 0.098 s in 10
-  iterations and molscf `run()` 0.34 s in 9 iterations: only evidence that the driver works, not a result.
+  iterations and dusk `run()` 0.34 s in 9 iterations: only evidence that the driver works, not a result.
 
 ## To run on an idle machine
 

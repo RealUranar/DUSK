@@ -2,7 +2,7 @@
 
   python -I bench\\energy_ab.py --arm base=<dir> --arm new=<dir>[,ENV=VAL...] [--conv default|tight] [--threads 8]
 
-Runs molscf_bench once per (case, arm) and prints E(arm) - E(first arm) and the iteration counts.
+Runs dusk_bench once per (case, arm) and prints E(arm) - E(first arm) and the iteration counts.
 """
 import argparse
 import os
@@ -42,7 +42,7 @@ def main():
             continue
         res = []
         for name, d, env in arms:
-            exe = d / "molscf_bench.exe"
+            exe = d / "dusk_bench.exe"
             hdr = subprocess.run([str(exe), "--header"], capture_output=True, text=True).stdout.strip().split(",")
             e = dict(os.environ, **cenv, **env)
             out = subprocess.run([str(exe), str(xyz), basis, method, "ri", "def2-universal-jkfit", a.threads, "3", "1", a.conv,

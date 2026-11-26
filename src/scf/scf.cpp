@@ -1,4 +1,4 @@
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -15,7 +15,7 @@
 #include "scf/timers.hpp"
 #include "scf/trah.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 // SecondOrder::Auto hands over to TRAH when DIIS has not halved the commutator in kPatience iterations, or when the
@@ -99,19 +99,19 @@ void print_timers(const TimerTable& t) {
 struct SCF::Impl {
   TimerTable timers;  // first member: used by the constructor body and by run()
   Molecule mol;
-  gtoint::Basis basis;
+  bite::Basis basis;
   Options opt;
   Matrix S, H;
   int nalpha = 0, nbeta = 0;
   std::vector<Term> terms;
   std::optional<Wavefunction> start;
-  std::optional<gtoint::Basis> aux;
+  std::optional<bite::Basis> aux;
 
-  std::vector<gtoint::EcpCenter> ecp;
+  std::vector<bite::EcpCenter> ecp;
 
-  Impl(Molecule m, gtoint::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
+  Impl(Molecule m, bite::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
 
-  void set_ecp(std::vector<gtoint::EcpCenter> centers) {
+  void set_ecp(std::vector<bite::EcpCenter> centers) {
     if (centers.empty()) return;  // nothing changes, not even the bits of H
     std::vector<int> nc(mol.atoms.size(), 0);
     for (const auto& c : centers) {
@@ -142,7 +142,7 @@ struct SCF::Impl {
         if (r2 < 1e-12) throw std::invalid_argument("atoms " + std::to_string(j) + " and " + std::to_string(i) + " coincide");
       }
     }
-    std::vector<gtoint::PointCharge> nuclei;
+    std::vector<bite::PointCharge> nuclei;
     for (std::size_t i = 0; i < mol.atoms.size(); ++i) nuclei.push_back({mol.z_eff(i), mol.atoms[i].position});
     const TimerScope scope(timers);
     Timer tm("one_electron");
@@ -152,10 +152,10 @@ struct SCF::Impl {
     la::axpy(H, 1.0, oe.V);
     if (!ecp.empty()) {
       Timer te("ecp");
-      gtoint::ExecOptions e;
+      bite::ExecOptions e;
       e.nthreads = opt.threads;
       Matrix U(basis.nbf(), basis.nbf());
-      U.a = gtoint::ecp(basis, ecp, e);
+      U.a = bite::ecp(basis, ecp, e);
       la::axpy(H, 1.0, U);
     }
   }
@@ -410,16 +410,16 @@ Result SCF::Impl::run() {
   return r;
 }
 
-SCF::SCF(Molecule mol, gtoint::Basis basis, Options options)
+SCF::SCF(Molecule mol, bite::Basis basis, Options options)
     : impl_(std::make_unique<Impl>(std::move(mol), std::move(basis), std::move(options))) {}
 SCF::~SCF() = default;
 SCF::SCF(SCF&&) noexcept = default;
 SCF& SCF::operator=(SCF&&) noexcept = default;
 
 Options& SCF::options() { return impl_->opt; }
-void SCF::set_aux_basis(gtoint::Basis aux) { impl_->aux = std::move(aux); }
-void SCF::set_ecp(std::vector<gtoint::EcpCenter> centers) { impl_->set_ecp(std::move(centers)); }
-const std::vector<gtoint::EcpCenter>& SCF::ecp() const { return impl_->ecp; }
+void SCF::set_aux_basis(bite::Basis aux) { impl_->aux = std::move(aux); }
+void SCF::set_ecp(std::vector<bite::EcpCenter> centers) { impl_->set_ecp(std::move(centers)); }
+const std::vector<bite::EcpCenter>& SCF::ecp() const { return impl_->ecp; }
 void SCF::set_guess(const Wavefunction& wfn) {
   // a wavefunction of another basis (e.g. after a geometry or basis change) is refused here, not in run()
   const std::size_t n = impl_->basis.nbf();
@@ -445,8 +445,8 @@ Result SCF::run() {
 }
 const TimerTable& scf_last_timers() { return last_timers(); }
 const Molecule& SCF::molecule() const { return impl_->mol; }
-const gtoint::Basis& SCF::basis() const { return impl_->basis; }
+const bite::Basis& SCF::basis() const { return impl_->basis; }
 const Matrix& SCF::overlap() const { return impl_->S; }
 const Matrix& SCF::core_hamiltonian() const { return impl_->H; }
 
-}  // namespace molscf
+}  // namespace dusk

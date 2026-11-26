@@ -10,7 +10,7 @@
 
 #include "core/linalg.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 // occ::qm::SecondOrderSettings
@@ -349,4 +349,4 @@ double Trah::lowest_eigenvalue() {
   return theta;
 }
 
-}  // namespace molscf
+}  // namespace dusk

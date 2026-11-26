@@ -1,14 +1,14 @@
-// molscf - automatic auxiliary basis (AutoAux, Stoychev, Auer, Neese, JCTC 2017, 13, 554).
+// dusk - automatic auxiliary basis (AutoAux, Stoychev, Auer, Neese, JCTC 2017, 13, 554).
 #pragma once
 
-#include <gtoint/basis.hpp>
+#include <bite/basis.hpp>
 
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 
 /// Uncontracted spherical auxiliary basis for density fitting, generated per element from the orbital basis.
-/// Every auxiliary shell is one primitive (unit coefficient, normalised by gtoint) on the atom that carries it.
+/// Every auxiliary shell is one primitive (unit coefficient, normalised by bite) on the atom that carries it.
 ///
 /// Per element and angular momentum l of the auxiliary set, the exponents form the geometric series
 ///     a_min(l) * beta(l)^i,  i = 0 .. ceil(ln(a_max(l) / a_min(l)) / ln beta(l)),
@@ -23,6 +23,6 @@ namespace molscf {
 ///   l_max     highest l of the auxiliary set: min(max(2 l_occ, l_occ + l_orb + l_inc), 2 l_orb),
 ///             l_orb = highest l of the orbital basis, l_inc = 1 (Z <= 18) else 2.
 /// The orbital shells of an atom are those centred on it. Throws std::invalid_argument if an atom has none.
-gtoint::Basis auto_aux(const Molecule& mol, const gtoint::Basis& orbital);
+bite::Basis auto_aux(const Molecule& mol, const bite::Basis& orbital);
 
-}  // namespace molscf
+}  // namespace dusk

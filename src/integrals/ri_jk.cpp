@@ -8,30 +8,30 @@
 #include <cstring>
 #include <optional>
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 #include "integrals/jk_builders.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 constexpr double kMB = 1048576.0;
 constexpr double kRankCut = 1e-13;  // relative eigenvalue of D below which a direction is dropped
 constexpr std::size_t kQSub = 512;  // columns of B gathered at a time per function (L2-sized buffer)
 
-gtoint::FitOptions fit_options(const Options& opt, double omega) {
-  gtoint::FitOptions f;
+bite::FitOptions fit_options(const Options& opt, double omega) {
+  bite::FitOptions f;
   f.exec.nthreads = opt.threads;
   f.exec.omega = omega;
   f.exec.screening.threshold = opt.integral_threshold;
   return f;
 }
 
-gtoint::DensityFitter make_fitter(const gtoint::Basis& aux, const Options& opt, double omega) {
+bite::DensityFitter make_fitter(const bite::Basis& aux, const Options& opt, double omega) {
   Timer tm("ri_fitter");  // metric and its factorisation
-  return gtoint::DensityFitter(aux, fit_options(opt, omega));
+  return bite::DensityFitter(aux, fit_options(opt, omega));
 }
 
 // Threaded MKL is called from serial code only; this sets the thread count of the calling thread for its scope.
@@ -47,7 +47,7 @@ struct MklThreads {
 int team(int threads) { return threads > 0 ? threads : omp_get_max_threads(); }
 
 // Shell pairs split into batches of at most max_rows B rows (at least one pair each), with their row tables.
-std::vector<RIBuilder::Batch> make_batches(const gtoint::Basis& basis, const std::vector<gtoint::ShellPair>& pairs,
+std::vector<RIBuilder::Batch> make_batches(const bite::Basis& basis, const std::vector<bite::ShellPair>& pairs,
                                            std::size_t max_rows) {
   std::vector<RIBuilder::Batch> out;
   for (const auto& p : pairs) {
@@ -146,13 +146,13 @@ void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const doub
 
 }  // namespace
 
-RIBuilder::RIBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, double omega,
+RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega,
                      std::unique_ptr<JKBuilder> exact, bool single)
     : basis_(basis), threads_(opt.threads), budget_(0.75 * opt.memory_mb * kMB),
       temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
       exact_(std::move(exact)) {
   Timer tm("ri_btensor");
-  const auto pairs = gtoint::coulomb_3c_significant_pairs(basis, aux, fit_options(opt, omega).exec);
+  const auto pairs = bite::coulomb_3c_significant_pairs(basis, aux, fit_options(opt, omega).exec);
   std::size_t rows = 0;
   for (const auto& p : pairs) {
     const std::size_t a = basis.shell(p.i).nfunc, c = basis.shell(p.j).nfunc;
@@ -378,4 +378,4 @@ void RIBuilder::build_occ(const std::vector<Matrix>& C, const std::vector<Matrix
   if (!exact_instead(D, rtot, *K)) exchange(W, seg, C.size(), *K);
 }
 
-}  // namespace molscf
+}  // namespace dusk

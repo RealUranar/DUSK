@@ -2,9 +2,9 @@
 #include <stdexcept>
 
 #include "core/linalg.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 // M^(-1/2) of a symmetric positive-definite matrix
@@ -74,4 +74,4 @@ std::vector<ScanPoint> scan(SCF& scf, std::size_t perturbation, double start, do
   return pts;
 }
 
-}  // namespace molscf
+}  // namespace dusk

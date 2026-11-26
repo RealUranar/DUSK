@@ -3,16 +3,16 @@
 
 #include "doctest.h"
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "scf/diis.hpp"
 
-using namespace molscf;
+using namespace dusk;
 
 TEST_CASE("unit: orthogonaliser, full and near-dependent basis") {
-  const auto mol = testing_molscf::water();
+  const auto mol = testing_dusk::water();
   SCF scf(mol, load_basis(mol, "def2-svp"));
   const Matrix& S = scf.overlap();
   Matrix X = la::orthogonalizer(S, 1e-7);
@@ -27,12 +27,12 @@ TEST_CASE("unit: orthogonaliser, full and near-dependent basis") {
   CHECK(check_identity(X, S) < 1e-10);
 
   // two s functions with exponents 1e-5 apart: one overlap eigenvalue ~ 1e-11
-  gtoint::Shell a, b, c;
+  bite::Shell a, b, c;
   a.exponents = {1.0}, b.exponents = {1.00001}, c.exponents = {0.3};
   a.coefficients = b.coefficients = c.coefficients = {1.0};
-  const gtoint::Basis basis({a, b, c}, gtoint::Angular::Spherical);
+  const bite::Basis basis({a, b, c}, bite::Angular::Spherical);
   Matrix S3(3, 3);
-  S3.a = gtoint::overlap(basis);
+  S3.a = bite::overlap(basis);
   const Matrix X3 = la::orthogonalizer(S3, 1e-7);
   CHECK(X3.cols == 2);
   CHECK(check_identity(X3, S3) < 1e-10);
@@ -78,18 +78,18 @@ TEST_CASE("unit: read_xyz errors") {
     std::ofstream(p) << text;
     return p;
   };
-  const auto good = write("molscf_good.xyz", "2\nc\nH 0 0 0\nH 0 0 0.74\n");
+  const auto good = write("dusk_good.xyz", "2\nc\nH 0 0 0\nH 0 0 0.74\n");
   const auto m = read_xyz(good);
   CHECK(m.atoms.size() == 2);
   CHECK(m.nelectrons() == 2);
-  CHECK(m.atoms[1].position[2] == doctest::Approx(0.74 * gtoint::bohr_per_angstrom));
-  CHECK_THROWS_AS(read_xyz(dir / "molscf_does_not_exist.xyz"), std::runtime_error);
-  CHECK_THROWS_AS(read_xyz(write("molscf_b1.xyz", "two\nc\n")), std::runtime_error);
-  CHECK_THROWS_AS(read_xyz(write("molscf_b2.xyz", "3\nc\nH 0 0 0\nH 0 0 1\n")), std::runtime_error);
-  CHECK_THROWS_AS(read_xyz(write("molscf_b3.xyz", "1\nc\nH 0 zero 0\n")), std::runtime_error);
-  CHECK_THROWS_AS(read_xyz(write("molscf_b4.xyz", "1\nc\nXx 0 0 0\n")), std::runtime_error);
+  CHECK(m.atoms[1].position[2] == doctest::Approx(0.74 * bite::bohr_per_angstrom));
+  CHECK_THROWS_AS(read_xyz(dir / "dusk_does_not_exist.xyz"), std::runtime_error);
+  CHECK_THROWS_AS(read_xyz(write("dusk_b1.xyz", "two\nc\n")), std::runtime_error);
+  CHECK_THROWS_AS(read_xyz(write("dusk_b2.xyz", "3\nc\nH 0 0 0\nH 0 0 1\n")), std::runtime_error);
+  CHECK_THROWS_AS(read_xyz(write("dusk_b3.xyz", "1\nc\nH 0 zero 0\n")), std::runtime_error);
+  CHECK_THROWS_AS(read_xyz(write("dusk_b4.xyz", "1\nc\nXx 0 0 0\n")), std::runtime_error);
   try {
-    read_xyz(write("molscf_b5.xyz", "2\nc\nH 0 0 0\nH 0 0\n"));
+    read_xyz(write("dusk_b5.xyz", "2\nc\nH 0 0 0\nH 0 0\n"));
     FAIL("expected an exception");
   } catch (const std::runtime_error& e) {
     CHECK(std::string(e.what()).find(":4:") != std::string::npos);

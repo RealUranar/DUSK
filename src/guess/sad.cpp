@@ -5,12 +5,12 @@
 #include <map>
 #include <stdexcept>
 
-#include <gtoint/ecp.hpp>
+#include <bite/ecp.hpp>
 
 #include "core/linalg.hpp"
 #include "integrals/jk.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 // electrons per subshell, per l in order of n (the k-th entry of a channel is the k-th orbital of that l among the
@@ -64,7 +64,7 @@ std::array<std::vector<int>, 4> aufbau(int Z, int ncore) {
 
 // Spin-polarised (Hund: alpha first), spherically averaged atomic SCF with fixed subshell occupations.
 // `nucleus` carries z_eff; `ecp` (may be null) is this atom's potential, Z the true atomic number.
-Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleus, int Z, const gtoint::EcpCenter* ecp,
+Matrix atomic_density(const bite::Basis& ab, const bite::PointCharge& nucleus, int Z, const bite::EcpCenter* ecp,
                       const Options& opt, bool* converged) {
   const std::size_t n = ab.nbf();
   const auto occ = aufbau(Z, ecp ? ecp->potential.ncore : 0);
@@ -72,10 +72,10 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
   Matrix H = one.T;
   la::axpy(H, 1.0, one.V);
   if (ecp) {
-    gtoint::ExecOptions e;
+    bite::ExecOptions e;
     e.nthreads = opt.threads;
     Matrix U(n, n);
-    U.a = gtoint::ecp(ab, std::span(ecp, 1), e);
+    U.a = bite::ecp(ab, std::span(ecp, 1), e);
     la::axpy(H, 1.0, U);
   }
   Options atom_opt = opt;
@@ -153,13 +153,13 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
 
 }  // namespace
 
-Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Options& opt,
-                   const std::vector<gtoint::EcpCenter>& ecp, std::vector<int>* fallback) {
-  if (basis.angular() != gtoint::Angular::Spherical) throw std::invalid_argument("SAD needs a spherical basis");
+Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options& opt,
+                   const std::vector<bite::EcpCenter>& ecp, std::vector<int>* fallback) {
+  if (basis.angular() != bite::Angular::Spherical) throw std::invalid_argument("SAD needs a spherical basis");
   Matrix D(basis.nbf(), basis.nbf());
   std::map<int, Matrix> cache;  // per element: one potential per element is assumed (EcpSet gives that)
   for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
-    std::vector<gtoint::Shell> shells;
+    std::vector<bite::Shell> shells;
     std::size_t first = 0, count = 0;
     for (std::size_t i = 0; i < basis.nshell(); ++i)
       if (basis.input_shells()[i].atom == (int)a) {
@@ -171,8 +171,8 @@ Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Option
     const int Z = mol.atoms[a].Z;
     auto it = cache.find(Z);
     if (it == cache.end()) {
-      const gtoint::Basis ab(shells, basis.angular(), basis.normalization());
-      const gtoint::EcpCenter* mine = nullptr;
+      const bite::Basis ab(shells, basis.angular(), basis.normalization());
+      const bite::EcpCenter* mine = nullptr;
       for (const auto& c : ecp)
         if (c.atom == (int)a) mine = &c;
       bool ok = true;
@@ -187,4 +187,4 @@ Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Option
   return D;
 }
 
-}  // namespace molscf
+}  // namespace dusk

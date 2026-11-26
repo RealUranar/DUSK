@@ -1,4 +1,4 @@
-# molscf benchmarks (`bench\`)
+# dusk benchmarks (`bench\`)
 
 Python 3.12, standard library only. Always run with `python -I`. One benchmark process at a time, normal priority, 5 s pause
 between runs, a fresh process per run, rounds interleaved (round 1 of every case of a block, then round 2, ...).
@@ -41,9 +41,9 @@ cannot clean up: delete a stale DUSK lock by hand.
 ### Output (all in `bench\results\`, stem `<date>_<tag>`)
 `<stem>.csv` (every run: timestamp, group, block, arm, round, `warmup` = 1 for the first run of each case, status, `drop_reason`,
 `reps_target`, whole-machine load before and during the run, other-process load, threads, peak memory, iterations, energy, converged,
-all `t_*` section times of molscf_bench, occ columns, `commit`, `env_*`, `start_note`), `<stem>.log` (timestamped progress),
+all `t_*` section times of dusk_bench, occ columns, `commit`, `env_*`, `start_note`), `<stem>.log` (timestamped progress),
 `<stem>.meta.txt` (commit, binary size/mtime, affinity variables, power plan, arguments), `<stem>_summary.md`.
-Threads: the driver sets `OMP_NUM_THREADS` = `MKL_NUM_THREADS` = the thread argument for molscf (molscf_bench also calls
+Threads: the driver sets `OMP_NUM_THREADS` = `MKL_NUM_THREADS` = the thread argument for dusk (dusk_bench also calls
 `omp_set_num_threads` / `mkl_set_num_threads`); for occ both are removed from the environment and the thread count goes into its TOML.
 `KMP_AFFINITY`, `OMP_PROC_BIND`, `OMP_PLACES` are left at whatever the environment has (default: unset) and recorded.
 `BENCH_*` variables of the calling shell are removed; per-case `BENCH_OPTS` is set by the driver.
@@ -52,9 +52,9 @@ Threads: the driver sets `OMP_NUM_THREADS` = `MKL_NUM_THREADS` = the thread argu
 
 | group | measures | cases |
 |---|---|---|
-| a | **molscf vs occ**: same basis def2-SVP, same density fitting (def2-universal-jkfit), same threads; arms in every round: occ, molscf with occ's convergence rule (E_elec taken from occ's run of the same round), molscf default convergence. HF, PBE, B3LYP, r2SCAN (r2SCAN sucrose at 24 threads only; if occ does not support it the block is dropped after round 1 and listed) for alanine and sucrose at 8 and 24 threads, sucrose HF also at 32. Time of the SCF, total, and per iteration. gly15 is left out: the estimated occ time is above 10 min | 16 blocks |
+| a | **dusk vs occ**: same basis def2-SVP, same density fitting (def2-universal-jkfit), same threads; arms in every round: occ, dusk with occ's convergence rule (E_elec taken from occ's run of the same round), dusk default convergence. HF, PBE, B3LYP, r2SCAN (r2SCAN sucrose at 24 threads only; if occ does not support it the block is dropped after round 1 and listed) for alanine and sucrose at 8 and 24 threads, sucrose HF also at 32. Time of the SCF, total, and per iteration. gly15 is left out: the estimated occ time is above 10 min | 16 blocks |
 | c | **thread scaling** of sucrose def2-SVP, threads 1, 2, 4, 8, 12, 16, 24, 32 (hf-direct from 4 threads: 1 thread would take 9 min per run): HF RI-JK, HF direct, PBE RI-J, B3LYP RI-JK, with per-section times | 4 blocks |
-| b | **method/backend matrix** (molscf alone): alanine and sucrose def2-SVP HF direct, HF stored, wB97X RI (the RI-JK/RI-J methods PBE, B3LYP, r2SCAN, HF-RI come from the molscf default arm of group a, they are not run twice), sucrose def2-TZVP HF RI-JK and PBE RI-J at 24 threads; peak memory and section breakdown | 5 blocks |
+| b | **method/backend matrix** (dusk alone): alanine and sucrose def2-SVP HF direct, HF stored, wB97X RI (the RI-JK/RI-J methods PBE, B3LYP, r2SCAN, HF-RI come from the dusk default arm of group a, they are not run twice), sucrose def2-TZVP HF RI-JK and PBE RI-J at 24 threads; peak memory and section breakdown | 5 blocks |
 | d | **options**, interleaved A/B at 24 threads: AO cache on/off (`memory_mb` 100000 vs 3000 sucrose / 1000 alanine, the RI tensor still fits), incremental Fock on/off (HF direct), grid level 2/3/4 (PBE), SecondOrder auto/off/on (HF-RI, PBE sucrose), guess SAD/core/small basis (sucrose HF-RI, alanine PBE), UHF vs RHF (sucrose HF-RI, closed shell) | 10 blocks |
 | e | **size scaling**: polyglycines gly5, 8, 11, 15 (37-107 atoms; the generator `geom\gen_polyglycine.py` writes them into `build\bench_scratch\geom`), HF RI-JK (PBE RI-J: gly5-11), 24 threads; sizes ascending, a size whose first run takes over 15 min stops the larger ones | 2 blocks |
 
@@ -63,15 +63,15 @@ c 3 / 3 / 2; b 3 / 2 / 2; d 3 / 2 / 2; e 2. A case whose first run is longer tha
 or fails gets no repeats; the row stays and the reason is in `drop_reason`.
 
 ## Not measurable with the current binary
-- **ECP** (HI, CH3I, I2 with def2-SVP + ECP): `molscf_bench` never calls `SCF::set_ecp`, there is no option or environment variable for it.
+- **ECP** (HI, CH3I, I2 with def2-SVP + ECP): `dusk_bench` never calls `SCF::set_ecp`, there is no option or environment variable for it.
   Needs a change in `bench_scf.cpp` (not allowed tonight): left out.
 - wB97X with RI: the library has the functional, but the run may refuse range separation with RI; the case then shows as an error in the dropped list.
-- occ DFT grid differs from molscf's level 3 (unequal work in the DFT ratios).
+- occ DFT grid differs from dusk's level 3 (unequal work in the DFT ratios).
 
 ## How to read the summary tables
 - Every number is a median with a 95 % bootstrap percentile interval of the median (2000 resamples, fixed seed) and n. n < 3: no interval.
   Ratios are formed per round from the two arms of the same round (interleaved), with their own interval; "no difference" means the interval contains 1.
-- a: ratio = molscf / occ; below 1 means molscf is faster. `run/SCF` compares `SCF::run` with occ's own SCF time, `total/proc` the whole
+- a: ratio = dusk / occ; below 1 means dusk is faster. `run/SCF` compares `SCF::run` with occ's own SCF time, `total/proc` the whole
   process (construction + run vs occ process wall time), `per iteration` divides by the iteration counts (the two programs may need different numbers).
 - c: speed-up = time at the smallest thread count / time at t; efficiency = speed-up / (t / t_min). 8 P-cores have 2 threads each (16
   threads), the 16 E-cores add 16 more: beyond 8 threads the cores differ in speed, so efficiency below 1 is expected and 24/32 threads
@@ -81,4 +81,4 @@ or fails gets no repeats; the row stays and the reason is in `drop_reason`.
 - e: time per iteration, total and peak memory against nbf, with fitted exponents and intervals.
 - The last table lists dropped, skipped, failed and timed-out cases with the reason and the tail of the output.
 - Estimated durations printed by `--dry` come from the indicative timings in `docs\performance-*.md` (taken on a loaded machine) and are rough;
-  occ times are a guess (1.5x / 2.5x the molscf RI time at 8 / 24 threads).
+  occ times are a guess (1.5x / 2.5x the dusk RI time at 8 / 24 threads).

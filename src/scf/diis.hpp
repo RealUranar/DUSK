@@ -9,7 +9,7 @@
 
 #include "core/linalg.hpp"
 
-namespace molscf {
+namespace dusk {
 
 class Diis {
  public:
@@ -134,4 +134,4 @@ class Diis {
   std::deque<std::vector<double>> f_, d_, e_;
 };
 
-}  // namespace molscf
+}  // namespace dusk

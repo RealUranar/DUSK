@@ -8,7 +8,7 @@
 
 #include "doctest.h"
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "common.hpp"
 #include "core/linalg.hpp"
@@ -16,8 +16,8 @@
 #include "scf/fock.hpp"
 #include "scf/trah.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
@@ -59,10 +59,10 @@ struct SquareDeviation : Counter {
   }
 };
 
-Matrix dipole_z(const gtoint::Basis& basis) {
+Matrix dipole_z(const bite::Basis& basis) {
   const std::size_t n = basis.nbf();
   Matrix V(n, n);
-  const auto mu = gtoint::multipole(basis, {0, 0, 0}, 1);
+  const auto mu = bite::multipole(basis, {0, 0, 0}, 1);
   std::copy(mu.begin() + 2 * n * n, mu.begin() + 3 * n * n, V.a.begin());
   return V;
 }
@@ -126,7 +126,7 @@ struct Run {
   Result r;
   int builds, rejected, check;
 };
-Run run_counted(const Molecule& mol, const gtoint::Basis& basis, const Options& o) {
+Run run_counted(const Molecule& mol, const bite::Basis& basis, const Options& o) {
   SCF scf(mol, basis, o);
   auto c = std::make_shared<Counter>();
   scf.add_perturbation(c, 1.0);
@@ -315,7 +315,7 @@ TEST_CASE("convergence: small-basis guess, Guess::Read") {
 // that step (checked here); the step was too long (minimum of E at 0.07 of it). Measured 2026-11-26 with the
 // optimal first step: PBE 16, B3LYP 14 DIIS iterations, iteration 2 lower than iteration 1.
 TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise at the first step") {
-  const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
   const auto basis = load_basis(mol, "def2-svp");
   const auto aux = load_basis(mol, "def2-universal-jkfit");
   auto opts = [](const char* m, int maxit) {
@@ -371,7 +371,7 @@ TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise 
   }
 }
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {
-  const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
   const auto basis = load_basis(mol, "def2-svp");
   Options o[3] = {tight(), tight(), tight()};
   o[0].guess = Guess::Core, o[1].guess = Guess::SAD, o[2].guess = Guess::SmallBasis;

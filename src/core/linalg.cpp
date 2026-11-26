@@ -5,7 +5,7 @@
 
 #include <stdexcept>
 
-namespace molscf::la {
+namespace dusk::la {
 
 Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
   const std::size_t m = tA ? A.cols : A.rows, k = tA ? A.rows : A.cols, n = tB ? B.rows : B.cols;
@@ -53,4 +53,4 @@ std::vector<double> lstsq(Matrix A, std::vector<double> b) {
   return b;
 }
 
-}  // namespace molscf::la
+}  // namespace dusk::la

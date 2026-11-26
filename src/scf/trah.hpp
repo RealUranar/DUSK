@@ -12,7 +12,7 @@
 
 #include "scf/fock.hpp"
 
-namespace molscf {
+namespace dusk {
 
 class Trah {
  public:
@@ -57,4 +57,4 @@ class Trah {
   std::vector<std::vector<double>> B_, HB_;
 };
 
-}  // namespace molscf
+}  // namespace dusk

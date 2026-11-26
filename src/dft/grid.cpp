@@ -11,7 +11,7 @@
 
 #include <omp.h>
 
-namespace molscf::dft {
+namespace dusk::dft {
 namespace {
 
 // Lebedev-Laikov rules, generator table (orbit code, a, b, weight), taken from the C port in NoSpherA2
@@ -214,7 +214,7 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   for (std::size_t a = 0; a < na; ++a) {
     const int Z = mol.atoms[a].Z;
     if (Z < 1 || Z > 86) throw std::invalid_argument("DFT grid: no Bragg radius for Z = " + std::to_string(Z));
-    R[a] = kBragg[Z - 1] * gtoint::bohr_per_angstrom;
+    R[a] = kBragg[Z - 1] * bite::bohr_per_angstrom;
   }
   // Becke partition with the Treutler-Ahlrichs size adjustment (chi = sqrt(R_i/R_j)), as occ does
   std::vector<double> aij(na * na, 0.0), rinv(na * na, 0.0);
@@ -313,4 +313,4 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   return G;
 }
 
-}  // namespace molscf::dft
+}  // namespace dusk::dft

@@ -1,4 +1,4 @@
-"""Interleaved A/B(/C...) timing of molscf_bench builds on a shared machine (python -I bench/ab_xc.py ...).
+"""Interleaved A/B(/C...) timing of dusk_bench builds on a shared machine (python -I bench/ab_xc.py ...).
 
 Each round runs every case with every variant in a fresh process, variants in rotated order (ABC, BCA, CAB, ...),
 one run per process. Per run it records the bench CSV line plus the machine load not caused by the child: busy time

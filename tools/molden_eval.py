@@ -5,7 +5,7 @@ r"""Independent evaluator of Molden orbitals, written from the Molden format spe
 POINTS: one point per line, "x y z" in bohr. REF: lines "mo point value" (0-based MO number in file order, 0-based point
 number, value from another program). Prints the largest |value - reference| and exits 1 if it exceeds TOL (default 1e-8).
 
-What is assumed, from the Molden format description (and nothing from molscf or gtoint):
+What is assumed, from the Molden format description (and nothing from dusk or bite):
   * [Atoms] AU: coordinates in bohr; [GTO]: per atom "n 0", then shells "type nprim scale" followed by nprim lines
     "exponent coefficient", ended by an empty line; the coefficients refer to normalised primitives; type s p d f g.
   * [5D] [7F] [9G]: pure (spherical) functions. Order of the components of a shell: p: x y z; d: m = 0, +1, -1, +2, -2;

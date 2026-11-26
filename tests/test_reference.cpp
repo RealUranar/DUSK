@@ -9,7 +9,7 @@
 
 #include "common.hpp"
 
-using namespace molscf;
+using namespace dusk;
 
 namespace {
 // value of "key" inside one flat JSON object: a quoted string or a bare number
@@ -29,7 +29,7 @@ TEST_CASE("slow-reference: HF energies against occ_hf.json, alanine") { compare_
 
 namespace {
 void compare_exact_hf(bool large) {
-  const std::filesystem::path root = MOLSCF_TEST_DIR, json = root / "ref" / "occ_hf.json";
+  const std::filesystem::path root = DUSK_TEST_DIR, json = root / "ref" / "occ_hf.json";
   if (!std::filesystem::exists(json)) {
     MESSAGE("tests/ref/occ_hf.json not present: reference comparison skipped");
     return;
@@ -52,7 +52,7 @@ void compare_exact_hf(bool large) {
     if (!std::filesystem::exists(xyz)) xyz += ".xyz";
     const Molecule mol = read_xyz(xyz, std::stoi(field(obj, "charge")), std::stoi(field(obj, "multiplicity")));
     const double expected = std::stod(field(obj, "energy"));
-    const Result r = testing_molscf::run(mol, field(obj, "basis").c_str(), testing_molscf::tight(ref[0] == 'u'));
+    const Result r = testing_dusk::run(mol, field(obj, "basis").c_str(), testing_dusk::tight(ref[0] == 'u'));
     CAPTURE(field(obj, "name"));
     CHECK(r.converged);
     CHECK(std::abs(r.energy - expected) < 1e-7);

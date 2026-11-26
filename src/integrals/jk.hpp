@@ -1,21 +1,21 @@
-// Internal: one-electron matrices and the Coulomb/exchange builders on top of gtoint.
+// Internal: one-electron matrices and the Coulomb/exchange builders on top of bite.
 #pragma once
 
 #include <memory>
 #include <span>
 #include <vector>
 
-#include <gtoint/basis.hpp>
+#include <bite/basis.hpp>
 
-#include "molscf/matrix.hpp"
-#include "molscf/options.hpp"
+#include "dusk/matrix.hpp"
+#include "dusk/options.hpp"
 
-namespace molscf {
+namespace dusk {
 
 struct OneElectron {
   Matrix S, T, V;  ///< overlap, kinetic, nuclear attraction (minus sign included)
 };
-OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::PointCharge> nuclei, const Options& opt);
+OneElectron one_electron(const bite::Basis& basis, std::span<const bite::PointCharge> nuclei, const Options& opt);
 
 class JKBuilder {
  public:
@@ -35,9 +35,9 @@ class JKBuilder {
 
 /// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument; Stored
 /// throws std::runtime_error if it does not fit Options::memory_mb. Both bases must outlive the builder.
-/// omega selects the operator as in gtoint::ExecOptions: 0 = 1/r, > 0 erf(omega r)/r, < 0 erfc(|omega| r)/r
+/// omega selects the operator as in bite::ExecOptions: 0 = 1/r, > 0 erf(omega r)/r, < 0 erfc(|omega| r)/r
 /// (range-separated exchange); a builder for omega != 0 is always integral-direct.
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
                                    double omega = 0.0);
 
-}  // namespace molscf
+}  // namespace dusk

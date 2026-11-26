@@ -1,6 +1,6 @@
-// molscf - external terms added to the SCF energy: E_total = E_scf[D] + sum_p strength_p * E_p[D].
+// dusk - external terms added to the SCF energy: E_total = E_scf[D] + sum_p strength_p * E_p[D].
 //
-// A perturbation only sees the TOTAL AO density matrix D (alpha + beta, nbf x nbf, symmetric, gtoint
+// A perturbation only sees the TOTAL AO density matrix D (alpha + beta, nbf x nbf, symmetric, bite
 // function order) and returns its energy and dE_p/dD. The SCF adds strength * dE_p/dD to the Fock matrix of
 // both spins. An X-ray constrained wavefunction fit is one such object (E_p = chi^2, strength = lambda).
 // shortcut: spin-dependent perturbations are not expressible, add a per-spin overload when one is needed.
@@ -11,11 +11,11 @@
 #include <memory>
 #include <vector>
 
-#include <gtoint/basis.hpp>
+#include <bite/basis.hpp>
 
-#include "molscf/matrix.hpp"
+#include "dusk/matrix.hpp"
 
-namespace molscf {
+namespace dusk {
 
 class Perturbation {
  public:
@@ -48,8 +48,8 @@ std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V);
 std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 3> field,
                                              std::array<double, 3> origin = {});
 /// Electrostatic embedding in point charges: their interaction with the electrons and with the nuclei of `scf`.
-std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::PointCharge> charges);
+std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<bite::PointCharge> charges);
 /// Any callable with the signature of Perturbation::evaluate.
 std::shared_ptr<Perturbation> callback_perturbation(std::function<double(const Matrix& D, Matrix& F)> f);
 
-}  // namespace molscf
+}  // namespace dusk

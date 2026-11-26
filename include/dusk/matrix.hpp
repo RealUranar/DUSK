@@ -1,10 +1,10 @@
-// molscf - dense row-major matrix, the same layout gtoint reads and writes (no copies, no transposes).
+// dusk - dense row-major matrix, the same layout bite reads and writes (no copies, no transposes).
 #pragma once
 
 #include <cstddef>
 #include <vector>
 
-namespace molscf {
+namespace dusk {
 
 struct Matrix {
   std::size_t rows = 0, cols = 0;
@@ -20,4 +20,4 @@ struct Matrix {
   std::size_t size() const { return a.size(); }
 };
 
-}  // namespace molscf
+}  // namespace dusk

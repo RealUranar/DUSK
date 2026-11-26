@@ -6,22 +6,22 @@
 #include <memory>
 #include <vector>
 
-#include <gtoint/density_fitting.hpp>
+#include <bite/density_fitting.hpp>
 
 #include "integrals/jk.hpp"
 
-namespace molscf {
+namespace dusk {
 
-/// Four-centre integrals held in memory: a thin wrapper over gtoint::StoredJK (gtoint/stored_jk.hpp), which owns the storage,
+/// Four-centre integrals held in memory: a thin wrapper over bite::StoredJK (bite/stored_jk.hpp), which owns the storage,
 /// the screening and the file format. The operator (omega) is fixed when the tensor is created. Linear in D, any matrix is
 /// accepted (it is symmetrised); results are bit-identical for every thread count. The basis need not outlive the builder.
 class StoredJK final : public JKBuilder {
  public:
   /// Computes and stores the integrals. Throws std::runtime_error naming the needed megabytes if they exceed opt.memory_mb.
-  StoredJK(const gtoint::Basis& basis, const Options& opt, double omega = 0.0);
-  /// Reads a tensor written by save(). Throws std::runtime_error (gtoint's reason) if the file is missing, truncated or
+  StoredJK(const bite::Basis& basis, const Options& opt, double omega = 0.0);
+  /// Reads a tensor written by save(). Throws std::runtime_error (bite's reason) if the file is missing, truncated or
   /// corrupt (checksum), is for another basis, geometry, omega or integral_threshold, or does not fit opt.memory_mb.
-  StoredJK(const gtoint::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
+  StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
   ~StoredJK() override;
 
   void save(const std::filesystem::path& file) const;
@@ -33,11 +33,11 @@ class StoredJK final : public JKBuilder {
   std::unique_ptr<Impl> p_;
 };
 
-/// Exact bytes a StoredJK of this basis, threshold and omega holds (gtoint::StoredJK::bytes_needed).
-std::size_t stored_jk_bytes(const gtoint::Basis& basis, const Options& opt, double omega = 0.0);
+/// Exact bytes a StoredJK of this basis, threshold and omega holds (bite::StoredJK::bytes_needed).
+std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double omega = 0.0);
 
 /// Density-fitted J and K (Coulomb metric), (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q], B = (mu nu|P) M^-1/2.
-/// B is held as the shell-pair blocks of gtoint's b_tensor_pairs over the significant shell pairs only (pairs whose
+/// B is held as the shell-pair blocks of bite's b_tensor_pairs over the significant shell pairs only (pairs whose
 /// three-index integrals are all screened are exact zero rows and are skipped: memory and K work scale with the kept
 /// pairs, see kept_pairs()). In core when 8 (4 with single precision) * rows * naux bytes fit 3/4 of
 /// Options::memory_mb; otherwise integral-direct RI: B is recomputed every build in batches of shell pairs (J by the
@@ -53,14 +53,14 @@ std::size_t stored_jk_bytes(const gtoint::Basis& basis, const Options& opt, doub
 class RIBuilder final : public JKBuilder {
  public:
   /// single: B stored as float (K and J still accumulate in double).
-  RIBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, double omega,
+  RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega,
             std::unique_ptr<JKBuilder> exact = nullptr, bool single = false);
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   void build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
                  std::vector<Matrix>* K) override;
   bool prefers_orbitals() const override { return true; }
   bool in_core() const { return !B_.empty() || !B32_.empty(); }
-  const gtoint::FitInfo& fit_info() const { return fitter_.info(); }
+  const bite::FitInfo& fit_info() const { return fitter_.info(); }
   /// B[mu nu][q] of the in-core tensor (0 for a skipped pair); for tests.
   double b(std::size_t mu, std::size_t nu, std::size_t q) const;
   /// Function pairs mu >= nu kept (of nbf (nbf + 1) / 2).
@@ -72,7 +72,7 @@ class RIBuilder final : public JKBuilder {
     std::vector<std::uint32_t> src;
   };
   struct Batch {
-    std::vector<gtoint::ShellPair> pairs;
+    std::vector<bite::ShellPair> pairs;
     std::size_t nrow = 0;
     Rows rows;
   };
@@ -87,11 +87,11 @@ class RIBuilder final : public JKBuilder {
   std::size_t direct_columns(std::size_t rank) const;  ///< columns of W per pass of direct K
   bool exact_instead(const std::vector<Matrix>& D, std::size_t rank, std::vector<Matrix>& K);
 
-  const gtoint::Basis& basis_;
+  const bite::Basis& basis_;
   int threads_;
   double budget_;  ///< bytes for B (in core) or for the batches and Z (direct)
   std::size_t temp_bytes_, kept_ = 0;
-  gtoint::DensityFitter fitter_;
+  bite::DensityFitter fitter_;
   std::unique_ptr<JKBuilder> exact_;
   std::vector<Batch> batches_;  ///< one batch in core
   std::vector<double> B_;
@@ -100,7 +100,7 @@ class RIBuilder final : public JKBuilder {
   std::vector<std::vector<double>> work_;  ///< per thread gather buffers
 };
 
-/// The method make_jk will use: Auto resolved (Stored when gtoint's bytes_needed fits memory_mb), nothing else changed.
-JKMethod resolve_jk_method(const gtoint::Basis& basis, bool has_aux, const Options& opt, double omega = 0.0);
+/// The method make_jk will use: Auto resolved (Stored when bite's bytes_needed fits memory_mb), nothing else changed.
+JKMethod resolve_jk_method(const bite::Basis& basis, bool has_aux, const Options& opt, double omega = 0.0);
 
-}  // namespace molscf
+}  // namespace dusk

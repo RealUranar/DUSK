@@ -9,39 +9,39 @@
 #include "doctest.h"
 
 #include "common.hpp"
-#include "molscf/autoaux.hpp"
-#include "molscf/molscf.h"
+#include "dusk/autoaux.hpp"
+#include "dusk/dusk.h"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
 struct Handle {
-  molscf_scf* p = nullptr;
-  ~Handle() { molscf_destroy(p); }
+  dusk_scf* p = nullptr;
+  ~Handle() { dusk_destroy(p); }
 };
 
-molscf_scf* create(const Molecule& m, const char* basis, const char* aux = nullptr) {
+dusk_scf* create(const Molecule& m, const char* basis, const char* aux = nullptr) {
   std::vector<int> Z;
   std::vector<double> xyz;
   for (const auto& a : m.atoms) {
     Z.push_back(a.Z);
     xyz.insert(xyz.end(), a.position.begin(), a.position.end());
   }
-  return molscf_create(Z.size(), Z.data(), xyz.data(), m.charge, m.multiplicity, basis, aux);
+  return dusk_create(Z.size(), Z.data(), xyz.data(), m.charge, m.multiplicity, basis, aux);
 }
 
-// the C options equivalent of testing_molscf::tight()
-molscf_options tight_c(bool uhf) {
-  molscf_options o;
-  molscf_options_default(&o);
+// the C options equivalent of testing_dusk::tight()
+dusk_options tight_c(bool uhf) {
+  dusk_options o;
+  dusk_options_default(&o);
   const Convergence c = Convergence::tight();
   o.conv_energy = c.energy, o.conv_commutator = c.commutator, o.conv_gradient = c.gradient;
   o.conv_density_rms = c.density_rms, o.conv_density_max = c.density_max;
   o.integral_threshold = 1e-14;
   o.verbosity = 0;
-  if (uhf) o.reference = MOLSCF_UNRESTRICTED;
+  if (uhf) o.reference = DUSK_UNRESTRICTED;
   return o;
 }
 
@@ -51,9 +51,9 @@ double max_diff(const double* a, const std::vector<double>& b) {
   return d;
 }
 
-std::vector<double> get(const molscf_scf* h, molscf_quantity q, int spin, std::size_t n) {
+std::vector<double> get(const dusk_scf* h, dusk_quantity q, int spin, std::size_t n) {
   std::vector<double> v(n);
-  REQUIRE(molscf_get_matrix(h, q, spin, v.data(), n) == 0);
+  REQUIRE(dusk_get_matrix(h, q, spin, v.data(), n) == 0);
   return v;
 }
 
@@ -68,11 +68,11 @@ void check_against_cxx(const Molecule& mol, bool uhf) {
   const Result ref = run(mol, "def2-svp", tight(uhf));
   Handle h{create(mol, "def2-svp")};
   REQUIRE(h.p);
-  const molscf_options o = tight_c(uhf);
-  REQUIRE(molscf_set_options(h.p, &o) == 0);
-  molscf_result r;
+  const dusk_options o = tight_c(uhf);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  dusk_result r;
   r.struct_size = sizeof r;
-  REQUIRE(molscf_run(h.p, &r) == 0);
+  REQUIRE(dusk_run(h.p, &r) == 0);
   CHECK(r.converged == 1);
   CHECK(r.iterations == ref.iterations);
   CHECK(std::abs(r.energy - ref.energy) < 1e-12);
@@ -80,22 +80,22 @@ void check_against_cxx(const Molecule& mol, bool uhf) {
 
   std::size_t nbf, nmo;
   int na, nb;
-  REQUIRE(molscf_get_dims(h.p, &nbf, &nmo, &na, &nb) == 0);
+  REQUIRE(dusk_get_dims(h.p, &nbf, &nmo, &na, &nb) == 0);
   CHECK(nbf == ref.wfn.nbf);
   CHECK(nmo == ref.wfn.nmo);
   CHECK(na == ref.wfn.nalpha);
   CHECK(nb == ref.wfn.nbeta);
   const std::size_t n2 = nbf * nbf;
   SCF scf(mol, load_basis(mol, "def2-svp"), tight(uhf));
-  CHECK(max_diff(get(h.p, MOLSCF_Q_OVERLAP, 0, n2).data(), scf.overlap().a) == 0);
-  CHECK(max_diff(get(h.p, MOLSCF_Q_CORE_H, 0, n2).data(), scf.core_hamiltonian().a) == 0);
+  CHECK(max_diff(get(h.p, DUSK_Q_OVERLAP, 0, n2).data(), scf.overlap().a) == 0);
+  CHECK(max_diff(get(h.p, DUSK_Q_CORE_H, 0, n2).data(), scf.core_hamiltonian().a) == 0);
   const Matrix Dt = ref.wfn.total_density();
-  CHECK(max_diff(get(h.p, MOLSCF_Q_D_TOTAL, 0, n2).data(), Dt.a) == 0);
+  CHECK(max_diff(get(h.p, DUSK_Q_D_TOTAL, 0, n2).data(), Dt.a) == 0);
   for (int s = 0; s < (uhf ? 2 : 1); ++s) {
-    CHECK(max_diff(get(h.p, MOLSCF_Q_C, s, nbf * nmo).data(), ref.wfn.C[s].a) == 0);
-    CHECK(max_diff(get(h.p, MOLSCF_Q_EPS, s, nmo).data(), ref.wfn.eps[s]) == 0);
-    CHECK(max_diff(get(h.p, MOLSCF_Q_D, s, n2).data(), ref.wfn.D[s].a) == 0);
-    CHECK(max_diff(get(h.p, MOLSCF_Q_F, s, n2).data(), ref.wfn.F[s].a) == 0);
+    CHECK(max_diff(get(h.p, DUSK_Q_C, s, nbf * nmo).data(), ref.wfn.C[s].a) == 0);
+    CHECK(max_diff(get(h.p, DUSK_Q_EPS, s, nmo).data(), ref.wfn.eps[s]) == 0);
+    CHECK(max_diff(get(h.p, DUSK_Q_D, s, n2).data(), ref.wfn.D[s].a) == 0);
+    CHECK(max_diff(get(h.p, DUSK_Q_F, s, n2).data(), ref.wfn.F[s].a) == 0);
   }
 }
 
@@ -118,25 +118,25 @@ TEST_CASE("capi: callback perturbation equals callback_perturbation") {
 
   Handle h{create(mol, "def2-svp")};
   REQUIRE(h.p);
-  const molscf_options o = tight_c(false);
-  REQUIRE(molscf_set_options(h.p, &o) == 0);
-  CHECK(molscf_add_callback(h.p, quad_c, &c, 1.0) == 0);
-  molscf_result r;
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  CHECK(dusk_add_callback(h.p, quad_c, &c, 1.0) == 0);
+  dusk_result r;
   r.struct_size = sizeof r;
-  REQUIRE(molscf_run(h.p, &r) == 0);
+  REQUIRE(dusk_run(h.p, &r) == 0);
   CHECK(std::abs(r.energy - ref.energy) < 1e-10);
   CHECK(r.e_perturbation != 0.0);
 
   // set_strength 0 gives back the unperturbed energy; a warm start from another handle converges at once
-  CHECK(molscf_set_strength(h.p, 0, 0.0) == 0);
-  REQUIRE(molscf_run(h.p, &r) == 0);
+  CHECK(dusk_set_strength(h.p, 0, 0.0) == 0);
+  REQUIRE(dusk_run(h.p, &r) == 0);
   CHECK(std::abs(r.energy - run(mol, "def2-svp", tight()).energy) < 1e-9);
   Handle g{create(mol, "def2-svp")};
-  REQUIRE(molscf_set_options(g.p, &o) == 0);
-  CHECK(molscf_set_guess_from(g.p, h.p) == 0);
-  molscf_result r2;
+  REQUIRE(dusk_set_options(g.p, &o) == 0);
+  CHECK(dusk_set_guess_from(g.p, h.p) == 0);
+  dusk_result r2;
   r2.struct_size = sizeof r2;
-  REQUIRE(molscf_run(g.p, &r2) == 0);
+  REQUIRE(dusk_run(g.p, &r2) == 0);
   CHECK(r2.iterations <= 3);
   CHECK(std::abs(r2.energy - r.energy) < 1e-9);
 }
@@ -146,14 +146,14 @@ TEST_CASE("capi: built-in perturbations, AutoAux and output files") {
   Handle h{create(mol, "sto-3g", "auto")};
   REQUIRE(h.p);
   const double f[3] = {0, 0, 1};
-  CHECK(molscf_add_electric_field(h.p, f, nullptr, 0.01) == 0);
+  CHECK(dusk_add_electric_field(h.p, f, nullptr, 0.01) == 0);
   const double q = 0.5, xyz[3] = {0, 0, 6};
-  CHECK(molscf_add_point_charges(h.p, 1, &q, xyz, 1.0) == 1);
-  const molscf_options o = tight_c(false);
-  REQUIRE(molscf_set_options(h.p, &o) == 0);
-  molscf_result r;
+  CHECK(dusk_add_point_charges(h.p, 1, &q, xyz, 1.0) == 1);
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  dusk_result r;
   r.struct_size = sizeof r;
-  REQUIRE(molscf_run(h.p, &r) == 0);
+  REQUIRE(dusk_run(h.p, &r) == 0);
 
   const auto basis = load_basis(mol, "sto-3g");
   SCF scf(mol, basis, tight());
@@ -163,9 +163,9 @@ TEST_CASE("capi: built-in perturbations, AutoAux and output files") {
   CHECK(std::abs(r.energy - scf.run().energy) < 1e-10);
 
   const auto dir = std::filesystem::temp_directory_path();
-  const std::string molden = (dir / "molscf_capi.molden").string(), json = (dir / "molscf_capi.json").string();
-  CHECK(molscf_write_molden(h.p, molden.c_str()) == 0);
-  CHECK(molscf_write_json(h.p, json.c_str(), 1) == 0);
+  const std::string molden = (dir / "dusk_capi.molden").string(), json = (dir / "dusk_capi.json").string();
+  CHECK(dusk_write_molden(h.p, molden.c_str()) == 0);
+  CHECK(dusk_write_json(h.p, json.c_str(), 1) == 0);
   CHECK(std::filesystem::file_size(molden) > 0);
   CHECK(std::filesystem::file_size(json) > 0);
 }
@@ -173,15 +173,15 @@ TEST_CASE("capi: built-in perturbations, AutoAux and output files") {
 TEST_CASE("capi: too-small buffer is an error and writes nothing") {
   Handle h{create(water(), "sto-3g")};
   REQUIRE(h.p);
-  const molscf_options o = tight_c(false);
-  REQUIRE(molscf_set_options(h.p, &o) == 0);
-  REQUIRE(molscf_run(h.p, nullptr) == 0);
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  REQUIRE(dusk_run(h.p, nullptr) == 0);
   std::size_t nbf;
-  REQUIRE(molscf_get_dims(h.p, &nbf, nullptr, nullptr, nullptr) == 0);
+  REQUIRE(dusk_get_dims(h.p, &nbf, nullptr, nullptr, nullptr) == 0);
   std::vector<double> buf(nbf * nbf, -777.0);
-  for (auto q : {MOLSCF_Q_OVERLAP, MOLSCF_Q_D_TOTAL}) {
-    CHECK(molscf_get_matrix(h.p, q, 0, buf.data(), nbf * nbf - 1) == MOLSCF_ERR_BUFFER_TOO_SMALL);
-    CHECK(std::strlen(molscf_last_error()) > 0);
+  for (auto q : {DUSK_Q_OVERLAP, DUSK_Q_D_TOTAL}) {
+    CHECK(dusk_get_matrix(h.p, q, 0, buf.data(), nbf * nbf - 1) == DUSK_ERR_BUFFER_TOO_SMALL);
+    CHECK(std::strlen(dusk_last_error()) > 0);
     for (double x : buf) CHECK(x == -777.0);
   }
 }
@@ -190,52 +190,52 @@ TEST_CASE("capi: errors do not crash and leave a message") {
   const auto mol = water();
   // unknown basis
   CHECK(create(mol, "no-such-basis") == nullptr);
-  CHECK(std::strlen(molscf_last_error()) > 0);
+  CHECK(std::strlen(dusk_last_error()) > 0);
   // odd electron count with RHF (rejected at construction or at run, either is an error)
-  molscf_scf* m = create(methyl(), "sto-3g");
-  const int st = m ? molscf_run(m, nullptr) : MOLSCF_ERR_FAILED;
+  dusk_scf* m = create(methyl(), "sto-3g");
+  const int st = m ? dusk_run(m, nullptr) : DUSK_ERR_FAILED;
   CHECK(st < 0);
-  CHECK(std::strlen(molscf_last_error()) > 0);
-  molscf_destroy(m);
+  CHECK(std::strlen(dusk_last_error()) > 0);
+  dusk_destroy(m);
   // NULL handle everywhere
-  molscf_result r;
+  dusk_result r;
   r.struct_size = sizeof r;
-  const molscf_options o = tight_c(false);
-  CHECK(molscf_run(nullptr, &r) < 0);
-  CHECK(molscf_set_options(nullptr, &o) < 0);
-  CHECK(molscf_get_dims(nullptr, nullptr, nullptr, nullptr, nullptr) < 0);
-  CHECK(molscf_get_matrix(nullptr, MOLSCF_Q_OVERLAP, 0, nullptr, 0) < 0);
-  CHECK(molscf_add_callback(nullptr, quad_c, nullptr, 1.0) < 0);
-  CHECK(molscf_set_strength(nullptr, 0, 1.0) < 0);
-  CHECK(molscf_set_guess_from(nullptr, nullptr) < 0);
-  CHECK(molscf_write_molden(nullptr, "x") < 0);
-  CHECK(molscf_write_json(nullptr, "x", 0) < 0);
-  CHECK(std::strlen(molscf_last_error()) > 0);
-  CHECK(molscf_destroy(nullptr) == 0);
+  const dusk_options o = tight_c(false);
+  CHECK(dusk_run(nullptr, &r) < 0);
+  CHECK(dusk_set_options(nullptr, &o) < 0);
+  CHECK(dusk_get_dims(nullptr, nullptr, nullptr, nullptr, nullptr) < 0);
+  CHECK(dusk_get_matrix(nullptr, DUSK_Q_OVERLAP, 0, nullptr, 0) < 0);
+  CHECK(dusk_add_callback(nullptr, quad_c, nullptr, 1.0) < 0);
+  CHECK(dusk_set_strength(nullptr, 0, 1.0) < 0);
+  CHECK(dusk_set_guess_from(nullptr, nullptr) < 0);
+  CHECK(dusk_write_molden(nullptr, "x") < 0);
+  CHECK(dusk_write_json(nullptr, "x", 0) < 0);
+  CHECK(std::strlen(dusk_last_error()) > 0);
+  CHECK(dusk_destroy(nullptr) == 0);
   // no run yet, bad index
   Handle h{create(mol, "sto-3g")};
   REQUIRE(h.p);
-  CHECK(molscf_get_matrix(h.p, MOLSCF_Q_D, 0, nullptr, 0) == MOLSCF_ERR_NO_RESULT);
-  CHECK(molscf_set_strength(h.p, 5, 1.0) < 0);
+  CHECK(dusk_get_matrix(h.p, DUSK_Q_D, 0, nullptr, 0) == DUSK_ERR_NO_RESULT);
+  CHECK(dusk_set_strength(h.p, 5, 1.0) < 0);
 }
 
 TEST_CASE("capi: options struct from an older caller keeps defaults for the missing tail") {
   const auto mol = methyl();
-  // an "older" molscf_options that ends before guess_basis: head set, tail is garbage
-  molscf_options o;
+  // an "older" dusk_options that ends before guess_basis: head set, tail is garbage
+  dusk_options o;
   std::memset(&o, 0xFF, sizeof o);
-  molscf_options d;
-  molscf_options_default(&d);
-  std::memcpy(&o, &d, offsetof(molscf_options, guess_basis));
-  o.struct_size = offsetof(molscf_options, guess_basis);
-  o.reference = MOLSCF_UNRESTRICTED;
+  dusk_options d;
+  dusk_options_default(&d);
+  std::memcpy(&o, &d, offsetof(dusk_options, guess_basis));
+  o.struct_size = offsetof(dusk_options, guess_basis);
+  o.reference = DUSK_UNRESTRICTED;
   o.verbosity = 0;
   Handle h{create(mol, "def2-svp")};
   REQUIRE(h.p);
-  REQUIRE(molscf_set_options(h.p, &o) == 0);
-  molscf_result r;
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  dusk_result r;
   r.struct_size = sizeof r;
-  REQUIRE(molscf_run(h.p, &r) == 0);
+  REQUIRE(dusk_run(h.p, &r) == 0);
 
   Options ref;  // all defaults except what the old struct carried
   ref.reference = Reference::Unrestricted;
@@ -243,5 +243,5 @@ TEST_CASE("capi: options struct from an older caller keeps defaults for the miss
   CHECK(std::abs(r.energy - run(mol, "def2-svp", ref).energy) < 1e-10);
   // struct_size 0 is rejected
   o.struct_size = 0;
-  CHECK(molscf_set_options(h.p, &o) < 0);
+  CHECK(dusk_set_options(h.p, &o) < 0);
 }

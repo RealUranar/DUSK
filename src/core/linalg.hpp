@@ -1,13 +1,13 @@
-// Internal: thin wrappers over MKL cblas/LAPACKE on molscf::Matrix (row-major).
+// Internal: thin wrappers over MKL cblas/LAPACKE on dusk::Matrix (row-major).
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
-#include "molscf/matrix.hpp"
+#include "dusk/matrix.hpp"
 
-namespace molscf::la {
+namespace dusk::la {
 
 /// op(A) op(B), op = transpose when the flag is set.
 Matrix gemm(const Matrix& A, bool transA, const Matrix& B, bool transB);
@@ -39,4 +39,4 @@ inline double maxabs(const Matrix& A) {
   return m;
 }
 
-}  // namespace molscf::la
+}  // namespace dusk::la

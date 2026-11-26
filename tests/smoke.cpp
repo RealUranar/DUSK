@@ -6,24 +6,24 @@
 #include <string>
 #include <vector>
 
-#include <gtoint/gtoint.hpp>
+#include <bite/bite.hpp>
 #include <mkl_lapacke.h>
 #include <omp.h>
-#ifdef MOLSCF_WITH_LIBXC
+#ifdef DUSK_WITH_LIBXC
 #include <xc.h>
 #endif
 
 TEST_CASE("water STO-3G overlap and MKL dsyev") {
-  const auto set = gtoint::load_gaussian94(std::string(MOLSCF_BASIS_DIR) + "/sto-3g.gbs");
-  const double f = gtoint::bohr_per_angstrom;
-  const std::vector<gtoint::Atom> water = {{8, {0.0, 0.0, 0.1173 * f}},
+  const auto set = bite::load_gaussian94(std::string(DUSK_BASIS_DIR) + "/sto-3g.gbs");
+  const double f = bite::bohr_per_angstrom;
+  const std::vector<bite::Atom> water = {{8, {0.0, 0.0, 0.1173 * f}},
                                            {1, {0.0, 0.7572 * f, -0.4692 * f}},
                                            {1, {0.0, -0.7572 * f, -0.4692 * f}}};
-  const auto basis = gtoint::make_basis(water, set, gtoint::Angular::Spherical, gtoint::Normalization::Unit);
+  const auto basis = bite::make_basis(water, set, bite::Angular::Spherical, bite::Normalization::Unit);
   const std::size_t n = basis.nbf();
   REQUIRE(n == 7);
 
-  std::vector<double> S = gtoint::overlap(basis);
+  std::vector<double> S = bite::overlap(basis);
   for (std::size_t i = 0; i < n; ++i) {
     CHECK(std::abs(S[i * n + i] - 1.0) < 1e-12);
     for (std::size_t j = 0; j < i; ++j) CHECK(std::abs(S[i * n + j] - S[j * n + i]) < 1e-12);
@@ -46,7 +46,7 @@ TEST_CASE("OpenMP runtime") {
   CHECK(omp_get_max_threads() > 1);
 }
 
-#ifdef MOLSCF_WITH_LIBXC
+#ifdef DUSK_WITH_LIBXC
 TEST_CASE("libxc LDA exchange at rho = 1") {
   xc_func_type func;
   REQUIRE(xc_func_init(&func, XC_LDA_X, XC_UNPOLARIZED) == 0);

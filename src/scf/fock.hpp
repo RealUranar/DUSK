@@ -12,9 +12,9 @@
 
 #include "dft/xc.hpp"
 #include "integrals/jk.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 
 struct Term {
   std::shared_ptr<Perturbation> p;
@@ -23,7 +23,7 @@ struct Term {
 
 class FockModel {
  public:
-  FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+  FockModel(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
             const Matrix& H, const std::vector<Term>& terms, bool unrestricted);
 
   /// Fock matrices and total energy (nuclear repulsion included) at D. J/K from D minus the density of the
@@ -51,4 +51,4 @@ class FockModel {
   std::vector<Matrix> Jacc_, Kacc_, KSacc_, Vxc_, Dbuilt_;
 };
 
-}  // namespace molscf
+}  // namespace dusk

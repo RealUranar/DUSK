@@ -1,13 +1,13 @@
-// molscf - user options. Every field has a working default; a default-constructed Options runs RHF.
+// dusk - user options. Every field has a working default; a default-constructed Options runs RHF.
 #pragma once
 
 #include <string>
 
-namespace molscf {
+namespace dusk {
 
 enum class Reference { Restricted, Unrestricted };
 enum class JKMethod {
-  Direct,  ///< integral-direct four-centre J/K (gtoint::build_jk)
+  Direct,  ///< integral-direct four-centre J/K (bite::build_jk)
   Stored,  ///< four-centre integrals held in memory
   RI,      ///< density fitting; needs an auxiliary basis (SCF::set_aux_basis)
   Auto     ///< RI if an auxiliary basis was given, else Stored if it fits the memory budget, else Direct
@@ -51,7 +51,7 @@ struct Options {
 
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds
-  double integral_threshold = 1e-12;   ///< Schwarz/density screening threshold handed to gtoint
+  double integral_threshold = 1e-12;   ///< Schwarz/density screening threshold handed to bite
   double linear_dependence = 1e-7;     ///< overlap eigenvalues below this are projected out (canonical orthogonalisation)
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
@@ -60,4 +60,4 @@ struct Options {
   int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
 };
 
-}  // namespace molscf
+}  // namespace dusk

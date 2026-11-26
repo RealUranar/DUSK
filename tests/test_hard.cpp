@@ -11,18 +11,18 @@
 
 #include "doctest.h"
 
-#include <gtoint/grid.hpp>
+#include <bite/grid.hpp>
 
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "dft/grid.hpp"
-#include "molscf/autoaux.hpp"
-#include "molscf/ecp.hpp"
-#include "molscf/io.hpp"
-#include "molscf/molscf.h"
+#include "dusk/autoaux.hpp"
+#include "dusk/ecp.hpp"
+#include "dusk/io.hpp"
+#include "dusk/dusk.h"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
@@ -155,28 +155,28 @@ TEST_CASE("hard: the C interface refuses a bad option without changing the live 
   std::vector<int> Z;
   std::vector<double> xyz;
   for (const auto& a : mol.atoms) Z.push_back(a.Z), xyz.insert(xyz.end(), a.position.begin(), a.position.end());
-  molscf_scf* h = molscf_create(3, Z.data(), xyz.data(), 0, 1, "sto-3g", nullptr);
+  dusk_scf* h = dusk_create(3, Z.data(), xyz.data(), 0, 1, "sto-3g", nullptr);
   REQUIRE(h != nullptr);
-  molscf_options o;
-  molscf_options_default(&o);
+  dusk_options o;
+  dusk_options_default(&o);
   o.verbosity = 0;
   o.method = "pbe";
-  REQUIRE(molscf_set_options(h, &o) == 0);
+  REQUIRE(dusk_set_options(h, &o) == 0);
   o.method = "hf";
   o.second_order = 7;  // invalid
-  CHECK(molscf_set_options(h, &o) < 0);
+  CHECK(dusk_set_options(h, &o) < 0);
   o.second_order = 0;
   o.full_rebuild_every = 0;
-  REQUIRE(molscf_set_options(h, &o) == 0);
-  molscf_result r;
+  REQUIRE(dusk_set_options(h, &o) == 0);
+  dusk_result r;
   r.struct_size = sizeof r;
-  CHECK(molscf_run(h, &r) < 0);  // full_rebuild_every = 0 is rejected at run time, with a message
-  CHECK(std::string(molscf_last_error()).find("full_rebuild_every") != std::string::npos);
+  CHECK(dusk_run(h, &r) < 0);  // full_rebuild_every = 0 is rejected at run time, with a message
+  CHECK(std::string(dusk_last_error()).find("full_rebuild_every") != std::string::npos);
   o.full_rebuild_every = 8;
-  REQUIRE(molscf_set_options(h, &o) == 0);
-  CHECK(molscf_run(h, &r) == 0);
+  REQUIRE(dusk_set_options(h, &o) == 0);
+  CHECK(dusk_run(h, &r) == 0);
   CHECK(std::isnan(r.lowest_hessian_eigenvalue));  // DIIS converged: no Hessian eigenvalue
-  molscf_destroy(h);
+  dusk_destroy(h);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -190,7 +190,7 @@ TEST_CASE("slow-hard: diffuse basis (def2-SVPD): F-, water dimer, benzene, HF an
   const Case cases[] = {{"F-", make_mol({{9, {0, 0, 0}}}, -1, 1)}, {"water dimer", water_dimer()}, {"benzene", benzene()}};
   for (const auto& c : cases)
     for (const char* method : {"hf", "pbe"}) {
-      const gtoint::Basis basis = load_basis(c.mol, "def2-svpd"), aux = load_basis(c.mol, "def2-universal-jkfit");
+      const bite::Basis basis = load_basis(c.mol, "def2-svpd"), aux = load_basis(c.mol, "def2-universal-jkfit");
       double e[3] = {};
       std::size_t nmo[3] = {};
       double smin = 0;
@@ -222,7 +222,7 @@ TEST_CASE("slow-hard: diffuse basis (def2-SVPD): F-, water dimer, benzene, HF an
 // two identical centres 0.05 A apart, each with s, p, d, f functions of moderate exponents: S has eigenvalues of order
 // (a r^2)^k, k up to 3 and more: those below Options::linear_dependence are projected out
 TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart does not crash, nmo < nbf") {
-  const auto file = std::filesystem::temp_directory_path() / "molscf_dup.gbs";
+  const auto file = std::filesystem::temp_directory_path() / "dusk_dup.gbs";
   {
     std::ofstream f(file);
     f << "H     0\n";
@@ -233,7 +233,7 @@ TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart 
     f << "G   1   1.00\n  0.1  1.0\n****\n";
   }
   const Molecule mol = make_mol({{1, {0, 0, 0}}, {1, {0, 0, 0.05}}});
-  const gtoint::Basis basis = load_basis(mol, file.string());
+  const bite::Basis basis = load_basis(mol, file.string());
   const std::size_t nbf = basis.nbf();
   for (const double thr : {1e-7, 1e-10}) {
     Options o = tight();
@@ -253,7 +253,7 @@ TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart 
 // ---------------------------------------------------------------------------------------------------------------------
 TEST_CASE("slow-hard: second order with RI-JK and with a range-separated hybrid (wB97X, water) reaches the DIIS energy") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   for (const char* method : {"hf", "pbe0", "wb97x"})
     for (const bool ri : {false, true}) {
       double e[2] = {};
@@ -280,7 +280,7 @@ TEST_CASE("slow-hard: second order with RI-JK and with a range-separated hybrid 
 TEST_CASE("slow-hard: UHF RI-K on O2 triplet and methyl against exact-integral UHF") {
   const Molecule o2 = make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.2075}}}, 0, 3);
   for (const Molecule& mol : {o2, methyl()}) {
-    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
     Options oe = tight(true), orr = tight(true);
     oe.jk = JKMethod::Direct;
     orr.jk = JKMethod::RI;
@@ -316,7 +316,7 @@ TEST_CASE("slow-hard: ECP + DFT + RI + second order on HI (PBE) converges to the
 }
 
 TEST_CASE("slow-hard: NH3+ doublet UKS B3LYP converges (no occ DFT reference exists for it in occ_dft.json)") {
-  const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "nh3_cation.xyz", 1, 2);
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "nh3_cation.xyz", 1, 2);
   Options o = base("b3lyp", true, true);
   o.grid_level = 4;
   SCF scf(mol, load_basis(mol, "def2-svp"), o);
@@ -361,13 +361,13 @@ TEST_CASE("slow-hard: electric-field scan on HI with ECP + RI: three points, war
 }
 
 // Third-party check of the Molden writer: tools\molden_eval.py evaluates MOs from the Molden FILE alone (real harmonics in
-// Molden's order, written from the format description); molscf's own values are gtoint::ao_values times C.
-TEST_CASE("hard: Molden orbitals evaluated by an independent Python reader equal gtoint::ao_values times C (s..g functions)") {
+// Molden's order, written from the format description); dusk's own values are bite::ao_values times C.
+TEST_CASE("hard: Molden orbitals evaluated by an independent Python reader equal bite::ao_values times C (s..g functions)") {
   if (std::system("python -I -c \"pass\" >nul 2>&1") != 0) {
     MESSAGE("python not on PATH: skipped");
     return;
   }
-  const std::filesystem::path tools = std::filesystem::path(MOLSCF_TEST_DIR).parent_path() / "tools" / "molden_eval.py";
+  const std::filesystem::path tools = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "tools" / "molden_eval.py";
   struct Sys {
     const char* label;
     Molecule mol;
@@ -379,14 +379,14 @@ TEST_CASE("hard: Molden orbitals evaluated by an independent Python reader equal
   const double pts[] = {0.3, -0.5, 0.7, -0.6, 0.2, 0.4, 1.1, 0.9, -0.8, 0.05, 0.15, -0.35, -1.7, 0.6, 1.3};
   const std::size_t np = 5;
   for (const auto& sy : systems) {
-    const gtoint::Basis basis = load_basis(sy.mol, sy.basis);
+    const bite::Basis basis = load_basis(sy.mol, sy.basis);
     const Result r = run(sy.mol, sy.basis, tight());
     REQUIRE(r.converged);
     const auto dir = std::filesystem::temp_directory_path();
-    const auto mf = dir / "molscf_eval.molden", pf = dir / "molscf_eval.pts", rf = dir / "molscf_eval.ref";
+    const auto mf = dir / "dusk_eval.molden", pf = dir / "dusk_eval.pts", rf = dir / "dusk_eval.ref";
     write_molden(mf, sy.mol, basis, r.wfn);
     std::vector<double> ao(np * basis.nbf());
-    gtoint::ao_values(basis, np, pts, 0, ao.data());  // [point][mu]
+    bite::ao_values(basis, np, pts, 0, ao.data());  // [point][mu]
     {
       std::ofstream p(pf), ref(rf);
       for (std::size_t i = 0; i < np; ++i) p.precision(17), p << pts[3 * i] << " " << pts[3 * i + 1] << " " << pts[3 * i + 2] << '\n';
@@ -398,7 +398,7 @@ TEST_CASE("hard: Molden orbitals evaluated by an independent Python reader equal
           ref << mo << " " << i << " " << v << '\n';
         }
     }
-    const auto out = dir / "molscf_eval.out";
+    const auto out = dir / "dusk_eval.out";
     const std::string cmd = "python -I \"" + tools.string() + "\" \"" + mf.string() + "\" \"" + pf.string() + "\" \"" + rf.string() + "\" > \"" + out.string() + "\" 2>&1";
     const int rc = std::system(cmd.c_str());
     std::ifstream in(out);

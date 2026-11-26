@@ -6,9 +6,9 @@
 #include <cctype>
 #include <string>
 
-namespace molscf {
+namespace dusk {
 
-FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
                      const Matrix& H, const std::vector<Term>& terms, bool unrestricted)
     : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()) {
   {
@@ -143,4 +143,4 @@ void FockModel::restore_terms() {
   for (const auto& t : terms_) t.p->restore();
 }
 
-}  // namespace molscf
+}  // namespace dusk

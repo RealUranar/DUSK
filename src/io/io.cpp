@@ -1,18 +1,18 @@
-#include "molscf/io.hpp"
+#include "dusk/io.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
 
-namespace molscf {
+namespace dusk {
 namespace {
 
-// Molden orders spherical components m = 0, +1, -1, +2, -2, ... (d, f, g) but p as x, y, z; gtoint orders
+// Molden orders spherical components m = 0, +1, -1, +2, -2, ... (d, f, g) but p as x, y, z; bite orders
 // m = -l..l (p: y, z, x) with the same real solid harmonics and no extra signs. Component j of a shell in
-// Molden order is gtoint component molden_to_gtoint(l, j). Molden normalises the contracted functions itself,
-// which is gtoint's Normalization::Unit, so the MO coefficients are written unchanged.
-int molden_to_gtoint(int l, int j) {
+// Molden order is bite component molden_to_bite(l, j). Molden normalises the contracted functions itself,
+// which is bite's Normalization::Unit, so the MO coefficients are written unchanged.
+int molden_to_bite(int l, int j) {
   if (l == 1) return (j + 2) % 3;  // x, y, z -> m = +1, -1, 0 -> indices 2, 0, 1
   const int m = j == 0 ? 0 : (j % 2 ? (j + 1) / 2 : -(j / 2));
   return l + m;
@@ -39,9 +39,9 @@ std::string rows(const Matrix& M) {
 
 }  // namespace
 
-void write_molden(const std::filesystem::path& file, const Molecule& mol, const gtoint::Basis& basis,
+void write_molden(const std::filesystem::path& file, const Molecule& mol, const bite::Basis& basis,
                   const Wavefunction& wfn) {
-  if (basis.angular() != gtoint::Angular::Spherical || basis.normalization() != gtoint::Normalization::Unit)
+  if (basis.angular() != bite::Angular::Spherical || basis.normalization() != bite::Normalization::Unit)
     throw std::invalid_argument("write_molden: needs a spherical basis with Normalization::Unit");
   if (basis.max_l() > 4) throw std::invalid_argument("write_molden: shells above g (l = 4) are not supported");
   std::ofstream out(file);
@@ -52,10 +52,10 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
     out << b;
   };
 
-  out << "[Molden Format]\n[Title]\nmolscf\n[Atoms] AU\n";
+  out << "[Molden Format]\n[Title]\ndusk\n[Atoms] AU\n";
   for (std::size_t i = 0; i < mol.atoms.size(); ++i) {
     const auto& a = mol.atoms[i];
-    put("%s %zu %d %.16e %.16e %.16e\n", std::string(gtoint::element_symbol(a.Z)).c_str(), i + 1, a.Z,
+    put("%s %zu %d %.16e %.16e %.16e\n", std::string(bite::element_symbol(a.Z)).c_str(), i + 1, a.Z,
         a.position[0], a.position[1], a.position[2]);
   }
 
@@ -65,10 +65,10 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
     if (i < mol.ncore.size() && mol.ncore[i] > 0) {
       if (!pseudo) out << "[Pseudo]\n";
       pseudo = true;
-      put("%s %zu %d\n", std::string(gtoint::element_symbol(mol.atoms[i].Z)).c_str(), i + 1, mol.atoms[i].Z - mol.ncore[i]);
+      put("%s %zu %d\n", std::string(bite::element_symbol(mol.atoms[i].Z)).c_str(), i + 1, mol.atoms[i].Z - mol.ncore[i]);
     }
 
-  // GTO block, plus the Molden-order -> gtoint index map of every function
+  // GTO block, plus the Molden-order -> bite index map of every function
   out << "[GTO]\n";
   std::vector<std::size_t> order;
   const auto shells = basis.input_shells();
@@ -86,7 +86,7 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
     for (int k = 0; k < sh.ncontr; ++k) {  // contracted functions of one shell become separate Molden shells
       put(" %c %zu 1.00\n", "spdfg"[sh.l], np);
       for (std::size_t p = 0; p < np; ++p) put("  %.16e %.16e\n", sh.exponents[p], sh.coefficients[k * np + p]);
-      for (std::size_t j = 0; j < nf; ++j) order.push_back(basis.offset(s) + k * nf + molden_to_gtoint(sh.l, (int)j));
+      for (std::size_t j = 0; j < nf; ++j) order.push_back(basis.offset(s) + k * nf + molden_to_bite(sh.l, (int)j));
     }
   }
   out << "\n[5D]\n[7F]\n[9G]\n[MO]\n";
@@ -129,4 +129,4 @@ void write_json(const std::filesystem::path& file, const Result& r, bool matrice
   if (!out) throw std::runtime_error("write failed: " + file.string());
 }
 
-}  // namespace molscf
+}  // namespace dusk

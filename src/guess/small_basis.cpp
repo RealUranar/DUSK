@@ -2,31 +2,31 @@
 
 #include <cmath>
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "core/linalg.hpp"
 
-namespace molscf {
+namespace dusk {
 
-std::vector<Matrix> small_basis_density(const Molecule& mol, const gtoint::Basis& basis, const Matrix& S,
+std::vector<Matrix> small_basis_density(const Molecule& mol, const bite::Basis& basis, const Matrix& S,
                                         const Matrix& X, const Options& opt,
-                                        const std::vector<gtoint::EcpCenter>& ecp) {
+                                        const std::vector<bite::EcpCenter>& ecp) {
   Options o = opt;
   o.guess = Guess::SAD;
   o.convergence = Convergence::sloppy();
   o.verbosity = 0;
   if (o.jk == JKMethod::RI) o.jk = JKMethod::Auto;  // the auxiliary basis belongs to the large basis
-  const gtoint::Basis small = load_basis(mol, opt.guess_basis);
+  const bite::Basis small = load_basis(mol, opt.guess_basis);
   // shortcut: the perturbation terms are defined on the large basis and left out here; project them if a guess
   // for a strongly perturbed system needs them
   SCF scf(mol, small, o);
   scf.set_ecp(ecp);
   const Result r = scf.run();
 
-  gtoint::ExecOptions e;
+  bite::ExecOptions e;
   e.nthreads = opt.threads;
   Matrix Smix(basis.nbf(), small.nbf());
-  Smix.a = gtoint::overlap(basis, small, e);
+  Smix.a = bite::overlap(basis, small, e);
   const Matrix P = la::gemm(la::gemm(X, false, X, true), false, Smix, false);  // S^-1 S_mixed
   std::vector<Matrix> D;
   for (int s = 0; s < (r.wfn.unrestricted ? 2 : 1); ++s) {
@@ -47,4 +47,4 @@ std::vector<Matrix> small_basis_density(const Molecule& mol, const gtoint::Basis
   return D;
 }
 
-}  // namespace molscf
+}  // namespace dusk

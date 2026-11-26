@@ -2,13 +2,13 @@
 
 #include "doctest.h"
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "common.hpp"
 #include "core/linalg.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 double max_diff(const Matrix& A, const Matrix& B) {
@@ -108,7 +108,7 @@ TEST_CASE("physics: one-electron perturbation, finite difference equals Tr(D V)"
   const auto basis = load_basis(mol, "sto-3g");
   const std::size_t n = basis.nbf();
   Matrix V(n, n);
-  const auto mu = gtoint::multipole(basis, {0, 0, 0}, 1);
+  const auto mu = bite::multipole(basis, {0, 0, 0}, 1);
   std::copy(mu.begin() + 2 * n * n, mu.begin() + 3 * n * n, V.a.begin());  // z component
 
   SCF scf(mol, basis, tight());

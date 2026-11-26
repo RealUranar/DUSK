@@ -14,12 +14,12 @@
 #include <xc.h>
 #undef XC  // libxc's name-mangling macro would hide our class
 
-#include <gtoint/grid.hpp>
+#include <bite/grid.hpp>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 
-namespace molscf::dft {
+namespace dusk::dft {
 namespace {
 
 // the definitions occ uses (occ/src/dft/dft_method.cpp), so that energies compare: lda/svwn is VWN3 like Gaussian's
@@ -94,7 +94,7 @@ static Grid timed_grid(const Molecule& mol, int level, int threads) {
 }
 
 struct XC::Impl {
-  const gtoint::Basis& basis;
+  const bite::Basis& basis;
   Functional f;
   Grid grid;
   int threads, deriv, ncomp;
@@ -110,9 +110,9 @@ struct XC::Impl {
   std::vector<Matrix> kern_D;               // reference density of the kept response kernel
   std::vector<std::vector<double>> kern;    // per block, see response()
 
-  Impl(const Molecule& mol, const gtoint::Basis& b, const std::string& method, int level, int nt, double cache_mb)
+  Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb)
       : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt)), threads(nt) {
-    deriv = f.family > 0 ? 1 : 0, ncomp = gtoint::ao_ncomp(deriv);
+    deriv = f.family > 0 ? 1 : 0, ncomp = bite::ao_ncomp(deriv);
     for (int pol = 0; pol < 2; ++pol) {
       fun[pol].resize(f.ids.size());
       rho_zero[pol] = 1e300;
@@ -122,7 +122,7 @@ struct XC::Impl {
       }
     }
     // tighter than the value threshold because gradients enter GGA and meta-GGA terms
-    const std::vector<double> R = gtoint::ao_shell_radii(basis, 1e-12);
+    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12);
     const std::size_t nblk = grid.nblocks();
     shells.resize(nblk);
     bfs.resize(nblk);
@@ -159,12 +159,12 @@ struct XC::Impl {
     if (cache && !ao[k].empty()) return ao[k].data();
     std::vector<double>& out = cache ? ao[k] : buf;  // each block is written by one thread per pass
     out.resize(ncomp * np * nb);
-    gtoint::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], deriv, out.data());
+    bite::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], deriv, out.data());
     return out.data();
   }
 };
 
-XC::XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads,
+XC::XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
        double cache_mb)
     : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb)) {}
 XC::~XC() = default;
@@ -540,4 +540,4 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
   report_cpu(cpu);
 }
 
-}  // namespace molscf::dft
+}  // namespace dusk::dft

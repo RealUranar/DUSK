@@ -1,5 +1,5 @@
-// molscf_bench <xyz> <basis> <method> <jk: direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]
-// One CSV line per repeat (molscf_bench --header prints the column names). Times in seconds.
+// dusk_bench <xyz> <basis> <method> <jk: direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]
+// One CSV line per repeat (dusk_bench --header prints the column names). Times in seconds.
 //   wall_total  SCF construction + run (basis/xyz reading excluded), wall clock
 //   wall_run    SCF::run only
 //   npts        DFT grid points at this grid level (0 for HF)
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 #include "dft/grid.hpp"
 #include "scf/timers.hpp"
 
@@ -46,10 +46,10 @@ void header() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  using namespace molscf;
+  using namespace dusk;
   if (argc == 2 && !std::strcmp(argv[1], "--header")) return header(), 0;
   if (argc < 9) {
-    std::puts("usage: molscf_bench <xyz> <basis> <method> <direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]");
+    std::puts("usage: dusk_bench <xyz> <basis> <method> <direct|stored|ri> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]");
     return 2;
   }
   try {
@@ -95,8 +95,8 @@ int main(int argc, char** argv) {
     const char* bc = std::getenv("BENCH_CHARGE");
     const char* bm = std::getenv("BENCH_MULT");
     const Molecule mol = read_xyz(xyz, bc ? std::atoi(bc) : 0, bm ? std::atoi(bm) : mult);
-    const gtoint::Basis basis = load_basis(mol, bas);
-    std::vector<gtoint::Basis> auxb;
+    const bite::Basis basis = load_basis(mol, bas);
+    std::vector<bite::Basis> auxb;
     if (aux != "-") auxb.push_back(load_basis(mol, aux));
     const std::size_t npts = method == "hf" ? 0 : dft::make_grid(mol, grid).size();  // not timed
     for (int rep = 1; rep <= reps; ++rep) {

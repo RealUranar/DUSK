@@ -12,8 +12,8 @@
 #include "core/linalg.hpp"
 #include "dft/xc.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
@@ -230,15 +230,15 @@ TEST_CASE("slow-dft: grid-level convergence of PBE/def2-SVP water (report only)"
     MESSAGE(line);
   }
 }
-// occ energies (tests/ref/occ_dft.json, grid "fine" = 590..974 angular, LMG 1e-14) against molscf level 5.
-// MOLSCF_REF_DIR overrides tests/ref. occ density-fits J for every functional (K too for hybrids) with
-// def2-universal-jkfit; molscf does the same for J (JKMethod::RI) and keeps K exact, so for the pure functionals
+// occ energies (tests/ref/occ_dft.json, grid "fine" = 590..974 angular, LMG 1e-14) against dusk level 5.
+// DUSK_REF_DIR overrides tests/ref. occ density-fits J for every functional (K too for hybrids) with
+// def2-universal-jkfit; dusk does the same for J (JKMethod::RI) and keeps K exact, so for the pure functionals
 // both sides run the same approximation and what remains is grid / functional only.
 // `only_fast` selects the small subset of the "dft" entry (water, def2-svp, four pure functionals); the full
 // set of 40 fine-grid entries is the slow-dft case.
 static int compare_occ(bool only_fast) {
-  const char* env = std::getenv("MOLSCF_REF_DIR");
-  const std::filesystem::path dir = env ? std::filesystem::path(env) : std::filesystem::path(MOLSCF_TEST_DIR) / "ref";
+  const char* env = std::getenv("DUSK_REF_DIR");
+  const std::filesystem::path dir = env ? std::filesystem::path(env) : std::filesystem::path(DUSK_TEST_DIR) / "ref";
   const auto json = dir / "occ_dft.json";
   if (!std::filesystem::exists(json)) {
     MESSAGE(json.string(), " not present: reference comparison skipped");
@@ -272,19 +272,19 @@ static int compare_occ(bool only_fast) {
     SCF scf(mol, load_basis(mol, basis_name), o);
     scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
     const Result r = scf.run();
-    // Measured molscf(RI-J, level 5) - occ(fine), 40 entries, 2026-11-26 (tools/examples dft_vs_occ):
+    // Measured dusk(RI-J, level 5) - occ(fine), 40 entries, 2026-11-26 (tools/examples dft_vs_occ):
     //  lda/pbe/blyp/tpss: |diff| <= 1.8e-6 Eh (largest: CH3F, +1.5e-6 for all four, a constant shift of one molecule);
-    //  r2scan: -2.4e-6 .. +3.2e-5 (ethane +3.2e-5, CH3 +1.2e-5, CH3F +8.2e-6, water < 2.4e-6). molscf's r2scan
+    //  r2scan: -2.4e-6 .. +3.2e-5 (ethane +3.2e-5, CH3 +1.2e-5, CH3F +8.2e-6, water < 2.4e-6). dusk's r2scan
     //  is converged to < 2e-6 between grid levels 3 and 5 while occ's own default and fine grids differ by up to
     //  8e-5, so the r2scan offset is attributed to occ's grid, not asserted tighter than 5e-5.
     //  hybrids (exact K here, RI-K in occ): -3.7e-6 .. -3.5e-5 Eh (14 of 15 entries measured), the RI-K fitting error.
     double tol = 5e-6;
     if (method == "r2scan") tol = 5e-5;
-    if (!pure) tol = 3e-4;  // fitting error of occ's RI-K; tighten to ~5e-6 once molscf has RI-K
+    if (!pure) tol = 3e-4;  // fitting error of occ's RI-K; tighten to ~5e-6 once dusk has RI-K
     CAPTURE(name);
     CAPTURE(method);
     CAPTURE(basis_name);
-    MESSAGE(name, " ", method, " ", basis_name, ": molscf ", r.energy, " occ ", expected, " diff ", r.energy - expected);
+    MESSAGE(name, " ", method, " ", basis_name, ": dusk ", r.energy, " occ ", expected, " diff ", r.energy - expected);
     CHECK(r.converged);
     CHECK(std::abs(r.energy - expected) < tol);
     ++checked;

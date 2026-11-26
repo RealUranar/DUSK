@@ -57,9 +57,9 @@ No structural mismatch (function counts and primitives agree): the sets are nume
 I2 (two ECP centres) and CH3I, each density-fitted (def2-universal-jkfit, J and K) and exact four-centre (the MP2-path trick works with ECPs:
 occ applies them in that SCF), plus PBE and B3LYP of HI on the "fine" grid (DF-J / DF-JK). Geometries `geom\{hi,agh,rbh,auh,i2,ch3i}.xyz`.
 * occ's log line `electronic.ecp` is Tr(D_alpha U), half of the ECP energy; `electronic.1e` contains the full one.
-* **I2 (2.666 A) is not comparable as run.** occ's RHF converges to the second closed-shell stationary state (-593.0950 Eh), molscf to the ground state
-  (-593.3162 Eh, from SAD and from a core guess). occ's own SOSCF run does not converge and hovers at -593.0953. molscf reaches occ's state from the ground-state
+* **I2 (2.666 A) is not comparable as run.** occ's RHF converges to the second closed-shell stationary state (-593.0950 Eh), dusk to the ground state
+  (-593.3162 Eh, from SAD and from a core guess). occ's own SOSCF run does not converge and hovers at -593.0953. dusk reaches occ's state from the ground-state
   orbitals with HOMO-2 and LUMO swapped (`run_i2_state` in the test) and then agrees to -1.5e-7 Eh (RI and exact). The occ I2 energies in `occ_ecp.json` are
-  that excited state; the test checks that molscf's ground state lies more than 0.2 Eh below it.
-* `occ_ecp_narrow.json` (not all asserted): I atom UHF, AgI, HI + H2 (10 A), 2 x HI (10 A; gtoint::ecp throws there), I2 PBE, and the I2 curve at 2.3, 2.9, 3.2,
-  3.6, 4.5 A (occ's RHF is in the excited state for r >= 2.666 A; gtoint throws at 2.9, 3.2 and 4.5 A; 2.3 A agrees to -5.8e-8).
+  that excited state; the test checks that dusk's ground state lies more than 0.2 Eh below it.
+* `occ_ecp_narrow.json` (not all asserted): I atom UHF, AgI, HI + H2 (10 A), 2 x HI (10 A; bite::ecp throws there), I2 PBE, and the I2 curve at 2.3, 2.9, 3.2,
+  3.6, 4.5 A (occ's RHF is in the excited state for r >= 2.666 A; bite throws at 2.9, 3.2 and 4.5 A; 2.3 A agrees to -5.8e-8).

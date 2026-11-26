@@ -1,5 +1,5 @@
 #pragma once
 
-namespace molscf {
+namespace dusk {
 const char* version_string();
 }

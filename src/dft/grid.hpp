@@ -3,9 +3,9 @@
 
 #include <vector>
 
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf::dft {
+namespace dusk::dft {
 
 struct Grid {
   std::vector<double> xyz;            ///< 3 per point, bohr
@@ -23,4 +23,4 @@ Grid make_grid(const Molecule& mol, int level, int threads = 0);
 /// Lebedev rule with n points (50, 110, 194, 302, 434, 1454): 4 doubles per point (x y z w), sum w = 1.
 std::vector<double> lebedev(int n);
 
-}  // namespace molscf::dft
+}  // namespace dusk::dft

@@ -1,5 +1,5 @@
 <#
-.SYNOPSIS  Configure / build / test molscf (Windows, clang-cl + VS environment). Logs go to build\<preset>\logs.
+.SYNOPSIS  Configure / build / test dusk (Windows, clang-cl + VS environment). Logs go to build\<preset>\logs.
 .EXAMPLE   tools\build.ps1 -Preset win-clang-release -Test
 #>
 param(
@@ -7,7 +7,7 @@ param(
   [switch]$Test,    # fast tests only
   [switch]$Slow,    # with -Test: the slow label as well (minutes)
   [switch]$Clean,
-  [string]$CMakeArgs = ''   # e.g. '-DMOLSCF_WITH_LIBXC=OFF'
+  [string]$CMakeArgs = ''   # e.g. '-DDUSK_WITH_LIBXC=OFF'
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path

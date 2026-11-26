@@ -1,19 +1,19 @@
-# molscf conventions
+# dusk conventions
 
-Checked against the code of 2026-11-27 (`include\molscf\*.hpp`, `src\`). Where a statement comes from a number measured here it
+Checked against the code of 2026-11-27 (`include\dusk\*.hpp`, `src\`). Where a statement comes from a number measured here it
 says so.
 
 ## Units
 Atomic units everywhere: lengths in bohr, energies in hartree, electric field in E_h/(e a0). `read_xyz` reads angstrom and converts
-(`gtoint::bohr_per_angstrom`); `Molecule::atoms[i].position` is in bohr. The C interface takes bohr.
+(`bite::bohr_per_angstrom`); `Molecule::atoms[i].position` is in bohr. The C interface takes bohr.
 
 ## Basis functions
-Order, normalisation and the real solid harmonics are gtoint's (`gtoint.h`, "BASIS FUNCTION ORDER"): shells in creation order
+Order, normalisation and the real solid harmonics are bite's (`bite.h`, "BASIS FUNCTION ORDER"): shells in creation order
 (`load_basis`: atom by atom, shell order of the file); inside a shell the contraction index is the slowest, the angular component the
 fastest: function = offset + k * (2l+1) + c. Spherical only (`load_basis` builds `Angular::Spherical`, `Normalization::Unit`):
 m = -l..l of the real solid harmonics, p in the order y z x, no extra signs. `Normalization::Unit` = coefficients of the file refer
 to normalised primitives and every contracted function is scaled to unit self-overlap. Matrices are row-major (`Matrix::a[i*cols+j]`).
-Basis files: Gaussian94, `data\basis\<name>.gbs` (name lower-cased) or a path; `MOLSCF_BASIS_DIR` / `set_basis_directory` change the
+Basis files: Gaussian94, `data\basis\<name>.gbs` (name lower-cased) or a path; `DUSK_BASIS_DIR` / `set_basis_directory` change the
 directory. A file in the current directory whose name equals the argument wins over the bundled one.
 
 ## Spin, density, orbitals
@@ -25,13 +25,13 @@ RHF needs a closed shell (`multiplicity = 1` with an even electron count), other
 ## Options and what each value does
 - `method`: "hf" (any case) or a density functional, see below. `reference`: Restricted | Unrestricted.
 - `jk` (J and K builders; all give the same operators, with their own approximation and cost):
-  - `Direct`: integral-direct four-centre J/K, `gtoint::build_jk`; no memory, slowest per build.
-  - `Stored`: `gtoint::StoredJK`, the unique four-centre integrals in memory (about nbf^4/8 doubles, less with screening);
+  - `Direct`: integral-direct four-centre J/K, `bite::build_jk`; no memory, slowest per build.
+  - `Stored`: `bite::StoredJK`, the unique four-centre integrals in memory (about nbf^4/8 doubles, less with screening);
     throws `std::runtime_error` naming the megabytes when it does not fit `memory_mb`.
   - `RI`: density fitting in the Coulomb metric with the auxiliary basis from `SCF::set_aux_basis` (throws without one). B is held in
     core when 8 * rows * naux bytes fit 3/4 of `memory_mb`, else it is recomputed every build (integral-direct RI), and K falls back to
     exact four-centre K if that would need more than two passes over the integrals.
-  - `Auto` (default): RI if an auxiliary basis was set, else Stored if `gtoint::StoredJK::bytes_needed` fits `memory_mb`, else
+  - `Auto` (default): RI if an auxiliary basis was set, else Stored if `bite::StoredJK::bytes_needed` fits `memory_mb`, else
     Direct. Note: setting an auxiliary basis therefore switches an "exact" run to RI.
   - Range-separated exact exchange (wB97X) uses the same choice with its own operator (its own tensor / fitter).
   Measured RI error with def2-universal-jkfit: water RHF/def2-SVP -2.9e-5 Eh, O2 triplet UHF/def2-SVP +2.0e-4 Eh, methyl UHF +4.6e-6 Eh
@@ -51,7 +51,7 @@ RHF needs a closed shell (`multiplicity = 1` with an even electron count), other
   `Result::components` (nuclear, one_electron, coulomb, exchange, xc, perturbation) add up to `energy`; nothing else is stored there.
 
 ## Threads and memory
-`threads` = 0 uses the OpenMP default, else that many threads in molscf's own regions and in gtoint calls. MKL calls inside the RI and
+`threads` = 0 uses the OpenMP default, else that many threads in dusk's own regions and in bite calls. MKL calls inside the RI and
 XC regions are sequential per thread; the dense linear algebra of the SCF step (`la::`) uses MKL's own thread count. Results are
 bit-identical for a fixed thread count (RI-K since round 2: fixed work assignment and fold order) and agree to ~1e-12 Eh between
 1 and 8 threads (measured on ethane / methyl, RHF and UHF, HF and PBE0 with RI). `memory_mb` (default 8000) is the budget of the stored
@@ -96,7 +96,7 @@ halving; only converged points are returned.
 
 ## Output
 `write_molden`: spherical, Unit normalisation, shells ordered by atom, l <= 4; MO coefficients are written unchanged (Molden's order
-of components differs from gtoint's for l >= 1 and is permuted). Checked by an independent reader
+of components differs from bite's for l >= 1 and is permuted). Checked by an independent reader
 (`tools\molden_eval.py`, test "hard: Molden orbitals ...": max difference 4e-16 for water/def2-SVP and Ne/cc-pVQZ with g functions).
 `write_json`: energy, converged, iterations, lowest_hessian_eigenvalue (null when NaN), components, electron counts, orbital energies,
 optionally C, D, F; non-finite numbers are null.

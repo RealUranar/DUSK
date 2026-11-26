@@ -17,7 +17,7 @@
         "CMAKE_LINKER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/lld-link.exe",
         "CMAKE_AR": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/llvm-lib.exe",
         "CMAKE_MAKE_PROGRAM": "D:/Claude_Integration/.mambaenv/env/Library/bin/ninja.exe",
-        "MOLSCF_ENV_PREFIX": "D:/Claude_Integration/.mambaenv/env"
+        "DUSK_ENV_PREFIX": "D:/Claude_Integration/.mambaenv/env"
       }
     },
     {
@@ -26,13 +26,13 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
-        "CMAKE_CXX_FLAGS_DEBUG": "/Od /Zi /DMOLSCF_DEBUG_BUILD",
+        "CMAKE_CXX_FLAGS_DEBUG": "/Od /Zi /DDUSK_DEBUG_BUILD",
         "CMAKE_C_FLAGS_DEBUG": "/Od /Zi"
       }
     },
     {
       "name": "win-clang-asan",
-      "description": "AddressSanitizer (dynamic runtime, /MD like the installed gtoint); needs clang_rt.asan_dynamic-x86_64.dll on PATH (llvm/Library/bin)",
+      "description": "AddressSanitizer (dynamic runtime, /MD like the installed bite); needs clang_rt.asan_dynamic-x86_64.dll on PATH (llvm/Library/bin)",
       "inherits": "windows-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",

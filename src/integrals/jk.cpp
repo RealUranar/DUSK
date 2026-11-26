@@ -4,20 +4,20 @@
 #include <cstdlib>
 #include <stdexcept>
 
-#include <gtoint/drivers.hpp>
-#include <gtoint/fock.hpp>
+#include <bite/drivers.hpp>
+#include <bite/fock.hpp>
 
-namespace molscf {
+namespace dusk {
 namespace {
 
-gtoint::ExecOptions exec(const Options& opt) {
-  gtoint::ExecOptions e;
+bite::ExecOptions exec(const Options& opt) {
+  bite::ExecOptions e;
   e.nthreads = opt.threads;
   e.screening.threshold = opt.integral_threshold;
   return e;
 }
 
-Matrix wrap(const gtoint::Basis& b, std::vector<double> v) {
+Matrix wrap(const bite::Basis& b, std::vector<double> v) {
   Matrix m(b.nbf(), b.nbf());
   m.a = std::move(v);
   return m;
@@ -25,7 +25,7 @@ Matrix wrap(const gtoint::Basis& b, std::vector<double> v) {
 
 class DirectJK final : public JKBuilder {
  public:
-  DirectJK(const gtoint::Basis& basis, const Options& opt, double omega) : basis_(basis), exec_(exec(opt)) {
+  DirectJK(const bite::Basis& basis, const Options& opt, double omega) : basis_(basis), exec_(exec(opt)) {
     exec_.omega = omega;
   }
 
@@ -33,7 +33,7 @@ class DirectJK final : public JKBuilder {
     const std::size_t n = basis_.nbf(), nd = D.size(), nn = n * n;
     std::vector<double> d(nd * nn), j(J ? nd * nn : 0), k(K ? nd * nn : 0);
     for (std::size_t s = 0; s < nd; ++s) std::copy(D[s].a.begin(), D[s].a.end(), d.begin() + s * nn);
-    gtoint::build_jk(basis_, nd, d.data(), J ? j.data() : nullptr, K ? k.data() : nullptr, exec_);
+    bite::build_jk(basis_, nd, d.data(), J ? j.data() : nullptr, K ? k.data() : nullptr, exec_);
     auto split = [&](const std::vector<double>& v, std::vector<Matrix>& out) {
       out.assign(nd, Matrix(n, n));
       for (std::size_t s = 0; s < nd; ++s) std::copy(v.begin() + s * nn, v.begin() + (s + 1) * nn, out[s].a.begin());
@@ -43,29 +43,29 @@ class DirectJK final : public JKBuilder {
   }
 
  private:
-  const gtoint::Basis& basis_;
-  gtoint::ExecOptions exec_;
+  const bite::Basis& basis_;
+  bite::ExecOptions exec_;
 };
 
 }  // namespace
 
-OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::PointCharge> nuclei, const Options& opt) {
+OneElectron one_electron(const bite::Basis& basis, std::span<const bite::PointCharge> nuclei, const Options& opt) {
   const auto e = exec(opt);
-  return {wrap(basis, gtoint::overlap(basis, e)), wrap(basis, gtoint::kinetic(basis, e)),
-          wrap(basis, gtoint::nuclear(basis, nuclei, e))};
+  return {wrap(basis, bite::overlap(basis, e)), wrap(basis, bite::kinetic(basis, e)),
+          wrap(basis, bite::nuclear(basis, nuclei, e))};
 }
 
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
                                    double omega) {
   const JKMethod m = resolve_jk_method(basis, aux != nullptr, opt, omega);
   if (m == JKMethod::RI && !aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
-  // shortcut: single-precision B only through the environment (MOLSCF_RI_SINGLE=1), for measuring its error;
+  // shortcut: single-precision B only through the environment (DUSK_RI_SINGLE=1), for measuring its error;
   // make it an option if it is ever enabled by default
   if (m == JKMethod::RI)
     return std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega),
-                                       std::getenv("MOLSCF_RI_SINGLE") != nullptr);
+                                       std::getenv("DUSK_RI_SINGLE") != nullptr);
   if (m == JKMethod::Stored) return std::make_unique<StoredJK>(basis, opt, omega);
   return std::make_unique<DirectJK>(basis, opt, omega);
 }
 
-}  // namespace molscf
+}  // namespace dusk

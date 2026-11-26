@@ -1,5 +1,5 @@
 // Effective core potentials: occ reference energies (tests/ref/occ_ecp.json), internal consistency, data round trip.
-// Cases named "ecp: ..." are fast, "slow-ecp: ..." take minutes (gtoint's ECP quadrature is slow).
+// Cases named "ecp: ..." are fast, "slow-ecp: ..." take minutes (bite's ECP quadrature is slow).
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -18,19 +18,19 @@
 #include "dft/grid.hpp"
 #include "dft/xc.hpp"
 #include "guess/sad.hpp"
-#include "molscf/ecp.hpp"
-#include "molscf/io.hpp"
-#include "molscf/molscf.h"
+#include "dusk/ecp.hpp"
+#include "dusk/io.hpp"
+#include "dusk/dusk.h"
 #include "scf/timers.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
 std::filesystem::path ref_dir() {
-  const char* env = std::getenv("MOLSCF_REF_DIR");
-  return env ? std::filesystem::path(env) : std::filesystem::path(MOLSCF_TEST_DIR) / "ref";
+  const char* env = std::getenv("DUSK_REF_DIR");
+  return env ? std::filesystem::path(env) : std::filesystem::path(DUSK_TEST_DIR) / "ref";
 }
 
 std::string slurp(const std::filesystem::path& p) {
@@ -104,7 +104,7 @@ Molecule rotated(const Molecule& mol) {
 }
 
 // I2 at 2.666 A: occ's RHF converges to the second closed-shell stationary solution (HOMO-2 -> LUMO swap of the ground
-// state), 0.22 Eh above the ground state that molscf finds from a SAD or core guess. Compare like with like: converge the
+// state), 0.22 Eh above the ground state that dusk finds from a SAD or core guess. Compare like with like: converge the
 // ground state, swap orbitals 23 and 25 (0-based, 25 occupied) and converge again.
 Result run_i2_state(const Molecule& m, const std::string& basis, const Options& o, const std::string& aux, double* ground) {
   auto make = [&](const Options& oo) {
@@ -135,9 +135,9 @@ double seconds_since(std::chrono::steady_clock::time_point t0) {
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------------
-// The main deliverable: molscf against occ (libecpint) for the cases of tools\gen_occ_refs.py --ecp.
+// The main deliverable: dusk against occ (libecpint) for the cases of tools\gen_occ_refs.py --ecp.
 // Same approximation on both sides: RI with def2-universal-jkfit where occ fits (J and K), four-centre integrals
-// where occ ran the MP2-path trick, DFT on molscf level 5 against occ's "fine" grid.
+// where occ ran the MP2-path trick, DFT on dusk level 5 against occ's "fine" grid.
 // Every entry whose name passes `take` is run; returns the number compared.
 static int compare_occ_ecp(const char* file, const std::function<bool(const std::string&)>& take) {
   const auto json = ref_dir() / file;
@@ -171,29 +171,29 @@ static int compare_occ_ecp(const char* file, const std::function<bool(const std:
       if (name == "i2" && method == "hf") {
         double ground = 0;
         r = run_i2_state(mol, basis, o, fit ? df : "", &ground);
-        MESSAGE("i2: molscf ground state ", ground, " is ", expected - ground, " below occ's state");
+        MESSAGE("i2: dusk ground state ", ground, " is ", expected - ground, " below occ's state");
         CHECK(ground < expected - 0.2);
       } else {
         r = run_ecp(mol, basis, o, fit ? df : "");
       }
     } catch (const std::exception& ex) {
-      CHECK_MESSAGE(false, name, " ", method, ": molscf threw: ", ex.what());
+      CHECK_MESSAGE(false, name, " ", method, ": dusk threw: ", ex.what());
       continue;
     }
     CAPTURE(name);
     CAPTURE(method);
     CAPTURE(df);
-    // report every number (molscf - occ), iterations of both sides
-    MESSAGE(name, " ", method, " ", fit ? "RI-JK" : "exact", ": molscf ", r.energy, " occ ", expected, " diff ", r.energy - expected,
-            " iterations molscf ", r.iterations, " occ ", field(obj, "iterations"));
+    // report every number (dusk - occ), iterations of both sides
+    MESSAGE(name, " ", method, " ", fit ? "RI-JK" : "exact", ": dusk ", r.energy, " occ ", expected, " diff ", r.energy - expected,
+            " iterations dusk ", r.iterations, " occ ", field(obj, "iterations"));
     CHECK(r.converged);
-    // measured (molscf - occ): HF |diff| <= 6.6e-8, PBE -1.4e-7, B3LYP +1.4e-6. The B3LYP offset is inside occ's own
-    // grid noise for this molecule (its default and fine grids differ by 3.3e-6 for B3LYP, 1.3e-6 for PBE; molscf levels
+    // measured (dusk - occ): HF |diff| <= 6.6e-8, PBE -1.4e-7, B3LYP +1.4e-6. The B3LYP offset is inside occ's own
+    // grid noise for this molecule (its default and fine grids differ by 3.3e-6 for B3LYP, 1.3e-6 for PBE; dusk levels
     // 3..5 agree to 2e-7), so it is attributed to occ's grid and the DFT tolerance is 3e-6.
-    // I2 PBE: +3.8e-5, same order as the spread of molscf's own grid levels 2..5 for it (6e-5), HF at the same geometry agrees
+    // I2 PBE: +3.8e-5, same order as the spread of dusk's own grid levels 2..5 for it (6e-5), HF at the same geometry agrees
     // to 1.5e-7, so the cause is not the ECP; asserted at 1e-4
-    // A comparison of gtoint with libecpint's sources suggested libecpint (occ) deviates by 1e-6..1e-5 for off-centre s/p and more for d: not seen here, the
-    // measured |molscf - occ| is <= 6.6e-8 (HF, I2 state 1.5e-7). The tolerance stays at 1e-6 because occ is not the judge
+    // A comparison of bite with libecpint's sources suggested libecpint (occ) deviates by 1e-6..1e-5 for off-centre s/p and more for d: not seen here, the
+    // measured |dusk - occ| is <= 6.6e-8 (HF, I2 state 1.5e-7). The tolerance stays at 1e-6 because occ is not the judge
     // (ORCA is, see the three-way test) and a tighter assertion would tie the test to libecpint's constants.
     CHECK(std::abs(r.energy - expected) < (method == "hf" ? 1e-6 : name == "i2" ? 1e-4 : 3e-6));
     ++checked;
@@ -211,13 +211,13 @@ TEST_CASE("slow-ecp: occ reference energies, HI AgH RbH AuH I2 CH3I ICl RbCl def
   CHECK(n == 18);
 }
 
-// Three-way: molscf (gtoint ECP) against ORCA (tools\orca_ecp.py: RHF def2-SVP, ORCA's Def2-ECP, NoRI NoCOSX
+// Three-way: dusk (bite ECP) against ORCA (tools\orca_ecp.py: RHF def2-SVP, ORCA's Def2-ECP, NoRI NoCOSX
 // VeryTightSCF, orbital basis and ECP verified identical to data/basis by that script) and occ (exact four-centre
-// HF through the MP2 path), all exact integrals. MOLSCF_THREEWAY_OUT=<file> makes the test write molscf's numbers
+// HF through the MP2 path), all exact integrals. DUSK_THREEWAY_OUT=<file> makes the test write dusk's numbers
 // (read by tools\make_threeway.py, which writes tests/ref/ecp_threeway.json).
 static void three_way(const std::vector<const char*>& names) {
   const std::string orca = slurp(ref_dir() / "orca_ecp.json"), occ = slurp(ref_dir() / "occ_ecp.json");
-  const char* outp = std::getenv("MOLSCF_THREEWAY_OUT");
+  const char* outp = std::getenv("DUSK_THREEWAY_OUT");
   std::ofstream out;
   if (outp) out.open(outp);
   for (const char* name : names) {
@@ -246,21 +246,21 @@ static void three_way(const std::vector<const char*>& names) {
       double ground;
       e_i2_state = run_i2_state(mol, "def2-svp", o, "", &ground).energy;  // the state occ converged to
     }
-    MESSAGE(name, ": molscf ", r.energy, " ORCA ", e_orca, " (molscf - ORCA ", r.energy - e_orca, ") occ ", e_occ, " (molscf - occ ",
+    MESSAGE(name, ": dusk ", r.energy, " ORCA ", e_orca, " (dusk - ORCA ", r.energy - e_orca, ") occ ", e_occ, " (dusk - occ ",
             std::isnan(e_i2_state) ? r.energy - e_occ : e_i2_state - e_occ, std::string(std::isnan(e_i2_state) ? "" : ", occ is in the excited RHF state"), ") ECP matrix ", t_ecp, " s");
     if (out)
       out << name << " " << std::setprecision(14) << r.energy << " " << r.iterations << " " << t_ecp << " " << e_i2_state << "\n";
-    // Reference supported by the evidence: ORCA. Measured |molscf - ORCA| <= 7.9e-9 Eh for all eight ECP molecules (I2 ground
+    // Reference supported by the evidence: ORCA. Measured |dusk - ORCA| <= 7.9e-9 Eh for all eight ECP molecules (I2 ground
     // state 6.5e-10, ICl 4e-10, AuH 7.9e-9, AgH 4.8e-9) and 3.4e-10 for the water control; occ (libecpint) differs from both by
     // up to 6.6e-8 (1.5e-7 for the I2 excited state). ORCA is the judge: asserted at 5e-8 (ECP) and 1e-8 (water).
     CHECK(std::abs(r.energy - e_orca) < (has_ecp ? 5e-8 : 1e-8));
   }
 }
 
-TEST_CASE("ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP (water as no-ECP control), HI and AgH") {
+TEST_CASE("ecp: three-way dusk / ORCA / occ, exact RHF def2-SVP (water as no-ECP control), HI and AgH") {
   three_way({"water", "hi", "agh"});
 }
-TEST_CASE("slow-ecp: three-way molscf / ORCA / occ, exact RHF def2-SVP, all molecules and iodobenzene") {
+TEST_CASE("slow-ecp: three-way dusk / ORCA / occ, exact RHF def2-SVP, all molecules and iodobenzene") {
   three_way({"water", "hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl", "iodobenzene"});
 }
 
@@ -278,18 +278,18 @@ TEST_CASE("ecp: core Hamiltonian is symmetric, electron count is Z - ncore - cha
     double asym = 0;
     for (std::size_t i = 0; i < H.rows; ++i)
       for (std::size_t j = 0; j < i; ++j) asym = std::max(asym, std::abs(H(i, j) - H(j, i)));
-    CHECK(asym == 0.0);  // gtoint's ECP is exactly symmetric and the other terms are symmetric to rounding
+    CHECK(asym == 0.0);  // bite's ECP is exactly symmetric and the other terms are symmetric to rounding
     const Result r = scf.run();
     CHECK(r.wfn.nalpha + r.wfn.nbeta == 53 + 1 - 28 - charge);
     CHECK(r.converged);
-    const auto U = gtoint::ecp(scf.basis(), scf.ecp());
+    const auto U = bite::ecp(scf.basis(), scf.ecp());
     double usym = 0, unorm = 0;
     for (std::size_t i = 0; i < H.rows; ++i)
       for (std::size_t j = 0; j < H.rows; ++j) usym = std::max(usym, std::abs(U[i * H.rows + j] - U[j * H.rows + i])), unorm = std::max(unorm, std::abs(U[i * H.rows + j]));
     CHECK(usym == 0.0);
     CHECK(unorm > 1e-3);
     // nuclear repulsion between z_eff charges
-    CHECK(r.components.at("nuclear") == doctest::Approx(25.0 * 1.0 / (1.609 * gtoint::bohr_per_angstrom)).epsilon(1e-12));
+    CHECK(r.components.at("nuclear") == doctest::Approx(25.0 * 1.0 / (1.609 * bite::bohr_per_angstrom)).epsilon(1e-12));
   }
 }
 
@@ -368,7 +368,7 @@ TEST_CASE("ecp: Molden output has the [Pseudo] section with z_eff, [Atoms] keeps
   SCF scf(m, basis, hf_opts());
   scf.set_ecp(load_ecp(m, "def2-svp"));
   const Result r = scf.run();
-  const auto file = std::filesystem::temp_directory_path() / "molscf_test_ecp.molden";
+  const auto file = std::filesystem::temp_directory_path() / "dusk_test_ecp.molden";
   write_molden(file, scf.molecule(), basis, r.wfn);
   const std::string t = slurp(file);
   std::filesystem::remove(file);
@@ -391,44 +391,44 @@ TEST_CASE("ecp: set_ecp rejects bad centres; the C interface attaches an ECP by 
   CHECK_THROWS_AS(scf.set_ecp(c), std::invalid_argument);
 
   const int Z[2] = {53, 1};
-  const double xyz[6] = {0, 0, 0, 0, 0, 1.609 * gtoint::bohr_per_angstrom};
-  molscf_scf* h = molscf_create(2, Z, xyz, 0, 1, "def2-svp", nullptr);
+  const double xyz[6] = {0, 0, 0, 0, 0, 1.609 * bite::bohr_per_angstrom};
+  dusk_scf* h = dusk_create(2, Z, xyz, 0, 1, "def2-svp", nullptr);
   REQUIRE(h != nullptr);
-  CHECK(molscf_set_ecp(h, "def2-svp") == 1);
-  molscf_options o;
-  molscf_options_default(&o);
+  CHECK(dusk_set_ecp(h, "def2-svp") == 1);
+  dusk_options o;
+  dusk_options_default(&o);
   o.verbosity = 0;
-  molscf_set_options(h, &o);
-  molscf_result res;
+  dusk_set_options(h, &o);
+  dusk_result res;
   res.struct_size = sizeof res;
-  CHECK(molscf_run(h, &res) == 0);
-  molscf_destroy(h);
+  CHECK(dusk_run(h, &res) == 0);
+  dusk_destroy(h);
   Options oc;
   oc.verbosity = 0;
   const Result r = run_ecp(m, "def2-svp", oc);
   CHECK(std::abs(res.energy - r.energy) < 1e-9);
-  CHECK(molscf_set_ecp(nullptr, "def2-svp") < 0);
+  CHECK(dusk_set_ecp(nullptr, "def2-svp") < 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Data: tests/ref/ecp_roundtrip.txt is written from occ's JSON by `python -I tools\convert_occ_basis.py --golden`;
-// the bundled Gaussian94 files, read by gtoint's readers, must give the same numbers.
+// the bundled Gaussian94 files, read by bite's readers, must give the same numbers.
 TEST_CASE("ecp: bundled def2 files round-trip against occ's JSON (exponents, coefficients, ncore)") {
   const auto golden = ref_dir() / "ecp_roundtrip.txt";
   REQUIRE(std::filesystem::exists(golden));
   std::istringstream in(slurp(golden));
   std::string tok;
-  gtoint::BasisSet bs;
-  gtoint::EcpSet es;
+  bite::BasisSet bs;
+  bite::EcpSet es;
   int elements = 0, shells = 0, blocks = 0;
   while (in >> tok) {
     REQUIRE(tok == "BASIS");
     std::string name;
     int Z, ncore, lmax, nsh, nblk;
     in >> name >> Z >> ncore >> lmax >> nsh >> nblk;
-    const auto dir = std::filesystem::path(MOLSCF_TEST_DIR).parent_path() / "data" / "basis";
-    bs = gtoint::load_gaussian94(dir / (name + ".gbs"));
-    es = gtoint::load_gaussian94_ecp(dir / (name + ".gbs"));
+    const auto dir = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis";
+    bs = bite::load_gaussian94(dir / (name + ".gbs"));
+    es = bite::load_gaussian94_ecp(dir / (name + ".gbs"));
     REQUIRE(bs.has_element(Z));
     REQUIRE(es.has_element(Z));
     const auto& p = es.potential(Z);
@@ -474,10 +474,10 @@ TEST_CASE("ecp: bundled def2 files round-trip against occ's JSON (exponents, coe
 }
 
 TEST_CASE("ecp: every element Rb..Rn has an orbital basis and an ECP in def2-svp, def2-tzvp, and a JK fit") {
-  const auto dir = std::filesystem::path(MOLSCF_TEST_DIR).parent_path() / "data" / "basis";
+  const auto dir = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis";
   for (const char* name : {"def2-svp", "def2-tzvp"}) {
-    const auto bs = gtoint::load_gaussian94(dir / (std::string(name) + ".gbs"));
-    const auto es = gtoint::load_gaussian94_ecp(dir / (std::string(name) + ".gbs"));
+    const auto bs = bite::load_gaussian94(dir / (std::string(name) + ".gbs"));
+    const auto es = bite::load_gaussian94_ecp(dir / (std::string(name) + ".gbs"));
     for (int Z = 37; Z <= 86; ++Z) {
       CAPTURE(name);
       CAPTURE(Z);
@@ -487,7 +487,7 @@ TEST_CASE("ecp: every element Rb..Rn has an orbital basis and an ECP in def2-svp
     }
     for (int Z = 1; Z <= 36; ++Z) CHECK(!es.has_element(Z));
   }
-  const auto fit = gtoint::load_gaussian94(dir / "def2-universal-jkfit.gbs");
+  const auto fit = bite::load_gaussian94(dir / "def2-universal-jkfit.gbs");
   for (int Z = 1; Z <= 86; ++Z) CHECK(fit.has_element(Z));
 }
 
@@ -514,26 +514,26 @@ TEST_CASE("slow-ecp: SAD guess for every ECP element Rb..Rn (valence occupations
 TEST_CASE("slow-ecp: ECP matrix wall time (report only): HI, AgH, CH3I, iodobenzene, def2-SVP") {
   struct Case { std::string name; Molecule mol; };
   std::vector<Case> cases = {{"HI", hi()}, {"AgH", agh()}, {"CH3I", ch3i()}};
-  // gtoint::ecp throws for many geometries (radial quadrature); try C-I distances until one works and say which
+  // bite::ecp throws for many geometries (radial quadrature); try C-I distances until one works and say which
   for (double rci : {2.10, 2.11, 2.12, 2.09, 2.13, 2.08, 2.14, 2.07})
     try {
       const Molecule m = iodobenzene(rci);
-      gtoint::ecp(load_basis(m, "def2-svp"), load_ecp(m, "def2-svp"));
+      bite::ecp(load_basis(m, "def2-svp"), load_ecp(m, "def2-svp"));
       cases.push_back({"iodobenzene C-I " + std::to_string(rci), m});
       break;
     } catch (const std::exception& ex) {
-      MESSAGE("iodobenzene C-I ", rci, " A: gtoint::ecp throws: ", ex.what());
+      MESSAGE("iodobenzene C-I ", rci, " A: bite::ecp throws: ", ex.what());
     }
   for (const auto& c : cases) {
     const auto basis = load_basis(c.mol, "def2-svp");
     const auto ecp = load_ecp(c.mol, "def2-svp");
-    gtoint::ExecOptions e1;
+    bite::ExecOptions e1;
     e1.nthreads = 1;
     auto t0 = std::chrono::steady_clock::now();
-    const auto U1 = gtoint::ecp(basis, ecp, e1);
+    const auto U1 = bite::ecp(basis, ecp, e1);
     const double t1 = seconds_since(t0);
     t0 = std::chrono::steady_clock::now();
-    const auto U = gtoint::ecp(basis, ecp);
+    const auto U = bite::ecp(basis, ecp);
     const double tn = seconds_since(t0);
     CHECK(U == U1);  // bit-identical for every thread count
     MESSAGE(c.name, ": nbf = ", basis.nbf(), ", ECP matrix ", t1, " s (1 thread), ", tn, " s (default threads)");
@@ -551,9 +551,9 @@ TEST_CASE("slow-ecp: occ narrowing cases (I atom UHF, AgI two different ECP cent
   CHECK(n == 4);
 }
 
-// Was a known failure (gtoint::ecp threw "radial quadrature did not converge with 1024 points" for many pair geometries) until
-// gtoint 9ae8fb1: two HI molecules 10 angstrom apart, two ECP centres, no bond between them.
-TEST_CASE("ecp: occ 2 x HI far apart (formerly a known failure: gtoint::ecp threw)") {
+// Was a known failure (bite::ecp threw "radial quadrature did not converge with 1024 points" for many pair geometries) until
+// bite 9ae8fb1: two HI molecules 10 angstrom apart, two ECP centres, no bond between them.
+TEST_CASE("ecp: occ 2 x HI far apart (formerly a known failure: bite::ecp threw)") {
   const int n = compare_occ_ecp("occ_ecp_narrow.json", [](const std::string& name) { return name == "hi_hi"; });
   CHECK(n == 1);
 }
@@ -561,13 +561,13 @@ TEST_CASE("ecp: occ 2 x HI far apart (formerly a known failure: gtoint::ecp thre
 // The geometries that used to throw: I-H, I-C and I-I pair distances 2..14 bohr, and iodobenzene with C-I 2.07..2.14 A. Only
 // the ECP matrix is built; it must not throw, be symmetric and finite.
 TEST_CASE("slow-ecp: ECP matrix does not throw for I-H, I-C, I-I at 2..14 bohr and iodobenzene at C-I 2.07..2.14 A") {
-  const double b = gtoint::bohr_per_angstrom;
+  const double b = bite::bohr_per_angstrom;
   auto try_mol = [&](const std::string& label, const Molecule& m, int& tried, int& failed) {
     ++tried;
     try {
-      const gtoint::Basis basis = load_basis(m, "def2-svp");
-      gtoint::ExecOptions e;
-      const std::vector<double> U = gtoint::ecp(basis, load_ecp(m, "def2-svp"), e);
+      const bite::Basis basis = load_basis(m, "def2-svp");
+      bite::ExecOptions e;
+      const std::vector<double> U = bite::ecp(basis, load_ecp(m, "def2-svp"), e);
       const std::size_t n = basis.nbf();
       double asym = 0;
       bool finite = true;

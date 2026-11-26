@@ -6,9 +6,9 @@
 #include <vector>
 
 #include "dft/grid.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf::dft {
+namespace dusk::dft {
 
 struct Functional {
   std::vector<int> ids;  ///< libxc functional ids, summed with weight 1
@@ -25,7 +25,7 @@ class XC {
  public:
   /// cache_mb: AO values and gradients on the grid are kept across evaluate/response calls when they need at most
   /// this many MB (0: recomputed in every call). Results do not depend on it, nor on the thread count.
-  XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads,
+  XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
      double cache_mb = 0);
   ~XC();
   const Functional& functional() const;
@@ -47,4 +47,4 @@ class XC {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace molscf::dft
+}  // namespace dusk::dft

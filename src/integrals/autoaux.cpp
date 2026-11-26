@@ -1,4 +1,4 @@
-#include "molscf/autoaux.hpp"
+#include "dusk/autoaux.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 constexpr double kBetaSmall = 1.8;
@@ -18,7 +18,7 @@ constexpr double kPi = 3.14159265358979323846;
 double gint(int n, double a) { return std::tgamma((n + 1) * 0.5) / (2.0 * std::pow(a, (n + 1) * 0.5)); }
 
 // exponents (bohr^-2) of the auxiliary shells of one atom, grouped as (l, exponent) in the order they are emitted
-std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<const gtoint::Shell*>& shells) {
+std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<const bite::Shell*>& shells) {
   int lmax = 0;
   for (const auto* s : shells) lmax = std::max(lmax, s->l);
   const double inf = std::numeric_limits<double>::infinity();
@@ -68,11 +68,11 @@ std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<c
 
 }  // namespace
 
-gtoint::Basis auto_aux(const Molecule& mol, const gtoint::Basis& orbital) {
-  std::vector<gtoint::Shell> aux;
+bite::Basis auto_aux(const Molecule& mol, const bite::Basis& orbital) {
+  std::vector<bite::Shell> aux;
   for (std::size_t ia = 0; ia < mol.atoms.size(); ++ia) {
     const auto& at = mol.atoms[ia];
-    std::vector<const gtoint::Shell*> mine;
+    std::vector<const bite::Shell*> mine;
     for (const auto& s : orbital.input_shells()) {
       const double d2 = std::pow(s.center[0] - at.position[0], 2) + std::pow(s.center[1] - at.position[1], 2) +
                         std::pow(s.center[2] - at.position[2], 2);
@@ -80,7 +80,7 @@ gtoint::Basis auto_aux(const Molecule& mol, const gtoint::Basis& orbital) {
     }
     if (mine.empty()) throw std::invalid_argument("auto_aux: no orbital shell on atom " + std::to_string(ia));
     for (const auto& [l, a] : element_exponents(at.Z, mine)) {
-      gtoint::Shell s;
+      bite::Shell s;
       s.l = l;
       s.center = at.position;
       s.exponents = {a};
@@ -89,7 +89,7 @@ gtoint::Basis auto_aux(const Molecule& mol, const gtoint::Basis& orbital) {
       aux.push_back(std::move(s));
     }
   }
-  return gtoint::Basis(std::move(aux), gtoint::Angular::Spherical);
+  return bite::Basis(std::move(aux), bite::Angular::Spherical);
 }
 
-}  // namespace molscf
+}  // namespace dusk

@@ -7,7 +7,7 @@ bench\run_bench.py` (coordinator).
 
 Setup for everything below unless stated: def2-SVP, RI with def2-universal-jkfit (J only for pure functionals, J and K
 for B3LYP), grid level 3, default `Options` (SecondOrder::Auto, SAD guess, default Convergence), 8 threads,
-`molscf_bench` built `win-clang-release`.
+`dusk_bench` built `win-clang-release`.
 
 ## (A) Convergence defect: the second iteration was a bare Roothaan step
 
@@ -27,7 +27,7 @@ Diagnosis (measured, `bench_scf` `BENCH_OPTS`, and the test below):
   density wins the ADIIS model, the step reproduces D1 for 7 iterations until the guess vector drops out; with CDIIS
   only, iteration 2 still rises 7.6 Eh.
 - occ (same geometry, PBE, RI-J, its own SOAD guess) rises 1.0 Eh at its iteration 2 and converges in 14 iterations;
-  molscf with DIIS only (`second_order=off`) converged in 15 after the 8.6 Eh rise.
+  dusk with DIIS only (`second_order=off`) converged in 15 after the 8.6 Eh rise.
 
 Fix (`SCF::Impl::run`, DIIS branch): when the DIIS history holds one vector (the first step, or the first after a
 fallback from TRAH) and no fixed or dynamic damping is active, D_new = D + lambda (D_Roothaan - D) with lambda =
@@ -179,7 +179,7 @@ Every difference is below 1e-10 Eh (requirement for reordering: 1e-9). The 1-thr
 paths are bit-identical (E, Vxc and response for lda/pbe/r2scan, RKS and UKS: test `dft: AO cache and thread count do
 not change E_xc, Vxc or the response`). The density-skip of 3. is exact by construction (libxc's own threshold).
 
-## Needed from gtoint
+## Needed from bite
 
 - A per-block shell-pair envelope max_{r in block} |chi_mu(r) chi_nu(r)| (and with one gradient), rigorous, for the
   incremental-XC bound and for screening D blocks; the point_potential code already has the pair envelope.

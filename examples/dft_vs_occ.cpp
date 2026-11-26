@@ -1,7 +1,7 @@
 // dft_vs_occ <occ_*.json> <grid|-> <level> <ri 0|1> [methods,comma] [names,comma] [basis]
-// molscf (tight SCF, optional RI-J/def2-universal-jkfit) minus the occ reference energies of a tests/ref JSON file.
+// dusk (tight SCF, optional RI-J/def2-universal-jkfit) minus the occ reference energies of a tests/ref JSON file.
 // grid: occ grid of the entries to use ("default"/"fine"), "-" = no filter (HF file). CSV on stdout:
-// name,basis,method,occ_grid,level,ri,converged,molscf,occ,diff
+// name,basis,method,occ_grid,level,ri,converged,dusk,occ,diff
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -9,7 +9,7 @@
 #include <sstream>
 #include <string>
 
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
 namespace {
 std::string field(const std::string& obj, const std::string& key) {
@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
     std::puts("usage: dft_vs_occ <occ_*.json> <grid|-> <level> <ri 0|1> [methods] [names] [basis]");
     return 2;
   }
-  using namespace molscf;
+  using namespace dusk;
   const std::filesystem::path json = argv[1], dir = json.parent_path();
   const std::string grid = argv[2];
   const int level = std::atoi(argv[3]);

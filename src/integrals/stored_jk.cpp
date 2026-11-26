@@ -2,16 +2,16 @@
 #include <stdexcept>
 #include <string>
 
-#include <gtoint/stored_jk.hpp>
+#include <bite/stored_jk.hpp>
 
 #include "core/timer.hpp"
 #include "integrals/jk_builders.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
-gtoint::ExecOptions exec(const Options& opt, double omega) {
-  gtoint::ExecOptions e;
+bite::ExecOptions exec(const Options& opt, double omega) {
+  bite::ExecOptions e;
   e.nthreads = opt.threads;
   e.screening.threshold = opt.integral_threshold;  // storage threshold at creation, quartet skipping at contraction
   e.omega = omega;
@@ -23,36 +23,36 @@ std::size_t budget(const Options& opt) { return static_cast<std::size_t>(opt.mem
 }  // namespace
 
 struct StoredJK::Impl {
-  gtoint::ExecOptions exec;
-  std::optional<gtoint::StoredJK> jk;
+  bite::ExecOptions exec;
+  std::optional<bite::StoredJK> jk;
 };
 
-std::size_t stored_jk_bytes(const gtoint::Basis& basis, const Options& opt, double omega) {
-  return gtoint::StoredJK::bytes_needed(basis, exec(opt, omega));
+std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double omega) {
+  return bite::StoredJK::bytes_needed(basis, exec(opt, omega));
 }
 
-JKMethod resolve_jk_method(const gtoint::Basis& basis, bool has_aux, const Options& opt, double omega) {
+JKMethod resolve_jk_method(const bite::Basis& basis, bool has_aux, const Options& opt, double omega) {
   if (opt.jk != JKMethod::Auto) return opt.jk;
   if (has_aux) return JKMethod::RI;
   return static_cast<double>(stored_jk_bytes(basis, opt, omega)) <= opt.memory_mb * 1048576.0 ? JKMethod::Stored : JKMethod::Direct;
 }
 
-StoredJK::StoredJK(const gtoint::Basis& basis, const Options& opt, double omega) : p_(std::make_unique<Impl>()) {
+StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, double omega) : p_(std::make_unique<Impl>()) {
   Timer tm("stored_eri_setup");
   p_->exec = exec(opt, omega);
-  p_->jk = gtoint::StoredJK::create(basis, p_->exec, budget(opt));
+  p_->jk = bite::StoredJK::create(basis, p_->exec, budget(opt));
   if (!p_->jk) {
-    const std::size_t need = gtoint::StoredJK::bytes_needed(basis, p_->exec);
+    const std::size_t need = bite::StoredJK::bytes_needed(basis, p_->exec);
     throw std::runtime_error("StoredJK needs " + std::to_string(need / 1048576 + 1) + " MB for " + std::to_string(basis.nbf()) +
                              " basis functions, Options::memory_mb is " + std::to_string(opt.memory_mb));
   }
 }
 
-StoredJK::StoredJK(const gtoint::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega)
+StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega)
     : p_(std::make_unique<Impl>()) {
   p_->exec = exec(opt, omega);
   std::string reason;
-  p_->jk = gtoint::StoredJK::load(file, basis, p_->exec, budget(opt), &reason);
+  p_->jk = bite::StoredJK::load(file, basis, p_->exec, budget(opt), &reason);
   if (!p_->jk) throw std::runtime_error("StoredJK: cannot use " + file.string() + ": " + reason);
 }
 
@@ -77,4 +77,4 @@ void StoredJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::
   if (K) split(k, *K);
 }
 
-}  // namespace molscf
+}  // namespace dusk

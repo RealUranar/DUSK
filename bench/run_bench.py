@@ -1,8 +1,8 @@
-"""Benchmark driver for molscf (and occ). Python 3.12, standard library only; run with `python -I bench\\run_bench.py`.
+"""Benchmark driver for dusk (and occ). Python 3.12, standard library only; run with `python -I bench\\run_bench.py`.
 
-  python -I bench\\run_bench.py --suite baseline --tag baseline            # molscf profile table, threads 8 and 24
+  python -I bench\\run_bench.py --suite baseline --tag baseline            # dusk profile table, threads 8 and 24
   python -I bench\\run_bench.py --suite scaling  --tag scaling             # one medium case, threads 1..32
-  python -I bench\\run_bench.py --suite occ      --tag occ                 # molscf vs occ, interleaved
+  python -I bench\\run_bench.py --suite occ      --tag occ                 # dusk vs occ, interleaved
   python -I bench\\run_bench.py --summary bench\\results\\<file>.csv         # tables from an existing CSV
   options: --repeats N (default 5), --only SUBSTRING (case label filter), --list, --dry
 
@@ -10,7 +10,7 @@ Method (see docs\\performance-baseline.md): every case runs in a fresh process, 
 (round 1 of every case, then round 2 of every case, ...), never case-by-case, so slow drifts of the machine hit all cases
 alike. Per run the driver samples the whole-machine CPU load (GetSystemTimes) and subtracts the CPU time of the child
 (GetProcessTimes): "other load" is what the rest of the machine was doing. Peak memory is the child's peak working set
-(molscf_bench reads PeakWorkingSetSize of its own process; for occ the driver reads it from the process handle).
+(dusk_bench reads PeakWorkingSetSize of its own process; for occ the driver reads it from the process handle).
 Repeats: --repeats for cases whose first run takes < 30 s, at most 3 below 150 s, at most 2 above (n is in every table).
 Statistics: median, and a 95 % t-interval of the mean (t quantiles for n-1 degrees of freedom, table below); the occ ratio
 is formed per round (A and B of the same round) and its interval is a t-interval on the log ratios.
@@ -33,7 +33,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BENCH = ROOT / "build" / "win-clang-release" / "molscf_bench.exe"
+BENCH = ROOT / "build" / "win-clang-release" / "dusk_bench.exe"
 GEOM = ROOT / "bench" / "geom"
 GENGEOM = ROOT / "build" / "bench_scratch" / "geom"   # generated polyglycines of the size series
 RESULTS = ROOT / "bench" / "results"
@@ -234,7 +234,7 @@ def bench_header():
     return subprocess.run([str(BENCH), "--header"], capture_output=True, text=True).stdout.strip().split(",")
 
 
-def run_molscf(c, rnd, tag_dir, header, conv=None):
+def run_dusk(c, rnd, tag_dir, header, conv=None):
     out = tag_dir / f"{c['label'].replace('/', '_')}_{rnd}.csv"
     cmd = [str(BENCH), str(xyz_of(c["mol"])), c["basis"], c["method"], c["jk"], c["aux"], str(c["threads"]),
            str(c["grid"]), "1", conv or c["conv"], str(MEM_MB)]
@@ -253,7 +253,7 @@ def write_rows(path, rows):
         w.writerows(rows)
 
 
-def meta(c, rnd, r, status, tool="molscf"):
+def meta(c, rnd, r, status, tool="dusk"):
     return {"label": c["label"], "tool": tool, "round": rnd, "status": status, "proc_wall_s": f"{r['wall']:.3f}",
             "load_before_pct": f"{r['load_before']:.1f}", "other_load_mean_pct": f"{r['other_mean']:.1f}",
             "other_load_max_pct": f"{r['other_max']:.1f}", "total_load_mean_pct": f"{r['total_mean']:.1f}", "driver_peak_ws_mb": f"{r['ws']:.0f}"}
@@ -273,7 +273,7 @@ def run_suite(cases, repeats, tag, dry):
             if dry:
                 print("would run", c["label"], "round", rnd)
                 continue
-            r, row, status, out = run_molscf(c, rnd, d, header)
+            r, row, status, out = run_dusk(c, rnd, d, header)
             rec = {**meta(c, rnd, r, status), **(row or {})}
             rows.append(rec)
             print(f"[{rnd}/{repeats}] {c['label']:36s} {status:7s} wall {r['wall']:8.1f} s  other load {r['other_mean']:5.1f} %", flush=True)
@@ -357,11 +357,11 @@ def suite_occ(repeats, tag, dry, only=""):
     groups = [(c, c["threads"]) for c in cases + thr24 if only in f"{c['label']}/t{c['threads']}"]
     if dry:
         for c, t in groups:
-            print("would run occ + molscf(occ-conv) + molscf(default conv)", c["label"], "threads", t)
+            print("would run occ + dusk(occ-conv) + dusk(default conv)", c["label"], "threads", t)
         return
     rows_m, rows_o = [], []
     eelec = {}
-    # warm-up round (not in the statistics): occ gives E_elec for the occ-like convergence threshold of molscf
+    # warm-up round (not in the statistics): occ gives E_elec for the occ-like convergence threshold of dusk
     for c, t in groups:
         cc = dict(c, threads=t, label=c["label"] + f"/t{t}")
         r, rec, status = run_occ(cc, 0, d)
@@ -370,18 +370,18 @@ def suite_occ(repeats, tag, dry, only=""):
     for rnd in range(1, repeats + 1):
         for c, t in groups:
             cc = dict(c, threads=t, label=c["label"] + f"/t{t}")
-            # A = occ, B = molscf with occ-like convergence, C = molscf default convergence (threads 8 only), same round
+            # A = occ, B = dusk with occ-like convergence, C = dusk default convergence (threads 8 only), same round
             r, rec, status = run_occ(cc, rnd, d)
             rows_o.append({**meta(cc, rnd, r, status, "occ"), **rec, "proc_wall_s": f"{r['wall']:.3f}", "own_exit": int(r["own_exit"])})
             print(f"[{rnd}/{repeats}] occ    {cc['label']:34s} {status:7s} wall {r['wall']:7.1f} s scf {rec['occ_scf_s']} it {rec['occ_iterations']}", flush=True)
             conv = f"occ:{eelec[cc['label']]}"
-            r, row, status, _ = run_molscf(cc, rnd, d, header, conv=conv)
-            rows_m.append({**meta(cc, rnd, r, status, "molscf-occconv"), **(row or {})})
-            print(f"[{rnd}/{repeats}] molscf {cc['label']:34s} {status:7s} wall {r['wall']:7.1f} s", flush=True)
+            r, row, status, _ = run_dusk(cc, rnd, d, header, conv=conv)
+            rows_m.append({**meta(cc, rnd, r, status, "dusk-occconv"), **(row or {})})
+            print(f"[{rnd}/{repeats}] dusk {cc['label']:34s} {status:7s} wall {r['wall']:7.1f} s", flush=True)
             if t == 8:
-                r, row, status, _ = run_molscf(cc, rnd, d, header)
-                rows_m.append({**meta(cc, rnd, r, status, "molscf-default"), **(row or {})})
-                print(f"[{rnd}/{repeats}] molscf {cc['label']:34s} {status:7s} wall {r['wall']:7.1f} s (default conv)", flush=True)
+                r, row, status, _ = run_dusk(cc, rnd, d, header)
+                rows_m.append({**meta(cc, rnd, r, status, "dusk-default"), **(row or {})})
+                print(f"[{rnd}/{repeats}] dusk {cc['label']:34s} {status:7s} wall {r['wall']:7.1f} s (default conv)", flush=True)
             write_rows(RESULTS / f"{day}_{tag}.csv", rows_m)
             write_rows(RESULTS / f"{day}_{tag}_occ.csv", rows_o)
     print("wrote", RESULTS / f"{day}_{tag}.csv", "and _occ.csv")
@@ -457,10 +457,10 @@ def summarize(path):
               + ", ".join(f"{k} {v:.0f}%" for k, v in top))
 
 
-# who executes the time of a section, as seen from outside the call (gtoint internals are not profiled):
-#   gtoint = gtoint calls, mkl = MKL BLAS/LAPACK called from our code, libxc, ours = our loops, mixed = several
-CATEGORY = {"one_electron": "gtoint", "ri_fitter": "gtoint", "ri_btensor": "gtoint", "stored_eri_setup": "gtoint",
-            "ri_fit_coulomb": "gtoint", "exact_k": "gtoint", "ri_j": "mkl", "ri_k_factor": "mkl", "ri_k_dgemm": "mkl",
+# who executes the time of a section, as seen from outside the call (bite internals are not profiled):
+#   bite = bite calls, mkl = MKL BLAS/LAPACK called from our code, libxc, ours = our loops, mixed = several
+CATEGORY = {"one_electron": "bite", "ri_fitter": "bite", "ri_btensor": "bite", "stored_eri_setup": "bite",
+            "ri_fit_coulomb": "bite", "exact_k": "bite", "ri_j": "mkl", "ri_k_factor": "mkl", "ri_k_dgemm": "mkl",
             "ri_k_dsyrk": "mkl", "fock_diag": "mkl", "commutator": "mkl", "ri_k": "ours", "ri_k_unpack": "ours",
             "grid_build": "ours", "xc_setup": "ours", "xc_alloc": "ours", "xc_reduce": "ours", "diis": "ours",
             "second_order": "ours", "perturbation_eval": "ours", "xc": "ours", "xc_response": "ours", "guess": "mixed",
@@ -479,10 +479,10 @@ def categories(r, jk):
         if name == "xc_blocks":
             c = {k: f(r["c_" + k]) for k in ("ao_values", "density", "libxc", "vxc_assembly")}
             s = sum(c.values()) or 1.0
-            add("gtoint", v * c["ao_values"] / s), add("libxc", v * c["libxc"] / s)
+            add("bite", v * c["ao_values"] / s), add("libxc", v * c["libxc"] / s)
             add("mkl", v * (c["density"] + c["vxc_assembly"]) / s)  # dgemm plus our loops over the block, not separable
         elif name == "jk_build":
-            add("gtoint" if jk == "direct" else "ours", v)
+            add("bite" if jk == "direct" else "ours", v)
         else:
             add(CATEGORY.get(name, "ours"), v)
     add("ours", f(r["t_untimed"]))
@@ -501,10 +501,10 @@ def hotspots(path):
 def summarize_occ(mpath, opath):
     m = [r for r in read(mpath) if r.get("status") == "ok"]
     o = [r for r in read(opath) if r.get("status") == "ok" and r["round"] != "0"]
-    mo = group([r for r in m if r["tool"] == "molscf-occconv"])
-    md = group([r for r in m if r["tool"] == "molscf-default"])
+    mo = group([r for r in m if r["tool"] == "dusk-occconv"])
+    md = group([r for r in m if r["tool"] == "dusk-default"])
     og = group(o)
-    print("\nmolscf(occ-like convergence) vs occ, paired per round; ratio = molscf / occ, median [95 % t-interval on log ratios] (n)")
+    print("\ndusk(occ-like convergence) vs occ, paired per round; ratio = dusk / occ, median [95 % t-interval on log ratios] (n)")
     print(f"{'case':30s} {'occ SCF s':>9s} {'occ proc s':>10s} {'ms run s':>9s} {'ms total s':>10s} {'it ms/occ':>9s} "
           f"{'run/SCF':>22s} {'total/proc':>22s} {'per-iter':>22s}")
     for label, orows in og.items():
@@ -525,7 +525,7 @@ def summarize_occ(mpath, opath):
         print(f"{label:30s} {statistics.median(b):9.3f} {statistics.median(b2):10.2f} {statistics.median(a):9.2f} "
               f"{statistics.median(a2):10.2f} {statistics.median(ia):4.0f}/{statistics.median(ib):<4.0f} {fmt(r1)} {fmt(r2)} {fmt(r3)}")
     for label, rs in md.items():
-        print(f"  molscf default convergence {label}: wall_run median {statistics.median([f(r['wall_run']) for r in rs]):.2f} s, "
+        print(f"  dusk default convergence {label}: wall_run median {statistics.median([f(r['wall_run']) for r in rs]):.2f} s, "
               f"iterations {statistics.median([f(r['iterations']) for r in rs]):.0f} (n={len(rs)})")
 
 
@@ -533,7 +533,7 @@ def summarize_occ(mpath, opath):
 # Groups in priority order: a occ comparison, c thread scaling, b method matrix, d option A/B, e size scaling.
 LOCK = Path(r"D:\bench_running.lock")   # shared with the other project's timing run
 GROUPS = ["a", "c", "b", "d", "e"]
-GROUP_TITLE = {"a": "a  molscf vs occ (headline)", "c": "c  thread scaling, sucrose def2-SVP", "b": "b  method/backend matrix (molscf)",
+GROUP_TITLE = {"a": "a  dusk vs occ (headline)", "c": "c  thread scaling, sucrose def2-SVP", "b": "b  method/backend matrix (dusk)",
                "d": "d  effect of options (interleaved A/B)", "e": "e  size scaling, polyglycines"}
 PAUSE_S = 5           # between two runs
 OVERHEAD_S = 9        # per run in the estimate: pause + load check + process start (an estimate)
@@ -581,7 +581,7 @@ def mk(plan, group, block, arm, tool, mol, basis, mname, thr, conv="default", gr
         est = est_ms(mol, basis, mname, thr, opts) * (1.5 if thr <= 8 else 2.5)
     it = dict(id=iid, group=group, block=block, arm=arm, tool=tool, mol=mol, basis=basis, mname=mname, method=meth, jk=jk, thr=thr,
               conv=conv, grid=grid, mem=mem, opts=opts, est=est, skip=skip or SKIP_FIRST_S[group], paired=paired,
-              timeout=int(min(2400, max(600 if tool == "molscf" else 900, 5 * est))), slug=f"i{len(plan['items']):03d}")
+              timeout=int(min(2400, max(600 if tool == "dusk" else 900, 5 * est))), slug=f"i{len(plan['items']):03d}")
     plan["seen"].add(iid)
     plan["items"].append(it)
     return it
@@ -597,12 +597,12 @@ def add_block(plan, group, name, items, paired=True, monotone=False, reps_cap=No
 
 def build_plan(only=""):
     P = dict(items=[], blocks=[], seen=set(), excluded=[])
-    # a: occ comparison. Arms in one round: occ, molscf with occ-like convergence (E_elec from occ's run of the same round), molscf default
+    # a: occ comparison. Arms in one round: occ, dusk with occ-like convergence (E_elec from occ's run of the same round), dusk default
     def occ_block(mol, mname, thr, skip=None, cap=None):
         b = f"a/{mol}/{mname}/t{thr}"
         add_block(P, "a", b, [mk(P, "a", b, "occ", "occ", mol, "def2-svp", mname, thr, conv="-", skip=skip),
-                              mk(P, "a", b, "ms-occconv", "molscf", mol, "def2-svp", mname, thr, conv="occ", skip=skip),
-                              mk(P, "a", b, "ms-default", "molscf", mol, "def2-svp", mname, thr, skip=skip)], reps_cap=cap)
+                              mk(P, "a", b, "ms-occconv", "dusk", mol, "def2-svp", mname, thr, conv="occ", skip=skip),
+                              mk(P, "a", b, "ms-default", "dusk", mol, "def2-svp", mname, thr, skip=skip)], reps_cap=cap)
     for mol, thr in (("alanine", 8), ("alanine", 24), ("sucrose", 8), ("sucrose", 24)):
         for mname in ("hf-ri", "pbe-ri", "b3lyp-ri", "r2scan-ri"):
             if mname == "r2scan-ri" and mol == "sucrose" and thr == 8:   # trimmed for the 4.75 h budget; the t24 pair is kept
@@ -612,13 +612,13 @@ def build_plan(only=""):
     if est_ms("gly15", "def2-svp", "hf-ri", 24) * 2.5 <= 600:   # gly15 only where a single run (occ included) stays under 10 min at 24 threads
         occ_block("gly15", "hf-ri", 24, skip=600, cap=2)
     else:
-        P["excluded"].append(f"a/gly15/hf-ri/t24: occ estimate {est_ms('gly15', 'def2-svp', 'hf-ri', 24) * 2.5:.0f} s > 10 min (molscf alone: group e)")
+        P["excluded"].append(f"a/gly15/hf-ri/t24: occ estimate {est_ms('gly15', 'def2-svp', 'hf-ri', 24) * 2.5:.0f} s > 10 min (dusk alone: group e)")
     # c: thread scaling (opts marker grp=c keeps these runs apart from the identical case in group a)
     for mname in ("hf-ri", "hf-direct", "pbe-ri", "b3lyp-ri"):
         b = f"c/sucrose/{mname}"
-        add_block(P, "c", b, [mk(P, "c", b, f"t{t}", "molscf", "sucrose", "def2-svp", mname, t, opts="grp=c", paired=False)
+        add_block(P, "c", b, [mk(P, "c", b, f"t{t}", "dusk", "sucrose", "def2-svp", mname, t, opts="grp=c", paired=False)
                               for t in ((4, 8, 12, 16, 24, 32) if mname == "hf-direct" else (1, 2, 4, 8, 12, 16, 24, 32))], paired=False)   # hf-direct: 1 and 2 threads = 9 and 4.5 min per run, left out; efficiency is then relative to 4 threads
-    # b: method matrix (cases identical to a's molscf default arm are not run twice: the summary reads them from a)
+    # b: method matrix (cases identical to a's dusk default arm are not run twice: the summary reads them from a)
     for mol, basis, thr, ms in [("alanine", "def2-svp", 8, ("hf-direct", "hf-stored", "hf-ri", "pbe-ri", "b3lyp-ri", "r2scan-ri", "wb97x-ri")),
                                 ("alanine", "def2-svp", 24, ("hf-direct", "hf-stored", "hf-ri", "pbe-ri", "b3lyp-ri", "r2scan-ri", "wb97x-ri")),
                                 ("sucrose", "def2-svp", 8, ("hf-direct", "hf-stored", "wb97x-ri")),
@@ -631,12 +631,12 @@ def build_plan(only=""):
             if mol == "gly15" and est_ms(mol, basis, m, thr) > 600:
                 P["excluded"].append(f"{b}/{m}: estimate {est_ms(mol, basis, m, thr):.0f} s > 10 min")
                 continue
-            its.append(mk(P, "b", b, m, "molscf", mol, basis, m, thr, paired=False))
+            its.append(mk(P, "b", b, m, "dusk", mol, basis, m, thr, paired=False))
         add_block(P, "b", b, its, paired=False)
     # d: options, each an interleaved A/B (24 threads, the production setting); marker ab=<block> keeps arms unique
     def ab(name, mol, mname, arms, thr=24, basis="def2-svp", grid=3):
         b = f"d/{name}/{mol}/{mname}"
-        add_block(P, "d", b, [mk(P, "d", b, an, "molscf", mol, basis, mname, thr, grid=grid, mem=mem, opts=(o + " " if o else "") + f"ab={name}")
+        add_block(P, "d", b, [mk(P, "d", b, an, "dusk", mol, basis, mname, thr, grid=grid, mem=mem, opts=(o + " " if o else "") + f"ab={name}")
                               for an, o, mem in arms])
     for mol, mem_small, ms in (("sucrose", 3000, ("pbe-ri",)), ("alanine", 1000, ("pbe-ri",))):
         for m in ms:
@@ -644,7 +644,7 @@ def build_plan(only=""):
     for mol in ("sucrose", "alanine"):
         ab("incremental", mol, "hf-direct", [("incr-on", "incremental=1", MEM_MB), ("incr-off", "incremental=0", MEM_MB)])
     b = "d/grid/sucrose/pbe-ri"
-    add_block(P, "d", b, [mk(P, "d", b, f"grid{g}", "molscf", "sucrose", "def2-svp", "pbe-ri", 24, grid=g, opts="ab=grid") for g in (2, 3, 4)])
+    add_block(P, "d", b, [mk(P, "d", b, f"grid{g}", "dusk", "sucrose", "def2-svp", "pbe-ri", 24, grid=g, opts="ab=grid") for g in (2, 3, 4)])
     for mol, m in (("sucrose", "hf-ri"), ("sucrose", "pbe-ri")):
         ab("secondorder", mol, m, [("so-auto", "second_order=auto", MEM_MB), ("so-off", "second_order=off", MEM_MB), ("so-on", "second_order=on", MEM_MB)])
     for mol, m in (("sucrose", "hf-ri"), ("alanine", "pbe-ri")):
@@ -661,7 +661,7 @@ def build_plan(only=""):
             if RI_GB(nbf) > 95:
                 P["excluded"].append(f"{b}/gly{n}: estimated {RI_GB(nbf):.0f} GB")
                 continue
-            its.append(mk(P, "e", b, f"gly{n}", "molscf", f"gly{n}", "def2-svp", m, 24, opts="grp=e", paired=False))
+            its.append(mk(P, "e", b, f"gly{n}", "dusk", f"gly{n}", "def2-svp", m, 24, opts="grp=e", paired=False))
         add_block(P, "e", b, its, paired=False, monotone=True)
     if only:
         P["blocks"] = [dict(b, items=[i for i in b["items"] if only in i["id"]]) for b in P["blocks"]]
@@ -676,10 +676,10 @@ def plan_smoke():
     P = dict(items=[], blocks=[], seen=set(), excluded=[])
     BASE8[("water", "sto-3g")] = {"hf-direct": 0.1, "hf-ri": 0.1}
     b = "c/water/hf-direct"
-    add_block(P, "c", b, [mk(P, "c", b, f"t{t}", "molscf", "water", "sto-3g", "hf-direct", t, opts="grp=c", paired=False) for t in (1, 2)], paired=False)
+    add_block(P, "c", b, [mk(P, "c", b, f"t{t}", "dusk", "water", "sto-3g", "hf-direct", t, opts="grp=c", paired=False) for t in (1, 2)], paired=False)
     b = "d/uhf/water/hf-ri"
-    add_block(P, "d", b, [mk(P, "d", b, "rhf", "molscf", "water", "sto-3g", "hf-ri", 2, opts="uhf=0 ab=uhf"),
-                          mk(P, "d", b, "uhf", "molscf", "water", "sto-3g", "hf-ri", 2, opts="uhf=1 ab=uhf")])
+    add_block(P, "d", b, [mk(P, "d", b, "rhf", "dusk", "water", "sto-3g", "hf-ri", 2, opts="uhf=0 ab=uhf"),
+                          mk(P, "d", b, "uhf", "dusk", "water", "sto-3g", "hf-ri", 2, opts="uhf=1 ab=uhf")])
     return P
 
 
@@ -704,7 +704,7 @@ def block_runs(b, max_reps=None):
 
 def print_budget(P, budget_h, max_reps=None):
     print("\nPLAN (priority order). Estimated durations come from the indicative timings in docs\\performance-*.md (loaded machine,")
-    print("8 thread equivalents scaled by thread count; occ = 1.5x (8 threads) / 2.5x (24 threads) the molscf RI time: a GUESS).")
+    print("8 thread equivalents scaled by thread count; occ = 1.5x (8 threads) / 2.5x (24 threads) the dusk RI time: a GUESS).")
     totals = {}
     for b in P["blocks"]:
         runs, sec = block_runs(b, max_reps)
@@ -995,7 +995,7 @@ def overnight(a):
         if note:
             Log.w("NOTE: " + note)
         if not BENCH.exists():
-            sys.exit(f"molscf_bench missing: {BENCH}")
+            sys.exit(f"dusk_bench missing: {BENCH}")
         if any(i["tool"] == "occ" for i in P["items"]) and not OCC_EXE.exists():
             sys.exit(f"NoSpherA2.exe missing: {OCC_EXE}")
         ensure_geoms(P)
@@ -1063,7 +1063,7 @@ def rat(t, d=2):
 
 
 def val(r, k):
-    """run / total / it for one row, molscf or occ."""
+    """run / total / it for one row, dusk or occ."""
     if r["tool"] == "occ":
         run, tot, it = f(r.get("occ_scf_s")), f(r.get("proc_wall_s")), f(r.get("occ_iterations"))
     else:
@@ -1125,9 +1125,9 @@ def summarize_overnight(path, no_warmup=False):
         byitem.setdefault(r["item"], []).append(r)
 
     # a: occ
-    out += ["## a. molscf vs occ (same basis def2-SVP, def2-universal-jkfit, same threads)", "",
-            "occ SCF s = occ's own 'SCF energy converged after' time; occ proc s = process wall time; molscf run = SCF::run, total = construction + run. "
-            "ms-occconv = molscf with occ's convergence rule (E_elec from occ), ms-default = molscf default convergence. Ratios molscf/occ. "
+    out += ["## a. dusk vs occ (same basis def2-SVP, def2-universal-jkfit, same threads)", "",
+            "occ SCF s = occ's own 'SCF energy converged after' time; occ proc s = process wall time; dusk run = SCF::run, total = construction + run. "
+            "ms-occconv = dusk with occ's convergence rule (E_elec from occ), ms-default = dusk default convergence. Ratios dusk/occ. "
             "DFT grids differ between the programs (unequal work).", ""]
     blocks = {}
     for r in ok:
@@ -1169,11 +1169,11 @@ def summarize_overnight(path, no_warmup=False):
         out += [f"**{b[2:]}** (speed-up relative to {thr[0]} thread(s))", ""] + md_table(["threads", "total s", "speed-up", "efficiency", "iterations", "peak GB"] + [s[2:] for s in secs], rows) + [""]
 
     # b: matrix
-    out += ["## b. method/backend matrix (molscf, default options, grid 3); includes the default arm of group a", "",
+    out += ["## b. method/backend matrix (dusk, default options, grid 3); includes the default arm of group a", "",
             "total = construction + run; s/iter = run / iterations; sections = the 4 largest exclusive section times (s, median).", ""]
     mat = {}
     for r in ok:
-        if r["tool"] == "molscf" and r["case_conv"] == "default" and r["case_opts"] == "" and r["group"] in ("a", "b"):
+        if r["tool"] == "dusk" and r["case_conv"] == "default" and r["case_opts"] == "" and r["group"] in ("a", "b"):
             mat.setdefault((r["case_mol"], r["case_basis"], r["case_method"] + "-" + r["case_jk"], int(r["case_threads"])), []).append(r)
     rows = []
     for k in sorted(mat):
@@ -1241,8 +1241,8 @@ def main():
     ap.add_argument("--dry", action="store_true", help="print what would run; overnight: plan and time budget")
     ap.add_argument("--summary")
     ap.add_argument("--no-warmup", action="store_true", help="summary without the first run of every case")
-    ap.add_argument("--hotspots", help="CSV file: share of the time by gtoint / mkl / libxc / ours")
-    ap.add_argument("--bench-exe", help="molscf_bench.exe to use instead of build\\win-clang-release\\molscf_bench.exe")
+    ap.add_argument("--hotspots", help="CSV file: share of the time by bite / mkl / libxc / ours")
+    ap.add_argument("--bench-exe", help="dusk_bench.exe to use instead of build\\win-clang-release\\dusk_bench.exe")
     # overnight table
     ap.add_argument("--resume", action="store_true", help="overnight: continue the newest <date>_<tag>.csv, skipping (case, round) pairs already in it")
     ap.add_argument("--start-at", help="overnight: HH:MM local (default 01:30; a time already passed today means tomorrow), or 'now'")
@@ -1289,7 +1289,7 @@ def main():
     if a.table in ("overnight", "smoke"):
         return overnight(a)
     if not BENCH.exists():
-        sys.exit(f"build molscf_bench first: {BENCH}")
+        sys.exit(f"build dusk_bench first: {BENCH}")
     if a.table == "full":
         run_suite(suite_baseline(), a.repeats, a.tag + "_baseline", a.dry)
         run_suite(suite_scaling(), a.repeats, a.tag + "_scaling", a.dry)

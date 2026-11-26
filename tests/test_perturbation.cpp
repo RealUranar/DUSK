@@ -6,29 +6,29 @@
 
 #include "doctest.h"
 
-#include <gtoint/drivers.hpp>
-#include <gtoint/grid.hpp>
+#include <bite/drivers.hpp>
+#include <bite/grid.hpp>
 
 #include "common.hpp"
 #include "core/linalg.hpp"
-#include "molscf/io.hpp"
+#include "dusk/io.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
 // <mu| r_c - O_c |nu>, c = 0, 1, 2 for x, y, z
-Matrix dipole_matrix(const gtoint::Basis& b, int c, std::array<double, 3> o = {}) {
+Matrix dipole_matrix(const bite::Basis& b, int c, std::array<double, 3> o = {}) {
   const std::size_t n = b.nbf();
-  const auto m = gtoint::multipole(b, o, 1);
+  const auto m = bite::multipole(b, o, 1);
   Matrix M(n, n);
   std::copy(m.begin() + c * n * n, m.begin() + (c + 1) * n * n, M.a.begin());
   return M;
 }
 
 // total dipole z (origin 0) of a closed-shell or open-shell density
-double dipole_z(const Molecule& mol, const gtoint::Basis& b, const Matrix& Dtotal) {
+double dipole_z(const Molecule& mol, const bite::Basis& b, const Matrix& Dtotal) {
   double mu = -la::dot(Dtotal, dipole_matrix(b, 2));
   for (const auto& a : mol.atoms) mu += a.Z * a.position[2];
   return mu;
@@ -108,7 +108,7 @@ TEST_CASE("perturbation: point charges") {
   // potential of the neutral molecule on the z axis: mu_z / R^2 + Theta / (2 R^3), Theta = sum q_i (3 z^2 - r^2)
   const Matrix D = r0.wfn.total_density();
   const std::size_t n = basis.nbf();
-  const auto m2 = gtoint::multipole(basis, {0, 0, 0}, 2);  // xx xy xz yy yz zz
+  const auto m2 = bite::multipole(basis, {0, 0, 0}, 2);  // xx xy xz yy yz zz
   double theta = 0;
   for (std::size_t k = 0; k < n * n; ++k) theta -= D.a[k] * (2 * m2[5 * n * n + k] - m2[k] - m2[3 * n * n + k]);
   for (const auto& a : mol.atoms) {
@@ -257,21 +257,21 @@ MoldenFile read_molden(const std::filesystem::path& file) {
   return m;
 }
 
-// position j (file order) -> gtoint component index, written down independently of the library:
-// Molden: p = x y z, then m = 0, +1, -1, +2, -2, ... ; gtoint: m = -l..l (index l + m), p = y z x
-std::size_t gtoint_index(int l, int j) {
+// position j (file order) -> bite component index, written down independently of the library:
+// Molden: p = x y z, then m = 0, +1, -1, +2, -2, ... ; bite: m = -l..l (index l + m), p = y z x
+std::size_t bite_index(int l, int j) {
   static const int m[] = {0, 1, -1, 2, -2, 3, -3, 4, -4};
   return l == 1 ? std::size_t(j == 0 ? 2 : j == 1 ? 0 : 1) : std::size_t(l + m[j]);
 }
 
-// back to gtoint order; every shell of these files holds one contracted function
-Matrix to_gtoint(const MoldenFile& f, std::size_t first_mo, std::size_t nmo, std::size_t nbf) {
+// back to bite order; every shell of these files holds one contracted function
+Matrix to_bite(const MoldenFile& f, std::size_t first_mo, std::size_t nmo, std::size_t nbf) {
   Matrix C(nbf, nmo);
   for (std::size_t i = 0; i < nmo; ++i) {
     std::size_t pos = 0;
     for (char ch : f.shells) {
       const int l = int(std::string("spdfg").find(ch));
-      for (int j = 0; j < 2 * l + 1; ++j) C(pos + gtoint_index(l, j), i) = f.mos.at(first_mo + i).c.at(pos + j);
+      for (int j = 0; j < 2 * l + 1; ++j) C(pos + bite_index(l, j), i) = f.mos.at(first_mo + i).c.at(pos + j);
       pos += 2 * l + 1;
     }
     REQUIRE(pos == nbf);
@@ -300,8 +300,8 @@ TEST_CASE("perturbation: Molden RHF water and UHF methyl read back") {
     const auto mol = water();
     SCF scf(mol, load_basis(mol, "def2-svp"), tight());
     const Result r = scf.run();
-    write_molden(tmp("molscf_water.molden"), mol, scf.basis(), r.wfn);
-    const MoldenFile f = read_molden(tmp("molscf_water.molden"));
+    write_molden(tmp("dusk_water.molden"), mol, scf.basis(), r.wfn);
+    const MoldenFile f = read_molden(tmp("dusk_water.molden"));
     REQUIRE(f.mos.size() == r.wfn.nmo);
     CHECK(f.text.find("[5D]") != std::string::npos);
     CHECK(f.shells.find('d') != std::string::npos);
@@ -309,7 +309,7 @@ TEST_CASE("perturbation: Molden RHF water and UHF methyl read back") {
     CHECK(f.mos[5].occ == 0.0);
     CHECK(f.mos[0].spin == "Alpha");
     CHECK(std::abs(f.mos[0].ene - r.wfn.eps[0][0]) < 1e-12);
-    const Matrix C = to_gtoint(f, 0, r.wfn.nmo, r.wfn.nbf);
+    const Matrix C = to_bite(f, 0, r.wfn.nmo, r.wfn.nbf);
     CHECK(orthonormality_error(C, scf.overlap()) < 1e-9);
     CHECK(diff(C, r.wfn.C[0]) < 1e-13);
   }
@@ -318,8 +318,8 @@ TEST_CASE("perturbation: Molden RHF water and UHF methyl read back") {
     SCF scf(mol, load_basis(mol, "def2-svp"), tight(true));
     const Result r = scf.run();
     REQUIRE(r.converged);
-    write_molden(tmp("molscf_methyl.molden"), mol, scf.basis(), r.wfn);
-    const MoldenFile f = read_molden(tmp("molscf_methyl.molden"));
+    write_molden(tmp("dusk_methyl.molden"), mol, scf.basis(), r.wfn);
+    const MoldenFile f = read_molden(tmp("dusk_methyl.molden"));
     const std::size_t nmo = r.wfn.nmo;
     REQUIRE(f.mos.size() == 2 * nmo);
     CHECK(f.shells.find('d') != std::string::npos);
@@ -329,7 +329,7 @@ TEST_CASE("perturbation: Molden RHF water and UHF methyl read back") {
     CHECK(f.mos[nmo + 3].occ == 1.0);
     CHECK(f.mos[nmo + 4].occ == 0.0);
     for (int s = 0; s < 2; ++s) {
-      const Matrix C = to_gtoint(f, s * nmo, nmo, r.wfn.nbf);
+      const Matrix C = to_bite(f, s * nmo, nmo, r.wfn.nbf);
       CHECK(orthonormality_error(C, scf.overlap()) < 1e-9);
       CHECK(diff(C, r.wfn.C[s]) < 1e-13);
     }
@@ -343,33 +343,33 @@ TEST_CASE("perturbation: Molden with g functions (Ne cc-pVQZ)") {
   SCF scf(mol, load_basis(mol, "cc-pvqz"), o);
   const Result r = scf.run();
   REQUIRE(r.converged);
-  write_molden(tmp("molscf_ne.molden"), mol, scf.basis(), r.wfn);
-  const MoldenFile f = read_molden(tmp("molscf_ne.molden"));
+  write_molden(tmp("dusk_ne.molden"), mol, scf.basis(), r.wfn);
+  const MoldenFile f = read_molden(tmp("dusk_ne.molden"));
   CHECK(f.shells.find('g') != std::string::npos);
   CHECK(f.text.find("[9G]") != std::string::npos);
-  const Matrix C = to_gtoint(f, 0, r.wfn.nmo, r.wfn.nbf);
+  const Matrix C = to_bite(f, 0, r.wfn.nmo, r.wfn.nbf);
   CHECK(orthonormality_error(C, scf.overlap()) < 1e-9);
   CHECK(diff(C, r.wfn.C[0]) < 1e-13);
 }
 
 TEST_CASE("perturbation: Molden component order against the Molden harmonics, l <= g; higher l throws") {
-  std::vector<gtoint::Shell> sh;
+  std::vector<bite::Shell> sh;
   for (int l = 0; l <= 4; ++l) {
-    gtoint::Shell s;
+    bite::Shell s;
     s.l = l, s.exponents = {0.8}, s.coefficients = {1.0}, s.atom = 0;
     sh.push_back(s);
   }
-  const gtoint::Basis b(sh, gtoint::Angular::Spherical);
+  const bite::Basis b(sh, bite::Angular::Spherical);
   Molecule mol;
   mol.atoms.push_back({1, {0, 0, 0}});
   Wavefunction w;
   w.nbf = w.nmo = 25;
   w.nalpha = w.nbeta = 1;
   w.C[0] = Matrix(25, 25);
-  for (std::size_t i = 0; i < 25; ++i) w.C[0](i, i) = 1;  // MO g of the file is basis function g of gtoint
+  for (std::size_t i = 0; i < 25; ++i) w.C[0](i, i) = 1;  // MO g of the file is basis function g of bite
   w.eps[0].assign(25, 0.0);
-  write_molden(tmp("molscf_order.molden"), mol, b, w);
-  const MoldenFile f = read_molden(tmp("molscf_order.molden"));
+  write_molden(tmp("dusk_order.molden"), mol, b, w);
+  const MoldenFile f = read_molden(tmp("dusk_order.molden"));
 
   // standard real solid harmonics (cos-type for m > 0) in Molden order, constants dropped
   auto poly = [](int l, double x, double y, double z) -> std::vector<double> {
@@ -389,7 +389,7 @@ TEST_CASE("perturbation: Molden component order against the Molden harmonics, l 
   };
   const double pts[6] = {0.3, -0.5, 0.7, -0.6, 0.2, 0.4};
   std::vector<double> ao(2 * 25);
-  gtoint::ao_values(b, 2, pts, 0, ao.data());  // [point][mu]
+  bite::ao_values(b, 2, pts, 0, ao.data());  // [point][mu]
   std::size_t off = 1;  // after the s function
   auto gauss = [](const double* r) { return std::exp(-0.8 * (r[0] * r[0] + r[1] * r[1] + r[2] * r[2])); };
   const double g1 = gauss(pts), g2 = gauss(pts + 3);
@@ -409,14 +409,14 @@ TEST_CASE("perturbation: Molden component order against the Molden harmonics, l 
     off += 2 * l + 1;
   }
 
-  gtoint::Shell h;
+  bite::Shell h;
   h.l = 5, h.exponents = {1.0}, h.coefficients = {1.0}, h.atom = 0;
-  const gtoint::Basis bh({h}, gtoint::Angular::Spherical);
+  const bite::Basis bh({h}, bite::Angular::Spherical);
   Wavefunction wh;
   wh.nbf = wh.nmo = 11;
   wh.C[0] = Matrix(11, 11);
   wh.eps[0].assign(11, 0.0);
-  CHECK_THROWS_AS(write_molden(tmp("molscf_h.molden"), mol, bh, wh), std::invalid_argument);
+  CHECK_THROWS_AS(write_molden(tmp("dusk_h.molden"), mol, bh, wh), std::invalid_argument);
 }
 
 // ---- JSON -----------------------------------------------------------------------------------------------
@@ -443,7 +443,7 @@ TEST_CASE("perturbation: JSON output") {
   const auto mol = water();
   SCF scf(mol, load_basis(mol, "sto-3g"), tight());
   Result r = scf.run();
-  const auto f1 = tmp("molscf_a.json"), f2 = tmp("molscf_b.json"), f3 = tmp("molscf_c.json");
+  const auto f1 = tmp("dusk_a.json"), f2 = tmp("dusk_b.json"), f3 = tmp("dusk_c.json");
   write_json(f1, r);
   write_json(f2, r, true);
   r.energy = std::nan("");

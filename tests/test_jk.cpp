@@ -14,10 +14,10 @@
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "integrals/jk_builders.hpp"
-#include "molscf/autoaux.hpp"
+#include "dusk/autoaux.hpp"
 
-using namespace molscf;
-using namespace testing_molscf;
+using namespace dusk;
+using namespace testing_dusk;
 
 namespace {
 
@@ -62,7 +62,7 @@ Built build(JKBuilder& b, const std::vector<Matrix>& D) {
   return r;
 }
 
-double rhf_energy(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, JKMethod m) {
+double rhf_energy(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, JKMethod m) {
   SCF scf(mol, basis, with(m));
   if (aux) scf.set_aux_basis(*aux);
   const Result r = scf.run();
@@ -84,7 +84,7 @@ std::string field(const std::string& obj, const std::string& key) {
 TEST_CASE("jk: stored equals direct for random and SCF densities, water and methyl, def2-SVP") {
   for (const bool is_water : {true, false}) {
     const Molecule mol = is_water ? water() : methyl();
-    const gtoint::Basis basis = load_basis(mol, "def2-svp");
+    const bite::Basis basis = load_basis(mol, "def2-svp");
     const std::size_t n = basis.nbf();
     auto direct = make_jk(basis, nullptr, with(JKMethod::Direct));
     auto stored = make_jk(basis, nullptr, with(JKMethod::Stored));
@@ -118,7 +118,7 @@ TEST_CASE("jk: stored equals direct for random and SCF densities, water and meth
 
 TEST_CASE("jk: stored is bit-identical for 1 and 4 threads, save/load round trip, stale files rejected") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp");
+  const bite::Basis basis = load_basis(mol, "def2-svp");
   Options o1 = with(JKMethod::Stored), o4 = o1;
   o1.threads = 1;
   o4.threads = 4;
@@ -128,7 +128,7 @@ TEST_CASE("jk: stored is bit-identical for 1 and 4 threads, save/load round trip
   CHECK(identical(a.J, b.J));
   CHECK(identical(a.K, b.K));
 
-  const auto file = std::filesystem::temp_directory_path() / "molscf_test_eri.bin";
+  const auto file = std::filesystem::temp_directory_path() / "dusk_test_eri.bin";
   s1.save(file);
   {
     StoredJK loaded(basis, o4, file);
@@ -136,7 +136,7 @@ TEST_CASE("jk: stored is bit-identical for 1 and 4 threads, save/load round trip
     CHECK(identical(a.J, c.J));
     CHECK(identical(a.K, c.K));
   }
-  const gtoint::Basis other = load_basis(mol, "sto-3g");
+  const bite::Basis other = load_basis(mol, "sto-3g");
   CHECK_THROWS_AS(StoredJK(other, o1, file), std::runtime_error);
   Molecule moved = mol;
   moved.atoms[1].position[2] += 0.01;  // same basis size, other geometry
@@ -151,7 +151,7 @@ TEST_CASE("jk: stored is bit-identical for 1 and 4 threads, save/load round trip
 
 TEST_CASE("jk: explicit Stored over the memory budget throws with the size, RI without aux throws") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp");
+  const bite::Basis basis = load_basis(mol, "def2-svp");
   Options o = with(JKMethod::Stored);
   o.memory_mb = 0.01;
   try {
@@ -166,7 +166,7 @@ TEST_CASE("jk: explicit Stored over the memory budget throws with the size, RI w
 
 TEST_CASE("jk: RI-JK against exact J, K and RHF energy, water def2-SVP / def2-universal-jkfit") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   const double e_exact = rhf_energy(mol, basis, nullptr, JKMethod::Direct);
   const double e_ri = rhf_energy(mol, basis, &aux, JKMethod::RI);
 
@@ -185,8 +185,8 @@ TEST_CASE("jk: RI-JK against exact J, K and RHF energy, water def2-SVP / def2-un
 
 TEST_CASE("jk: AutoAux for water def2-SVP against def2-universal-jkfit") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), jkfit = load_basis(mol, "def2-universal-jkfit");
-  const gtoint::Basis aa = auto_aux(mol, basis);
+  const bite::Basis basis = load_basis(mol, "def2-svp"), jkfit = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis aa = auto_aux(mol, basis);
   const double e_exact = rhf_energy(mol, basis, nullptr, JKMethod::Direct);
   const double err_jkfit = rhf_energy(mol, basis, &jkfit, JKMethod::RI) - e_exact;
   const double err_auto = rhf_energy(mol, basis, &aa, JKMethod::RI) - e_exact;
@@ -196,7 +196,7 @@ TEST_CASE("jk: AutoAux for water def2-SVP against def2-universal-jkfit") {
   CHECK(std::abs(err_auto) < 1e-4);
 
   for (std::size_t ia = 0; ia < mol.atoms.size(); ++ia)
-    for (int l = 0; l <= gtoint::max_angular_momentum; ++l) {
+    for (int l = 0; l <= bite::max_angular_momentum; ++l) {
       std::vector<double> e;
       for (const auto& s : aa.input_shells())
         if (s.atom == static_cast<int>(ia) && s.l == l) e.push_back(s.exponents[0]);
@@ -210,7 +210,7 @@ TEST_CASE("jk: AutoAux for water def2-SVP against def2-universal-jkfit") {
 
 TEST_CASE("jk: Auto policy picks RI with an aux basis, Stored when it fits, Direct otherwise") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   Options o = with(JKMethod::Auto);
   CHECK(resolve_jk_method(basis, true, o) == JKMethod::RI);
   CHECK(dynamic_cast<RIBuilder*>(make_jk(basis, &aux, o).get()) != nullptr);
@@ -228,7 +228,7 @@ TEST_CASE("jk: Auto policy picks RI with an aux basis, Stored when it fits, Dire
 
 TEST_CASE("jk: every builder is linear in the density") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   const std::size_t n = basis.nbf();
   const Matrix D1 = random_symmetric(n, 11), D2 = random_symmetric(n, 12);
   Matrix Dsum = D1;
@@ -261,8 +261,8 @@ bool exactly_symmetric(const Matrix& M) {
 
 // objects of the top-level list of a reference file (nested objects skipped by brace counting)
 std::vector<std::string> ref_entries(const std::string& file, std::filesystem::path& dir) {
-  const char* env = std::getenv("MOLSCF_REF_DIR");
-  dir = env ? std::filesystem::path(env) : std::filesystem::path(MOLSCF_TEST_DIR) / "ref";
+  const char* env = std::getenv("DUSK_REF_DIR");
+  dir = env ? std::filesystem::path(env) : std::filesystem::path(DUSK_TEST_DIR) / "ref";
   std::vector<std::string> out;
   std::ifstream in(dir / file);
   std::stringstream ss;
@@ -296,7 +296,7 @@ OccCase occ_case(const std::string& obj, const std::filesystem::path& dir) {
 }
 
 Result ri_scf(const OccCase& c, Options o) {
-  const gtoint::Basis basis = load_basis(c.mol, c.basis), aux = load_basis(c.mol, c.df);
+  const bite::Basis basis = load_basis(c.mol, c.basis), aux = load_basis(c.mol, c.df);
   o.jk = JKMethod::RI;
   if (c.unrestricted) o.reference = Reference::Unrestricted;
   SCF scf(c.mol, basis, o);
@@ -311,7 +311,7 @@ double hf_vs_occ(const std::string& name, const std::string& basis_name) {
     const OccCase c = occ_case(obj, dir);
     const Result r = ri_scf(c, tight());
     REQUIRE(r.converged);
-    MESSAGE(name, " ", basis_name, ": molscf RI-JK ", r.energy, ", occ ", c.energy, ", molscf - occ ", r.energy - c.energy, " Eh");
+    MESSAGE(name, " ", basis_name, ": dusk RI-JK ", r.energy, ", occ ", c.energy, ", dusk - occ ", r.energy - c.energy, " Eh");
     return r.energy - c.energy;
   }
   FAIL("no occ entry for ", name, " ", basis_name);
@@ -323,7 +323,7 @@ double hf_vs_occ(const std::string& name, const std::string& basis_name) {
 TEST_CASE("jk: RI-K against exact K, symmetry, linearity, on SCF, difference and random densities") {
   for (const bool is_water : {true, false}) {
     const Molecule mol = is_water ? water() : methyl();
-    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
     const std::size_t n = basis.nbf();
     auto direct = make_jk(basis, nullptr, with(JKMethod::Direct));
     auto ri = make_jk(basis, &aux, with(JKMethod::RI));
@@ -378,7 +378,7 @@ TEST_CASE("jk: RI-K against exact K, symmetry, linearity, on SCF, difference and
 
 TEST_CASE("jk: RI-K and RI-J equal the brute-force contraction of B B^T") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   const std::size_t n = basis.nbf(), na = aux.nbf();
   RIBuilder ri(basis, aux, with(JKMethod::RI), 0.0);
   REQUIRE(ri.in_core());
@@ -421,7 +421,7 @@ Matrix occupied_block(const Matrix& C, int nocc) {
 TEST_CASE("jk: RI-K of methyl UHF spin densities: orbital path = density path, brute force B B^T, exact K, "
           "threads 1 = 8, batched direct = in core") {
   const Molecule mol = methyl();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   const std::size_t n = basis.nbf(), na = aux.nbf();
   SCF scf(mol, basis, with(JKMethod::Direct, true));
   const Result r = scf.run();
@@ -478,7 +478,7 @@ TEST_CASE("jk: RI-K of methyl UHF spin densities: orbital path = density path, b
 TEST_CASE("jk: RI-JK SCF: second order = DIIS, threads 1 = 8, orbitals = incremental") {
   for (const bool uhf : {false, true}) {
     const Molecule mol = uhf ? methyl() : water();
-    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
     auto energy = [&](auto&& tweak) {
       Options o = with(JKMethod::RI, uhf);
       tweak(o);
@@ -518,7 +518,7 @@ TEST_CASE("slow-jk: RI-JK HF energy of alanine against occ, timing of Direct, St
   CHECK(std::abs(hf_vs_occ("alanine", "def2-svp")) < 1e-6);
   const auto xyz = dir / "geom" / "alanine.xyz";
   const Molecule mol = read_xyz(xyz, 0, 1);
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   for (const JKMethod m : {JKMethod::Direct, JKMethod::Stored, JKMethod::RI}) {
     Options o = with(m);
     o.convergence = Convergence{};  // default thresholds: timing, not accuracy
@@ -533,7 +533,7 @@ TEST_CASE("slow-jk: RI-JK HF energy of alanine against occ, timing of Direct, St
 
 TEST_CASE("jk: RI-JK incremental Fock on and off give the same energy") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   double e[2];
   for (int inc = 0; inc < 2; ++inc) {
     Options o = with(JKMethod::RI);
@@ -562,7 +562,7 @@ TEST_CASE("slow-jk: hybrid DFT with RI-JK against occ_dft.json (fine grid vs lev
     o.method = m;
     o.grid_level = 5;
     const Result r = ri_scf(c, o);
-    MESSAGE("water ", m, ": molscf RI-JK ", r.energy, ", occ fine ", c.energy, ", molscf - occ ", r.energy - c.energy, " Eh, converged ", r.converged);
+    MESSAGE("water ", m, ": dusk RI-JK ", r.energy, ", occ fine ", c.energy, ", dusk - occ ", r.energy - c.energy, " Eh, converged ", r.converged);
     CHECK(r.converged);
     CHECK(std::abs(r.energy - c.energy) < 1e-5);
   }
@@ -570,7 +570,7 @@ TEST_CASE("slow-jk: hybrid DFT with RI-JK against occ_dft.json (fine grid vs lev
 
 TEST_CASE("jk: range-separated RI-K (erfc and erf) against integral-direct K") {
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   SCF scf(mol, basis, with(JKMethod::Direct));
   const Matrix D = scf.run().wfn.D[0];
   for (const double omega : {0.0, -0.3, 0.3}) {
@@ -601,11 +601,11 @@ TEST_CASE("jk: range-separated RI-K (erfc and erf) against integral-direct K") {
 // RI-K per-thread accumulation: slices of the density factors go to threads by a fixed rule and the private K are folded in thread
 // order, so for one thread count the result does not depend on how the threads happen to be scheduled.
 TEST_CASE("jk: RI-K is bit-reproducible run to run for a fixed thread count, 1 and 8 threads agree to 1e-10") {
-  const std::filesystem::path geom = std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "ethane.xyz";
+  const std::filesystem::path geom = std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "ethane.xyz";
   // (found by this test: MklThreads used to leak its thread count into the calling thread, making the first run differ)
   for (const bool uhf : {false, true}) {
     const Molecule mol = uhf ? methyl() : read_xyz(geom);
-    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
     auto run_with = [&](int threads, bool direct_k_only) {
       Options o = with(JKMethod::RI, uhf);
       o.threads = threads;
@@ -629,7 +629,7 @@ TEST_CASE("jk: RI-K is bit-reproducible run to run for a fixed thread count, 1 a
   }
   // the builder alone, several builds of one density: identical K and J
   const Molecule mol = water();
-  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   Options o = with(JKMethod::RI);
   o.threads = 8;
   RIBuilder ri(basis, aux, o, 0.0);

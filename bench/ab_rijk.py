@@ -1,13 +1,13 @@
 """Interleaved A/B of two builds (or two environments) on the same cases, for docs\\performance-rijk.md.
 
-  python -I bench\\ab_rijk.py --arm base=<dir> --arm new=<dir>[,ENV=VAL...] --exe molscf_rijk \\
+  python -I bench\\ab_rijk.py --arm base=<dir> --arm new=<dir>[,ENV=VAL...] --exe dusk_rijk \\
          --case "bench\\geom\\sucrose.xyz def2-svp def2-universal-jkfit 8 full 4" --rounds 5 --out <csv>
   python -I bench\\ab_rijk.py --summary <csv> [--metrics k_wall,k_cpu]
 
 Every run is a fresh process; per round each case runs once per arm, arms in alternating order (AB, BA, ...).
 The other machine load during the run is sampled as in run_bench.py (busy minus the child's CPU time).
-molscf_rijk lines: the first in-process repeat is dropped (page faults of fresh buffers), the process value is the
-median of the rest. molscf_bench lines (one repeat per process) are taken as they are.
+dusk_rijk lines: the first in-process repeat is dropped (page faults of fresh buffers), the process value is the
+median of the rest. dusk_bench lines (one repeat per process) are taken as they are.
 Summary: median, 95 % t-interval of the mean and n per (case, arm); ratio new/base per round, t-interval on the logs.
 """
 import argparse
@@ -46,7 +46,7 @@ def parse_arm(s):
 
 def bench_cols(exe_dir):
     import subprocess
-    out = subprocess.run([str(exe_dir / "molscf_bench.exe"), "--header"], capture_output=True, text=True).stdout
+    out = subprocess.run([str(exe_dir / "dusk_bench.exe"), "--header"], capture_output=True, text=True).stdout
     return out.strip().split(",")
 
 
@@ -65,7 +65,7 @@ def process_value(lines, cols, rijk):
 
 def run(args):
     arms = [parse_arm(a) for a in args.arm]
-    rijk = args.exe == "molscf_rijk"
+    rijk = args.exe == "dusk_rijk"
     tmp = Path(args.out).with_suffix(".log")
     rows = []
     for rnd in range(1, args.rounds + 1):
@@ -136,7 +136,7 @@ def summarize(path, metrics):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--arm", action="append", default=[])
-    p.add_argument("--exe", default="molscf_rijk")
+    p.add_argument("--exe", default="dusk_rijk")
     p.add_argument("--case", action="append", default=[])
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--out")

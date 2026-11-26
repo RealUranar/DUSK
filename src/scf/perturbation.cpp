@@ -1,12 +1,12 @@
 #include <cmath>
 #include <stdexcept>
 
-#include <gtoint/drivers.hpp>
+#include <bite/drivers.hpp>
 
 #include "core/linalg.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 namespace {
 
 class CallbackPerturbation final : public Perturbation {
@@ -36,7 +36,7 @@ std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V) { return linea
 
 std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 3> field, std::array<double, 3> origin) {
   const std::size_t n = scf.basis().nbf();
-  const std::vector<double> r = gtoint::multipole(scf.basis(), origin, 1);  // <mu|r-O|nu>: x, y, z
+  const std::vector<double> r = bite::multipole(scf.basis(), origin, 1);  // <mu|r-O|nu>: x, y, z
   Matrix V(n, n);
   for (int c = 0; c < 3; ++c)
     for (std::size_t k = 0; k < n * n; ++k) V.a[k] += field[c] * r[c * n * n + k];  // E_p = -F.mu_nuc + F.Tr(D r)
@@ -47,7 +47,7 @@ std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 
   return linear(std::move(V), e0);
 }
 
-std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::PointCharge> charges) {
+std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<bite::PointCharge> charges) {
   double e0 = 0;
   const Molecule& mol = scf.molecule();
   for (std::size_t i = 0; i < mol.atoms.size(); ++i)
@@ -58,8 +58,8 @@ std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::
       e0 += mol.z_eff(i) * q.charge / std::sqrt(r2);
     }
   Matrix V(scf.basis().nbf(), scf.basis().nbf());
-  V.a = gtoint::nuclear(scf.basis(), charges);  // already carries the minus sign of the electron attraction
+  V.a = bite::nuclear(scf.basis(), charges);  // already carries the minus sign of the electron attraction
   return linear(std::move(V), e0);
 }
 
-}  // namespace molscf
+}  // namespace dusk

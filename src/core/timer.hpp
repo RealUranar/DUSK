@@ -13,7 +13,7 @@
 #include <cstring>
 #include <vector>
 
-namespace molscf {
+namespace dusk {
 
 struct TimerEntry {
   const char* name;
@@ -109,4 +109,4 @@ class Timer {
   std::chrono::steady_clock::time_point t0_;
 };
 
-}  // namespace molscf
+}  // namespace dusk

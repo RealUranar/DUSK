@@ -18,7 +18,7 @@ re-measured on an idle machine (commands at the end).
 | SCF driver, RI | incremental builds from D - D_prev (rank up to 2 nocc) | full build from C_occ every iteration (rank nocc) whenever D = C_occ C_occ^T (not after a damped step); integral-direct builders keep incremental Fock |
 | buffers | `Bf`, `Z` value-initialised in every call | Z, gather buffers and private K kept in the builder |
 | no room for B | J by the fitter, K exact integral-direct | J by the fitter; K by direct RI (B recomputed per build in shell-pair batches) when Z fits in at most 2 passes, else exact K |
-| B in float | - | internal switch `MOLSCF_RI_SINGLE=1` (environment), off |
+| B in float | - | internal switch `DUSK_RI_SINGLE=1` (environment), off |
 
 Flop count of K for rank r: 2 r naux sum_mu k_mu (half-transform, k_mu = kept partners of mu) + r naux nbf^2 (dsyrk). The
 dsyrk part is dense: pair sparsity reduces memory and the half-transform, not the K = Z Z^T step.
@@ -38,7 +38,7 @@ Skipping them is exact (the rows are zeros in the packed tensor too). For gly15 
 
 ## A/B: K per build, before (base = commit a0c3ef9) vs after, 8 threads
 
-`molscf_rijk` (bench\bench_rijk.cpp): K of one density without SCF; "occ": D = C C^T of the occupied core-Hamiltonian
+`dusk_rijk` (bench\bench_rijk.cpp): K of one density without SCF; "occ": D = C C^T of the occupied core-Hamiltonian
 orbitals (before: density path; after: orbital path), "diff": D1 - D0 of two unrelated occupied densities (rank 2 nocc,
 indefinite, the incremental case; both density path). Per process the median of 3 repeats after a warm-up repeat; n
 processes per arm. Seconds; ratio = after / before.
@@ -74,7 +74,7 @@ gly15 def2-SVP (nbf 1089), 24 threads, n = 5 per arm, one repeat per process aft
 
 ## A/B: full rebuild from orbitals vs incremental, whole SCF (same new binary, switch only)
 
-`molscf_bench` HF RI-JK, default convergence, 8 threads; `i_ri_k` = inclusive K time of the run, n = 5 each.
+`dusk_bench` HF RI-JK, default convergence, 8 threads; `i_ri_k` = inclusive K time of the run, n = 5 each.
 
 | case | orbitals, full | incremental (density difference) | incremental / orbitals [95 %] | iterations | other load |
 |---|---|---|---|---|---|
@@ -99,7 +99,7 @@ threaded dgemv over the stored rows.
 
 ## Memory
 
-Peak working set of `molscf_rijk` (process, includes the one-electron matrices and the builder), MB, n = 5, spread < 1 MB:
+Peak working set of `dusk_rijk` (process, includes the one-electron matrices and the builder), MB, n = 5, spread < 1 MB:
 
 | case | before | after | after / before |
 |---|---|---|---|
@@ -122,7 +122,7 @@ Decision: direct RI-K when Z fits in at most two passes over the integrals, else
 marked shortcut: calibrated on this one system). The memory budget is respected (757 MB at memory_mb = 1000); the exact
 K needs less memory. J without B in core is the fitter's J-engine in both.
 
-## Single-precision B (`MOLSCF_RI_SINGLE=1`, internal, OFF)
+## Single-precision B (`DUSK_RI_SINGLE=1`, internal, OFF)
 
 Energy error E(float B) - E(double B), RHF/UKS as stated, def2-SVP, default and tight convergence agree:
 water RHF +1.13e-6, alanine RHF -6.43e-7, sucrose RHF -1.82e-7, methyl UHF +5.35e-8, water B3LYP +1.35e-6 Eh. All above
@@ -151,14 +151,14 @@ Re-run with the committed code (threading switches removed, exact-K fallback add
 depends on the dynamic schedule, so the last digits vary from run to run).
 
 max |dE| = 8.0e-11 Eh (sucrose, tight); every change is a reordering of the same sums (skipped pairs are exact zeros), the
-bar of 1e-9 Eh holds. The K checksums (sum K.D, sum K.K) of `molscf_rijk` agree before/after to 15 digits.
+bar of 1e-9 Eh holds. The K checksums (sum K.D, sum K.K) of `dusk_rijk` agree before/after to 15 digits.
 
 Tests added in tests\test_jk.cpp: orbital path = density path (3e-15), UHF two spin densities against the brute-force
 B B^T contraction (4e-15) and exact K (1.5e-3, fitting error), threads 1 vs 8 (K 9e-15, J 2e-13), batched direct = in
 core (2e-15) with memory_mb = 0.01, the exact-K fallback, second order (SecondOrder::On) = DIIS energy (1.6e-13),
 damped (density path, incremental) = orbitals (2.2e-10), range-separated direct RI-K = in core (3e-16).
 
-## What gtoint could add
+## What bite could add
 
 `b_tensor_pairs` returns all Q of a shell-pair batch, so direct RI with a Z that does not fit must recompute B per block
 of orbitals. A Q-range would make one pass always enough:
@@ -179,7 +179,7 @@ Second, the half-transform from the integral side would remove the gather and th
 
 - `RIBuilder::exact_instead`: direct RI-K only up to 2 passes over B, calibrated on sucrose def2-SVP.
 - direct RI-K recomputes B once per block of W columns (see above, needs the Q-range API).
-- single-precision B only through `MOLSCF_RI_SINGLE` (jk.cpp).
+- single-precision B only through `DUSK_RI_SINGLE` (jk.cpp).
 - TRAH response builds stay on the density path (eigen-decomposition, rank 2 nocc); the factorised form
   dD = A C^T + C A^T with a cached B C would save a third of the K work there.
 

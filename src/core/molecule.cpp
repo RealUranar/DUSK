@@ -6,10 +6,10 @@
 #include <sstream>
 #include <stdexcept>
 
-#include "molscf/ecp.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/ecp.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 
 int Molecule::nelectrons() const {
   int n = -charge;
@@ -57,12 +57,12 @@ Molecule read_xyz(const std::filesystem::path& file, int charge, int multiplicit
     int Z = 0;
     bool known = true;
     try {
-      Z = gtoint::atomic_number(sym);
+      Z = bite::atomic_number(sym);
     } catch (const std::invalid_argument&) {
       known = false;  // thrown below, outside the handler: a throw inside a catch block crashes VCRUNTIME under AddressSanitizer
     }
     if (!known) fail(line, "unknown element '" + sym + "'");
-    const double f = gtoint::bohr_per_angstrom;
+    const double f = bite::bohr_per_angstrom;
     mol.atoms.push_back({Z, {x * f, y * f, z * f}});
   }
   return mol;
@@ -71,8 +71,8 @@ Molecule read_xyz(const std::filesystem::path& file, int charge, int multiplicit
 namespace {
 std::filesystem::path& basis_dir() {
   static std::filesystem::path dir = [] {
-    const char* env = std::getenv("MOLSCF_BASIS_DIR");
-    return std::filesystem::path(env && *env ? env : MOLSCF_DEFAULT_BASIS_DIR);
+    const char* env = std::getenv("DUSK_BASIS_DIR");
+    return std::filesystem::path(env && *env ? env : DUSK_DEFAULT_BASIS_DIR);
   }();
   return dir;
 }
@@ -92,13 +92,13 @@ std::filesystem::path basis_file(const std::string& name_or_file) {
 }
 }  // namespace
 
-gtoint::Basis load_basis(const Molecule& mol, const std::string& name_or_file) {
-  return gtoint::make_basis(mol.atoms, gtoint::load_gaussian94(basis_file(name_or_file)), gtoint::Angular::Spherical,
-                            gtoint::Normalization::Unit);
+bite::Basis load_basis(const Molecule& mol, const std::string& name_or_file) {
+  return bite::make_basis(mol.atoms, bite::load_gaussian94(basis_file(name_or_file)), bite::Angular::Spherical,
+                            bite::Normalization::Unit);
 }
 
-std::vector<gtoint::EcpCenter> load_ecp(const Molecule& mol, const std::string& name_or_file) {
-  return gtoint::make_ecp(mol.atoms, gtoint::load_gaussian94_ecp(basis_file(name_or_file)));
+std::vector<bite::EcpCenter> load_ecp(const Molecule& mol, const std::string& name_or_file) {
+  return bite::make_ecp(mol.atoms, bite::load_gaussian94_ecp(basis_file(name_or_file)));
 }
 
 Matrix Wavefunction::total_density() const {
@@ -108,4 +108,4 @@ Matrix Wavefunction::total_density() const {
   return t;
 }
 
-}  // namespace molscf
+}  // namespace dusk

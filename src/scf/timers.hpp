@@ -2,10 +2,10 @@
 #pragma once
 
 #include "core/timer.hpp"
-#include "molscf/scf.hpp"
+#include "dusk/scf.hpp"
 
-namespace molscf {
+namespace dusk {
 
 const TimerTable& scf_last_timers();
 
-}  // namespace molscf
+}  // namespace dusk

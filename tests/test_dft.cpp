@@ -195,14 +195,19 @@ TEST_CASE("slow-dft: grid-level convergence of PBE/def2-SVP water (report only)"
     MESSAGE(line);
   }
 }
-// occ energies at its "fine" grid (590..974 angular, LMG 1e-14) against level 5. MOLSCF_REF_DIR overrides tests/ref.
-TEST_CASE("slow-dft: reference energies against occ_dft.json") {
+// occ energies (tests/ref/occ_dft.json, grid "fine" = 590..974 angular, LMG 1e-14) against molscf level 5.
+// MOLSCF_REF_DIR overrides tests/ref. occ density-fits J for every functional (K too for hybrids) with
+// def2-universal-jkfit; molscf does the same for J (JKMethod::RI) and keeps K exact, so for the pure functionals
+// both sides run the same approximation and what remains is grid / functional only.
+// `only_fast` selects the small subset of the "dft" entry (water, def2-svp, four pure functionals); the full
+// set of 40 fine-grid entries is the slow-dft case.
+static int compare_occ(bool only_fast) {
   const char* env = std::getenv("MOLSCF_REF_DIR");
   const std::filesystem::path dir = env ? std::filesystem::path(env) : std::filesystem::path(MOLSCF_TEST_DIR) / "ref";
   const auto json = dir / "occ_dft.json";
   if (!std::filesystem::exists(json)) {
     MESSAGE(json.string(), " not present: reference comparison skipped");
-    return;
+    return 0;
   }
   std::ifstream in(json);
   std::stringstream ss;
@@ -219,22 +224,44 @@ TEST_CASE("slow-dft: reference energies against occ_dft.json") {
     const std::string obj = text.substr(b, e - b + 1);
     b = text.find('{', e + 1);
     if (field(obj, "grid") != "fine") continue;
-    std::string ref = field(obj, "reference");
+    const std::string method = field(obj, "method"), name = field(obj, "name"), basis_name = field(obj, "basis");
+    const bool pure = method == "lda" || method == "pbe" || method == "blyp" || method == "tpss" || method == "r2scan";
+    if (only_fast && !(name == "water" && basis_name == "def2-svp" && pure && method != "r2scan")) continue;
+    const std::string ref = field(obj, "reference");
     auto xyz = dir / "geom" / field(obj, "xyz");
     if (!std::filesystem::exists(xyz)) xyz += ".xyz";
     const Molecule mol = read_xyz(xyz, std::stoi(field(obj, "charge")), std::stoi(field(obj, "multiplicity")));
     const double expected = std::stod(field(obj, "energy"));
-    const bool uks = !ref.empty() && (ref[0] == 'u' || ref[0] == 'U');
-    const std::string method = field(obj, "method");
-    const Result r = run(mol, field(obj, "basis").c_str(), ks(method.c_str(), 5, uks));
-    CAPTURE(field(obj, "name"));
-    MESSAGE(field(obj, "name"), " ", method, " ", field(obj, "basis"), ": molscf ", r.energy, " occ ", expected,
-            " diff ", r.energy - expected);
+    Options o = ks(method.c_str(), 5, !ref.empty() && (ref[0] == 'u' || ref[0] == 'U'));
+    o.jk = JKMethod::RI;
+    SCF scf(mol, load_basis(mol, basis_name), o);
+    scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    const Result r = scf.run();
+    // Measured molscf(RI-J, level 5) - occ(fine), 40 entries, 2026-11-26 (tools/examples dft_vs_occ):
+    //  lda/pbe/blyp/tpss: |diff| <= 1.8e-6 Eh (largest: CH3F, +1.5e-6 for all four, a constant shift of one molecule);
+    //  r2scan: -2.4e-6 .. +3.2e-5 (ethane +3.2e-5, CH3 +1.2e-5, CH3F +8.2e-6, water < 2.4e-6). molscf's r2scan
+    //  is converged to < 2e-6 between grid levels 3 and 5 while occ's own default and fine grids differ by up to
+    //  8e-5, so the r2scan offset is attributed to occ's grid, not asserted tighter than 5e-5.
+    //  hybrids (exact K here, RI-K in occ): -3.7e-6 .. -3.5e-5 Eh (14 of 15 entries measured), the RI-K fitting error.
+    double tol = 5e-6;
+    if (method == "r2scan") tol = 5e-5;
+    if (!pure) tol = 3e-4;  // fitting error of occ's RI-K; tighten to ~5e-6 once molscf has RI-K
+    CAPTURE(name);
+    CAPTURE(method);
+    CAPTURE(basis_name);
+    MESSAGE(name, " ", method, " ", basis_name, ": molscf ", r.energy, " occ ", expected, " diff ", r.energy - expected);
     CHECK(r.converged);
-    // occ fits J (all functionals) and K (hybrids) with def2-universal-jkfit, molscf is exact: the fitting error
-    // (1e-5 .. 1e-4 Eh) dominates, so only a loose bound here. Tighten to 1e-5 once compared with RI-J on both sides.
-    CHECK(std::abs(r.energy - expected) < 3e-4);
+    CHECK(std::abs(r.energy - expected) < tol);
     ++checked;
   }
   MESSAGE("reference entries compared: ", checked);
+  return checked;
+}
+
+TEST_CASE("dft: occ reference energies, RI-J, water def2-SVP, lda/pbe/blyp/tpss") {
+  CHECK(compare_occ(true) == 4);
+}
+
+TEST_CASE("slow-dft: reference energies against occ_dft.json, RI-J (all 40 fine-grid entries)") {
+  CHECK(compare_occ(false) == 40);
 }

@@ -4,7 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <optional>
+
+#include <gtoint/drivers.hpp>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
@@ -15,6 +19,7 @@ namespace {
 
 constexpr double kMB = 1048576.0;
 constexpr double kRankCut = 1e-13;  // relative eigenvalue of D below which a direction is dropped
+constexpr std::size_t kQSub = 512;  // columns of B gathered at a time per function (L2-sized buffer)
 
 gtoint::FitOptions fit_options(const Options& opt, double omega) {
   gtoint::FitOptions f;
@@ -36,118 +41,336 @@ struct MklThreads {
   ~MklThreads() { if (old > 0) mkl_set_num_threads_local(old); }
 };
 
+int team(int threads) { return threads > 0 ? threads : omp_get_max_threads(); }
+
+// Shell pairs split into batches of at most max_rows B rows (at least one pair each), with their row tables.
+std::vector<RIBuilder::Batch> make_batches(const gtoint::Basis& basis, const std::vector<gtoint::ShellPair>& pairs,
+                                           std::size_t max_rows) {
+  std::vector<RIBuilder::Batch> out;
+  for (const auto& p : pairs) {
+    const std::size_t rows = (std::size_t)basis.shell(p.i).nfunc * basis.shell(p.j).nfunc;
+    if (out.empty() || (out.back().nrow + rows > max_rows && out.back().nrow > 0)) out.emplace_back();
+    out.back().pairs.push_back(p);
+    out.back().nrow += rows;
+  }
+  const std::size_t n = basis.nbf();
+  for (auto& b : out) {
+    RIBuilder::Rows& r = b.rows;
+    r.ptr.assign(n + 1, 0);
+    auto each = [&](auto&& f) {  // (target, source, row) for both triangles; diagonal blocks hold both already
+      std::size_t o = 0;
+      for (const auto& p : b.pairs) {
+        const auto si = basis.shell(p.i), sj = basis.shell(p.j);
+        for (int a = 0; a < si.nfunc; ++a)
+          for (int c = 0; c < sj.nfunc; ++c, ++o) {
+            f(si.offset + a, sj.offset + c, o);
+            if (p.i != p.j) f(sj.offset + c, si.offset + a, o);
+          }
+      }
+    };
+    each([&](std::size_t t, std::size_t, std::size_t) { ++r.ptr[t + 1]; });
+    for (std::size_t t = 0; t < n; ++t) r.ptr[t + 1] += r.ptr[t];
+    r.row.resize(r.ptr[n]);
+    r.src.resize(r.ptr[n]);
+    std::vector<std::size_t> fill(r.ptr.begin(), r.ptr.end() - 1);
+    each([&](std::size_t t, std::size_t s, std::size_t o) {
+      r.row[fill[t]] = o;
+      r.src[fill[t]++] = (std::uint32_t)s;
+    });
+  }
+  return out;
+}
+
+// Z[t][c][q] += sum over the rows (t s) of the batch: W[s][c] B[row][q0 + q], c < rw, q < nq (Z leading dim nq per c).
+// OpenMP over t with sequential MKL (sucrose def2-SVP: 1.6x / 2.6x faster than a serial loop of threaded dgemms at
+// 8 / 24 threads); each t is written by one thread, Z does not depend on the thread count.
+template <class T>
+void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, std::size_t q0, std::size_t nq,
+                    const double* W, std::size_t ldw, std::size_t rw, double* Z, int nt,
+                    std::vector<std::vector<double>>& work) {
+  const std::ptrdiff_t n = (std::ptrdiff_t)rows.ptr.size() - 1;
+  work.resize(std::max<std::size_t>(work.size(), nt));
+#pragma omp parallel num_threads(nt)
+  {
+    const int old = mkl_set_num_threads_local(1);
+    std::vector<double>& w = work[omp_get_thread_num()];
+#pragma omp for schedule(dynamic, 1)
+    for (std::ptrdiff_t t = 0; t < n; ++t) {
+      const std::size_t j0 = rows.ptr[t], k = rows.ptr[t + 1] - j0;
+      if (k == 0) continue;
+      const std::size_t qs = std::min(kQSub, nq);
+      if (w.size() < k * (qs + rw)) w.resize(k * (qs + rw));
+      double *Wt = w.data(), *Bt = Wt + k * rw;
+      for (std::size_t j = 0; j < k; ++j) std::memcpy(Wt + j * rw, W + rows.src[j0 + j] * ldw, rw * sizeof(double));
+      for (std::size_t qa = 0; qa < nq; qa += qs) {
+        const std::size_t m = std::min(qs, nq - qa);
+        for (std::size_t j = 0; j < k; ++j) {
+          const T* src = B + rows.row[j0 + j] * naux + q0 + qa;
+          double* dst = Bt + j * m;
+          for (std::size_t q = 0; q < m; ++q) dst[q] = (double)src[q];
+        }
+        cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (MKL_INT)rw, (MKL_INT)m, (MKL_INT)k, 1.0, Wt, (MKL_INT)rw, Bt,
+                    (MKL_INT)m, 1.0, Z + t * rw * nq + qa, (MKL_INT)nq);
+      }
+    }
+    mkl_set_num_threads_local(old);
+  }
+}
+
+// gamma[q] = sum_row d[row] B[row][q]; then j[row] = sum_q B[row][q] gamma[q]
+void coulomb_rows(const double* B, std::size_t nrow, std::size_t naux, const double* d, double* gamma, double* j, int) {
+  cblas_dgemv(CblasRowMajor, CblasTrans, (MKL_INT)nrow, (MKL_INT)naux, 1.0, B, (MKL_INT)naux, d, 1, 0.0, gamma, 1);
+  cblas_dgemv(CblasRowMajor, CblasNoTrans, (MKL_INT)nrow, (MKL_INT)naux, 1.0, B, (MKL_INT)naux, gamma, 1, 0.0, j, 1);
+}
+void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const double* d, double* gamma, double* j, int nt) {
+  std::fill(gamma, gamma + naux, 0.0);
+#pragma omp parallel num_threads(nt)
+  {
+    std::vector<double> g(naux, 0.0);
+#pragma omp for schedule(static)
+    for (std::ptrdiff_t r = 0; r < (std::ptrdiff_t)nrow; ++r)
+      for (std::size_t q = 0; q < naux; ++q) g[q] += d[r] * B[r * naux + q];
+#pragma omp critical
+    for (std::size_t q = 0; q < naux; ++q) gamma[q] += g[q];
+  }
+#pragma omp parallel for schedule(static) num_threads(nt)
+  for (std::ptrdiff_t r = 0; r < (std::ptrdiff_t)nrow; ++r) {
+    double s = 0;
+    for (std::size_t q = 0; q < naux; ++q) s += B[r * naux + q] * gamma[q];
+    j[r] = s;
+  }
+}
+
 }  // namespace
 
 RIBuilder::RIBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, double omega,
-                     std::unique_ptr<JKBuilder> exact)
-    : basis_(basis), threads_(opt.threads), temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)),
-      fitter_(make_fitter(aux, opt, omega)), exact_(std::move(exact)) {
-  const double n = static_cast<double>(basis.nbf());
-  const double bytes = 8.0 * n * (n + 1) / 2 * static_cast<double>(fitter_.naux());
-  // shortcut: B must fit in core; for larger systems J stays on the fitter and K exact (in_core() is false), upgrade:
-  // build B in batches of shell pairs with DensityFitter::b_tensor_pairs and run the half-transform per batch
-  if (bytes <= 0.75 * opt.memory_mb * kMB) {
-    Timer tm("ri_btensor");
-    B_ = fitter_.b_tensor_packed(basis);
+                     std::unique_ptr<JKBuilder> exact, bool single)
+    : basis_(basis), threads_(opt.threads), budget_(0.75 * opt.memory_mb * kMB),
+      temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
+      exact_(std::move(exact)) {
+  Timer tm("ri_btensor");
+  const auto pairs = gtoint::coulomb_3c_significant_pairs(basis, aux, fit_options(opt, omega).exec);
+  std::size_t rows = 0;
+  for (const auto& p : pairs) {
+    const std::size_t a = basis.shell(p.i).nfunc, c = basis.shell(p.j).nfunc;
+    rows += a * c;
+    kept_ += p.i == p.j ? a * (a + 1) / 2 : a * c;
   }
-}
-
-void RIBuilder::coulomb(const Matrix& D, Matrix& J) const {
-  Timer tm("ri_j");
-  const std::size_t n = basis_.nbf(), np = n * (n + 1) / 2, na = fitter_.naux();
-  std::vector<double> d(np), gamma(na), j(np);
-  for (std::size_t m = 0, p = 0; m < n; ++m)
-    for (std::size_t v = 0; v <= m; ++v, ++p) d[p] = m == v ? D(m, m) : D(m, v) + D(v, m);
-  cblas_dgemv(CblasRowMajor, CblasTrans, (MKL_INT)np, (MKL_INT)na, 1.0, B_.data(), (MKL_INT)na, d.data(), 1, 0.0, gamma.data(), 1);
-  cblas_dgemv(CblasRowMajor, CblasNoTrans, (MKL_INT)np, (MKL_INT)na, 1.0, B_.data(), (MKL_INT)na, gamma.data(), 1, 0.0, j.data(), 1);
-  J = Matrix(n, n);
-  for (std::size_t m = 0, p = 0; m < n; ++m)
-    for (std::size_t v = 0; v <= m; ++v, ++p) J(m, v) = J(v, m) = j[p];
-}
-
-void RIBuilder::exchange(const Matrix& D, Matrix& K) const {
-  Timer tm("ri_k");
-  std::optional<Timer> tfac(std::in_place, "ri_k_factor");  // symmetrise, eigh, scaled occupied-like vectors
-  const std::size_t n = basis_.nbf(), na = fitter_.naux(), q0 = fitter_.info().ndropped;
-  Matrix Ds = D;
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; j < n; ++j) Ds(i, j) = 0.5 * (D(i, j) + D(j, i));
-  std::vector<double> lam;
-  const Matrix V = la::eigh(Ds, lam);
-  double lmax = 0;
-  for (double l : lam) lmax = std::max(lmax, std::abs(l));
-  // columns V sqrt|lam| of the kept directions, split by the sign of lam
-  Matrix W[2];
-  std::size_t r[2] = {0, 0};
-  for (int sgn = 0; sgn < 2; ++sgn) {
-    std::vector<std::size_t> idx;
-    for (std::size_t i = 0; i < n; ++i)
-      if (std::abs(lam[i]) > kRankCut * lmax && (lam[i] > 0) == (sgn == 0)) idx.push_back(i);
-    r[sgn] = idx.size();
-    W[sgn] = Matrix(n, idx.size());
-    for (std::size_t c = 0; c < idx.size(); ++c)
-      for (std::size_t i = 0; i < n; ++i) W[sgn](i, c) = V(i, idx[c]) * std::sqrt(std::abs(lam[idx[c]]));
-  }
-  tfac.reset();
-  K = Matrix(n, n);
-  const std::size_t rmax = std::max(r[0], r[1]);
-  if (rmax == 0) return;
-  const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * (n + rmax)), 1, na - q0);
-
-  std::vector<double> Bf(n * nq * n), Z(n * nq * rmax);  // Bf[mu][q][nu], Z[mu][q][i]
-  for (std::size_t qb = q0; qb < na; qb += nq) {
-    const std::size_t q = std::min(nq, na - qb);
-    {
-      Timer tm("ri_k_unpack");
-#pragma omp parallel for schedule(dynamic, 4) num_threads(threads_ > 0 ? threads_ : omp_get_max_threads())
-      for (std::ptrdiff_t m = 0; m < (std::ptrdiff_t)n; ++m)
-        for (std::size_t v = 0; v <= (std::size_t)m; ++v) {
-          const double* src = &B_[((std::size_t)m * (m + 1) / 2 + v) * na + qb];
-          for (std::size_t c = 0; c < q; ++c) Bf[(m * q + c) * n + v] = Bf[(v * q + c) * n + m] = src[c];
-        }
+  const std::size_t na = fitter_.naux(), elem = single ? sizeof(float) : sizeof(double);
+  if (static_cast<double>(rows) * na * elem <= budget_) {
+    batches_ = make_batches(basis, pairs, rows);
+    if (!single) {
+      B_.resize(rows * na);
+      fitter_.b_tensor_pairs(basis, pairs, B_.data());
+    } else {  // through a double buffer of at most temp_bytes_, one batch of pairs at a time
+      B32_.resize(rows * na);
+      std::size_t at = 0;
+      for (const auto& b : make_batches(basis, pairs, std::max<std::size_t>(1, temp_bytes_ / (8 * na)))) {
+        buf_.resize(b.nrow * na);
+        fitter_.b_tensor_pairs(basis, b.pairs, buf_.data());
+        std::copy(buf_.begin(), buf_.end(), B32_.begin() + at);
+        at += buf_.size();
+      }
+      buf_ = {};
     }
-    for (int sgn = 0; sgn < 2; ++sgn) {
-      if (r[sgn] == 0) continue;
+  } else {
+    // direct: a quarter of the budget for one batch of B rows, half for Z (see exchange)
+    batches_ = make_batches(basis, pairs, std::max<std::size_t>(1, static_cast<std::size_t>(budget_ / 4 / (8.0 * na))));
+  }
+}
+
+double RIBuilder::b(std::size_t mu, std::size_t nu, std::size_t q) const {
+  const Rows& r = batches_.at(0).rows;
+  for (std::size_t j = r.ptr[mu]; j < r.ptr[mu + 1]; ++j)
+    if (r.src[j] == nu) return B_.empty() ? B32_[r.row[j] * fitter_.naux() + q] : B_[r.row[j] * fitter_.naux() + q];
+  return 0.0;
+}
+
+void RIBuilder::coulomb(const std::vector<Matrix>& D, std::vector<Matrix>& J) {
+  const std::size_t n = basis_.nbf(), nd = D.size(), na = fitter_.naux();
+  J.assign(nd, Matrix(n, n));
+  if (!in_core()) {
+    std::vector<double> d(nd * n * n), j(nd * n * n);
+    for (std::size_t s = 0; s < nd; ++s) std::copy(D[s].a.begin(), D[s].a.end(), d.begin() + s * n * n);
+    Timer tm("ri_fit_coulomb");  // B not in core: J by the fitter
+    fitter_.coulomb_matrix(basis_, nd, d.data(), j.data());
+    for (std::size_t s = 0; s < nd; ++s) std::copy(j.begin() + s * n * n, j.begin() + (s + 1) * n * n, J[s].a.begin());
+    return;
+  }
+  Timer tm("ri_j");
+  const Batch& b = batches_[0];
+  std::vector<double> d(b.nrow), gamma(na), j(b.nrow);
+  for (std::size_t s = 0; s < nd; ++s) {
+    auto each = [&](auto&& f) {
+      std::size_t o = 0;
+      for (const auto& p : b.pairs) {
+        const auto si = basis_.shell(p.i), sj = basis_.shell(p.j);
+        for (int a = 0; a < si.nfunc; ++a)
+          for (int c = 0; c < sj.nfunc; ++c, ++o) f(si.offset + a, sj.offset + c, p.i == p.j, o);
+      }
+    };
+    // diagonal shell blocks hold (mu nu) and (nu mu) as separate rows, off-diagonal blocks one row for both
+    each([&](std::size_t m, std::size_t v, bool diag, std::size_t o) { d[o] = diag ? D[s](m, v) : D[s](m, v) + D[s](v, m); });
+    if (!B_.empty()) coulomb_rows(B_.data(), b.nrow, na, d.data(), gamma.data(), j.data(), team(threads_));
+    else coulomb_rows(B32_.data(), b.nrow, na, d.data(), gamma.data(), j.data(), team(threads_));
+    each([&](std::size_t m, std::size_t v, bool, std::size_t o) { J[s](m, v) = J[s](v, m) = j[o]; });
+  }
+}
+
+// K[spin] = sum over segments sign * Z_seg Z_seg^T, Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q]
+void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K) {
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), q0 = fitter_.info().ndropped, rtot = W.cols;
+  const int nt = team(threads_);
+  K.assign(nd, Matrix(n, n));
+  if (rtot == 0) return;
+  // per thread and density a private upper triangle of K, summed at the end (measured against one threaded dsyrk
+  // per segment, sucrose def2-SVP: no difference at 8 threads, 1.2x faster at 24; docs\performance-rijk.md)
+  kpriv_.assign((std::size_t)nt * nd * n * n, 0.0);
+  // Z for a block of columns [c0, c1) of W and nq values of Q; dsyrk per slice of columns of a segment
+  auto contract = [&](std::size_t c0, std::size_t c1, std::size_t nq) {
+    Timer tm("ri_k_dsyrk");
+    const std::size_t rw = c1 - c0;
+    struct Slice {
+      std::size_t a, e;
+      const Seg* g;
+    };
+    std::vector<Slice> sl;
+    for (const Seg& g : seg) {
+      const std::size_t a = std::max(g.c0, c0), e = std::min(g.c1, c1);
+      if (a >= e) continue;
+      const std::size_t len = std::max<std::size_t>(1, (e - a) / (4 * (std::size_t)nt) + 1);
+      for (std::size_t x = a; x < e; x += len) sl.push_back({x, std::min(e, x + len), &g});
+    }
+#pragma omp parallel num_threads(nt)
+    {
+      const int old = mkl_set_num_threads_local(1);
+      double* kp = kpriv_.data() + (std::size_t)omp_get_thread_num() * nd * n * n;
+#pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)sl.size(); ++x)
+        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)((sl[x].e - sl[x].a) * nq), sl[x].g->sign,
+                    z_.data() + (sl[x].a - c0) * nq, (MKL_INT)(rw * nq), 1.0, kp + sl[x].g->spin * n * n, (MKL_INT)n);
+      mkl_set_num_threads_local(old);
+    }
+  };
+  if (in_core()) {
+    const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * rtot), 1, na - q0);
+    z_.resize(n * rtot * nq);
+    for (std::size_t qb = q0; qb < na; qb += nq) {
+      const std::size_t q = std::min(nq, na - qb);
       {
         Timer tm("ri_k_dgemm");
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)(n * q), (MKL_INT)r[sgn], (MKL_INT)n, 1.0, Bf.data(),
-                    (MKL_INT)n, W[sgn].data(), (MKL_INT)r[sgn], 0.0, Z.data(), (MKL_INT)r[sgn]);
+        std::fill(z_.begin(), z_.begin() + n * rtot * q, 0.0);
+        if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_);
+        else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_);
       }
-      {
-        Timer tm("ri_k_dsyrk");
-        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)(q * r[sgn]), sgn ? -1.0 : 1.0, Z.data(),
-                    (MKL_INT)(q * r[sgn]), 1.0, K.data(), (MKL_INT)n);
+      contract(0, rtot, q);
+    }
+  } else {
+    // shortcut: B is recomputed once per block of W columns that fits half the budget as Z; with
+    // nbf * rank * naux * 8 bytes above it the integrals are done several times per build. Upgrade: Q-blocked B batches.
+    const std::size_t nq = na - q0, rb = direct_columns(rtot);
+    z_.resize(n * rb * nq);
+    for (std::size_t c0 = 0; c0 < rtot; c0 += rb) {
+      const std::size_t c1 = std::min(rtot, c0 + rb);
+      std::fill(z_.begin(), z_.begin() + n * (c1 - c0) * nq, 0.0);
+      for (const Batch& b : batches_) {
+        buf_.resize(b.nrow * na);
+        {
+          Timer tm("ri_btensor_direct");
+          fitter_.b_tensor_pairs(basis_, b.pairs, buf_.data());
+        }
+        Timer tm("ri_k_dgemm");
+        half_transform(buf_.data(), na, b.rows, q0, nq, W.data() + c0, rtot, c1 - c0, z_.data(), nt, work_);
       }
+      contract(c0, c1, nq);
     }
   }
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; j < i; ++j) K(i, j) = K(j, i);
+  {
+    Timer tm("ri_k_reduce");
+#pragma omp parallel for schedule(static) num_threads(nt)
+    for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i)
+      for (std::size_t s = 0; s < nd; ++s)
+        for (int t = 0; t < nt; ++t) {
+          const double* src = kpriv_.data() + ((std::size_t)t * nd + s) * n * n + i * n;
+          double* dst = K[s].data() + i * n;
+          for (std::size_t j = i; j < n; ++j) dst[j] += src[j];
+        }
+  }
+  for (auto& k : K)
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < i; ++j) k(i, j) = k(j, i);
+}
+
+std::size_t RIBuilder::direct_columns(std::size_t r) const {
+  const double z = 8.0 * basis_.nbf() * (fitter_.naux() - fitter_.info().ndropped);
+  return std::clamp<std::size_t>(static_cast<std::size_t>(budget_ / 2 / z), 1, std::max<std::size_t>(r, 1));
+}
+
+bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, std::vector<Matrix>& K) {
+  // shortcut: direct RI-K with more than kMaxPasses computations of B per build loses to the exact K (sucrose
+  // def2-SVP, 8 threads, K wall: 2 passes 0.72x [0.46, 0.98], 5 passes 1.42x [1.19, 1.74] the exact K); the
+  // crossover is calibrated on that one system. Upgrade: Q-blocked B batches, so that one pass always suffices.
+  constexpr std::size_t kMaxPasses = 2;
+  if (in_core() || !exact_ || (rank + direct_columns(rank) - 1) / direct_columns(rank) <= kMaxPasses) return false;
+  Timer tm("exact_k");
+  exact_->build(D, nullptr, &K);
+  return true;
 }
 
 void RIBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
-  const std::size_t n = basis_.nbf(), nd = D.size(), nn = n * n;
-  if (B_.empty()) {
-    if (J) {
-      std::vector<double> d(nd * nn), j(nd * nn);
-      for (std::size_t s = 0; s < nd; ++s) std::copy(D[s].a.begin(), D[s].a.end(), d.begin() + s * nn);
-      Timer tm("ri_fit_coulomb");  // B not in core: J by the fitter
-      fitter_.coulomb_matrix(basis_, nd, d.data(), j.data());
-      J->assign(nd, Matrix(n, n));
-      for (std::size_t s = 0; s < nd; ++s) std::copy(j.begin() + s * nn, j.begin() + (s + 1) * nn, (*J)[s].a.begin());
-    }
-    if (K) {
-      Timer tm("exact_k");
-      exact_->build(D, nullptr, K);
-    }
-    return;
-  }
   const MklThreads guard(threads_);
-  if (J) J->assign(nd, Matrix());
-  if (K) K->assign(nd, Matrix());
-  for (std::size_t s = 0; s < nd; ++s) {
-    if (J) coulomb(D[s], (*J)[s]);
-    if (K) exchange(D[s], (*K)[s]);
+  if (J) coulomb(D, *J);
+  if (!K) return;
+  Timer tm("ri_k");
+  std::optional<Timer> tfac(std::in_place, "ri_k_factor");  // symmetrise, eigh, scaled vectors split by sign
+  const std::size_t n = basis_.nbf();
+  std::vector<std::vector<double>> cols;  // columns V sqrt|lam| per (density, sign)
+  std::vector<Seg> seg;
+  std::size_t rtot = 0;
+  for (std::size_t s = 0; s < D.size(); ++s) {
+    Matrix Ds = D[s];
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) Ds(i, j) = 0.5 * (D[s](i, j) + D[s](j, i));
+    std::vector<double> lam;
+    const Matrix V = la::eigh(Ds, lam);
+    double lmax = 0;
+    for (double l : lam) lmax = std::max(lmax, std::abs(l));
+    for (int sgn = 0; sgn < 2; ++sgn) {
+      const std::size_t c0 = rtot;
+      for (std::size_t i = 0; i < n; ++i)
+        if (std::abs(lam[i]) > kRankCut * lmax && (lam[i] > 0) == (sgn == 0)) {
+          cols.emplace_back(n);
+          for (std::size_t m = 0; m < n; ++m) cols.back()[m] = V(m, i) * std::sqrt(std::abs(lam[i]));
+          ++rtot;
+        }
+      if (rtot > c0) seg.push_back({s, c0, rtot, sgn ? -1.0 : 1.0});
+    }
   }
+  Matrix W(n, rtot);
+  for (std::size_t c = 0; c < rtot; ++c)
+    for (std::size_t m = 0; m < n; ++m) W(m, c) = cols[c][m];
+  tfac.reset();
+  if (!exact_instead(D, rtot, *K)) exchange(W, seg, D.size(), *K);
+}
+
+void RIBuilder::build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
+                          std::vector<Matrix>* K) {
+  const MklThreads guard(threads_);
+  if (J) coulomb(D, *J);
+  if (!K) return;
+  Timer tm("ri_k");
+  const std::size_t n = basis_.nbf();
+  std::size_t rtot = 0;
+  std::vector<Seg> seg;
+  for (std::size_t s = 0; s < C.size(); ++s) {
+    if (C[s].cols) seg.push_back({s, rtot, rtot + C[s].cols, 1.0});
+    rtot += C[s].cols;
+  }
+  Matrix W(n, rtot);
+  for (const Seg& g : seg)
+    for (std::size_t m = 0; m < n; ++m)
+      std::copy_n(C[g.spin].data() + m * C[g.spin].cols, g.c1 - g.c0, &W(m, g.c0));
+  if (!exact_instead(D, rtot, *K)) exchange(W, seg, C.size(), *K);
 }
 
 }  // namespace molscf

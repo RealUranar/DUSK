@@ -28,17 +28,24 @@ FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoi
 }
 
 double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Matrix>& F,
-                        std::map<std::string, double>* parts, bool with_terms) {
+                        std::map<std::string, double>* parts, bool with_terms, const std::vector<Matrix>* Cocc) {
   const int ns = (int)D.size();
   const std::size_t n = H_.rows;
   const double w = uhf_ ? 1.0 : 2.0;  // restricted: the stored spin density stands for both spins
+  const bool occ = Cocc && jk_->prefers_orbitals() && (!jk_sr_ || jk_sr_->prefers_orbitals());
+  full = full || occ;
   std::vector<Matrix> dd = D, J, K, KS;
   if (!full)
     for (int s = 0; s < ns; ++s) la::axpy(dd[s], -1.0, Dbuilt_[s]);
   {
     Timer tm("jk_build");
-    jk_->build(dd, &J, ax_ != 0 ? &K : nullptr);
-    if (jk_sr_) jk_sr_->build(dd, nullptr, &KS);
+    if (occ) {
+      jk_->build_occ(*Cocc, D, &J, ax_ != 0 ? &K : nullptr);
+      if (jk_sr_) jk_sr_->build_occ(*Cocc, D, nullptr, &KS);
+    } else {
+      jk_->build(dd, &J, ax_ != 0 ? &K : nullptr);
+      if (jk_sr_) jk_sr_->build(dd, nullptr, &KS);
+    }
   }
   auto accumulate = [&](std::vector<Matrix>& acc, std::vector<Matrix>& part) {
     if (full) acc = std::move(part);

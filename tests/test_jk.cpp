@@ -351,16 +351,20 @@ TEST_CASE("jk: RI-K against exact K, symmetry, linearity, on SCF, difference and
       CHECK(exactly_symmetric(b.J[0]));
       if (std::string(label) != "random indefinite") CHECK(max_diff(a.K, b.K) < 5e-3);
     }
-    // J of the in-core B equals J of the fitter route to rounding
+    // B not in core: J of the fitter route and the batched direct RI-K equal the in-core results to rounding; with
+    // one column of Z per pass (memory_mb 0.01) make_jk takes the exact K instead
     const Built j1 = build(*ri, {Dscf[2]});
     Options small = with(JKMethod::RI);
     small.memory_mb = 0.01;
-    auto fitter_route = make_jk(basis, &aux, small);
-    CHECK_FALSE(dynamic_cast<RIBuilder*>(fitter_route.get())->in_core());
-    const Built j2 = build(*fitter_route, {Dscf[2]});
-    MESSAGE("J from B vs J from the fitter: ", max_diff(j1.J, j2.J), "; fallback K is the exact K: ", max_diff(j2.K, build(*direct, {Dscf[2]}).K));
+    RIBuilder direct_ri(basis, aux, small, 0.0);
+    CHECK_FALSE(direct_ri.in_core());
+    const Built j2 = build(direct_ri, {Dscf[2]});
+    const Built j3 = build(*make_jk(basis, &aux, small), {Dscf[2]});
+    MESSAGE("J from B vs J from the fitter: ", max_diff(j1.J, j2.J), "; direct RI-K vs in-core: ", max_diff(j2.K, j1.K),
+            "; fallback K vs exact: ", max_diff(j3.K, build(*direct, {Dscf[2]}).K));
     CHECK(max_diff(j1.J, j2.J) < 1e-10);
-    CHECK(max_diff(j2.K, build(*direct, {Dscf[2]}).K) < 1e-12);
+    CHECK(max_diff(j2.K, j1.K) < 1e-10);
+    CHECK(max_diff(j3.K, build(*direct, {Dscf[2]}).K) < 1e-12);
 
     const Matrix R1 = random_symmetric(n, 21), R2 = random_symmetric(n, 22);
     Matrix Rs = R1;
@@ -376,10 +380,9 @@ TEST_CASE("jk: RI-K and RI-J equal the brute-force contraction of B B^T") {
   const Molecule mol = water();
   const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
   const std::size_t n = basis.nbf(), na = aux.nbf();
-  RIBuilder ri(basis, aux, with(JKMethod::RI), 0.0, nullptr);
+  RIBuilder ri(basis, aux, with(JKMethod::RI), 0.0);
   REQUIRE(ri.in_core());
-  const auto& B = ri.tensor();
-  auto bat = [&](std::size_t m, std::size_t v, std::size_t q) { return B[(m >= v ? m * (m + 1) / 2 + v : v * (v + 1) / 2 + m) * na + q]; };
+  auto bat = [&](std::size_t m, std::size_t v, std::size_t q) { return ri.b(m, v, q); };
   std::vector<double> eri(n * n * n * n, 0.0);
   for (std::size_t m = 0; m < n; ++m)
     for (std::size_t v = 0; v < n; ++v)
@@ -403,6 +406,97 @@ TEST_CASE("jk: RI-K and RI-J equal the brute-force contraction of B B^T") {
     MESSAGE("seed ", seed, ": max|K - brute| = ", max_diff(r.K[0], Kb), ", max|J - brute| = ", max_diff(r.J[0], Jb));
     CHECK(max_diff(r.K[0], Kb) < 1e-10);
     CHECK(max_diff(r.J[0], Jb) < 1e-10);
+  }
+}
+
+namespace {
+Matrix occupied_block(const Matrix& C, int nocc) {
+  Matrix Co(C.rows, nocc);
+  for (std::size_t i = 0; i < C.rows; ++i)
+    for (int j = 0; j < nocc; ++j) Co(i, j) = C(i, j);
+  return Co;
+}
+}  // namespace
+
+TEST_CASE("jk: RI-K of methyl UHF spin densities: orbital path = density path, brute force B B^T, exact K, "
+          "threads 1 = 8, batched direct = in core") {
+  const Molecule mol = methyl();
+  const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf();
+  SCF scf(mol, basis, with(JKMethod::Direct, true));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha), occupied_block(r.wfn.C[1], r.wfn.nbeta)};
+  const std::vector<Matrix> D = {la::gemm(C[0], false, C[0], true), la::gemm(C[1], false, C[1], true)};
+  REQUIRE(max_diff(D[0], D[1]) > 1e-2);  // two different spin densities
+
+  Options o8 = with(JKMethod::RI, true), o1 = o8, osmall = o8;
+  o8.threads = 8, o1.threads = 1, osmall.memory_mb = 0.01;
+  RIBuilder ri(basis, aux, o8, 0.0), ri1(basis, aux, o1, 0.0), direct_ri(basis, aux, osmall, 0.0);
+  REQUIRE(ri.in_core());
+  REQUIRE_FALSE(direct_ri.in_core());
+  Built dens, orb, one, dir, dir_orb;
+  ri.build(D, &dens.J, &dens.K);
+  ri.build_occ(C, D, &orb.J, &orb.K);
+  ri1.build_occ(C, D, &one.J, &one.K);
+  direct_ri.build(D, &dir.J, &dir.K);
+  direct_ri.build_occ(C, D, &dir_orb.J, &dir_orb.K);
+  const Built exact = build(*make_jk(basis, nullptr, with(JKMethod::Direct)), D);
+
+  std::vector<double> Bd(n * n * na);
+  for (std::size_t m = 0; m < n; ++m)
+    for (std::size_t v = 0; v < n; ++v)
+      for (std::size_t q = 0; q < na; ++q) Bd[(m * n + v) * na + q] = ri.b(m, v, q);
+  Matrix Kb[2] = {Matrix(n, n), Matrix(n, n)};
+  for (std::size_t m = 0; m < n; ++m)
+    for (std::size_t l = 0; l < n; ++l)
+      for (std::size_t v = 0; v < n; ++v)
+        for (std::size_t s = 0; s < n; ++s) {
+          double t = 0;
+          for (std::size_t q = 0; q < na; ++q) t += Bd[(m * n + v) * na + q] * Bd[(l * n + s) * na + q];
+          for (int sp = 0; sp < 2; ++sp) Kb[sp](m, l) += t * D[sp](v, s);
+        }
+  const std::vector<Matrix> brute = {Kb[0], Kb[1]};
+  MESSAGE("orbital vs density path: K ", max_diff(orb.K, dens.K), ", J ", max_diff(orb.J, dens.J));
+  MESSAGE("K vs brute-force B B^T ", max_diff(orb.K, brute), ", vs exact K ", max_diff(orb.K, exact.K));
+  MESSAGE("threads 1 vs 8: K ", max_diff(one.K, orb.K), ", J ", max_diff(one.J, orb.J));
+  MESSAGE("batched direct vs in core: density path K ", max_diff(dir.K, dens.K), ", orbital path K ", max_diff(dir_orb.K, orb.K),
+          ", J ", max_diff(dir.J, dens.J));
+  CHECK(max_diff(orb.K, dens.K) < 1e-10);
+  CHECK(max_diff(orb.J, dens.J) == 0.0);
+  CHECK(max_diff(orb.K, brute) < 1e-10);
+  CHECK(max_diff(dens.K, brute) < 1e-10);
+  CHECK(max_diff(orb.K, exact.K) < 5e-3);
+  CHECK(max_diff(one.K, orb.K) < 1e-10);
+  CHECK(max_diff(one.J, orb.J) < 1e-10);
+  CHECK(max_diff(dir.K, dens.K) < 1e-10);
+  CHECK(max_diff(dir_orb.K, orb.K) < 1e-10);
+  CHECK(max_diff(dir.J, dens.J) < 1e-10);
+  for (const auto& k : orb.K) CHECK(exactly_symmetric(k));
+}
+
+TEST_CASE("jk: RI-JK SCF: second order = DIIS, threads 1 = 8, orbitals = incremental") {
+  for (const bool uhf : {false, true}) {
+    const Molecule mol = uhf ? methyl() : water();
+    const gtoint::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    auto energy = [&](auto&& tweak) {
+      Options o = with(JKMethod::RI, uhf);
+      tweak(o);
+      SCF scf(mol, basis, o);
+      scf.set_aux_basis(aux);
+      const Result r = scf.run();
+      CHECK(r.converged);
+      return r.energy;
+    };
+    const double e = energy([](Options& o) { o.threads = 8; });
+    const double e_second = energy([](Options& o) { o.second_order = SecondOrder::On; });
+    const double e_one = energy([](Options& o) { o.threads = 1; });
+    const double e_damped = energy([](Options& o) { o.damping = 0.3; });  // density path, incremental builds
+    MESSAGE(std::string(uhf ? "methyl UHF" : "water RHF"), ": E ", e, ", second order - DIIS ", e_second - e, ", threads 1 - 8 ", e_one - e,
+            ", damped (incremental, density path) - orbitals ", e_damped - e);
+    CHECK(std::abs(e_second - e) < 1e-8);
+    CHECK(std::abs(e_one - e) < 1e-10);
+    CHECK(std::abs(e_damped - e) < 1e-8);
   }
 }
 
@@ -492,7 +586,14 @@ TEST_CASE("jk: range-separated RI-K (erfc and erf) against integral-direct K") {
     CHECK(exactly_symmetric(k[0]));
     CHECK(max_diff(k, ke) < 5e-3);
   }
+  // no room for B: integral-direct RI, the same K
   Options small = with(JKMethod::RI);
   small.memory_mb = 0.01;
-  CHECK(dynamic_cast<RIBuilder*>(make_jk(basis, &aux, small, -0.3).get()) == nullptr);  // no room for B: integral-direct
+  RIBuilder direct_ri(basis, aux, small, -0.3);
+  CHECK_FALSE(direct_ri.in_core());
+  std::vector<Matrix> k1, k2;
+  direct_ri.build({D}, nullptr, &k1);
+  make_jk(basis, &aux, with(JKMethod::RI), -0.3)->build({D}, nullptr, &k2);
+  MESSAGE("omega -0.3: direct RI-K vs in-core ", max_diff(k1, k2));
+  CHECK(max_diff(k1, k2) < 1e-10);
 }

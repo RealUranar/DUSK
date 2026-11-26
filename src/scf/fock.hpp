@@ -28,8 +28,11 @@ class FockModel {
 
   /// Fock matrices and total energy (nuclear repulsion included) at D. J/K from D minus the density of the
   /// previous build unless `full`. Without `with_terms` the perturbations are left out (initial guesses).
+  /// Cocc: occupied orbital blocks with D[s] = Cocc[s] Cocc[s]^T, or null; builders that prefer orbitals then
+  /// rebuild J/K in full from them instead of incrementally (RI-K: rank nocc instead of up to 2 nocc).
   double build(const std::vector<Matrix>& D, bool full, std::vector<Matrix>& F,
-               std::map<std::string, double>* parts = nullptr, bool with_terms = true);
+               std::map<std::string, double>* parts = nullptr, bool with_terms = true,
+               const std::vector<Matrix>* Cocc = nullptr);
   /// dF[s] = first-order change of F[s] at D for the spin-density change dD (symmetric): one J/K build of dD,
   /// the XC kernel, and strength * Perturbation::response of the total density change.
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF);

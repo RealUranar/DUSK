@@ -12,6 +12,7 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "guess/sad.hpp"
 #include "scf/fock.hpp"
 #include "scf/trah.hpp"
 
@@ -307,6 +308,67 @@ TEST_CASE("convergence: small-basis guess, Guess::Read") {
   CHECK(rr.iterations <= 3);
 }
 
+// Alanine (a gas-phase zwitterion) PBE/def2-SVP, RI-J: at the guess-derived density the KS gap is 1.1 eV and the bare
+// Roothaan step raised E by 8.6 Eh (B3LYP 4.5 Eh), which sent SecondOrder::Auto into TRAH at iteration 2 (9 iterations,
+// 7 of them second order, ~80 % of the run in XC response passes). The energy and Fock matrix were consistent along
+// that step (checked here); the step was too long (minimum of E at 0.07 of it). Measured 2026-11-26 with the
+// optimal first step: PBE 16, B3LYP 14 DIIS iterations, iteration 2 lower than iteration 1.
+TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise at the first step") {
+  const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const auto basis = load_basis(mol, "def2-svp");
+  const auto aux = load_basis(mol, "def2-universal-jkfit");
+  auto opts = [](const char* m, int maxit) {
+    Options o;  // default convergence and SecondOrder::Auto, as a user runs it
+    o.method = m;
+    o.jk = JKMethod::RI;
+    o.verbosity = 0;
+    o.max_iterations = maxit;
+    return o;
+  };
+  {  // E against F by finite differences along the bare Roothaan step from the first SCF density
+    const Options o = opts("pbe", 100);
+    SCF scf(mol, basis, o);
+    std::vector<Term> none;
+    FockModel model(mol, basis, &aux, o, scf.core_hamiltonian(), none, false);
+    const Matrix X = la::orthogonalizer(scf.overlap(), o.linear_dependence);
+    const int no = mol.nelectrons() / 2;
+    std::vector<double> eps;
+    Matrix C;
+    std::vector<Matrix> D{sad_density(mol, basis, o)}, F;
+    for (double& v : D[0].a) v *= 0.5;
+    model.build(D, true, F, nullptr, false);
+    la::solve_fock(F[0], X, eps, C);
+    const Matrix D1 = occupied(C, no);
+    model.build({D1}, true, F);
+    la::solve_fock(F[0], X, eps, C);
+    Matrix step = occupied(C, no);
+    la::axpy(step, -1.0, D1);
+    auto E = [&](double t) {
+      Matrix Dt = D1;
+      la::axpy(Dt, t, step);
+      std::vector<Matrix> Ft;
+      return model.build({Dt}, true, Ft);
+    };
+    const double h = 1e-4, fd = (E(h) - E(-h)) / (2 * h), slope = 2 * la::dot(F[0], step);
+    MESSAGE("alanine PBE first step: gap ", eps[no] - eps[no - 1], " Eh, dE/dt analytic ", slope, ", finite difference ", fd);
+    CHECK(std::abs(fd - slope) < 1e-6 * std::abs(slope));
+  }
+  for (const char* m : {"pbe", "b3lyp"}) {
+    Result r[3];
+    for (int k = 0; k < 3; ++k) {
+      SCF scf(mol, basis, opts(m, k < 2 ? k + 1 : 100));
+      scf.set_aux_basis(aux);
+      r[k] = scf.run();
+    }
+    MESSAGE("alanine ", std::string(m), "/def2-SVP RI: E2 - E1 = ", r[1].energy - r[0].energy, ", ", r[2].iterations, " iterations, second order ",
+            std::string(r[2].components.count("lowest_hessian_eigenvalue") ? "used" : "not used"));
+    CAPTURE(m);
+    CHECK(r[1].energy - r[0].energy < 1e-3);
+    CHECK(r[2].converged);
+    CHECK(r[2].iterations <= 20);
+    CHECK(r[2].components.count("lowest_hessian_eigenvalue") == 0);  // set only when TRAH ran
+  }
+}
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {
   const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
   const auto basis = load_basis(mol, "def2-svp");

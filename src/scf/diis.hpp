@@ -23,6 +23,7 @@ class Diis {
   }
   void push(std::vector<double> f, std::vector<double> err) { push(std::move(f), {}, std::move(err)); }
   void clear() { f_.clear(), d_.clear(), e_.clear(); }
+  std::size_t size() const { return f_.size(); }
   std::vector<double> extrapolate() { return cdiis(); }
 
   /// Pulay CDIIS: sum_i c_i f_i with sum c_i = 1 minimising |sum c_i e_i|. Near convergence the errors are almost

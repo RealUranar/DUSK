@@ -331,16 +331,34 @@ Result SCF::Impl::run() {
     tdiis.reset();
     const double damp = opt.damping > 0 ? opt.damping : alpha;
     d_from_c = damp == 0;
+    std::vector<Matrix> Dn(ns);
     for (int s = 0; s < ns; ++s) {
       Matrix Fs(n, n);
       std::copy(fx.begin() + s * n * n, fx.begin() + (s + 1) * n * n, Fs.a.begin());
       diagonalise(s, Fs, opt.level_shift);
-      Matrix Dn = occupied_density(C[s], nocc[s]);
+      Dn[s] = occupied_density(C[s], nocc[s]);
+    }
+    // A one-vector DIIS history makes this a bare Roothaan step, whose length nothing controls: for a small gap it
+    // overshoots far (alanine zwitterion PBE/def2-SVP: 1.1 eV gap at the guess-derived density, E rises 8.6 Eh
+    // along the full step, the minimum lies at 0.07 of it). Take the minimum of E's second-order model along the
+    // step instead (optimal damping, Cances & Le Bris 2000): one response build, exact for HF.
+    if (diis.size() == 1 && damp == 0) {
+      std::vector<Matrix> step = Dn, dF;
+      for (int s = 0; s < ns; ++s) la::axpy(step[s], -1.0, D[s]);
+      model.response(D, step, dF);
+      double slope = 0, curv = 0;
+      for (int s = 0; s < ns; ++s) slope += (uhf ? 1 : 2) * la::dot(F[s], step[s]), curv += (uhf ? 1 : 2) * la::dot(dF[s], step[s]);
+      const double lambda = slope < 0 && curv > 0 ? std::min(1.0, -slope / curv) : 1.0;
+      if (opt.verbosity >= 1 && lambda < 1) std::printf("     first step: %.3f of the Roothaan step\n", lambda);
+      for (int s = 0; lambda < 1 && s < ns; ++s) Dn[s] = D[s], la::axpy(Dn[s], lambda, step[s]);
+      if (lambda < 1) d_from_c = false;  // a mixed density is not C_occ C_occ^T: builders must take D
+    }
+    for (int s = 0; s < ns; ++s) {
       if (damp > 0) {
-        for (double& v : Dn.a) v *= 1.0 - damp;
-        la::axpy(Dn, damp, D[s]);
+        for (double& v : Dn[s].a) v *= 1.0 - damp;
+        la::axpy(Dn[s], damp, D[s]);
       }
-      D[s] = std::move(Dn);
+      D[s] = std::move(Dn[s]);
     }
   }
   r.iterations = it;

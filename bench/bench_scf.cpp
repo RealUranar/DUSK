@@ -65,6 +65,26 @@ int main(int argc, char** argv) {
     if (argc > 10) o.memory_mb = std::atof(argv[10]);
     o.verbosity = std::getenv("BENCH_VERBOSITY") ? std::atoi(std::getenv("BENCH_VERBOSITY")) : 0;  // debugging only
     if (conv == "tight") o.convergence = Convergence::tight();
+    // debugging only: BENCH_OPTS="second_order=off incremental=0 guess=core adiis=0 uhf=1 mult=2 maxit=50"
+    int mult = 1;
+    if (const char* e = std::getenv("BENCH_OPTS")) {
+      std::string s = e;
+      for (std::size_t p = 0; p < s.size();) {
+        const std::size_t q = (std::min)(s.find(' ', p), s.size()), eq = s.find('=', p);
+        if (eq < q) {
+          const std::string k = s.substr(p, eq - p), v = s.substr(eq + 1, q - eq - 1);
+          if (k == "second_order") o.second_order = v == "off" ? SecondOrder::Off : v == "on" ? SecondOrder::On : SecondOrder::Auto;
+          if (k == "incremental") o.incremental_fock = v != "0";
+          if (k == "guess") o.guess = v == "core" ? Guess::Core : v == "small" ? Guess::SmallBasis : Guess::SAD;
+          if (k == "adiis") o.adiis = v != "0";
+          if (k == "uhf") o.reference = v != "0" ? Reference::Unrestricted : Reference::Restricted;
+          if (k == "mult") mult = std::atoi(v.c_str());
+          if (k == "maxit") o.max_iterations = std::atoi(v.c_str());
+          if (k == "damping") o.damping = std::atof(v.c_str());
+        }
+        p = q + 1;
+      }
+    }
     if (conv.rfind("occ:", 0) == 0) {
       o.convergence.energy = 1e-6 * std::abs(std::atof(conv.c_str() + 4));
       o.convergence.commutator = 1e-5;
@@ -74,7 +94,7 @@ int main(int argc, char** argv) {
     if (std::getenv("BENCH_UHF")) o.reference = Reference::Unrestricted;
     const char* bc = std::getenv("BENCH_CHARGE");
     const char* bm = std::getenv("BENCH_MULT");
-    const Molecule mol = read_xyz(xyz, bc ? std::atoi(bc) : 0, bm ? std::atoi(bm) : 1);
+    const Molecule mol = read_xyz(xyz, bc ? std::atoi(bc) : 0, bm ? std::atoi(bm) : mult);
     const gtoint::Basis basis = load_basis(mol, bas);
     std::vector<gtoint::Basis> auxb;
     if (aux != "-") auxb.push_back(load_basis(mol, aux));

@@ -106,6 +106,41 @@ TEST_CASE("dft: grid integrates the HF density of water to N") {
   CHECK(std::abs(x1.evaluate({r.wfn.D[0]}, V) - e4) < 1e-11);
 }
 
+TEST_CASE("dft: AO cache and thread count do not change E_xc, Vxc or the response") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  for (const char* method : {"lda", "pbe", "r2scan"})
+    for (int ns : {1, 2}) {
+      std::vector<Matrix> D(ns, r.wfn.D[0]), dD(ns, r.wfn.D[0]);
+      if (ns == 2) la::axpy(D[1], -0.1, r.wfn.D[0]);
+      la::axpy(dD[0], -0.5, la::gemm(r.wfn.D[0], false, r.wfn.D[0], false));  // any symmetric change
+      double E[3], dmax = 0, rmax = 0;
+      std::vector<Matrix> V[3], R[3];
+      const int threads[3] = {8, 1, 8};
+      const double cache[3] = {0, 0, 1000};
+      for (int k = 0; k < 3; ++k) {
+        dft::XC xc(mol, basis, method, 3, threads[k], cache[k]);
+        CHECK((xc.ao_cache_bytes() > 0) == (cache[k] > 0));
+        xc.evaluate(D, V[k]);  // a first call fills the cache, the second reads it
+        E[k] = xc.evaluate(D, V[k]);
+        xc.response(D, dD, R[k]);
+      }
+      for (int k = 1; k < 3; ++k)
+        for (int s = 0; s < ns; ++s)
+          for (std::size_t i = 0; i < V[0][s].a.size(); ++i)
+            dmax = std::max(dmax, std::abs(V[k][s].a[i] - V[0][s].a[i])), rmax = std::max(rmax, std::abs(R[k][s].a[i] - R[0][s].a[i]));
+      MESSAGE(std::string(method), " nspin ", ns, ": E(1 thread) - E(8) = ", E[1] - E[0], ", cached - uncached = ", E[2] - E[0], ", max |dVxc| ",
+              dmax, ", max |d response| ", rmax);
+      CHECK(std::abs(E[1] - E[0]) < 1e-10);
+      CHECK(std::abs(E[2] - E[0]) < 1e-10);
+      CHECK(dmax < 1e-10);
+      CHECK(rmax < 1e-8);  // r2scan: central difference of two evaluations, rounding divided by 2h
+    }
+}
+
 TEST_CASE("dft: Vxc is the derivative of E_xc") {
   const Molecule mol = water();
   const auto basis = load_basis(mol, "def2-svp");

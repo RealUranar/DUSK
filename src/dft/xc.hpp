@@ -23,7 +23,10 @@ Functional parse_functional(const std::string& method);
 
 class XC {
  public:
-  XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads);
+  /// cache_mb: AO values and gradients on the grid are kept across evaluate/response calls when they need at most
+  /// this many MB (0: recomputed in every call). Results do not depend on it, nor on the thread count.
+  XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads,
+     double cache_mb = 0);
   ~XC();
   const Functional& functional() const;
   const Grid& grid() const;
@@ -36,6 +39,8 @@ class XC {
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc);
   /// Integrated electron number of the last evaluate().
   double electrons() const;
+  /// Size of the AO cache (filled during the first call), 0 when it is off.
+  std::size_t ao_cache_bytes() const;
 
  private:
   struct Impl;

@@ -17,8 +17,8 @@ struct Grid {
   std::size_t nblocks() const { return block.size() - 1; }
 };
 
-/// level 1 (coarse) .. 5 (reference). Throws std::invalid_argument outside 1..5 or for Z > 86.
-Grid make_grid(const Molecule& mol, int level);
+/// level 1 (coarse) .. 5 (reference); threads for the Becke weights (0 = OpenMP default), the grid does not depend on it. Throws std::invalid_argument outside 1..5 or for Z > 86.
+Grid make_grid(const Molecule& mol, int level, int threads = 0);
 
 /// Lebedev rule with n points (50, 110, 194, 302, 434, 1454): 4 doubles per point (x y z w), sum w = 1.
 std::vector<double> lebedev(int n);

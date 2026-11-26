@@ -1,0 +1,42 @@
+// Internal: thin wrappers over MKL cblas/LAPACKE on molscf::Matrix (row-major).
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "molscf/matrix.hpp"
+
+namespace molscf::la {
+
+/// op(A) op(B), op = transpose when the flag is set.
+Matrix gemm(const Matrix& A, bool transA, const Matrix& B, bool transB);
+
+/// Eigen-decomposition of a symmetric matrix (dsyevd): returns the eigenvectors in columns, w ascending.
+Matrix eigh(Matrix A, std::vector<double>& w);
+
+/// Canonical orthogonaliser X (nbf x nmo), X^T S X = 1; eigenvalues of S below `threshold` are dropped.
+Matrix orthogonalizer(const Matrix& S, double threshold);
+
+/// F C = S C eps through X: eps ascending (nmo), C is nbf x nmo.
+void solve_fock(const Matrix& F, const Matrix& X, std::vector<double>& eps, Matrix& C);
+
+/// Minimum-norm least-squares solution of A x = b (dgelss, small singular values cut), A is m x n.
+std::vector<double> lstsq(Matrix A, std::vector<double> b);
+
+inline void axpy(Matrix& A, double a, const Matrix& B) {
+  for (std::size_t i = 0; i < A.a.size(); ++i) A.a[i] += a * B.a[i];
+}
+/// sum_ij A_ij B_ij (= Tr(A B) for symmetric B).
+inline double dot(const Matrix& A, const Matrix& B) {
+  double s = 0;
+  for (std::size_t i = 0; i < A.a.size(); ++i) s += A.a[i] * B.a[i];
+  return s;
+}
+inline double maxabs(const Matrix& A) {
+  double m = 0;
+  for (double v : A.a) m = std::max(m, std::abs(v));
+  return m;
+}
+
+}  // namespace molscf::la

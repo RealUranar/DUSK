@@ -1,0 +1,33 @@
+// run_scf <xyz> <basis> [uhf] [charge] [mult]
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "molscf/scf.hpp"
+
+int main(int argc, char** argv) {
+  if (argc < 3) {
+    std::puts("usage: run_scf <xyz> <basis> [uhf] [charge] [mult]");
+    return 2;
+  }
+  int i = 3;
+  molscf::Options opt;
+  if (i < argc && std::string(argv[i]) == "uhf") opt.reference = molscf::Reference::Unrestricted, ++i;
+  const int charge = i < argc ? std::atoi(argv[i++]) : 0;
+  const int mult = i < argc ? std::atoi(argv[i++]) : 1;
+  try {
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto mol = molscf::read_xyz(argv[1], charge, mult);
+    molscf::SCF scf(mol, molscf::load_basis(mol, argv[2]), opt);
+    const auto r = scf.run();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    for (const auto& [name, e] : r.components) std::printf("%-14s %20.10f\n", name.c_str(), e);
+    std::printf("%-14s %20.10f  (%s in %d iterations, %.2f s)\n", "total", r.energy,
+                r.converged ? "converged" : "NOT converged", r.iterations, secs);
+    return r.converged ? 0 : 1;
+  } catch (const std::exception& e) {
+    std::printf("error: %s\n", e.what());
+    return 2;
+  }
+}

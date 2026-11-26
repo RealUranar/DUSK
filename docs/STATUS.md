@@ -23,7 +23,12 @@ local commits per verified milestone, staged by name, no push.
 
 ## Delivered by libgtoint
 
-(nothing yet) - libgtoint works in order: AO-on-grid, non-symmetric K, B tensor `[pair(mu>=nu)][Q]`
+- 2026-11-26 item 1 AO-on-grid ready in its working tree (uncommitted): `gtoint/grid.hpp`, `ao_values`
+  (out[comp][point][bf], comps 1|x y z|xx xy xz yy yz zz), shell-subset form, `ao_shell_radii`. Free, serial,
+  re-entrant functions. NOT yet in `extern\gtoint`: rebuild `build\scf-install` + re-install once the HF-core
+  agent has finished (do not swap the library under a running build).
+
+libgtoint works in order: AO-on-grid, non-symmetric K, B tensor `[pair(mu>=nu)][Q]`
 (blocked over pair ranges), COSX potentials, ECP/pnucp (scope to be confirmed by Lukas there), 4c gradients.
 It messages this session per item. Hourly check-in cron 6080d387 (session-only, expires after 7 days).
 

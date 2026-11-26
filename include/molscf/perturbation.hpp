@@ -1,0 +1,55 @@
+// molscf - external terms added to the SCF energy: E_total = E_scf[D] + sum_p strength_p * E_p[D].
+//
+// A perturbation only sees the TOTAL AO density matrix D (alpha + beta, nbf x nbf, symmetric, gtoint
+// function order) and returns its energy and dE_p/dD. The SCF adds strength * dE_p/dD to the Fock matrix of
+// both spins. An X-ray constrained wavefunction fit is one such object (E_p = chi^2, strength = lambda).
+// shortcut: spin-dependent perturbations are not expressible, add a per-spin overload when one is needed.
+#pragma once
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include <gtoint/basis.hpp>
+
+#include "molscf/matrix.hpp"
+
+namespace molscf {
+
+class Perturbation {
+ public:
+  virtual ~Perturbation() = default;
+
+  /// Returns E_p[D] and writes F = dE_p/dD (symmetric, nbf x nbf; F arrives sized and zeroed).
+  /// Called once per SCF iteration, from one thread.
+  virtual double evaluate(const Matrix& D, Matrix& F) = 0;
+
+  /// Second-order solvers: write F1 = sum_kl d2E_p/dD_ij dD_kl * dD_kl for a trial density change dD and
+  /// return true. The default (false) means "no response available": the term is then treated as linear in
+  /// D inside the Hessian, which only slows second-order convergence, it does not change the solution.
+  virtual bool response(const Matrix& D, const Matrix& dD, Matrix& F1) {
+    (void)D, (void)dD, (void)F1;
+    return false;
+  }
+
+  /// Internal state that depends on the density history (scale factors, ...) is saved before a trial step
+  /// and restored if the step is rejected.
+  virtual void save() {}
+  virtual void restore() {}
+};
+
+class SCF;
+
+/// E_p = Tr(D V) with a fixed symmetric matrix V (nbf x nbf).
+std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V);
+/// Homogeneous electric field F (atomic units): E_p = -F . mu, mu = nuclear + electronic dipole about `origin`
+/// (bohr). Molecule and basis are taken from `scf` when the object is made.
+std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 3> field,
+                                             std::array<double, 3> origin = {});
+/// Electrostatic embedding in point charges: their interaction with the electrons and with the nuclei of `scf`.
+std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::PointCharge> charges);
+/// Any callable with the signature of Perturbation::evaluate.
+std::shared_ptr<Perturbation> callback_perturbation(std::function<double(const Matrix& D, Matrix& F)> f);
+
+}  // namespace molscf

@@ -12,11 +12,21 @@ set(MOLSCF_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromam
 # gtoint's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
 # through gtoint::gtoint; point it at our env instead of the path it was built with.
 set(MKL_DIR "${MOLSCF_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
-find_package(gtoint CONFIG REQUIRED PATHS "${CMAKE_SOURCE_DIR}/extern/gtoint" NO_DEFAULT_PATH)
+set(MOLSCF_GTOINT_PREFIX "${CMAKE_SOURCE_DIR}/extern/gtoint" CACHE PATH "gtoint install prefix")
+if(NOT EXISTS "${MOLSCF_GTOINT_PREFIX}")
+  # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
+  # remove when gtoint has a proper shared install location
+  set(MOLSCF_GTOINT_PREFIX "D:/Claude_SCF/extern/gtoint" CACHE PATH "gtoint install prefix" FORCE)
+endif()
+find_package(gtoint CONFIG REQUIRED PATHS "${MOLSCF_GTOINT_PREFIX}" NO_DEFAULT_PATH)
 
-add_library(molscf STATIC src/core/version.cpp)
+# glob: several agents add files at the same time; a list here would be a merge point
+file(GLOB_RECURSE MOLSCF_SOURCES CONFIGURE_DEPENDS src/*.cpp)
+add_library(molscf STATIC ${MOLSCF_SOURCES})
 add_library(molscf::molscf ALIAS molscf)
 target_include_directories(molscf PUBLIC include)
+target_include_directories(molscf PRIVATE src)
+target_compile_definitions(molscf PRIVATE MOLSCF_DEFAULT_BASIS_DIR="${CMAKE_SOURCE_DIR}/data/basis")
 target_link_libraries(molscf PUBLIC gtoint::gtoint)
 if(MSVC)
   target_compile_options(molscf PRIVATE /W4 /clang:-ffp-contract=off)
@@ -41,6 +51,13 @@ if(MOLSCF_WITH_LIBXC)
   target_include_directories(molscf PUBLIC "${libxc_SOURCE_DIR}/src" "${libxc_BINARY_DIR}/src" "${libxc_BINARY_DIR}")  # not on xc: its install export rejects source-tree paths
   target_link_libraries(molscf PUBLIC xc)
   target_compile_definitions(molscf PUBLIC MOLSCF_WITH_LIBXC=1)
+endif()
+
+add_executable(run_scf examples/run_scf.cpp)
+target_link_libraries(run_scf PRIVATE molscf::molscf)
+if(gtoint_OPENMP_RUNTIME AND EXISTS "${gtoint_OPENMP_RUNTIME}")
+  add_custom_command(TARGET run_scf POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${gtoint_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:run_scf>")
 endif()
 
 if(MOLSCF_BUILD_TESTS)

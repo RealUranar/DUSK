@@ -1,0 +1,323 @@
+// Convergence machinery: ADIIS/CDIIS, dynamic damping, the second-order (TRAH) solver and the small-basis guess.
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <random>
+#include <sstream>
+#include <string>
+
+#include "doctest.h"
+
+#include <gtoint/drivers.hpp>
+
+#include "common.hpp"
+#include "core/linalg.hpp"
+#include "scf/fock.hpp"
+#include "scf/trah.hpp"
+
+using namespace molscf;
+using namespace testing_molscf;
+
+namespace {
+
+// Counts what the SCF asks of a perturbation; with zero energy it changes nothing and counts the Fock builds:
+// evaluate once per build of a density, response once per build of a trial density change
+struct Counter : Perturbation {
+  int evals = 0, responses = 0, saves = 0, restores = 0, responses_at_eval = 0;
+  bool open = false, paired = true;
+  double evaluate(const Matrix&, Matrix&) override { return ++evals, responses_at_eval = responses, 0.0; }
+  // builds of the run, without those of the Hessian check that follows the last evaluation
+  int builds() const { return evals + responses_at_eval; }
+  int check_builds() const { return responses - responses_at_eval; }
+  bool response(const Matrix&, const Matrix&, Matrix&) override { return ++responses, true; }
+  void save() override { ++saves, open = true; }
+  void restore() override {
+    if (!open) paired = false;
+    ++restores, open = false;
+  }
+};
+
+// E_p = (Tr(D M) - t)^2 with its analytic response F1 = 2 Tr(dD M) M
+struct SquareDeviation : Counter {
+  Matrix M;
+  double t;
+  SquareDeviation(Matrix m, double target) : M(std::move(m)), t(target) {}
+  double evaluate(const Matrix& D, Matrix& F) override {
+    Counter::evaluate(D, F);
+    const double d = la::dot(D, M) - t;
+    F = M;
+    for (double& v : F.a) v *= 2 * d;
+    return d * d;
+  }
+  bool response(const Matrix& D, const Matrix& dD, Matrix& F1) override {
+    Counter::response(D, dD, F1);
+    F1 = M;
+    const double x = 2 * la::dot(dD, M);
+    for (double& v : F1.a) v *= x;
+    return true;
+  }
+};
+
+Matrix dipole_z(const gtoint::Basis& basis) {
+  const std::size_t n = basis.nbf();
+  Matrix V(n, n);
+  const auto mu = gtoint::multipole(basis, {0, 0, 0}, 1);
+  std::copy(mu.begin() + 2 * n * n, mu.begin() + 3 * n * n, V.a.begin());
+  return V;
+}
+
+Matrix occupied(const Matrix& C, int k) {
+  Matrix Co(C.rows, k);
+  for (std::size_t i = 0; i < C.rows; ++i)
+    for (int j = 0; j < k; ++j) Co(i, j) = C(i, j);
+  return la::gemm(Co, false, Co, true);
+}
+
+// |H v - FD| / |FD|: H v of the second-order solver against the central difference of the orbital gradient along
+// C exp(+-h v), at the non-stationary orbitals of the second DIIS iteration, v random
+double hessian_fd_error(const Molecule& mol, const char* basis_name, Options o, std::vector<Term> terms = {}) {
+  const auto basis = load_basis(mol, basis_name);
+  o.second_order = SecondOrder::Off;
+  o.max_iterations = 2;
+  SCF scf(mol, basis, o);
+  const Result r0 = scf.run();
+  const bool uhf = o.reference == Reference::Unrestricted;
+  const int ns = uhf ? 2 : 1;
+  std::vector<int> nocc = {r0.wfn.nalpha};
+  if (uhf) nocc.push_back(r0.wfn.nbeta);
+  FockModel model(mol, basis, nullptr, o, scf.core_hamiltonian(), terms, uhf);
+  Trah trah(model, nocc, 1e-5);
+  auto at = [&](const std::vector<Matrix>& C, std::vector<Matrix>& D, std::vector<Matrix>& F) {
+    D.resize(ns);
+    for (int s = 0; s < ns; ++s) D[s] = occupied(C[s], nocc[s]);
+    model.build(D, true, F);
+  };
+  std::vector<Matrix> C(r0.wfn.C.begin(), r0.wfn.C.begin() + ns), D, F;
+  at(C, D, F);
+  trah.set_reference(C, D, F);
+  const std::size_t nrot = trah.gradient(C, F).size();
+  std::mt19937 rng(11);
+  std::normal_distribution<double> gauss;
+  std::vector<double> v(nrot);
+  double nv = 0;
+  for (double& x : v) x = gauss(rng), nv += x * x;
+  for (double& x : v) x /= std::sqrt(nv);
+  const std::vector<double> Hv = trah.hessian_vector(v);
+  const double h = 1e-4;
+  std::vector<double> g[2];
+  for (int k = 0; k < 2; ++k) {
+    std::vector<double> hv = v;
+    for (double& x : hv) x *= k ? -h : h;
+    std::vector<Matrix> Dk, Fk;
+    const auto Ck = trah.rotate(C, hv);
+    at(Ck, Dk, Fk);
+    g[k] = trah.gradient(Ck, Fk);
+  }
+  double num = 0, den = 0;
+  for (std::size_t i = 0; i < nrot; ++i) {
+    const double fd = (g[0][i] - g[1][i]) / (2 * h);
+    num += (Hv[i] - fd) * (Hv[i] - fd), den += fd * fd;
+  }
+  return std::sqrt(num / den);
+}
+
+struct Run {
+  Result r;
+  int builds, rejected, check;
+};
+Run run_counted(const Molecule& mol, const gtoint::Basis& basis, const Options& o) {
+  SCF scf(mol, basis, o);
+  auto c = std::make_shared<Counter>();
+  scf.add_perturbation(c, 1.0);
+  Result r = scf.run();
+  return {std::move(r), c->builds(), c->restores, c->check_builds()};
+}
+
+std::string fmt(double x) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.3e", x);
+  return b;
+}
+
+Molecule stretched_water() {
+  const double r = 2.0, a = 104.5 / 2 * 3.14159265358979323846 / 180;
+  return make_mol({{8, {0, 0, 0}}, {1, {0, r * std::sin(a), -r * std::cos(a)}}, {1, {0, -r * std::sin(a), -r * std::cos(a)}}});
+}
+
+}  // namespace
+
+TEST_CASE("convergence: Hessian-vector product against finite differences of the orbital gradient") {
+  const Molecule w = water();
+  struct Case {
+    const char* name;
+    Molecule mol;
+    Options o;
+  };
+  auto ks = [](const char* m, bool uhf = false) {
+    Options o = tight(uhf);
+    o.method = m;
+    return o;
+  };
+  const std::vector<Case> cases = {{"RHF water", w, tight()},       {"UHF methyl", methyl(), tight(true)},
+                                   {"RKS LDA water", w, ks("lda")}, {"RKS PBE water", w, ks("pbe")},
+                                   {"RKS B3LYP water", w, ks("b3lyp")}, {"RKS r2SCAN water", w, ks("r2scan")},
+                                   {"RKS wB97X water", w, ks("wb97x")}, {"UKS PBE methyl", methyl(), ks("pbe", true)},
+                                   {"UKS B3LYP methyl", methyl(), ks("b3lyp", true)}};
+  for (const auto& c : cases) {
+    const double err = hessian_fd_error(c.mol, "def2-svp", c.o);
+    MESSAGE(std::string(c.name), "/def2-SVP: |Hv - FD| / |FD| = ", err);
+    CAPTURE(std::string(c.name));
+    CHECK(err <= 1e-5);
+  }
+}
+
+TEST_CASE("convergence: second order from the start reaches the DIIS energy") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+    const char* basis;
+    Options o;
+  };
+  Options pbe = tight(), b3 = tight();
+  pbe.method = "pbe", b3.method = "b3lyp";
+  const std::vector<Case> cases = {{"water RHF", water(), "def2-svp", tight()},
+                                   {"methyl UHF", methyl(), "def2-svp", tight(true)},
+                                   {"water PBE", water(), "def2-svp", pbe},
+                                   {"water B3LYP", water(), "def2-svp", b3}};
+  for (const auto& c : cases) {
+    const auto basis = load_basis(c.mol, c.basis);
+    Options diis = c.o, so = c.o;
+    diis.second_order = SecondOrder::Off;
+    so.second_order = SecondOrder::On;
+    const Run a = run_counted(c.mol, basis, diis), b = run_counted(c.mol, basis, so);
+    MESSAGE(std::string(c.name), ": DIIS ", a.r.energy, " (", a.r.iterations, " it, ", a.builds, " Fock builds), second order ",
+            b.r.energy, " (", b.r.iterations, " it, ", b.builds, " Fock builds), lowest Hessian eigenvalue ",
+            b.r.components.count("lowest_hessian_eigenvalue") ? b.r.components.at("lowest_hessian_eigenvalue") : NAN, " (", b.check, " more builds)");
+    CAPTURE(std::string(c.name));
+    CHECK(a.r.converged);
+    CHECK(b.r.converged);
+    CHECK(std::abs(a.r.energy - b.r.energy) < 1e-8);
+    REQUIRE(b.r.components.count("lowest_hessian_eigenvalue"));
+    CHECK(b.r.components.at("lowest_hessian_eigenvalue") > 0);
+  }
+}
+
+TEST_CASE("convergence: hard cases with CDIIS, ADIIS+CDIIS, Auto and second order") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+    const char* basis;
+    bool uhf;
+  };
+  const std::vector<Case> cases = {
+      {"stretched water RHF", stretched_water(), "def2-svp", false},
+      {"stretched water UHF", stretched_water(), "def2-svp", true},
+      {"O2 triplet UHF", make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3), "def2-svp", true},
+      {"methyl UHF/TZVP", methyl(), "def2-tzvp", true},
+      {"F- RHF/TZVP", make_mol({{9, {0, 0, 0}}}, -1, 1), "def2-tzvp", false},
+      {"TiO triplet UHF", make_mol({{22, {0, 0, 0}}, {8, {0, 0, 1.620}}}, 0, 3), "def2-svp", true}};
+  const char* label[4] = {"CDIIS", "ADIIS+CDIIS", "Auto", "On"};
+  std::ostringstream table;
+  table << "\n| case | method | converged | iterations | Fock builds | rejected steps | energy | lowest Hessian eigenvalue (check builds) |\n";
+  for (const auto& c : cases) {
+    const auto basis = load_basis(c.mol, c.basis);
+    Run res[4] = {};
+    for (int m = 0; m < 4; ++m) {
+      Options o = tight(c.uhf);
+      o.adiis = m > 0;
+      o.second_order = m < 2 ? SecondOrder::Off : m == 2 ? SecondOrder::Auto : SecondOrder::On;
+      res[m] = run_counted(c.mol, basis, o);
+      const auto& k = res[m].r.components;
+      char line[300];
+      std::snprintf(line, sizeof line, "| %s | %s | %s | %d | %d | %d | %.10f | %s (%d) |\n", c.name, label[m],
+                    res[m].r.converged ? "yes" : "no", res[m].r.iterations, res[m].builds, res[m].rejected, res[m].r.energy,
+                    k.count("lowest_hessian_eigenvalue") ? fmt(k.at("lowest_hessian_eigenvalue")).c_str() : "-", res[m].check);
+      table << line;
+    }
+    CAPTURE(std::string(c.name));
+    CHECK(res[2].r.converged);
+    CHECK(res[3].r.converged);
+    CHECK(std::abs(res[2].r.energy - res[3].r.energy) < 1e-7);
+    double lowest = 1e300;
+    for (const auto& x : res)
+      if (x.r.converged) lowest = std::min(lowest, x.r.energy);
+    for (int m = 0; m < 4; ++m) {
+      CAPTURE(label[m]);
+      if (res[m].r.converged) CHECK(res[m].r.energy - lowest < 1e-6);
+    }
+  }
+  MESSAGE(table.str());
+}
+
+TEST_CASE("convergence: density-dependent perturbation under second order") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  const Matrix M = dipole_z(basis);
+  SCF ref(mol, basis, tight());
+  const double x0 = la::dot(ref.run().wfn.total_density(), M), t = x0 - 1.0, strength = 10.0;
+
+  auto p = std::make_shared<SquareDeviation>(M, t);
+  const double err = hessian_fd_error(mol, "def2-svp", tight(), {{p, strength}});
+  MESSAGE("RHF water + strength * (Tr(DM) - t)^2: |Hv - FD| / |FD| = ", err);
+  CHECK(err <= 1e-5);
+
+  const char* label[3] = {"CDIIS+ADIIS", "Auto", "On"};
+  Result res[3];
+  std::shared_ptr<SquareDeviation> pk[3];
+  for (int m = 0; m < 3; ++m) {
+    Options o = tight();
+    o.second_order = m == 0 ? SecondOrder::Off : m == 1 ? SecondOrder::Auto : SecondOrder::On;
+    SCF s(mol, basis, o);
+    pk[m] = std::make_shared<SquareDeviation>(M, t);
+    s.add_perturbation(pk[m], strength);
+    res[m] = s.run();
+    MESSAGE(std::string(label[m]), ": converged ", res[m].converged, ", E ", res[m].energy, " in ", res[m].iterations,
+            " iterations, ", pk[m]->builds(), " Fock builds (+", pk[m]->check_builds(), " Hessian check); save ", pk[m]->saves, ", restore ",
+            pk[m]->restores, ", Tr(DM) - t = ", la::dot(res[m].wfn.total_density(), M) - t);
+  }
+  const auto& pa = pk[2];
+  CHECK(res[1].converged);
+  CHECK(res[2].converged);
+  CHECK(std::abs(res[1].energy - res[2].energy) < 1e-8);
+  CHECK(pa->responses > 0);
+  CHECK(pa->restores >= 1);  // at least one rejected step
+  CHECK(pa->paired);         // every restore follows its own save
+  CHECK(pa->saves >= pa->restores);
+}
+
+TEST_CASE("convergence: small-basis guess, Guess::Read") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  Options o[3] = {tight(), tight(), tight()};
+  o[0].guess = Guess::Core, o[1].guess = Guess::SAD, o[2].guess = Guess::SmallBasis;
+  Result r[3];
+  for (int k = 0; k < 3; ++k) r[k] = SCF(mol, basis, o[k]).run();
+  MESSAGE("water RHF/def2-SVP iterations: core ", r[0].iterations, ", SAD ", r[1].iterations, ", STO-3G guess ",
+          r[2].iterations, "; small-basis - SAD energy ", r[2].energy - r[1].energy);
+  CHECK(r[2].converged);
+  CHECK(std::abs(r[2].energy - r[1].energy) < 1e-8);
+
+  Options rd = tight();
+  rd.guess = Guess::Read;
+  SCF s(mol, basis, rd);
+  CHECK_THROWS_AS(s.run(), std::invalid_argument);
+  s.set_guess(r[1].wfn);
+  const Result rr = s.run();
+  CHECK(rr.converged);
+  CHECK(rr.iterations <= 3);
+}
+
+TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {
+  const Molecule mol = read_xyz(std::filesystem::path(MOLSCF_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const auto basis = load_basis(mol, "def2-svp");
+  Options o[3] = {tight(), tight(), tight()};
+  o[0].guess = Guess::Core, o[1].guess = Guess::SAD, o[2].guess = Guess::SmallBasis;
+  Result r[3];
+  for (int k = 0; k < 3; ++k) r[k] = SCF(mol, basis, o[k]).run();
+  MESSAGE("alanine RHF/def2-SVP iterations: core ", r[0].iterations, ", SAD ", r[1].iterations, ", STO-3G guess ",
+          r[2].iterations, "; small-basis - SAD ", r[2].energy - r[1].energy, ", core - SAD ", r[0].energy - r[1].energy);
+  CHECK(r[1].converged);
+  CHECK(r[2].converged);
+  CHECK(std::abs(r[2].energy - r[1].energy) < 1e-8);
+}
+

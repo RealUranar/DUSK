@@ -1,0 +1,109 @@
+#include "scf/fock.hpp"
+
+#include "core/linalg.hpp"
+
+namespace molscf {
+
+FockModel::FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+                     const Matrix& H, const std::vector<Term>& terms, bool unrestricted)
+    : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()) {
+  jk_ = make_jk(basis, aux, opt);
+  // Kohn-Sham: exact exchange ax K(1/r) + bx K(erfc(omega r)/r), plus Vxc; HF is ax = 1
+  if (opt.method != "hf") {
+    xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads);
+    const dft::Functional& f = xc_->functional();
+    ax_ = f.alpha, bx_ = f.beta;
+    if (bx_ != 0) jk_sr_ = make_jk(basis, aux, opt, -f.omega);
+  }
+}
+
+double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Matrix>& F,
+                        std::map<std::string, double>* parts, bool with_terms) {
+  const int ns = (int)D.size();
+  const std::size_t n = H_.rows;
+  const double w = uhf_ ? 1.0 : 2.0;  // restricted: the stored spin density stands for both spins
+  std::vector<Matrix> dd = D, J, K, KS;
+  if (!full)
+    for (int s = 0; s < ns; ++s) la::axpy(dd[s], -1.0, Dbuilt_[s]);
+  jk_->build(dd, &J, ax_ != 0 ? &K : nullptr);
+  if (jk_sr_) jk_sr_->build(dd, nullptr, &KS);
+  auto accumulate = [&](std::vector<Matrix>& acc, std::vector<Matrix>& part) {
+    if (full) acc = std::move(part);
+    else for (std::size_t s = 0; s < part.size(); ++s) la::axpy(acc[s], 1.0, part[s]);
+  };
+  accumulate(Jacc_, J);
+  accumulate(Kacc_, K);
+  accumulate(KSacc_, KS);
+  Dbuilt_ = D;
+  double exc = 0;
+  if (xc_) exc = xc_->evaluate(D, Vxc_);
+  Matrix Jt = Jacc_[0];
+  if (uhf_) la::axpy(Jt, 1.0, Jacc_[1]); else la::axpy(Jt, 1.0, Jacc_[0]);
+  F.assign(ns, Matrix());
+  for (int s = 0; s < ns; ++s) {
+    F[s] = H_;
+    la::axpy(F[s], 1.0, Jt);
+    if (ax_ != 0) la::axpy(F[s], -ax_, Kacc_[s]);
+    if (jk_sr_) la::axpy(F[s], -bx_, KSacc_[s]);
+    if (xc_) la::axpy(F[s], 1.0, Vxc_[s]);
+  }
+  ++builds;
+
+  Matrix Dt = D[0];
+  la::axpy(Dt, 1.0, D[uhf_ ? 1 : 0]);
+  double e1 = 0, ex = 0;
+  for (int s = 0; s < ns; ++s) {
+    e1 += w * la::dot(D[s], H_);
+    if (ax_ != 0) ex -= 0.5 * w * ax_ * la::dot(D[s], Kacc_[s]);
+    if (jk_sr_) ex -= 0.5 * w * bx_ * la::dot(D[s], KSacc_[s]);
+  }
+  double epert = 0;
+  for (const auto& t : terms_) {
+    if (!with_terms) break;
+    Matrix Fp(n, n);
+    epert += t.strength * t.p->evaluate(Dt, Fp);
+    for (int s = 0; s < ns; ++s) la::axpy(F[s], t.strength, Fp);
+  }
+  const double ec = 0.5 * la::dot(Dt, Jt), E = enuc_ + e1 + ec + ex + exc + epert;
+  if (parts)
+    *parts = {{"nuclear", enuc_}, {"one_electron", e1}, {"coulomb", ec}, {"exchange", ex}, {"xc", exc}, {"perturbation", epert}};
+  return E;
+}
+
+void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) {
+  const int ns = (int)D.size();
+  const std::size_t n = H_.rows;
+  // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
+  std::vector<Matrix> J, K, KS, dV;
+  jk_->build(dD, &J, ax_ != 0 ? &K : nullptr);
+  if (jk_sr_) jk_sr_->build(dD, nullptr, &KS);
+  if (xc_) xc_->response(D, dD, dV);
+  Matrix Jt = J[0];
+  la::axpy(Jt, 1.0, J[uhf_ ? 1 : 0]);
+  dF.assign(ns, Jt);
+  for (int s = 0; s < ns; ++s) {
+    if (ax_ != 0) la::axpy(dF[s], -ax_, K[s]);
+    if (jk_sr_) la::axpy(dF[s], -bx_, KS[s]);
+    if (xc_) la::axpy(dF[s], 1.0, dV[s]);
+  }
+  ++responses;
+  if (terms_.empty()) return;
+  Matrix Dt = D[0], dDt = dD[0];
+  la::axpy(Dt, 1.0, D[uhf_ ? 1 : 0]);
+  la::axpy(dDt, 1.0, dD[uhf_ ? 1 : 0]);
+  for (const auto& t : terms_) {
+    Matrix F1(n, n);
+    // false: no response available, the term counts as linear in D (zero second derivative)
+    if (t.strength != 0 && t.p->response(Dt, dDt, F1))
+      for (int s = 0; s < ns; ++s) la::axpy(dF[s], t.strength, F1);
+  }
+}
+
+void FockModel::save_terms() {
+  for (const auto& t : terms_) t.p->save();
+}
+void FockModel::restore_terms() {
+  for (const auto& t : terms_) t.p->restore();
+}
+
+}  // namespace molscf

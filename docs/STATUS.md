@@ -2,7 +2,13 @@
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
-STATE AT 19:30 (2026-11-26): ALL AGENTS FINISHED, nothing of this job is running except the sleeping
+STATE AT 20:05 (2026-11-26): `extern\bite` re-installed at BITE eb8e903 (faster DensityFitter set-up, no
+API change) and `build\wt-bench` relinked: TIMED BINARIES = DUSK e85d50d + BITE eb8e903, fast tests 11/11.
+Backup of the previous binary: `build\dusk_bench_backup_e85d50d_bite_eeed330.exe`. BITE session told; it
+is quiet since 20:02 and holds the lock 21:00-01:25. My side quiet from 20:05. A5 is done except a CPU
+check at 20:45 (the 20:10 cron may do it; nothing else).
+
+STATE AT 19:30 (superseded where it differs): ALL AGENTS FINISHED, nothing of this job is running except the sleeping
 benchmark driver (pid 54776). TRAH preconditioner DONE (DUSK main e85d50d; dusk-xcw a4876e68): CG on a
 cheap model Hessian with a J/K memory, ~1.8 response builds per macro step (was ~13);
 `warm_start_second_order` now defaults to true; new `Options::warm_start_eigenvalue_check` (default false).

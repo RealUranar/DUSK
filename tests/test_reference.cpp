@@ -21,9 +21,14 @@ std::string field(const std::string& obj, const std::string& key) {
   if (obj[i] == '"') return obj.substr(i + 1, obj.find('"', i + 1) - i - 1);
   return obj.substr(i, obj.find_first_of(",}", i) - i);
 }
+void compare_exact_hf(bool large);
 }  // namespace
 
-TEST_CASE("reference: HF energies against occ_hf.json") {
+TEST_CASE("reference: HF energies against occ_hf.json") { compare_exact_hf(false); }
+TEST_CASE("slow-reference: HF energies against occ_hf.json, alanine") { compare_exact_hf(true); }
+
+namespace {
+void compare_exact_hf(bool large) {
   const std::filesystem::path root = MOLSCF_TEST_DIR, json = root / "ref" / "occ_hf.json";
   if (!std::filesystem::exists(json)) {
     MESSAGE("tests/ref/occ_hf.json not present: reference comparison skipped");
@@ -40,6 +45,9 @@ TEST_CASE("reference: HF energies against occ_hf.json") {
     std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return std::tolower(c); });
     std::transform(ref.begin(), ref.end(), ref.begin(), [](unsigned char c) { return std::tolower(c); });
     if (method != "hf") continue;
+    // occ's density-fitted runs fit J and K; they are compared in the jk tests, not against exact integrals
+    if (obj.find("\"df_basis\": null") == std::string::npos) continue;
+    if ((field(obj, "name") == "alanine") != large) continue;
     auto xyz = root / "ref" / "geom" / field(obj, "xyz");
     if (!std::filesystem::exists(xyz)) xyz += ".xyz";
     const Molecule mol = read_xyz(xyz, std::stoi(field(obj, "charge")), std::stoi(field(obj, "multiplicity")));
@@ -52,3 +60,4 @@ TEST_CASE("reference: HF energies against occ_hf.json") {
   }
   MESSAGE("reference entries compared: ", checked);
 }
+}  // namespace

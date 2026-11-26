@@ -1,0 +1,4882 @@
+[
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -75.795221077856,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.637536944125,
+   "electronic.nuclear": -198.685522029836,
+   "electronic.1e": -123.047985085711,
+   "electronic": -84.984414302825,
+   "electronic.2e": 38.063570782886,
+   "electronic.dft_xc": -8.779765705509
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.22346e-07,
+    "max_commutator": 1.49468e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -75.795221676471,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.63753847644,
+   "electronic.nuclear": -198.685523786426,
+   "electronic.1e": -123.047985309987,
+   "electronic": -84.98441490144,
+   "electronic.2e": 38.063570408547,
+   "electronic.dft_xc": -8.779766383359
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.22347e-07,
+    "max_commutator": 1.49467e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.393492357751,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.131515809623,
+   "electronic.nuclear": -110.721773733985,
+   "electronic.1e": -71.590257924362,
+   "electronic": -49.070743425132,
+   "electronic.2e": 22.51951449923,
+   "electronic.dft_xc": -6.055128886363
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 8.96165e-13,
+    "max_commutator": 7.11332e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.393492389595,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.131525478233,
+   "electronic.nuclear": -110.721795692211,
+   "electronic.1e": -71.590270213979,
+   "electronic": -49.070743456976,
+   "electronic.2e": 22.519526757003,
+   "electronic.dft_xc": -6.055130616447
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 4.99457e-12,
+    "max_commutator": 1.16614e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -138.600957626458,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.173724110057,
+   "electronic.nuclear": -404.51942571625,
+   "electronic.1e": -266.345701606194,
+   "electronic": -176.008452721868,
+   "electronic.2e": 90.337248884325,
+   "electronic.dft_xc": -15.938459660804
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 8.44553e-12,
+    "max_commutator": 7.20702e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -138.600956917539,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.173725892484,
+   "electronic.nuclear": -404.519426799025,
+   "electronic.1e": -266.345700906541,
+   "electronic": -176.008452012949,
+   "electronic.2e": 90.337248893592,
+   "electronic.dft_xc": -15.938458972195
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 8.44698e-12,
+    "max_commutator": 7.23071e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -78.978244948905,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.304711504985,
+   "electronic.nuclear": -267.227773988815,
+   "electronic.1e": -188.92306248383,
+   "electronic": -121.087552174256,
+   "electronic.2e": 67.835510309573,
+   "electronic.dft_xc": -12.236290923216
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.1453e-12,
+    "max_commutator": 2.12906e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -78.97824370545,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.30472306032,
+   "electronic.nuclear": -267.227784588091,
+   "electronic.1e": -188.92306152777,
+   "electronic": -121.087550930801,
+   "electronic.2e": 67.83551059697,
+   "electronic.dft_xc": -12.23629076434
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.14319e-12,
+    "max_commutator": 2.1291e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -75.900803679628,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.539697702467,
+   "electronic.nuclear": -198.541507148081,
+   "electronic.1e": -123.001809445614,
+   "electronic": -85.089996904596,
+   "electronic.2e": 37.911812541017,
+   "electronic.dft_xc": -8.74850952665
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.36223e-12,
+    "max_commutator": 1.4647e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "lda",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -75.900803951288,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.539698357838,
+   "electronic.nuclear": -198.541507361145,
+   "electronic.1e": -123.001809003307,
+   "electronic": -85.089997176256,
+   "electronic.2e": 37.911811827051,
+   "electronic.dft_xc": -8.748509807688
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "lda_x",
+    "lda_c_vwn_3"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.36023e-12,
+    "max_commutator": 1.46471e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.272060442653,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.816432638608,
+   "electronic.nuclear": -198.885373728108,
+   "electronic.1e": -123.0689410895,
+   "electronic": -85.461253667622,
+   "electronic.2e": 37.607687421879,
+   "electronic.dft_xc": -9.268185971327
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.91436e-07,
+    "max_commutator": 2.19233e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.272060830555,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.816433784387,
+   "electronic.nuclear": -198.885375260044,
+   "electronic.1e": -123.068941475658,
+   "electronic": -85.461254055523,
+   "electronic.2e": 37.607687420134,
+   "electronic.dft_xc": -9.268186479193
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.91423e-07,
+    "max_commutator": 2.19235e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.739622276611,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.271657526148,
+   "electronic.nuclear": -110.878995070633,
+   "electronic.1e": -71.607337544484,
+   "electronic": -49.416873343991,
+   "electronic.2e": 22.190464200493,
+   "electronic.dft_xc": -6.418452564689
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 4.30051e-08,
+    "max_commutator": 4.14553e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.73962222853,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.271658066597,
+   "electronic.nuclear": -110.878996519283,
+   "electronic.1e": -71.607338452686,
+   "electronic": -49.41687329591,
+   "electronic.2e": 22.190465156776,
+   "electronic.dft_xc": -6.418452477502
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 4.3035e-08,
+    "max_commutator": 4.146e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.471779904636,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.546125166785,
+   "electronic.nuclear": -404.952868498788,
+   "electronic.1e": -266.406743332004,
+   "electronic": -176.879275000046,
+   "electronic.2e": 89.527468331958,
+   "electronic.dft_xc": -16.839345126779
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.84707e-11,
+    "max_commutator": 8.66426e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.471781951646,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.546125962706,
+   "electronic.nuclear": -404.952866386927,
+   "electronic.1e": -266.406740424222,
+   "electronic": -176.879277047056,
+   "electronic.2e": 89.527463377166,
+   "electronic.dft_xc": -16.839347081227
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.84801e-11,
+    "max_commutator": 8.66479e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.640812115118,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.606668203256,
+   "electronic.nuclear": -267.535419666309,
+   "electronic.1e": -188.928751463053,
+   "electronic": -121.750119340469,
+   "electronic.2e": 67.178632122584,
+   "electronic.dft_xc": -12.931968707915
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.21893e-11,
+    "max_commutator": 4.13188e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.640810835204,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.606681888538,
+   "electronic.nuclear": -267.53543142876,
+   "electronic.1e": -188.928749540222,
+   "electronic": -121.750118060555,
+   "electronic.2e": 67.178631479667,
+   "electronic.dft_xc": -12.931968790263
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.21921e-11,
+    "max_commutator": 4.13312e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.376478772771,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.165859900104,
+   "electronic.nuclear": -199.216278974599,
+   "electronic.1e": -123.050419074495,
+   "electronic": -85.565671997739,
+   "electronic.2e": 37.484747076756,
+   "electronic.dft_xc": -9.253015017173
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.90047e-12,
+    "max_commutator": 1.53758e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.376478914661,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.165863101883,
+   "electronic.nuclear": -199.216282281521,
+   "electronic.1e": -123.050419179637,
+   "electronic": -85.565672139629,
+   "electronic.2e": 37.484747040008,
+   "electronic.dft_xc": -9.253015301684
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.90229e-12,
+    "max_commutator": 1.53762e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.336561518272,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.874409362133,
+   "electronic.nuclear": -198.970238813005,
+   "electronic.1e": -123.095829450872,
+   "electronic": -85.52575474324,
+   "electronic.2e": 37.570074707632,
+   "electronic.dft_xc": -9.337210546683
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.81611e-12,
+    "max_commutator": 5.08648e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.336562104954,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.874413364729,
+   "electronic.nuclear": -198.970243875766,
+   "electronic.1e": -123.095830511037,
+   "electronic": -85.525755329922,
+   "electronic.2e": 37.570075181115,
+   "electronic.dft_xc": -9.337211459764
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.81561e-12,
+    "max_commutator": 5.08682e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.774998404735,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.289836755088,
+   "electronic.nuclear": -110.896604841507,
+   "electronic.1e": -71.606768086419,
+   "electronic": -49.452249472115,
+   "electronic.2e": 22.154518614303,
+   "electronic.dft_xc": -6.455937533227
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.68205e-07,
+    "max_commutator": 4.42962e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.774998322209,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.289836517141,
+   "electronic.nuclear": -110.89660464589,
+   "electronic.1e": -71.60676812875,
+   "electronic": -49.45224938959,
+   "electronic.2e": 22.15451873916,
+   "electronic.dft_xc": -6.455937331848
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.68239e-07,
+    "max_commutator": 4.4295e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.589705466707,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.629383258422,
+   "electronic.nuclear": -405.069050127687,
+   "electronic.1e": -266.439666869265,
+   "electronic": -176.997200562117,
+   "electronic.2e": 89.442466307149,
+   "electronic.dft_xc": -16.966812312054
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.47675e-10,
+    "max_commutator": 9.00582e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.58970597229,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.629384825827,
+   "electronic.nuclear": -405.069052570016,
+   "electronic.1e": -266.439667744188,
+   "electronic": -176.9972010677,
+   "electronic.2e": 89.442466676488,
+   "electronic.dft_xc": -16.966813085025
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.47684e-10,
+    "max_commutator": 9.00639e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.702196610053,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.663120505182,
+   "electronic.nuclear": -267.570719772118,
+   "electronic.1e": -188.907599266935,
+   "electronic": -121.811503835404,
+   "electronic.2e": 67.096095431531,
+   "electronic.dft_xc": -13.000673351259
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.65064e-11,
+    "max_commutator": 4.1423e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.702196400498,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.663127804433,
+   "electronic.nuclear": -267.570720858104,
+   "electronic.1e": -188.907593053671,
+   "electronic": -121.811503625849,
+   "electronic.2e": 67.096089427823,
+   "electronic.dft_xc": -13.000673895326
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.65045e-11,
+    "max_commutator": 4.14245e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.444959012935,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.273690773295,
+   "electronic.nuclear": -199.339880040382,
+   "electronic.1e": -123.066189267087,
+   "electronic": -85.634152237904,
+   "electronic.2e": 37.432037029183,
+   "electronic.dft_xc": -9.325014085908
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.85452e-12,
+    "max_commutator": 2.38961e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "blyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.444959307357,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.273693419258,
+   "electronic.nuclear": -199.339882991587,
+   "electronic.1e": -123.066189572329,
+   "electronic": -85.634152532326,
+   "electronic.2e": 37.432037040003,
+   "electronic.dft_xc": -9.325014555677
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_x_b88",
+    "gga_c_lyp"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.85418e-12,
+    "max_commutator": 2.38958e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.358170002222,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.861036784852,
+   "electronic.nuclear": -198.972014717089,
+   "electronic.1e": -123.110977932237,
+   "electronic": -85.547363227191,
+   "electronic.2e": 37.563614705046,
+   "electronic.dft_xc": -7.568432355358
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 4.29928e-07,
+    "max_commutator": 2.04812e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.358170476855,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.86104010429,
+   "electronic.nuclear": -198.972019037535,
+   "electronic.1e": -123.110978933246,
+   "electronic": -85.547363701824,
+   "electronic.2e": 37.563615231422,
+   "electronic.dft_xc": -7.568433055399
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 4.29941e-07,
+    "max_commutator": 2.04819e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.809149859462,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.294822848707,
+   "electronic.nuclear": -110.902874671536,
+   "electronic.1e": -71.608051822829,
+   "electronic": -49.486400926842,
+   "electronic.2e": 22.121650895987,
+   "electronic.dft_xc": -5.249132808761
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.57922e-12,
+    "max_commutator": 1.27522e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.809149801006,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.294822628485,
+   "electronic.nuclear": -110.902874467169,
+   "electronic.1e": -71.608051838684,
+   "electronic": -49.486400868386,
+   "electronic.2e": 22.121650970298,
+   "electronic.dft_xc": -5.249132673366
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.58023e-12,
+    "max_commutator": 1.2752e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.630495583284,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.62745391703,
+   "electronic.nuclear": -405.095752978624,
+   "electronic.1e": -266.468299061594,
+   "electronic": -177.037990678694,
+   "electronic.2e": 89.4303083829,
+   "electronic.dft_xc": -13.751972304644
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.07697e-10,
+    "max_commutator": 5.7588e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.630495712032,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.627455284427,
+   "electronic.nuclear": -405.095755428274,
+   "electronic.1e": -266.468300143847,
+   "electronic": -177.037990807442,
+   "electronic.2e": 89.430309336405,
+   "electronic.dft_xc": -13.751972626414
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.07684e-10,
+    "max_commutator": 5.75903e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.771392638933,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.658109692529,
+   "electronic.nuclear": -267.564932641192,
+   "electronic.1e": -188.906822948662,
+   "electronic": -121.880699864284,
+   "electronic.2e": 67.026123084378,
+   "electronic.dft_xc": -10.577788647115
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.7609e-08,
+    "max_commutator": 3.45015e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.771392310071,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.658115976558,
+   "electronic.nuclear": -267.56493445493,
+   "electronic.1e": -188.906818478372,
+   "electronic": -121.880699535422,
+   "electronic.2e": 67.02611894295,
+   "electronic.dft_xc": -10.577788838203
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.76409e-08,
+    "max_commutator": 3.45082e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.462939875834,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.185623385632,
+   "electronic.nuclear": -199.283208221242,
+   "electronic.1e": -123.09758483561,
+   "electronic": -85.652133100803,
+   "electronic.2e": 37.445451734807,
+   "electronic.dft_xc": -7.558722114467
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.09204e-12,
+    "max_commutator": 4.94321e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.462940118265,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.18562539106,
+   "electronic.nuclear": -199.283210447341,
+   "electronic.1e": -123.097585056281,
+   "electronic": -85.652133343233,
+   "electronic.2e": 37.445451713048,
+   "electronic.dft_xc": -7.558722465049
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.09088e-12,
+    "max_commutator": 4.94315e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.276288547768,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.814007803992,
+   "electronic.nuclear": -198.897159585014,
+   "electronic.1e": -123.083151781022,
+   "electronic": -85.465481772737,
+   "electronic.2e": 37.617670008285,
+   "electronic.dft_xc": -7.035636290979
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.46318e-07,
+    "max_commutator": 6.20758e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.276288815433,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.814008690682,
+   "electronic.nuclear": -198.897160846237,
+   "electronic.1e": -123.083152155555,
+   "electronic": -85.465482040402,
+   "electronic.2e": 37.617670115153,
+   "electronic.dft_xc": -7.035636634209
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.46316e-07,
+    "max_commutator": 6.20765e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.753003681413,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.289066327795,
+   "electronic.nuclear": -110.894264403205,
+   "electronic.1e": -71.60519807541,
+   "electronic": -49.430254748794,
+   "electronic.2e": 22.174943326616,
+   "electronic.dft_xc": -4.881760289493
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.77923e-12,
+    "max_commutator": 1.3605e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.75300364938,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.289066837995,
+   "electronic.nuclear": -110.894265716845,
+   "electronic.1e": -71.60519887885,
+   "electronic": -49.430254716761,
+   "electronic.2e": 22.174944162089,
+   "electronic.dft_xc": -4.881760247375
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.78038e-12,
+    "max_commutator": 1.36052e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.482385858882,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.573774278334,
+   "electronic.nuclear": -405.010565815347,
+   "electronic.1e": -266.436791537014,
+   "electronic": -176.889880954291,
+   "electronic.2e": 89.546910582722,
+   "electronic.dft_xc": -12.783763828213
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.72389e-11,
+    "max_commutator": 4.01661e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.482387338151,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.573774919027,
+   "electronic.nuclear": -405.010564777164,
+   "electronic.1e": -266.436789858137,
+   "electronic": -176.88988243356,
+   "electronic.2e": 89.546907424577,
+   "electronic.dft_xc": -12.783765289982
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.72412e-11,
+    "max_commutator": 4.01671e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.663816697669,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.625867405527,
+   "electronic.nuclear": -267.541081850999,
+   "electronic.1e": -188.915214445472,
+   "electronic": -121.773123923019,
+   "electronic.2e": 67.142090522452,
+   "electronic.dft_xc": -9.843227503474
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.03294e-07,
+    "max_commutator": 4.10366e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.663815481989,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.625878776536,
+   "electronic.nuclear": -267.541093538316,
+   "electronic.1e": -188.91521476178,
+   "electronic": -121.77312270734,
+   "electronic.2e": 67.14209205444,
+   "electronic.dft_xc": -9.843227168817
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.03302e-07,
+    "max_commutator": 4.10332e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.377327473306,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.122615641959,
+   "electronic.nuclear": -199.208769880956,
+   "electronic.1e": -123.086154238997,
+   "electronic": -85.566520698274,
+   "electronic.2e": 37.519633540723,
+   "electronic.dft_xc": -7.02584490538
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.29574e-07,
+    "max_commutator": 2.6246e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "pbe0",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.37732756689,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.122618226672,
+   "electronic.nuclear": -199.208772601416,
+   "electronic.1e": -123.086154374744,
+   "electronic": -85.566520791859,
+   "electronic.2e": 37.519633582885,
+   "electronic.dft_xc": -7.025845087295
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.29577e-07,
+    "max_commutator": 2.62467e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.360092102029,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.884039665114,
+   "electronic.nuclear": -198.968768907536,
+   "electronic.1e": -123.084729242421,
+   "electronic": -85.549285326997,
+   "electronic.2e": 37.535443915424,
+   "electronic.dft_xc": -9.361654370476
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.87625e-12,
+    "max_commutator": 2.07298e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.360093030713,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.884049061782,
+   "electronic.nuclear": -198.968782889222,
+   "electronic.1e": -123.08473382744,
+   "electronic": -85.549286255681,
+   "electronic.2e": 37.535447571758,
+   "electronic.dft_xc": -9.361656303262
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.87575e-12,
+    "max_commutator": 2.07209e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.817279664242,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.335325932074,
+   "electronic.nuclear": -110.940054003517,
+   "electronic.1e": -71.604728071442,
+   "electronic": -49.494530731623,
+   "electronic.2e": 22.11019733982,
+   "electronic.dft_xc": -6.506742527198
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.70981e-12,
+    "max_commutator": 2.21384e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.817279988669,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.335331611213,
+   "electronic.nuclear": -110.940066846628,
+   "electronic.1e": -71.604735235415,
+   "electronic": -49.49453105605,
+   "electronic.2e": 22.110204179366,
+   "electronic.dft_xc": -6.5067425914
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.69129e-12,
+    "max_commutator": 2.21302e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.644160105899,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.68796382386,
+   "electronic.nuclear": -405.123581423208,
+   "electronic.1e": -266.435617599348,
+   "electronic": -177.051655201309,
+   "electronic.2e": 89.383962398039,
+   "electronic.dft_xc": -17.029315134252
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.11689e-10,
+    "max_commutator": 7.59065e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.6441568072,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.687946032435,
+   "electronic.nuclear": -405.12353979134,
+   "electronic.1e": -266.435593758905,
+   "electronic": -177.05165190261,
+   "electronic.2e": 89.383941856296,
+   "electronic.dft_xc": -17.029309437502
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.11621e-10,
+    "max_commutator": 7.58832e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.784978013958,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.732255327315,
+   "electronic.nuclear": -267.629828715114,
+   "electronic.1e": -188.897573387799,
+   "electronic": -121.894285239309,
+   "electronic.2e": 67.003288148491,
+   "electronic.dft_xc": -13.095639651348
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.44135e-12,
+    "max_commutator": 2.47629e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.784977452652,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.732296524925,
+   "electronic.nuclear": -267.629884643101,
+   "electronic.1e": -188.897588118176,
+   "electronic": -121.894284678003,
+   "electronic.2e": 67.003303440173,
+   "electronic.dft_xc": -13.095643591672
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.44089e-12,
+    "max_commutator": 2.48031e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.463793773809,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.233348195318,
+   "electronic.nuclear": -199.316546967492,
+   "electronic.1e": -123.083198772174,
+   "electronic": -85.652986998777,
+   "electronic.2e": 37.430211773397,
+   "electronic.dft_xc": -9.349175854485
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.04611e-07,
+    "max_commutator": 5.54419e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "tpss",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.463794460925,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.233357337705,
+   "electronic.nuclear": -199.316558687093,
+   "electronic.1e": -123.083201349388,
+   "electronic": -85.652987685893,
+   "electronic.2e": 37.430213663495,
+   "electronic.dft_xc": -9.34917707645
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_tpss",
+    "mgga_c_tpss"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 6.04339e-07,
+    "max_commutator": 5.54353e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.317347198075,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.82889458585,
+   "electronic.nuclear": -198.921530021979,
+   "electronic.1e": -123.092635436129,
+   "electronic": -85.506540423043,
+   "electronic.2e": 37.586095013086,
+   "electronic.dft_xc": -9.317318511437
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.41782e-12,
+    "max_commutator": 2.04717e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.317364512612,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.829279932489,
+   "electronic.nuclear": -198.922127502956,
+   "electronic.1e": -123.092847570467,
+   "electronic": -85.50655773758,
+   "electronic.2e": 37.586289832887,
+   "electronic.dft_xc": -9.317362475371
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.42746e-12,
+    "max_commutator": 1.91546e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.780319589207,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.290368163724,
+   "electronic.nuclear": -110.890462616117,
+   "electronic.1e": -71.600094452393,
+   "electronic": -49.457570656587,
+   "electronic.2e": 22.142523795806,
+   "electronic.dft_xc": -6.463909679315
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.60289e-11,
+    "max_commutator": 2.11881e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.780323957616,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.290652544991,
+   "electronic.nuclear": -110.890922682994,
+   "electronic.1e": -71.600270138002,
+   "electronic": -49.457575024996,
+   "electronic.2e": 22.142695113006,
+   "electronic.dft_xc": -6.463962515267
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.66527e-11,
+    "max_commutator": 2.09816e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.555982319921,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.606445652372,
+   "electronic.nuclear": -405.048979692078,
+   "electronic.1e": -266.442534039706,
+   "electronic": -176.963477415331,
+   "electronic.2e": 89.479056624375,
+   "electronic.dft_xc": -16.935111735639
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.84293e-11,
+    "max_commutator": 4.88887e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.555955443972,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.605863301066,
+   "electronic.nuclear": -405.048204342998,
+   "electronic.1e": -266.442341041933,
+   "electronic": -176.963450539382,
+   "electronic.2e": 89.47889050255,
+   "electronic.dft_xc": -16.935044969175
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.90516e-11,
+    "max_commutator": 4.86665e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.708481859356,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.646500448387,
+   "electronic.nuclear": -267.548235847485,
+   "electronic.1e": -188.901735399098,
+   "electronic": -121.817789084707,
+   "electronic.2e": 67.083946314391,
+   "electronic.dft_xc": -13.005775915923
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.38026e-12,
+    "max_commutator": 3.32516e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.708402222188,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.645714171142,
+   "electronic.nuclear": -267.547198938313,
+   "electronic.1e": -188.90148476717,
+   "electronic": -121.817709447539,
+   "electronic.2e": 67.083775319632,
+   "electronic.dft_xc": -13.005648732784
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.40733e-12,
+    "max_commutator": 3.58083e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.419538056616,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.169338811203,
+   "electronic.nuclear": -199.26767600576,
+   "electronic.1e": -123.098337194557,
+   "electronic": -85.608731281584,
+   "electronic.2e": 37.489605912972,
+   "electronic.dft_xc": -9.305053334161
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.28155e-08,
+    "max_commutator": 5.31354e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "r2scan",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.41956128542,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.168490727992,
+   "electronic.nuclear": -199.266478537717,
+   "electronic.1e": -123.097987809724,
+   "electronic": -85.608754510388,
+   "electronic.2e": 37.489233299336,
+   "electronic.dft_xc": -9.305016947375
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "mgga_x_r2scan",
+    "mgga_c_r2scan"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.83695e-08,
+    "max_commutator": 6.37576e-07
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.337717908148,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.805376137337,
+   "electronic.nuclear": -198.888236501108,
+   "electronic.1e": -123.082860363772,
+   "electronic": -85.526911133116,
+   "electronic.2e": 37.555949230655,
+   "electronic.dft_xc": -6.581619920273
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 30172,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.81069e-07,
+    "max_commutator": 2.73591e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.337715920918,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 75.80534810494,
+   "electronic.nuclear": -198.888192861691,
+   "electronic.1e": -123.082844756751,
+   "electronic": -85.526909145887,
+   "electronic.2e": 37.555935610864,
+   "electronic.dft_xc": -6.581615955223
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 24,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 92936,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.81089e-07,
+    "max_commutator": 2.73386e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.790937057978,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.271661360057,
+   "electronic.nuclear": -110.865780919038,
+   "electronic.1e": -71.59411955898,
+   "electronic": -49.468188125359,
+   "electronic.2e": 22.125931433621,
+   "electronic.dft_xc": -4.316997324569
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 40502,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.42353e-11,
+    "max_commutator": 1.37445e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3",
+  "xyz": "ch3.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "uks",
+  "charge": 0,
+  "multiplicity": 2,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -39.790941875773,
+  "components": {
+   "nuclear.repulsion": 9.67725106738,
+   "electronic.kinetic": 39.27163776129,
+   "electronic.nuclear": -110.865705212845,
+   "electronic.1e": -71.594067451555,
+   "electronic": -49.468192943153,
+   "electronic.2e": 22.125874508402,
+   "electronic.dft_xc": -4.316998084432
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 126306,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "unrestricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.42487e-11,
+    "max_commutator": 1.36114e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.594331625219,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.56366009676,
+   "electronic.nuclear": -404.993563187937,
+   "electronic.1e": -266.429903091177,
+   "electronic": -177.001826720629,
+   "electronic.2e": 89.428076370548,
+   "electronic.dft_xc": -11.989895972806
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 51022,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.48182e-11,
+    "max_commutator": 1.37919e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ch3f",
+  "xyz": "ch3f.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -139.594340854541,
+  "components": {
+   "nuclear.repulsion": 37.40749509541,
+   "electronic.kinetic": 138.563709834285,
+   "electronic.nuclear": -404.993496088534,
+   "electronic.1e": -266.429786254249,
+   "electronic": -177.001835949951,
+   "electronic.2e": 89.427950304298,
+   "electronic.dft_xc": -11.989903933483
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 154506,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.48972e-11,
+    "max_commutator": 1.37491e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.744359778983,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.606655840398,
+   "electronic.nuclear": -267.491659337542,
+   "electronic.1e": -188.885003497144,
+   "electronic": -121.853667004334,
+   "electronic.2e": 67.03133649281,
+   "electronic.dft_xc": -8.723427707879
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 81004,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.43117e-07,
+    "max_commutator": 4.7242e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "ethane",
+  "xyz": "ethane.xyz",
+  "basis": "def2-svp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -79.744392201558,
+  "components": {
+   "nuclear.repulsion": 42.109307225351,
+   "electronic.kinetic": 78.606922817643,
+   "electronic.nuclear": -267.492041649347,
+   "electronic.1e": -188.885118831704,
+   "electronic": -121.853699426909,
+   "electronic.2e": 67.031419404795,
+   "electronic.dft_xc": -8.723486967826
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 58,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 252612,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.42074e-07,
+    "max_commutator": 4.72525e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.439112643253,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.209654435991,
+   "electronic.nuclear": -199.299693205264,
+   "electronic.1e": -123.090038769273,
+   "electronic": -85.628305868221,
+   "electronic.2e": 37.461732901052,
+   "electronic.dft_xc": -6.576585507136
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 33686,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.47352e-07,
+    "max_commutator": 6.85724e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 110,
+    "dft_grid_max_angular": 302,
+    "dft_grid_radial_precision": 1e-12,
+    "dft_grid_reduce_light_elements": true,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "default"
+ },
+ {
+  "name": "water",
+  "xyz": "water.xyz",
+  "basis": "def2-tzvp",
+  "method": "wb97x",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -76.439111276298,
+  "components": {
+   "nuclear.repulsion": 9.189193224968,
+   "electronic.kinetic": 76.209650339529,
+   "electronic.nuclear": -199.299696654511,
+   "electronic.1e": -123.090046314982,
+   "electronic": -85.628304501267,
+   "electronic.2e": 37.461741813715,
+   "electronic.dft_xc": -6.576584020904
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 43,
+   "libxc_components": [
+    "hyb_gga_xc_wb97x"
+   ],
+   "grid_points_total": 101332,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.47265e-07,
+    "max_commutator": 6.85713e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ }
+]

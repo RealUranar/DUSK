@@ -1,0 +1,53 @@
+# occ reference energies
+
+Produced by `python -I tools\gen_occ_refs.py` (107 cases: 27 HF in `occ_hf.json`, 80 DFT in `occ_dft.json`).
+occ = `v0.7.5-186-g61ce962d3` (git describe of `C:\Users\Lukas\source\repos\NoSpherA2_TEST\occ`), compiled into NoSpherA2.
+Per case: `NoSpherA2.exe -occ case.toml` (cwd = `build\refs\cases\<id>`, `OCC_DATA_PATH=...\occ\share`, 8 threads, 2 cases at once, 600 s limit).
+Every number is copied from occ's log (`NoSpherA2_OCC.log`) of a run that printed "SCF energy converged". Geometries: `geom\*.xyz`
+(angstrom, are the reference; alanine = verbatim `tests\alanine_occ\alanine.xyz`, identical to `alanine_integrated_occ\alanine.xyz`).
+
+## Settings and what could NOT be set (read this)
+* **Spherical (pure) functions**: `spherical = true` in every TOML (occ's default is cartesian!). Logs say "Loaded basis set: spherical".
+* **Integral screening**: `integral_precision = 1e-14`.
+* **SCF convergence is NOT settable from the TOML**: fixed |dE|/E_elec < 1e-6 and max|FDS-SDF| < 1e-5 (ADIIS->CDIIS, max 100 it).
+  Tighter thresholds would need a rebuild. Residual error was checked by re-running 7 cases with `soscf = true` (other SCF path):
+  energies agree to 5e-11 .. 1.6e-9 Eh. So treat energies as good to ~2e-9 Eh, not 1e-10. Last-iteration dE and commutator are stored in `settings.last_iteration`.
+* **Exact (4-centre) integrals cannot be requested from the TOML.** occ's default policy density-fits J (and K for hybrids) with
+  def2-universal-jkfit. Exact-integral HF is obtained through NoSpherA2's MP2 path (`method="mp2"`, forces
+  policy none; `ccsd_backend="none"` makes the MP2 step fail right after the SCF; the run is killed once the SCF is logged
+  because NoSpherA2 hangs in `exit()`). The log of each such case says "Two-electron integrals: exact (4-center)" (`settings.two_electron`).
+  `df_basis` null = exact. DF HF (water, ethane, alanine / def2-svp) has an explicit `df-basis`; DF changes water by 5.6e-5 Eh.
+* **DFT cannot be run with exact J**: all 80 DFT entries use DF-J with `def2-universal-jkfit`, hybrids (b3lyp, pbe0, wb97x) also DF-K
+  (`df_basis` filled accordingly). A code with exact integrals will differ by ~1e-4 Eh; compare with DF on, same fit basis.
+* No separate Coulomb/exchange terms are printed: components are `nuclear.repulsion`, `electronic.kinetic`, `electronic.nuclear`,
+  `electronic.1e`, `electronic.2e` (J+K combined), `electronic.dft_xc` (DFT), `electronic`.
+* `reference` is rhf/uhf (HF), rks/uks (DFT). Radicals (ch3, nh3_cation) are unrestricted (`unrestricted = true`).
+
+## Functionals (libxc 6.2.2 ids, from occ `dft_methods.json`)
+lda = `lda_x` + `lda_c_vwn_3` (VWN **III**, libxc "VWN3"; not VWN5, not VWN-RPA). pbe, blyp = gga_x_pbe/b88 + gga_c_pbe/lyp.
+b3lyp = `hyb_gga_xc_b3lyp`, which in libxc uses **VWN-RPA (VWN1RPA)** for the local part (checked in libxc `hyb_gga_xc_b3lyp.c`; `b3lyp5` would be VWN5).
+pbe0 = 0.75 gga_x_pbe + 0.25 HF + gga_c_pbe; tpss = mgga_x/c_tpss; r2scan = mgga_x/c_r2scan; wb97x = `hyb_gga_xc_wb97x`.
+
+## Grids (`grid`: default / fine)
+Not settable: radial scheme LMG (exponent based, point count not printed), NWChem angular pruning, Becke partitioning with Treutler-Alrichs adjustment.
+| | angular min..max | radial precision | reduced H/He grid | water total points |
+|---|---|---|---|---|
+| default | 110..302 | 1e-12 | yes | 30172 |
+| fine | 590..974 | 1e-14 | no | 92936 |
+Default-minus-fine (def2-svp/tzvp): |dE| < 0.002 mEh for LDA/GGA, up to 0.03 mEh wb97x, 0.08 mEh r2scan (ethane). Per-case `grid_points_total` is in the JSON.
+
+## Basis sets
+occ: `...\occ\share\basis\<name>.json` (BSE JSON); repo: `data\basis\<name>.gbs`. Compared for H, C, N, O, F by
+`python -I tools\gen_occ_refs.py --basis-compare`: every contracted function is expanded (SP split, zero coefficients dropped),
+normalised to unit norm with normalised primitives (so scale factors do not count), sign fixed, then matched per (Z, l) by primitive count and exponents.
+Largest relative differences (exponent / unit-norm coefficient):
+
+| basis | functions | exponents | coefficients |
+|---|---|---|---|
+| sto-3g | 13 | 0 | 0 |
+| def2-svp | 27 | 0 | 4.9e-10 (abs 5.6e-12) |
+| def2-tzvp | 48 | 2.1e-11 | 2.1e-8 (abs 1.3e-11; rounding of tiny coefficients) |
+| cc-pvtz | 46 | 0 | 0 |
+| def2-universal-jkfit | 106 | 0 | 0 |
+
+No structural mismatch (function counts and primitives agree): the sets are numerically the same.

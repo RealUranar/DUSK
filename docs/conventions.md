@@ -38,7 +38,17 @@ RHF needs a closed shell (`multiplicity = 1` with an even electron count), other
   (the sign is RI minus exact for the last two).
 - `guess`: SAD (default; spherically averaged neutral atoms, Z <= 86, valence occupations with an ECP), Core, SmallBasis
   (`guess_basis`, projected), Read (needs `SCF::set_guess`). After a first `run()` every later `run()` starts from the previous
-  orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once.
+  orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
+  the SmallBasis guess a basis object instead of the name.
+- Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level or threads.
+  `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
+  `SCF::set_iteration_callback` sees every iteration (energy, change, commutator, second order, per-term E_p).
+  `Result::fock_builds` / `response_builds` count the J/K builds of one run. `warm_start_second_order` (default off) sends a
+  warm-started run under `second_order = Auto` straight to TRAH; measured, it costs more J/K builds than DIIS (see
+  test_interface.cpp and the XCW A/B), because TRAH's diagonal preconditioner needs ~10 response builds per step.
+- `eri_file` (JKMethod::Stored, also when Auto picks it): load if bite accepts the file for this basis, geometry and threshold,
+  else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable.
 - Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()` presets). `max_iterations` >= 1.
 - Solver: `adiis` (ADIIS while the commutator is above `adiis_threshold`, then CDIIS), `diis_size`, `damping` in [0,1) (0 = dynamic
   damping when the energy rises), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian

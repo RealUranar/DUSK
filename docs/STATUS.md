@@ -2,6 +2,22 @@
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
+STATE AT 18:40 (2026-11-26): A3 and A4 are DONE EARLY. Timing worktree `build\wt-bench` (commit 665dec6,
+renamed DUSK/BITE code, fast tests 11/11) is built; the occ arm was smoke-tested (alanine PBE: works); the
+detached driver is running as pid 54776 and sleeping until 01:30 + lock absent; its log is
+`build\wt-bench\bench\results\2026-11-26_overnight.log` (CSV `2026-11-26_overnight.csv`). At 20:10 only A2
+and A5 remain: the XCW follow-up agent (opus, started 18:36, works in main checkout + D:\nos_xcw) was told
+to stop all CPU work by 20:35 and hand back; check it has, and that the machine is quiet at 20:45.
+Do not rebuild `build\wt-bench` and do not delete `build\wt-idle` / `extern\gtoint` (D:\nos_xcw still uses
+them until that agent reports otherwise). `--only` filters on the case id (e.g. "alanine|def2-svp|pbe-ri|t8").
+Usage at 18:36: weekly 82 %, 5-hour window 97 % (resets 19:00 local): agents may stall until then.
+
+DONE TODAY (all on main, HEAD 665dec6): round 2 (45ec864), rename to DUSK + BITE (e5a6f15; remote `origin`
+= github.com/RealUranar/DUSK.git added, NOTHING pushed: Lukas has not said which branch), subproject CMake
+(665dec6). XCW port: D:\nos_xcw, branch `dusk-xcw`, commit 6885c10c: dusk backend matches occ (<= 7.6e-8 Eh
+tight; lambda = 0 P1 energy -1961.925585145), ctest 1512/1512, pytest 4/4; slower in scans (iterations
+17/22/27/10/9/29 vs occ 18/8/8/9/5/7) -> follow-up agent.
+
 The night is SPLIT with the BITE (libgtoint) session, which got the same instruction: BITE 21:00-01:30
 (hard stop 01:25), DUSK 01:30-06:30. Both sides quiet from 20:45. Lock file D:\bench_running.lock (one
 line "<owner> <start time>"): a driver waits for its start time AND for the file to be absent (10 min

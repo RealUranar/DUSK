@@ -112,9 +112,15 @@ PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
   converge" for many pair distances (iodobenzene unusable); `ecp` test for 2 x HI at 10 A is `may_fail`
   until it reports the fix. The `ecp` suite takes 88 s under the fast label: move long cases to slow.
   Unverified: def2-tzvp ECP numerics, lanthanide SCF, Molden [Pseudo] meaning, I2 PBE +3.8e-5 vs occ.
-- RUNNING since 2026-11-26 ~17:00 (worktrees): XC speed + DFT convergence defect (opus; `src\dft\`, iteration
-  logic), RI-K rework (opus; `src\integrals\`, J/K call in `fock.cpp`). Both touch `scf.cpp`/`fock.cpp`,
-  and ECP changed `scf.cpp` (`init()`, `set_ecp`), `sad.cpp`, `small_basis.cpp`: expect merge work.
+- RI-K rework: DONE, merged (ecb532c -> 800fb32), fast suite 10/10 on main. Sparse shell-pair B, orbital
+  path (`build_occ`, full rebuild from C_occ for RI), per-function gather + dgemm, batched direct RI-K when
+  B does not fit. Loaded-machine A/B (n=5): K per build alanine 0.14x, sucrose SVP 0.48x [0.37, 0.58],
+  TZVP 0.51x, gly15 0.44x; gly15 peak 25.9 -> 7.0 GB; max |dE| 8e-11 Eh. Details `docs\performance-rijk.md`.
+  Round-2 items: per-thread K is not bit-reproducible run to run (< 1e-10): make deterministic; direct-RI
+  crossover calibrated on sucrose only; TRAH response stays on the density path. Wishes for libgtoint:
+  `b_tensor_pairs` with a Q range, `half_transform_pairs(orb, pairs, nvec, C, Z)`.
+- RUNNING since 2026-11-26 ~17:00 (worktree): XC speed + DFT convergence defect (opus; `src\dft\`, iteration
+  logic in `scf.cpp`). ECP and RI-K both changed `scf.cpp`/`fock.cpp` since it branched: expect merge work.
   After merging: ask libgtoint for the idle window, run the full table, send ECP numbers to libgtoint.
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP

@@ -122,6 +122,10 @@ MOLSCF_API molscf_scf* molscf_create(size_t natom, const int* Z, const double* x
                                      const char* basis, const char* aux);
 MOLSCF_API int molscf_destroy(molscf_scf* scf);
 
+/* Effective core potentials by basis name or Gaussian94 file path (e.g. "def2-svp": the def2 ECPs of Rb-Rn). Call
+ * before molscf_run. Returns the number of atoms that got an ECP (>= 0; 0 changes nothing) or a negative error. */
+MOLSCF_API int molscf_set_ecp(molscf_scf* scf, const char* name_or_file);
+
 MOLSCF_API int molscf_options_default(molscf_options* out);
 MOLSCF_API int molscf_set_options(molscf_scf* scf, const molscf_options* opt);
 

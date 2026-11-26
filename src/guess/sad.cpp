@@ -1,8 +1,11 @@
 #include "guess/sad.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <stdexcept>
+
+#include <gtoint/ecp.hpp>
 
 #include "core/linalg.hpp"
 #include "integrals/jk.hpp"
@@ -10,44 +13,85 @@
 namespace molscf {
 namespace {
 
-// electrons per subshell, indexed [l][n - l - 1]
-std::array<std::vector<int>, 3> aufbau(int Z) {
-  if (Z < 1 || Z > 36) throw std::invalid_argument("SAD: occupations are tabulated for Z = 1..36 only");
-  static constexpr int order[][2] = {{1, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {4, 0}, {3, 2}, {4, 1}};
-  std::array<std::vector<int>, 3> occ;
+// electrons per subshell, per l in order of n (the k-th entry of a channel is the k-th orbital of that l among the
+// valence orbitals: with an ECP the core subshells are removed first)
+std::array<std::vector<int>, 4> aufbau(int Z, int ncore) {
+  if (Z < 1 || Z > 86) throw std::invalid_argument("SAD: occupations are tabulated for Z = 1..86 only");
+  struct Sub { int n, l, e; };
+  static constexpr int madelung[][2] = {{1, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {4, 0}, {3, 2}, {4, 1},
+                                        {5, 0}, {4, 2}, {5, 1}, {6, 0}, {4, 3}, {5, 2}, {6, 1}};
+  std::vector<Sub> cfg;
   int left = Z;
-  for (auto [n, l] : order) {
-    (void)n;
+  for (auto [n, l] : madelung) {
     const int e = std::min(left, 2 * (2 * l + 1));
     if (e == 0) break;
-    occ[l].push_back(e);
+    cfg.push_back({n, l, e});
     left -= e;
   }
-  if (Z == 24 || Z == 29) --occ[0].back(), ++occ[2].back();  // 3d5 4s1, 3d10 4s1
+  // ground-state exceptions (n, l, electrons) that replace the Madelung occupation of that subshell
+  static const std::map<int, std::vector<Sub>> exceptions = {
+      {24, {{4, 0, 1}, {3, 2, 5}}},  {29, {{4, 0, 1}, {3, 2, 10}}}, {41, {{5, 0, 1}, {4, 2, 4}}},
+      {42, {{5, 0, 1}, {4, 2, 5}}},  {44, {{5, 0, 1}, {4, 2, 7}}},  {45, {{5, 0, 1}, {4, 2, 8}}},
+      {46, {{5, 0, 0}, {4, 2, 10}}}, {47, {{5, 0, 1}, {4, 2, 10}}}, {57, {{4, 3, 0}, {5, 2, 1}}},
+      {58, {{4, 3, 1}, {5, 2, 1}}},  {64, {{4, 3, 7}, {5, 2, 1}}},  {78, {{6, 0, 1}, {5, 2, 9}}},
+      {79, {{6, 0, 1}, {5, 2, 10}}}};
+  if (auto it = exceptions.find(Z); it != exceptions.end())
+    for (const Sub& x : it->second) {
+      auto s = std::find_if(cfg.begin(), cfg.end(), [&](const Sub& c) { return c.n == x.n && c.l == x.l; });
+      if (s != cfg.end()) s->e = x.e;
+      else cfg.push_back(x);
+    }
+  int total = 0;
+  for (const Sub& s : cfg) total += s.e;
+  if (total != Z) throw std::logic_error("SAD: occupation table does not add up to Z");
+  // core: subshells completed in this order until ncore electrons are removed
+  static constexpr int core_order[][2] = {{1, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {3, 2}, {4, 0},
+                                          {4, 1}, {4, 2}, {4, 3}, {5, 0}, {5, 1}, {5, 2}, {5, 3}};
+  int removed = 0;
+  for (auto [n, l] : core_order) {
+    if (removed == ncore) break;
+    auto s = std::find_if(cfg.begin(), cfg.end(), [&](const Sub& c) { return c.n == n && c.l == l; });
+    if (s == cfg.end() || s->e != 2 * (2 * l + 1)) throw std::invalid_argument("SAD: ncore does not match filled core shells of this element");
+    removed += s->e;
+    s->e = 0;
+  }
+  if (removed != ncore) throw std::invalid_argument("SAD: ncore is not a sum of filled shells (1s2s2p3s3p3d4s4p4d4f...)");
+  std::array<std::vector<int>, 4> occ;
+  for (const Sub& s : cfg)
+    if (s.e > 0) occ[s.l].push_back(s.e);
   return occ;
 }
 
 // Spin-polarised (Hund: alpha first), spherically averaged atomic SCF with fixed subshell occupations.
-Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleus, const Options& opt) {
+// `nucleus` carries z_eff; `ecp` (may be null) is this atom's potential, Z the true atomic number.
+Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleus, int Z, const gtoint::EcpCenter* ecp,
+                      const Options& opt, bool* converged) {
   const std::size_t n = ab.nbf();
-  const auto occ = aufbau((int)nucleus.charge);
+  const auto occ = aufbau(Z, ecp ? ecp->potential.ncore : 0);
   const auto one = one_electron(ab, std::span(&nucleus, 1), opt);
   Matrix H = one.T;
   la::axpy(H, 1.0, one.V);
+  if (ecp) {
+    gtoint::ExecOptions e;
+    e.nthreads = opt.threads;
+    Matrix U(n, n);
+    U.a = gtoint::ecp(ab, std::span(ecp, 1), e);
+    la::axpy(H, 1.0, U);
+  }
   Options atom_opt = opt;
   atom_opt.jk = JKMethod::Direct;  // one-atom problem: fitting or storing integrals buys nothing
   auto jk = make_jk(ab, nullptr, atom_opt);
 
   // radial functions of each l: first AO index of (shell, contraction); AO of magnetic component m is base + m
-  std::array<std::vector<std::size_t>, 3> base;
+  std::array<std::vector<std::size_t>, 4> base;
   for (std::size_t i = 0; i < ab.nshell(); ++i) {
     const auto sh = ab.shell(i);
-    if (sh.l > 2) continue;
+    if (sh.l > 3) continue;
     for (int k = 0; k < sh.ncontr; ++k) base[sh.l].push_back(sh.offset + k * sh.nfunc_per_contr);
   }
-  std::array<Matrix, 3> Xl;
-  std::array<Matrix, 3> Sl;
-  for (int l = 0; l < 3; ++l) {
+  std::array<Matrix, 4> Xl;
+  std::array<Matrix, 4> Sl;
+  for (int l = 0; l < 4; ++l) {
     if (occ[l].empty()) continue;
     const std::size_t nl = base[l].size();
     Sl[l] = Matrix(nl, nl);
@@ -59,7 +103,7 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
   auto new_density = [&](const std::vector<Matrix>& F) {
     std::vector<Matrix> D(2, Matrix(n, n));
     for (int s = 0; s < 2; ++s)
-      for (int l = 0; l < 3; ++l) {
+      for (int l = 0; l < 4; ++l) {
         if (occ[l].empty()) continue;
         const int nm = 2 * l + 1;
         const std::size_t nl = base[l].size();
@@ -82,7 +126,9 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
   };
 
   std::vector<Matrix> D = new_density({H, H});
-  for (int it = 0; it < 100; ++it) {
+  const std::vector<Matrix> D0 = D;
+  bool done = false;
+  for (int it = 0; it < 100 && !done; ++it) {
     std::vector<Matrix> J, K;
     jk->build(D, &J, &K);
     std::vector<Matrix> F(2, H);
@@ -94,8 +140,12 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
       delta = std::max(delta, la::maxabs(Dn[s]));
       la::axpy(D[s], 0.5, Dn[s]);  // damping 0.5
     }
-    if (delta < 1e-6) break;
+    done = delta < 1e-6;
   }
+  *converged = done;
+  // shortcut: only ECP atoms fall back (all-electron atoms keep returning the last iterate, as before); upgrade if a
+  // non-converging all-electron atom shows up
+  if (!done && ecp) D = D0;
   Matrix Dt = D[0];
   la::axpy(Dt, 1.0, D[1]);
   return Dt;
@@ -103,10 +153,11 @@ Matrix atomic_density(const gtoint::Basis& ab, const gtoint::PointCharge& nucleu
 
 }  // namespace
 
-Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Options& opt) {
+Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Options& opt,
+                   const std::vector<gtoint::EcpCenter>& ecp, std::vector<int>* fallback) {
   if (basis.angular() != gtoint::Angular::Spherical) throw std::invalid_argument("SAD needs a spherical basis");
   Matrix D(basis.nbf(), basis.nbf());
-  std::map<int, Matrix> cache;
+  std::map<int, Matrix> cache;  // per element: one potential per element is assumed (EcpSet gives that)
   for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
     std::vector<gtoint::Shell> shells;
     std::size_t first = 0, count = 0;
@@ -121,7 +172,14 @@ Matrix sad_density(const Molecule& mol, const gtoint::Basis& basis, const Option
     auto it = cache.find(Z);
     if (it == cache.end()) {
       const gtoint::Basis ab(shells, basis.angular(), basis.normalization());
-      it = cache.emplace(Z, atomic_density(ab, {double(Z), mol.atoms[a].position}, opt)).first;
+      const gtoint::EcpCenter* mine = nullptr;
+      for (const auto& c : ecp)
+        if (c.atom == (int)a) mine = &c;
+      bool ok = true;
+      it = cache.emplace(Z, atomic_density(ab, {mol.z_eff(a), mol.atoms[a].position}, Z, mine, opt, &ok)).first;
+      if (!ok && mine && fallback)
+        for (std::size_t b = 0; b < mol.atoms.size(); ++b)
+          if (mol.atoms[b].Z == Z) fallback->push_back((int)b);
     }
     for (std::size_t i = 0; i < count; ++i)
       for (std::size_t j = 0; j < count; ++j) D(first + i, first + j) = it->second(i, j);

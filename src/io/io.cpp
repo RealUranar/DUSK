@@ -59,6 +59,15 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
         a.position[0], a.position[1], a.position[2]);
   }
 
+  // [Pseudo]: effective core charge (Z - ncore) of every atom with an ECP; [Atoms] keeps the true atomic number
+  bool pseudo = false;
+  for (std::size_t i = 0; i < mol.atoms.size(); ++i)
+    if (i < mol.ncore.size() && mol.ncore[i] > 0) {
+      if (!pseudo) out << "[Pseudo]\n";
+      pseudo = true;
+      put("%s %zu %d\n", std::string(gtoint::element_symbol(mol.atoms[i].Z)).c_str(), i + 1, mol.atoms[i].Z - mol.ncore[i]);
+    }
+
   // GTO block, plus the Molden-order -> gtoint index map of every function
   out << "[GTO]\n";
   std::vector<std::size_t> order;

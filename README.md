@@ -50,3 +50,17 @@ class R(C.Structure): _fields_ = [("n", C.c_size_t), ("energy", C.c_double), ("i
 r = R(); r.n = C.sizeof(R)
 print(lib.molscf_run(C.c_void_p(h), C.byref(r)), r.energy); lib.molscf_destroy(C.c_void_p(h))
 ```
+
+## Effective core potentials
+
+`data\basis\def2-svp.gbs` and `def2-tzvp.gbs` hold the orbital basis and the def2 ECP of Rb-Rn (converted from occ's JSON by
+`tools\convert_occ_basis.py`; `def2-universal-jkfit.gbs` has Rb-Rn as well), so one name serves both:
+
+```cpp
+molscf::SCF scf(mol, molscf::load_basis(mol, "def2-svp"));
+scf.set_ecp(molscf::load_ecp(mol, "def2-svp"));   // include/molscf/ecp.hpp; C: molscf_set_ecp(scf, "def2-svp")
+```
+`set_ecp` adds the ECP matrix to the core Hamiltonian and uses Z - ncore for the electron count, nuclear attraction and repulsion
+(`Molecule::ncore`, `Molecule::z_eff`); `Atom::Z` stays the true atomic number (grid radii, Molden `[Pseudo]` section, SAD). An all-electron
+basis name gives an empty list and changes nothing. The SAD guess uses the atom's ECP and the valence occupations. gtoint's ECP
+integrals are slow and `gtoint::ecp` throws for many geometries ("radial quadrature did not converge"), see `tests\ref\README.md`.

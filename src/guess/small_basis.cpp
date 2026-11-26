@@ -9,7 +9,8 @@
 namespace molscf {
 
 std::vector<Matrix> small_basis_density(const Molecule& mol, const gtoint::Basis& basis, const Matrix& S,
-                                        const Matrix& X, const Options& opt) {
+                                        const Matrix& X, const Options& opt,
+                                        const std::vector<gtoint::EcpCenter>& ecp) {
   Options o = opt;
   o.guess = Guess::SAD;
   o.convergence = Convergence::sloppy();
@@ -19,6 +20,7 @@ std::vector<Matrix> small_basis_density(const Molecule& mol, const gtoint::Basis
   // shortcut: the perturbation terms are defined on the large basis and left out here; project them if a guess
   // for a strongly perturbed system needs them
   SCF scf(mol, small, o);
+  scf.set_ecp(ecp);
   const Result r = scf.run();
 
   gtoint::ExecOptions e;

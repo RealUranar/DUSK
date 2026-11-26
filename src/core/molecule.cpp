@@ -6,13 +6,14 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "molscf/ecp.hpp"
 #include "molscf/scf.hpp"
 
 namespace molscf {
 
 int Molecule::nelectrons() const {
   int n = -charge;
-  for (const auto& a : atoms) n += a.Z;
+  for (std::size_t i = 0; i < atoms.size(); ++i) n += atoms[i].Z - (i < ncore.size() ? ncore[i] : 0);
   return n;
 }
 
@@ -22,7 +23,7 @@ double Molecule::nuclear_repulsion() const {
     for (std::size_t j = 0; j < i; ++j) {
       double r2 = 0;
       for (int k = 0; k < 3; ++k) r2 += std::pow(atoms[i].position[k] - atoms[j].position[k], 2);
-      e += double(atoms[i].Z) * atoms[j].Z / std::sqrt(r2);
+      e += z_eff(i) * z_eff(j) / std::sqrt(r2);
     }
   return e;
 }
@@ -77,15 +78,25 @@ std::filesystem::path& basis_dir() {
 
 void set_basis_directory(std::filesystem::path dir) { basis_dir() = std::move(dir); }
 
-gtoint::Basis load_basis(const Molecule& mol, const std::string& name_or_file) {
+namespace {
+std::filesystem::path basis_file(const std::string& name_or_file) {
   std::filesystem::path file = name_or_file;
   if (!std::filesystem::is_regular_file(file)) {
     std::string lower = name_or_file;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
     file = basis_dir() / (lower + ".gbs");
   }
-  return gtoint::make_basis(mol.atoms, gtoint::load_gaussian94(file), gtoint::Angular::Spherical,
+  return file;
+}
+}  // namespace
+
+gtoint::Basis load_basis(const Molecule& mol, const std::string& name_or_file) {
+  return gtoint::make_basis(mol.atoms, gtoint::load_gaussian94(basis_file(name_or_file)), gtoint::Angular::Spherical,
                             gtoint::Normalization::Unit);
+}
+
+std::vector<gtoint::EcpCenter> load_ecp(const Molecule& mol, const std::string& name_or_file) {
+  return gtoint::make_ecp(mol.atoms, gtoint::load_gaussian94_ecp(basis_file(name_or_file)));
 }
 
 Matrix Wavefunction::total_density() const {

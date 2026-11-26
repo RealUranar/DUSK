@@ -87,20 +87,48 @@ struct SCF::Impl {
   std::optional<Wavefunction> start;
   std::optional<gtoint::Basis> aux;
 
-  Impl(Molecule m, gtoint::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) {
+  std::vector<gtoint::EcpCenter> ecp;
+
+  Impl(Molecule m, gtoint::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
+
+  void set_ecp(std::vector<gtoint::EcpCenter> centers) {
+    if (centers.empty()) return;  // nothing changes, not even the bits of H
+    std::vector<int> nc(mol.atoms.size(), 0);
+    for (const auto& c : centers) {
+      if (c.atom < 0 || c.atom >= (int)mol.atoms.size()) throw std::invalid_argument("set_ecp: EcpCenter::atom out of range");
+      if (nc[c.atom] != 0) throw std::invalid_argument("set_ecp: two ECP centres on one atom");
+      if (c.potential.ncore < 0 || c.potential.ncore > mol.atoms[c.atom].Z)
+        throw std::invalid_argument("set_ecp: ncore exceeds the atomic number");
+      nc[c.atom] = c.potential.ncore;
+    }
+    mol.ncore = std::move(nc);
+    ecp = std::move(centers);
+    init();
+  }
+
+  // electron counts, S, and H = T + V_nuc(z_eff) + ECP
+  void init() {
     const int nel = mol.nelectrons(), unpaired = mol.multiplicity - 1;
     if (nel < 0 || unpaired < 0 || unpaired > nel || (nel + unpaired) % 2 != 0)
       throw std::invalid_argument("charge and multiplicity do not fit the number of electrons");
     nalpha = (nel + unpaired) / 2;
     nbeta = nel - nalpha;
     std::vector<gtoint::PointCharge> nuclei;
-    for (const auto& a : mol.atoms) nuclei.push_back({double(a.Z), a.position});
+    for (std::size_t i = 0; i < mol.atoms.size(); ++i) nuclei.push_back({mol.z_eff(i), mol.atoms[i].position});
     const TimerScope scope(timers);
     Timer tm("one_electron");
     OneElectron oe = one_electron(basis, nuclei, opt);
     S = std::move(oe.S);
     H = std::move(oe.T);
     la::axpy(H, 1.0, oe.V);
+    if (!ecp.empty()) {
+      Timer te("ecp");
+      gtoint::ExecOptions e;
+      e.nthreads = opt.threads;
+      Matrix U(basis.nbf(), basis.nbf());
+      U.a = gtoint::ecp(basis, ecp, e);
+      la::axpy(H, 1.0, U);
+    }
   }
 
   Result run();
@@ -152,13 +180,16 @@ Result SCF::Impl::run() {
   } else {
     Timer tm("guess");  // includes the guess Fock build; its jk_build, xc, ... are timed inside as well
     if (opt.guess == Guess::SAD) {
-      const Matrix Dt = sad_density(mol, basis, opt);
+      std::vector<int> fallback;
+      const Matrix Dt = sad_density(mol, basis, opt, ecp, &fallback);
+      for (int a : fallback)
+        if (opt.verbosity >= 1) std::printf("     SAD: atom %d (Z = %d) did not converge, core-Hamiltonian density for it\n", a, mol.atoms[a].Z);
       for (int s = 0; s < ns; ++s) {
         D[s] = Dt;
         for (double& v : D[s].a) v *= 0.5;
       }
     } else if (opt.guess == Guess::SmallBasis)
-      D = small_basis_density(mol, basis, S, X, opt);
+      D = small_basis_density(mol, basis, S, X, opt, ecp);
     if (opt.guess == Guess::Core) F.assign(ns, H);
     else model.build(D, true, F, nullptr, false);
     const std::vector<Matrix> Fg = F;
@@ -333,6 +364,8 @@ SCF& SCF::operator=(SCF&&) noexcept = default;
 
 Options& SCF::options() { return impl_->opt; }
 void SCF::set_aux_basis(gtoint::Basis aux) { impl_->aux = std::move(aux); }
+void SCF::set_ecp(std::vector<gtoint::EcpCenter> centers) { impl_->set_ecp(std::move(centers)); }
+const std::vector<gtoint::EcpCenter>& SCF::ecp() const { return impl_->ecp; }
 void SCF::set_guess(const Wavefunction& wfn) { impl_->start = wfn; }
 std::size_t SCF::add_perturbation(std::shared_ptr<Perturbation> p, double strength) {
   impl_->terms.push_back({std::move(p), strength});

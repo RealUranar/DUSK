@@ -1,0 +1,870 @@
+[
+ {
+  "name": "hi",
+  "xyz": "hi.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -297.231517961319,
+  "components": {
+   "nuclear.repulsion": 8.222144354723,
+   "electronic.kinetic": 114.236591804451,
+   "electronic.nuclear": -699.22600934096,
+   "electronic.1e": -534.511587525737,
+   "electronic": -305.453662316042,
+   "electronic.2e": 229.057925209694,
+   "electronic.ecp": 25.238915005386
+  },
+  "iterations": 10,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 31,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.34886e-12,
+    "max_commutator": 2.38749e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "hi",
+  "xyz": "hi.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -297.231531639993,
+  "components": {
+   "nuclear.repulsion": 8.222144354723,
+   "electronic.kinetic": 114.236640524634,
+   "electronic.nuclear": -699.226152034137,
+   "electronic.1e": -534.511673546076,
+   "electronic": -305.453675994716,
+   "electronic.2e": 229.05799755136,
+   "electronic.ecp": 25.238918981713
+  },
+  "iterations": 10,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 31,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.3483e-12,
+    "max_commutator": 2.38532e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "agh",
+  "xyz": "agh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -146.624342981955,
+  "components": {
+   "nuclear.repulsion": 6.214071077089,
+   "electronic.kinetic": 56.97186814106,
+   "electronic.nuclear": -352.946728689514,
+   "electronic.1e": -274.251338209243,
+   "electronic": -152.838414059044,
+   "electronic.2e": 121.412924150199,
+   "electronic.ecp": 10.861761169606
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 36,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.58164e-10,
+    "max_commutator": 8.8355e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "agh",
+  "xyz": "agh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -146.624342513858,
+  "components": {
+   "nuclear.repulsion": 6.214071077089,
+   "electronic.kinetic": 56.971851107479,
+   "electronic.nuclear": -352.946722830429,
+   "electronic.1e": -274.251314122943,
+   "electronic": -152.838413590947,
+   "electronic.2e": 121.412900531996,
+   "electronic.ecp": 10.861778800003
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 36,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.58215e-10,
+    "max_commutator": 8.83682e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "rbh",
+  "xyz": "rbh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -24.326676610419,
+  "components": {
+   "nuclear.repulsion": 2.012080648935,
+   "electronic.kinetic": 8.148640375288,
+   "electronic.nuclear": -56.129114225406,
+   "electronic.1e": -44.316653155067,
+   "electronic": -26.338757259354,
+   "electronic.2e": 17.977895895713,
+   "electronic.ecp": 1.831910347526
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.91081e-08,
+    "max_commutator": 6.7468e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "rbh",
+  "xyz": "rbh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -24.326672226151,
+  "components": {
+   "nuclear.repulsion": 2.012080648935,
+   "electronic.kinetic": 8.148605639247,
+   "electronic.nuclear": -56.129038744881,
+   "electronic.1e": -44.316610305512,
+   "electronic": -26.338752875086,
+   "electronic.2e": 17.977857430426,
+   "electronic.ecp": 1.831911400061
+  },
+  "iterations": 7,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 29,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 9.88308e-08,
+    "max_commutator": 6.70113e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "auh",
+  "xyz": "auh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -135.342550583643,
+  "components": {
+   "nuclear.repulsion": 6.597353676332,
+   "electronic.kinetic": 46.418223891244,
+   "electronic.nuclear": -316.399962663893,
+   "electronic.1e": -252.265478629627,
+   "electronic": -141.939904259975,
+   "electronic.2e": 110.325574369652,
+   "electronic.ecp": 8.858130071511
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 37,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "atomic",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.83513e-11,
+    "max_commutator": 2.24138e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "auh",
+  "xyz": "auh.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -135.342566961583,
+  "components": {
+   "nuclear.repulsion": 6.597353676332,
+   "electronic.kinetic": 46.418240737774,
+   "electronic.nuclear": -316.400013058401,
+   "electronic.1e": -252.265509178305,
+   "electronic": -141.939920637915,
+   "electronic.2e": 110.32558854039,
+   "electronic.ecp": 8.858131571161
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 37,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "atomic",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 3.84767e-11,
+    "max_commutator": 2.25003e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "i2",
+  "xyz": "i2.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -593.094973543142,
+  "components": {
+   "nuclear.repulsion": 124.056922981527,
+   "electronic.kinetic": 227.690242214787,
+   "electronic.nuclear": -1611.014384747635,
+   "electronic.1e": -1282.310080571448,
+   "electronic": -717.151896524669,
+   "electronic.2e": 565.158184046779,
+   "electronic.ecp": 50.5070309807
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 52,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.51991e-11,
+    "max_commutator": 2.1016e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "i2",
+  "xyz": "i2.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -593.095001029852,
+  "components": {
+   "nuclear.repulsion": 124.056922981527,
+   "electronic.kinetic": 227.690295104339,
+   "electronic.nuclear": -1611.014819344489,
+   "electronic.1e": -1282.310444487307,
+   "electronic": -717.151924011378,
+   "electronic.2e": 565.158520475928,
+   "electronic.ecp": 50.507039876421
+  },
+  "iterations": 9,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 52,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 7.52046e-11,
+    "max_commutator": 2.10296e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "ch3i",
+  "xyz": "ch3i.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -336.232890168372,
+  "components": {
+   "nuclear.repulsion": 61.533549049066,
+   "electronic.kinetic": 152.995726262573,
+   "electronic.nuclear": -896.399662937738,
+   "electronic.1e": -692.922292893312,
+   "electronic": -397.766439217438,
+   "electronic.2e": 295.155853675874,
+   "electronic.ecp": 25.240821890927
+  },
+  "iterations": 12,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 55,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.74884e-12,
+    "max_commutator": 2.06413e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "ch3i",
+  "xyz": "ch3i.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -336.232909974556,
+  "components": {
+   "nuclear.repulsion": 61.533549049066,
+   "electronic.kinetic": 152.995746268452,
+   "electronic.nuclear": -896.399712634941,
+   "electronic.1e": -692.922318908969,
+   "electronic": -397.766459023623,
+   "electronic.2e": 295.155859885347,
+   "electronic.ecp": 25.24082372876
+  },
+  "iterations": 12,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 55,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 5.74899e-12,
+    "max_commutator": 2.06382e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "icl",
+  "xyz": "icl.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -755.991579817569,
+  "components": {
+   "nuclear.repulsion": 96.898024357928,
+   "electronic.kinetic": 573.096453833987,
+   "electronic.nuclear": -1968.927960492062,
+   "electronic.1e": -1345.357687216461,
+   "electronic": -852.889604175496,
+   "electronic.2e": 492.468083040965,
+   "electronic.ecp": 25.236909720807
+  },
+  "iterations": 11,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 44,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.00301e-11,
+    "max_commutator": 5.01958e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "icl",
+  "xyz": "icl.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -755.991642260166,
+  "components": {
+   "nuclear.repulsion": 96.898024357928,
+   "electronic.kinetic": 573.096329808974,
+   "electronic.nuclear": -1968.927775682487,
+   "electronic.1e": -1345.357632547752,
+   "electronic": -852.889666618094,
+   "electronic.2e": 492.467965929658,
+   "electronic.ecp": 25.236906662881
+  },
+  "iterations": 11,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 44,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.01497e-11,
+    "max_commutator": 5.03643e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "rbcl",
+  "xyz": "rbcl.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -483.23476855319,
+  "components": {
+   "nuclear.repulsion": 29.050632663262,
+   "electronic.kinetic": 467.064912888089,
+   "electronic.nuclear": -1206.390802270656,
+   "electronic.1e": -735.664194274122,
+   "electronic": -512.285401216452,
+   "electronic.2e": 223.37879305767,
+   "electronic.ecp": 1.830847554222
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 42,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.14773e-11,
+    "max_commutator": 3.95793e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false
+  }
+ },
+ {
+  "name": "rbcl",
+  "xyz": "rbcl.xyz",
+  "basis": "def2-svp",
+  "method": "hf",
+  "reference": "rhf",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": null,
+  "energy": -483.234827743276,
+  "components": {
+   "nuclear.repulsion": 29.050632663262,
+   "electronic.kinetic": 467.064756370015,
+   "electronic.nuclear": -1206.39059668848,
+   "electronic.1e": -735.664157313771,
+   "electronic": -512.285460406537,
+   "electronic.2e": 223.378696907234,
+   "electronic.ecp": 1.830841502347
+  },
+  "iterations": 8,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 42,
+   "two_electron": [
+    "Two-electron integrals: exact (4-center)"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.15022e-11,
+    "max_commutator": 3.95946e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": true
+  }
+ },
+ {
+  "name": "hi",
+  "xyz": "hi.xyz",
+  "basis": "def2-svp",
+  "method": "pbe",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -298.278897681427,
+  "components": {
+   "nuclear.repulsion": 8.222144354723,
+   "electronic.kinetic": 114.068923539888,
+   "electronic.nuclear": -699.218601104614,
+   "electronic.1e": -534.815349651113,
+   "electronic.ecp": 25.167163956806,
+   "electronic": -306.501042036151,
+   "electronic.2e": 228.314307614963,
+   "electronic.dft_xc": -22.55339027318
+  },
+  "iterations": 11,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 31,
+   "libxc_components": [
+    "gga_x_pbe",
+    "gga_c_pbe"
+   ],
+   "grid_points_total": 59104,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 2.49409e-11,
+    "max_commutator": 5.04751e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ },
+ {
+  "name": "hi",
+  "xyz": "hi.xyz",
+  "basis": "def2-svp",
+  "method": "b3lyp",
+  "reference": "rks",
+  "charge": 0,
+  "multiplicity": 1,
+  "df_basis": "def2-universal-jkfit",
+  "energy": -298.392697775997,
+  "components": {
+   "nuclear.repulsion": 8.222144354723,
+   "electronic.kinetic": 114.134467114584,
+   "electronic.nuclear": -699.33595227742,
+   "electronic.1e": -534.825785106173,
+   "electronic.ecp": 25.187850028332,
+   "electronic": -306.61484213072,
+   "electronic.2e": 228.210942975453,
+   "electronic.dft_xc": -18.371864501524
+  },
+  "iterations": 10,
+  "occ_version": "v0.7.5-186-g61ce962d3",
+  "settings": {
+   "basis_shell_kind": "spherical",
+   "nbf": 31,
+   "libxc_components": [
+    "hyb_gga_xc_b3lyp"
+   ],
+   "grid_points_total": 59104,
+   "two_electron": [
+    "Coulomb  (J): density fitting [def2-universal-jkfit]",
+    "Exchange (K): density fitting [def2-universal-jkfit]"
+   ],
+   "spinorbital_kind": "restricted",
+   "guess": "soad",
+   "last_iteration": {
+    "rel_dE_over_E_elec": 1.12036e-07,
+    "max_commutator": 8.13571e-06
+   },
+   "scf_thresholds": {
+    "energy_rel_dE_over_E_elec": 1e-06,
+    "max_commutator_FDS_SDF": 1e-05,
+    "max_iterations": 100,
+    "settable_from_toml": false,
+    "diis": "ADIIS->CDIIS, soscf off"
+   },
+   "integral_precision": 1e-14,
+   "spherical": true,
+   "threads": 8,
+   "exact_hf_via_mp2_path": false,
+   "grid_settings": {
+    "dft_grid_min_angular": 590,
+    "dft_grid_max_angular": 974,
+    "dft_grid_radial_precision": 1e-14,
+    "dft_grid_reduce_light_elements": false,
+    "radial_scheme": "LMG (Lindh-Malmqvist-Gagliardi, exponent based; point count not printed)",
+    "pruning": "NWChem",
+    "partitioning": "Becke (Treutler-Alrichs radii adjustment)"
+   }
+  },
+  "grid": "fine"
+ }
+]

@@ -41,18 +41,21 @@ std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 
   for (int c = 0; c < 3; ++c)
     for (std::size_t k = 0; k < n * n; ++k) V.a[k] += field[c] * r[c * n * n + k];  // E_p = -F.mu_nuc + F.Tr(D r)
   double e0 = 0;
-  for (const auto& a : scf.molecule().atoms)
-    for (int c = 0; c < 3; ++c) e0 -= field[c] * a.Z * (a.position[c] - origin[c]);
+  const Molecule& mol = scf.molecule();
+  for (std::size_t i = 0; i < mol.atoms.size(); ++i)
+    for (int c = 0; c < 3; ++c) e0 -= field[c] * mol.z_eff(i) * (mol.atoms[i].position[c] - origin[c]);
   return linear(std::move(V), e0);
 }
 
 std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::PointCharge> charges) {
   double e0 = 0;
-  for (const auto& a : scf.molecule().atoms)
+  const Molecule& mol = scf.molecule();
+  for (std::size_t i = 0; i < mol.atoms.size(); ++i)
     for (const auto& q : charges) {
+      const auto& a = mol.atoms[i];
       double r2 = 0;
       for (int c = 0; c < 3; ++c) r2 += (a.position[c] - q.position[c]) * (a.position[c] - q.position[c]);
-      e0 += a.Z * q.charge / std::sqrt(r2);
+      e0 += mol.z_eff(i) * q.charge / std::sqrt(r2);
     }
   Matrix V(scf.basis().nbf(), scf.basis().nbf());
   V.a = gtoint::nuclear(scf.basis(), charges);  // already carries the minus sign of the electron attraction

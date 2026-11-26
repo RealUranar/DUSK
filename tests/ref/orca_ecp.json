@@ -1,0 +1,249 @@
+[
+ {
+  "name": "water",
+  "wall_s_not_a_result": 1.4,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nO      0.0000000000     0.0000000000     0.1177900000\nH      0.0000000000     0.7554530000    -0.4711610000\nH      0.0000000000    -0.7554530000    -0.4711610000\n*\n",
+  "energy": -75.960969833256,
+  "nuclear_repulsion": 9.18919318381329,
+  "iterations": 2,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "O": {
+    "functions": 6,
+    "same_count": true,
+    "max_rel_exp": 1.5667369143008447e-10,
+    "max_abs_coef": 8.049771960116914e-11
+   }
+  }
+ },
+ {
+  "name": "hi",
+  "wall_s_not_a_result": 1.8,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nI      0.0000000000     0.0000000000     0.0000000000\nH      0.0000000000     0.0000000000     1.6090000000\n*\n",
+  "energy": -297.231531663263,
+  "nuclear_repulsion": 8.22214431789932,
+  "iterations": 2,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "I": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 2.6943240727221616e-10,
+    "max_abs_coef": 9.252254518088421e-11
+   },
+   "I-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ },
+ {
+  "name": "agh",
+  "wall_s_not_a_result": 9.8,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nAg     0.0000000000     0.0000000000     0.0000000000\nH      0.0000000000     0.0000000000     1.6180000000\n*\n",
+  "energy": -146.624342584448,
+  "nuclear_repulsion": 6.21407104925834,
+  "iterations": 15,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "Ag": {
+    "functions": 11,
+    "same_count": true,
+    "max_rel_exp": 9.877199422722944e-10,
+    "max_abs_coef": 3.3136327015625966e-11
+   },
+   "Ag-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 4.000000330961484e-08
+   }
+  }
+ },
+ {
+  "name": "rbh",
+  "wall_s_not_a_result": 8.4,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nRb     0.0000000000     0.0000000000     0.0000000000\nH      0.0000000000     0.0000000000     2.3670000000\n*\n",
+  "energy": -24.326672239115,
+  "nuclear_repulsion": 2.01208063992395,
+  "iterations": 13,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "Rb": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 1.8071577628148226e-09,
+    "max_abs_coef": 1.3785506070007614e-10
+   },
+   "Rb-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ },
+ {
+  "name": "auh",
+  "wall_s_not_a_result": 8.9,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nAu     0.0000000000     0.0000000000     0.0000000000\nH      0.0000000000     0.0000000000     1.5240000000\n*\n",
+  "energy": -135.342567015775,
+  "nuclear_repulsion": 6.59735364678478,
+  "iterations": 17,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "Au": {
+    "functions": 12,
+    "same_count": true,
+    "max_rel_exp": 5.524072151200377e-10,
+    "max_abs_coef": 1.3261225451088876e-10
+   },
+   "Au-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 4.999999703159119e-08
+   }
+  }
+ },
+ {
+  "name": "i2",
+  "wall_s_not_a_result": 8.0,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nI      0.0000000000     0.0000000000     0.0000000000\nI      0.0000000000     0.0000000000     2.6660000000\n*\n",
+  "energy": -593.316181878783,
+  "nuclear_repulsion": 124.05692242591898,
+  "iterations": 11,
+  "terminated_normally": true,
+  "basis_check": {
+   "I": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 2.6943240727221616e-10,
+    "max_abs_coef": 9.252254518088421e-11
+   },
+   "I-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ },
+ {
+  "name": "ch3i",
+  "wall_s_not_a_result": 6.8,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nI      0.0000000000     0.0000000000     0.0000000000\nC      0.0000000000     0.0000000000     2.1400000000\nH      1.0395514763     0.0000000000     2.4677693215\nH     -0.5197757382     0.9002779870     2.4677693215\nH     -0.5197757382    -0.9002779870     2.4677693215\n*\n",
+  "energy": -336.232910003117,
+  "nuclear_repulsion": 61.53354877347889,
+  "iterations": 13,
+  "terminated_normally": true,
+  "basis_check": {
+   "H": {
+    "functions": 3,
+    "same_count": true,
+    "max_rel_exp": 0.0,
+    "max_abs_coef": 1.467943822053286e-11
+   },
+   "C": {
+    "functions": 6,
+    "same_count": true,
+    "max_rel_exp": 3.2746917833098907e-10,
+    "max_abs_coef": 5.736366243125346e-11
+   },
+   "I": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 2.6943240727221616e-10,
+    "max_abs_coef": 9.252254518088421e-11
+   },
+   "I-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ },
+ {
+  "name": "icl",
+  "wall_s_not_a_result": 7.1,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nI      0.0000000000     0.0000000000     0.0000000000\nCl     0.0000000000     0.0000000000     2.3210000000\n*\n",
+  "energy": -755.991642271387,
+  "nuclear_repulsion": 96.8980239239552,
+  "iterations": 11,
+  "terminated_normally": true,
+  "basis_check": {
+   "Cl": {
+    "functions": 8,
+    "same_count": true,
+    "max_rel_exp": 9.506743580292083e-11,
+    "max_abs_coef": 1.8344000016906614e-10
+   },
+   "I": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 2.6943240727221616e-10,
+    "max_abs_coef": 9.252254518088421e-11
+   },
+   "I-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ },
+ {
+  "name": "rbcl",
+  "wall_s_not_a_result": 7.1,
+  "input": "! RHF def2-SVP NoRI NoCOSX VeryTightSCF PrintBasis\n%pal nprocs 4 end\n* xyz 0 1\nRb      0.0000000000     0.0000000000     0.0000000000\nCl     0.0000000000     0.0000000000     2.7870000000\n*\n",
+  "energy": -483.234827745914,
+  "nuclear_repulsion": 29.05063253315393,
+  "iterations": 12,
+  "terminated_normally": true,
+  "basis_check": {
+   "Cl": {
+    "functions": 8,
+    "same_count": true,
+    "max_rel_exp": 9.506743580292083e-11,
+    "max_abs_coef": 1.8344000016906614e-10
+   },
+   "Rb": {
+    "functions": 10,
+    "same_count": true,
+    "max_rel_exp": 1.8071577628148226e-09,
+    "max_abs_coef": 1.3785506070007614e-10
+   },
+   "Rb-ECP": {
+    "ncore_equal": true,
+    "lmax_equal": true,
+    "max_abs_diff": 0.0
+   }
+  }
+ }
+]

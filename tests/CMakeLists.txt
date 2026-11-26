@@ -22,7 +22,7 @@ if(gtoint_OPENMP_RUNTIME AND EXISTS "${gtoint_OPENMP_RUNTIME}")
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${gtoint_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:molscf_tests>")
 endif()
 # one ctest entry per doctest name prefix: a test case named "jk: ..." runs in entry "jk"
-foreach(suite unit physics reference jk dft perturbation convergence capi)
+foreach(suite unit physics reference jk dft perturbation convergence capi ecp)
   add_test(NAME ${suite} COMMAND molscf_tests -tc=${suite}*)
   set_tests_properties(${suite} PROPERTIES LABELS fast)
 endforeach()

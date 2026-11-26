@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <omp.h>
+
 namespace molscf::dft {
 namespace {
 
@@ -163,7 +165,7 @@ double becke_s(double nu) {
 // split the index range recursively at the median of the longest bounding-box axis
 void bisect(std::vector<std::size_t>& idx, std::size_t lo, std::size_t hi, const std::vector<double>& xyz,
             std::vector<std::size_t>& ends) {
-  constexpr std::size_t max_block = 256;
+  constexpr std::size_t max_block = 256;  // 128 and 512 measured no different on sucrose PBE (docs/performance-xc.md)
   if (hi - lo <= max_block) {
     ends.push_back(hi);
     return;
@@ -195,7 +197,7 @@ std::vector<double> lebedev(int n) {
   throw std::invalid_argument("lebedev: no rule with " + std::to_string(n) + " points");
 }
 
-Grid make_grid(const Molecule& mol, int level) {
+Grid make_grid(const Molecule& mol, int level, int threads) {
   if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
   // radial points for H-He, Li-Ne, Na and heavier; largest Lebedev rule (index into kLadder)
   static constexpr int nrad[5][3] = {{30, 40, 50}, {45, 60, 70}, {60, 75, 90}, {90, 110, 130}, {150, 150, 200}};
@@ -227,7 +229,9 @@ Grid make_grid(const Molecule& mol, int level) {
 
   std::map<int, std::vector<double>> rules;
   for (int n : kLadder) rules[n] = lebedev(n);
-  std::vector<double> xyz, w, d(na), P(na);
+  // candidate points (centre atom, position, radial x angular weight) in a fixed order, Becke weights in parallel
+  std::vector<double> cxyz, cw;
+  std::vector<std::size_t> catom;
   for (std::size_t A = 0; A < na; ++A) {
     const int Z = mol.atoms[A].Z, row = Z <= 2 ? 0 : Z <= 10 ? 1 : 2;
     const bool s_block = Z == 3 || Z == 4 || Z == 11 || Z == 12 || Z == 19 || Z == 20 || Z == 37 || Z == 38 ||
@@ -242,28 +246,44 @@ Grid make_grid(const Molecule& mol, int level) {
       while (reg < 4 && r >= bounds[row][reg] * R[A]) ++reg;
       const auto& L = rules[kLadder[prune ? region_rule[reg] : k]];
       for (std::size_t g = 0; g < L.size(); g += 4) {
-        const double p[3] = {c[0] + r * L[g], c[1] + r * L[g + 1], c[2] + r * L[g + 2]};
-        for (std::size_t j = 0; j < na; ++j) {
-          const auto& q = mol.atoms[j].position;
-          d[j] = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-        }
-        // shortcut: full Becke product, O(natom^2) per point, no SSF/distance cutoff; upgrade for > ~50 atoms
-        double sum = 0;
-        for (std::size_t i2 = 0; i2 < na; ++i2) {
-          P[i2] = 1;
-          for (std::size_t j = 0; j < na && P[i2] > 0; ++j) {
-            if (j == i2) continue;
-            const double mu = (d[i2] - d[j]) * rinv[i2 * na + j];
-            P[i2] *= becke_s(mu + aij[i2 * na + j] * (1 - mu * mu));
-          }
-          sum += P[i2];
-        }
-        const double wt = wr * L[g + 3] * P[A] / sum;
-        if (wt < 1e-15) continue;  // also drops points whose Becke weight vanishes
-        xyz.insert(xyz.end(), p, p + 3);
-        w.push_back(wt);
+        cxyz.insert(cxyz.end(), {c[0] + r * L[g], c[1] + r * L[g + 1], c[2] + r * L[g + 2]});
+        cw.push_back(wr * L[g + 3]);
+        catom.push_back(A);
       }
     }
+  }
+  const std::ptrdiff_t ncand = (std::ptrdiff_t)cw.size();
+  std::vector<double> wt(ncand);
+#pragma omp parallel num_threads(threads > 0 ? threads : omp_get_max_threads())
+  {
+    std::vector<double> d(na), P(na);
+#pragma omp for schedule(static)
+    for (std::ptrdiff_t k = 0; k < ncand; ++k) {
+      const double* p = &cxyz[3 * k];
+      for (std::size_t j = 0; j < na; ++j) {
+        const auto& q = mol.atoms[j].position;
+        d[j] = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      }
+      // shortcut: full Becke product, O(natom^2) per point, no SSF/distance cutoff; gly15 (108 atoms) still spends
+      // 12.7 s here at 8 threads (89 s serial): upgrade to a neighbour cutoff for > ~100 atoms
+      double sum = 0;
+      for (std::size_t i2 = 0; i2 < na; ++i2) {
+        P[i2] = 1;
+        for (std::size_t j = 0; j < na && P[i2] > 0; ++j) {
+          if (j == i2) continue;
+          const double mu = (d[i2] - d[j]) * rinv[i2 * na + j];
+          P[i2] *= becke_s(mu + aij[i2 * na + j] * (1 - mu * mu));
+        }
+        sum += P[i2];
+      }
+      wt[k] = cw[k] * P[catom[k]] / sum;
+    }
+  }
+  std::vector<double> xyz, w;
+  for (std::ptrdiff_t k = 0; k < ncand; ++k) {
+    if (wt[k] < 1e-15) continue;  // also drops points whose Becke weight vanishes
+    xyz.insert(xyz.end(), &cxyz[3 * k], &cxyz[3 * k] + 3);
+    w.push_back(wt[k]);
   }
 
   Grid G;

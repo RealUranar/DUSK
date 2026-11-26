@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #include <mkl.h>
@@ -30,6 +31,11 @@ const std::map<std::string, std::string> kAlias = {
     {"tpss", "mgga_x_tpss,mgga_c_tpss"},   {"scan", "mgga_x_scan,mgga_c_scan"}, {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
     {"wb97x", "hyb_gga_xc_wb97x"}};
 
+// Per-block buffers of one accumulation chunk: the blocks' compact Vxc triangles are written in parallel, then added to
+// the global matrix in block order. shortcut: 64 MB chosen, not tuned (a chunk ends in two barriers; sucrose: about
+// 20 chunks per pass); measure if the scatter shows up for many threads.
+constexpr double kChunkBytes = 64.0 * 1048576;
+
 int family_of(int libxc_family) {
   switch (libxc_family) {
     case XC_FAMILY_LDA: case XC_FAMILY_HYB_LDA: return 0;
@@ -37,6 +43,14 @@ int family_of(int libxc_family) {
     case XC_FAMILY_MGGA: case XC_FAMILY_HYB_MGGA: return 2;
   }
   return -1;
+}
+
+// libxc skips (leaves at exactly zero) every point whose total density is below a functional's dens_threshold; a mixed
+// functional applies each component's own. Below the smallest of them every output is zero.
+double zero_below(const xc_func_type* p) {
+  double t = p->dens_threshold;
+  for (int i = 0; i < p->n_func_aux; ++i) t = std::min(t, zero_below(p->func_aux[i]));
+  return t;
 }
 
 }  // namespace
@@ -74,31 +88,46 @@ Functional parse_functional(const std::string& method) {
   return f;
 }
 
-static Grid timed_grid(const Molecule& mol, int level) {
+static Grid timed_grid(const Molecule& mol, int level, int threads) {
   Timer tm("grid_build");
-  return make_grid(mol, level);
+  return make_grid(mol, level, threads);
 }
 
 struct XC::Impl {
   const gtoint::Basis& basis;
   Functional f;
   Grid grid;
-  int threads;
-  std::vector<std::vector<std::size_t>> shells, bfs;  // per block: shells that reach it, their basis functions
+  int threads, deriv, ncomp;
+  std::vector<std::vector<std::size_t>> shells, bfs;  // per block: shells that reach it, their basis functions (ascending)
   std::vector<xc_func_type> fun[2];                   // unpolarised, polarised
+  double rho_zero[2] = {0, 0};                        // per polarisation: libxc returns zeros below this total density
   double nelec = 0;
+  // AO values (and gradients) per block, density-independent: kept across calls when they fit the budget
+  bool cache = false;
+  std::size_t cache_bytes = 0;
+  std::vector<std::vector<double>> ao;
+  std::vector<std::size_t> chunk_end;  // accumulation chunks: blocks [chunk_end[i-1], chunk_end[i])
+  std::vector<Matrix> kern_D;               // reference density of the kept response kernel
+  std::vector<std::vector<double>> kern;    // per block, see response()
 
-  Impl(const Molecule& mol, const gtoint::Basis& b, const std::string& method, int level, int nt)
-      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level)), threads(nt) {
+  Impl(const Molecule& mol, const gtoint::Basis& b, const std::string& method, int level, int nt, double cache_mb)
+      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt)), threads(nt) {
+    deriv = f.family > 0 ? 1 : 0, ncomp = gtoint::ao_ncomp(deriv);
     for (int pol = 0; pol < 2; ++pol) {
       fun[pol].resize(f.ids.size());
-      for (std::size_t i = 0; i < f.ids.size(); ++i) xc_func_init(&fun[pol][i], f.ids[i], pol ? XC_POLARIZED : XC_UNPOLARIZED);
+      rho_zero[pol] = 1e300;
+      for (std::size_t i = 0; i < f.ids.size(); ++i) {
+        xc_func_init(&fun[pol][i], f.ids[i], pol ? XC_POLARIZED : XC_UNPOLARIZED);
+        rho_zero[pol] = std::min(rho_zero[pol], zero_below(&fun[pol][i]));
+      }
     }
     // tighter than the value threshold because gradients enter GGA and meta-GGA terms
     const std::vector<double> R = gtoint::ao_shell_radii(basis, 1e-12);
-    shells.resize(grid.nblocks());
-    bfs.resize(grid.nblocks());
-    for (std::size_t k = 0; k < grid.nblocks(); ++k)
+    const std::size_t nblk = grid.nblocks();
+    shells.resize(nblk);
+    bfs.resize(nblk);
+    double bytes = 0, chunk = 0;
+    for (std::size_t k = 0; k < nblk; ++k) {
       for (std::size_t i = 0; i < basis.nshell(); ++i) {
         const auto sh = basis.shell(i);
         const double* c = &grid.block_centre[3 * k];
@@ -107,19 +136,42 @@ struct XC::Impl {
           for (int j = 0; j < sh.nfunc; ++j) bfs[k].push_back(sh.offset + j);
         }
       }
+      // the compact triangles are scattered as upper triangles: local order must be global order
+      if (!std::is_sorted(bfs[k].begin(), bfs[k].end())) throw std::logic_error("XC: basis functions out of order");
+      const double nb = (double)bfs[k].size();
+      bytes += 8.0 * ncomp * nb * double(grid.block[k + 1] - grid.block[k]);
+      chunk += 8.0 * 2 * nb * nb;  // two spins at most
+      if (chunk > kChunkBytes) chunk_end.push_back(k), chunk = 8.0 * 2 * nb * nb;
+    }
+    chunk_end.push_back(nblk);
+    cache_bytes = (std::size_t)bytes;
+    cache = bytes <= cache_mb * 1048576.0;
+    if (cache) ao.resize(nblk);
   }
   ~Impl() {
     for (auto& v : fun)
       for (auto& p : v) xc_func_end(&p);
   }
+
+  // AO values of block k: from the cache, or evaluated into buf (and kept when the cache is on)
+  const double* ao_block(std::size_t k, std::vector<double>& buf) {
+    const std::size_t p0 = grid.block[k], np = grid.block[k + 1] - p0, nb = bfs[k].size();
+    if (cache && !ao[k].empty()) return ao[k].data();
+    std::vector<double>& out = cache ? ao[k] : buf;  // each block is written by one thread per pass
+    out.resize(ncomp * np * nb);
+    gtoint::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], deriv, out.data());
+    return out.data();
+  }
 };
 
-XC::XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads)
-    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads)) {}
+XC::XC(const Molecule& mol, const gtoint::Basis& basis, const std::string& method, int grid_level, int threads,
+       double cache_mb)
+    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb)) {}
 XC::~XC() = default;
 const Functional& XC::functional() const { return impl_->f; }
 const Grid& XC::grid() const { return impl_->grid; }
 double XC::electrons() const { return impl_->nelec; }
+std::size_t XC::ao_cache_bytes() const { return impl_->cache ? impl_->cache_bytes : 0; }
 
 namespace {
 
@@ -133,65 +185,73 @@ struct Block {
   const double* phi(int c) const { return ao + c * np * nb; }
 };
 
-// rho[s][p], grad[s][c][p] and (with_tau) tau[s][p] of the matrices M[s] scaled by fac
-void densities(const Block& B, const std::vector<Matrix>& M, double fac, bool with_tau, std::vector<double>& Dl,
-               std::vector<double>& X, std::vector<double>& rho, std::vector<double>& grad, std::vector<double>& tau) {
-  const std::size_t np = B.np, nb = B.nb, ns = M.size();
+// rho[s][p], grad[s][c][p] and (with_tau) tau[s][p] of the matrices M[s] scaled by fac; returns max_p of the total rho
+double densities(const Block& B, const std::vector<Matrix>& M, double fac, bool with_tau, std::vector<double>& Dl,
+                 std::vector<double>& X, std::vector<double>& rho, std::vector<double>& grad, std::vector<double>& tau) {
+  const std::size_t np = B.np, nb = B.nb, ns = M.size(), rows = with_tau ? 4 * np : np;
   rho.assign(ns * np, 0.0), grad.assign(ns * 3 * np, 0.0), tau.assign(ns * np, 0.0);
-  Dl.resize(nb * nb), X.resize(np * nb);
+  Dl.resize(nb * nb), X.resize(rows * nb);
   for (std::size_t s = 0; s < ns; ++s) {
-    for (std::size_t i = 0; i < nb; ++i)
-      for (std::size_t j = 0; j < nb; ++j) Dl[i * nb + j] = fac * M[s](B.bf[i], B.bf[j]);
-    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)np, (MKL_INT)nb, (MKL_INT)nb, 1.0, B.phi(0),
-                (MKL_INT)nb, Dl.data(), (MKL_INT)nb, 0.0, X.data(), (MKL_INT)nb);
+    for (std::size_t i = 0; i < nb; ++i) {
+      const double* src = M[s].a.data() + B.bf[i] * M[s].cols;
+      for (std::size_t j = 0; j < nb; ++j) Dl[i * nb + j] = fac * src[B.bf[j]];
+    }
+    // X_c = phi_c Dl for the value (and, for tau, the three gradient components) in one product
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)rows, (MKL_INT)nb, (MKL_INT)nb, 1.0, B.ao, (MKL_INT)nb,
+                Dl.data(), (MKL_INT)nb, 0.0, X.data(), (MKL_INT)nb);
     for (std::size_t p = 0; p < np; ++p) {
       const double *x = &X[p * nb], *f0 = B.phi(0) + p * nb;
       double r = 0, g[3] = {0, 0, 0};
       for (std::size_t j = 0; j < nb; ++j) r += x[j] * f0[j];
-      for (int c = 0; c < 3 * B.deriv; ++c)
-        for (std::size_t j = 0; j < nb; ++j) g[c] += x[j] * B.phi(c + 1)[p * nb + j];
+      for (int c = 0; c < 3 * B.deriv; ++c) {
+        const double* fc = B.phi(c + 1) + p * nb;
+        for (std::size_t j = 0; j < nb; ++j) g[c] += x[j] * fc[j];
+      }
       rho[s * np + p] = r;
       for (int c = 0; c < 3 * B.deriv; ++c) grad[(s * 3 + c) * np + p] = 2 * g[c];
     }
-    for (int c = 1; with_tau && c < 4; ++c) {
-      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)np, (MKL_INT)nb, (MKL_INT)nb, 1.0, B.phi(c),
-                  (MKL_INT)nb, Dl.data(), (MKL_INT)nb, 0.0, X.data(), (MKL_INT)nb);
+    for (int c = 1; with_tau && c < 4; ++c)
       for (std::size_t p = 0; p < np; ++p) {
+        const double *x = &X[(c * np + p) * nb], *fc = B.phi(c) + p * nb;
         double t = 0;
-        for (std::size_t j = 0; j < nb; ++j) t += X[p * nb + j] * B.phi(c)[p * nb + j];
+        for (std::size_t j = 0; j < nb; ++j) t += x[j] * fc[j];
         tau[s * np + p] += 0.5 * t;
       }
-    }
   }
+  double m = 0;
+  for (std::size_t p = 0; p < np; ++p) m = std::max(m, ns == 2 ? rho[p] + rho[np + p] : rho[p]);
+  return m;
 }
 
-// V_s += phi0^T Z + Z^T phi0 + sum_c phi_c^T (w vt_s / 2) phi_c (symmetrised), Z = w (vr_s/2 phi0 + g_s . grad phi)
-// vr[p][s], g[s][c][p], vt[p][s] (null without tau)
-void potential(const Block& B, std::size_t ns, const double* vr, const double* g, const double* vt,
-               std::vector<Matrix>& V, std::vector<double>& Z, std::vector<double>& M, std::vector<double>& T) {
-  const std::size_t np = B.np, nb = B.nb;
-  Z.resize(np * nb), M.resize(nb * nb), T.assign(nb * nb, 0.0);
+// Vb[s] (upper triangle, nb x nb) = phi0^T Z + Z^T phi0 (+ sum_c phi_c^T (w vt_s / 2) phi_c with tau),
+// Z = w (vr_s/2 phi0 + g_s . grad phi); vr[p][s], g[s][c][p], vt[p][s] (null without tau). One dsyr2k over the
+// stacked components: exactly symmetric, half the flops of the general product.
+void potential(const Block& B, std::size_t ns, const double* vr, const double* g, const double* vt, double* Vb,
+               std::vector<double>& Z) {
+  const std::size_t np = B.np, nb = B.nb, rows = vt ? 4 * np : np;
+  Z.resize(rows * nb);
   for (std::size_t s = 0; s < ns; ++s) {
     for (std::size_t p = 0; p < np; ++p) {
-      const double v = 0.5 * vr[p * ns + s];
-      for (std::size_t j = 0; j < nb; ++j) {
-        double z = v * B.phi(0)[p * nb + j];
-        for (int c = 0; c < 3 * B.deriv; ++c) z += g[(s * 3 + c) * np + p] * B.phi(c + 1)[p * nb + j];
-        Z[p * nb + j] = B.w[p] * z;
+      const double v = 0.5 * vr[p * ns + s], w = B.w[p];
+      double gc[3] = {0, 0, 0};
+      for (int c = 0; c < 3 * B.deriv; ++c) gc[c] = g[(s * 3 + c) * np + p];
+      const double* f0 = B.phi(0) + p * nb;
+      double* z = &Z[p * nb];
+      if (B.deriv) {
+        const double *fx = B.phi(1) + p * nb, *fy = B.phi(2) + p * nb, *fz = B.phi(3) + p * nb;
+        for (std::size_t j = 0; j < nb; ++j) z[j] = w * (v * f0[j] + gc[0] * fx[j] + gc[1] * fy[j] + gc[2] * fz[j]);
+      } else
+        for (std::size_t j = 0; j < nb; ++j) z[j] = w * v * f0[j];
+    }
+    for (int c = 1; vt && c < 4; ++c)
+      for (std::size_t p = 0; p < np; ++p) {
+        const double t = 0.25 * B.w[p] * vt[p * ns + s];  // syr2k doubles it
+        const double* fc = B.phi(c) + p * nb;
+        double* z = &Z[(c * np + p) * nb];
+        for (std::size_t j = 0; j < nb; ++j) z[j] = t * fc[j];
       }
-    }
-    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (MKL_INT)nb, (MKL_INT)nb, (MKL_INT)np, 1.0, B.phi(0),
-                (MKL_INT)nb, Z.data(), (MKL_INT)nb, 0.0, M.data(), (MKL_INT)nb);
-    for (int c = 1; vt && c < 4; ++c) {
-      for (std::size_t p = 0; p < np; ++p)
-        for (std::size_t j = 0; j < nb; ++j) Z[p * nb + j] = 0.5 * B.w[p] * vt[p * ns + s] * B.phi(c)[p * nb + j];
-      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (MKL_INT)nb, (MKL_INT)nb, (MKL_INT)np, 1.0, B.phi(c),
-                  (MKL_INT)nb, Z.data(), (MKL_INT)nb, c == 1 ? 0.0 : 1.0, T.data(), (MKL_INT)nb);
-    }
-    Matrix& Vs = V[s];
-    for (std::size_t i = 0; i < nb; ++i)
-      for (std::size_t j = 0; j < nb; ++j)
-        Vs(B.bf[i], B.bf[j]) += M[i * nb + j] + M[j * nb + i] + 0.5 * (T[i * nb + j] + T[j * nb + i]);
+    cblas_dsyr2k(CblasRowMajor, CblasUpper, CblasTrans, (MKL_INT)nb, (MKL_INT)rows, 1.0, B.ao, (MKL_INT)nb, Z.data(),
+                 (MKL_INT)nb, 0.0, Vb + s * nb * nb, (MKL_INT)nb);
   }
 }
 
@@ -214,63 +274,106 @@ void libxc_input(std::size_t np, std::size_t ns, const std::vector<double>& rho,
   }
 }
 
+using clk = std::chrono::steady_clock;
+double secs(clk::time_point a, clk::time_point b) { return std::chrono::duration<double>(b - a).count(); }
+
+// per-thread seconds in ao_values / density / libxc / Vxc assembly: one clock read per stage and block (blocks hold
+// hundreds of points), summed after the region and reported as cpu entries
+void report_cpu(const std::vector<std::array<double, 4>>& cpu) {
+  if (TimerTable* tt = timing::current()) {
+    double s[4] = {0, 0, 0, 0};
+    for (const auto& c : cpu)
+      for (int i = 0; i < 4; ++i) s[i] += c[i];
+    tt->add_cpu("xc_cpu_ao_values", s[0]), tt->add_cpu("xc_cpu_density", s[1]), tt->add_cpu("xc_cpu_libxc", s[2]),
+        tt->add_cpu("xc_cpu_vxc_assembly", s[3]);
+  }
+}
+
 }  // namespace
 
-// Runs body(tid, block) over the grid blocks with per-thread accumulators V[tid][s]; returns their sum
+// Runs body(tid, k, Vb) over the grid blocks; body writes the block's compact upper triangles Vb[s] (nb x nb each) and
+// returns false when the block contributes nothing. The triangles are added to V in block order: every element sees
+// the same summation order whatever the thread count, and V is exactly symmetric.
 template <class Body>
-static std::vector<Matrix> over_blocks(const XC& xc, std::size_t n, int ns, int threads, Body body) {
+static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vector<std::size_t>>& bfs,
+                                       const std::vector<std::size_t>& chunk_end, std::size_t n, int ns, int threads,
+                                       Body body) {
   const int nt = threads > 0 ? threads : omp_get_max_threads();
-  // shortcut: one dense nbf^2 accumulator per thread and spin, no density screening of blocks; upgrade (sparse
-  // per-block scatter, skip blocks with max rho below a threshold) in the speed phase
   std::optional<Timer> talloc(std::in_place, "xc_alloc");
-  std::vector<std::vector<Matrix>> Vt(nt, std::vector<Matrix>(ns, Matrix(n, n)));
+  std::vector<Matrix> V(ns, Matrix(n, n));
+  std::size_t maxc = 0;
+  for (std::size_t i = 0, c0 = 0; i < chunk_end.size(); c0 = chunk_end[i++]) maxc = std::max(maxc, chunk_end[i] - c0);
+  std::vector<std::vector<double>> buf(maxc);
+  std::vector<char> used(maxc);
   talloc.reset();
-  const Grid& G = xc.grid();
   std::optional<Timer> tblocks(std::in_place, "xc_blocks");  // the parallel region, from outside
 #pragma omp parallel num_threads(nt)
   {
-    const int tid = omp_get_thread_num();
+    const int tid = omp_get_thread_num(), nth = omp_get_num_threads();
     const int saved = mkl_set_num_threads_local(1);  // sequential BLAS inside our own parallel region
-#pragma omp for schedule(static, 1)
-    for (std::ptrdiff_t k = 0; k < (std::ptrdiff_t)G.nblocks(); ++k) body(tid, (std::size_t)k, Vt[tid]);
+    std::size_t c0 = 0;
+    for (const std::size_t c1 : chunk_end) {
+#pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t k = (std::ptrdiff_t)c0; k < (std::ptrdiff_t)c1; ++k) {
+        std::vector<double>& b = buf[k - c0];
+        b.resize(ns * bfs[k].size() * bfs[k].size());
+        used[k - c0] = body(tid, (std::size_t)k, b.data());
+      }
+      // scatter: this thread owns the global rows r with r % nth == tid
+      for (std::size_t k = c0; k < c1; ++k) {
+        if (!used[k - c0]) continue;
+        const std::vector<std::size_t>& bf = bfs[k];
+        const std::size_t nb = bf.size();
+        for (int s = 0; s < ns; ++s)
+          for (std::size_t i = 0; i < nb; ++i) {
+            if (bf[i] % nth != (std::size_t)tid) continue;
+            double* row = &V[s](bf[i], 0);
+            const double* src = &buf[k - c0][(s * nb + i) * nb];
+            for (std::size_t j = i; j < nb; ++j) row[bf[j]] += src[j];
+          }
+      }
+#pragma omp barrier
+      c0 = c1;
+    }
     mkl_set_num_threads_local(saved);
   }
   tblocks.reset();
   Timer treduce("xc_reduce");
-  std::vector<Matrix> V(ns, Matrix(n, n));
-  for (int t = 0; t < nt; ++t)  // fixed order: deterministic for a fixed thread count
-    for (int s = 0; s < ns; ++s)
-      for (std::size_t i = 0; i < n * n; ++i) V[s].a[i] += Vt[t][s].a[i];
+  for (auto& M : V)
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < i; ++j) M(i, j) = M(j, i);
+  (void)xc;
   return V;
 }
 
 double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
-  const Impl& I = *impl_;
+  Impl& I = *impl_;
   const int ns = (int)D.size();
   if (ns != 1 && ns != 2) throw std::invalid_argument("XC::evaluate: one or two spin densities");
   const bool pol = ns == 2;
-  const int fam = I.f.family, deriv = fam > 0 ? 1 : 0, ncomp = gtoint::ao_ncomp(deriv), nsig = pol ? 3 : 1;
+  const int fam = I.f.family, deriv = I.deriv, nsig = pol ? 3 : 1;
   const int nt = I.threads > 0 ? I.threads : omp_get_max_threads();
-  std::vector<double> Et(nt, 0.0), Nt(nt, 0.0);
-  // per-thread CPU seconds in ao_values / density / libxc / Vxc assembly: one clock read per stage and block
-  // (blocks hold hundreds of points), summed after the region and reported as cpu entries
+  const std::size_t nblk = I.grid.nblocks();
+  std::vector<double> Eb(nblk, 0.0), Nb(nblk, 0.0);  // per block, summed in block order: thread-count independent
   std::vector<std::array<double, 4>> cpu(nt, std::array<double, 4>{});
-  using clk = std::chrono::steady_clock;
-  auto secs = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double>(b - a).count(); };
   const auto& funcs = I.fun[pol];
+  const double cut = I.rho_zero[pol];
   const Grid& G = I.grid;
 
-  Vxc = over_blocks(*this, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, std::vector<Matrix>& V) {
-    thread_local std::vector<double> ao, Dl, X, rho, grad, tau, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau, gv, z1, vr1,
-        vs1, vl1, vt1, Z, M, T;
+  Vxc = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) {
+    thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau, gv, z1,
+        vr1, vs1, vl1, vt1, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
-    if (nb == 0) return;
+    if (nb == 0) return false;
     const auto c0 = clk::now();
-    ao.resize(ncomp * np * nb);
-    gtoint::ao_values(I.basis, I.shells[k], np, &G.xyz[3 * p0], deriv, ao.data());
+    const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv};
     const auto c1 = clk::now();
-    const Block B{ao.data(), np, nb, I.bfs[k], &G.w[p0], deriv};
-    densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau);  // restricted: libxc wants the total
+    const double rmax = densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau);  // restricted: the total
+    for (std::size_t p = 0; p < np; ++p) Nb[k] += B.w[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
+    if (rmax < cut) {  // libxc would return zeros at every point: no energy, no potential (exact)
+      cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
+      return false;
+    }
     libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
     const auto c2 = clk::now();
     zk.assign(np, 0.0), vrho.assign(ns * np, 0.0), vsigma.assign(nsig * np, 0.0), vtau.assign(ns * np, 0.0);
@@ -289,11 +392,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
       for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += vt1[i];
     }
     const auto c3 = clk::now();
-    for (std::size_t p = 0; p < np; ++p) {
-      const double rt = pol ? rho[p] + rho[np + p] : rho[p];
-      Et[tid] += B.w[p] * zk[p] * rt;
-      Nt[tid] += B.w[p] * rt;
-    }
+    for (std::size_t p = 0; p < np; ++p) Eb[k] += B.w[p] * zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
     // g_s = 2 vsigma_ss grad rho_s + vsigma_ab grad rho_other
     gv.assign(ns * 3 * np, 0.0);
     for (int s = 0; s < ns; ++s)
@@ -302,30 +401,24 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
           gv[(s * 3 + c) * np + p] = pol ? 2 * vsigma[3 * p + 2 * s] * grad[(s * 3 + c) * np + p] +
                                                vsigma[3 * p + 1] * grad[((1 - s) * 3 + c) * np + p]
                                          : 2 * vsigma[p] * grad[c * np + p];
-    potential(B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr, V, Z, M, T);
+    potential(B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr, Vb, Z);
     const auto c4 = clk::now();
     cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2), cpu[tid][2] += secs(c2, c3), cpu[tid][3] += secs(c3, c4);
+    return true;
   });
-  if (TimerTable* tt = timing::current()) {
-    double s[4] = {0, 0, 0, 0};
-    for (const auto& c : cpu)
-      for (int i = 0; i < 4; ++i) s[i] += c[i];
-    tt->add_cpu("xc_cpu_ao_values", s[0]), tt->add_cpu("xc_cpu_density", s[1]), tt->add_cpu("xc_cpu_libxc", s[2]),
-        tt->add_cpu("xc_cpu_vxc_assembly", s[3]);
-  }
-
+  report_cpu(cpu);
   double E = 0, N = 0;
-  for (int t = 0; t < nt; ++t) E += Et[t], N += Nt[t];
+  for (std::size_t k = 0; k < nblk; ++k) E += Eb[k], N += Nb[k];
   impl_->nelec = N;
   return E;
 }
 
 void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dV) {
-  const Impl& I = *impl_;
+  Impl& I = *impl_;
   const int ns = (int)D.size();
   if ((ns != 1 && ns != 2) || dD.size() != D.size()) throw std::invalid_argument("XC::response: one or two spin densities");
   const bool pol = ns == 2;
-  const int fam = I.f.family, deriv = fam > 0 ? 1 : 0, ncomp = gtoint::ao_ncomp(deriv), nsig = pol ? 3 : 1;
+  const int fam = I.f.family, deriv = I.deriv, nsig = pol ? 3 : 1;
   const auto& funcs = I.fun[pol];
   bool analytic = fam < 2;
   for (const auto& fn : funcs) analytic = analytic && (fn.info->flags & XC_FLAGS_HAVE_FXC);
@@ -353,37 +446,53 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
   }
   const std::size_t n2 = pol ? 3 : 1, nrs = pol ? 6 : 1, nss = pol ? 6 : 1;
   const Grid& G = I.grid;
-  std::vector<std::array<double, 4>> cpu(I.threads > 0 ? I.threads : omp_get_max_threads(), std::array<double, 4>{});  // as in evaluate
-  using clk = std::chrono::steady_clock;
-  auto secs = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double>(b - a).count(); };
-  dV = over_blocks(*this, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, std::vector<Matrix>& V) {
-    thread_local std::vector<double> ao, Dl, X, rho, grad, tau, drho, dgrad, dtau, rin, sigma, tin, vr1, vs1, f1, f2, f3,
-        vsigma, v2rr, v2rs, v2ss, dvr, gv, Z, M, T;
+  const double cut = I.rho_zero[pol];
+  std::vector<std::array<double, 4>> cpu(I.threads > 0 ? I.threads : omp_get_max_threads(), std::array<double, 4>{});
+  // the trust-region micro-iterations all ask at one reference density: its part of the kernel is kept until D changes
+  bool same = I.kern_D.size() == D.size();
+  for (int s = 0; same && s < ns; ++s) same = I.kern_D[s].a == D[s].a;
+  if (!same) I.kern_D = D, I.kern.assign(G.nblocks(), {});
+  dV = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) {
+    thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, drho, dgrad, dtau, rin, sigma, tin, vr1, vs1, f1, f2,
+        f3, vsigma, v2rr, v2rs, v2ss, dvr, gv, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
-    if (nb == 0) return;
+    if (nb == 0) return false;
     const auto c0 = clk::now();
-    ao.resize(ncomp * np * nb);
-    gtoint::ao_values(I.basis, I.shells[k], np, &G.xyz[3 * p0], deriv, ao.data());
+    const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv};
     const auto c1 = clk::now();
-    const Block B{ao.data(), np, nb, I.bfs[k], &G.w[p0], deriv};
     const double fac = pol ? 1.0 : 2.0;
-    densities(B, D, fac, false, Dl, X, rho, grad, tau);
-    densities(B, dD, fac, false, Dl, X, drho, dgrad, dtau);
-    libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
-    const auto c2 = clk::now();
-    vsigma.assign(nsig * np, 0.0), v2rr.assign(n2 * np, 0.0), v2rs.assign(nrs * np, 0.0), v2ss.assign(nss * np, 0.0);
-    vr1.resize(ns * np), vs1.resize(nsig * np), f1.resize(n2 * np), f2.resize(nrs * np), f3.resize(nss * np);
-    for (const auto& fn : funcs) {
-      const int ff = family_of(fn.info->family);
-      if (ff == 0) xc_lda_fxc(&fn, np, rin.data(), f1.data());
-      if (ff == 1)
-        xc_gga_vxc_fxc(&fn, np, rin.data(), sigma.data(), vr1.data(), vs1.data(), f1.data(), f2.data(), f3.data());
-      for (std::size_t i = 0; i < n2 * np; ++i) v2rr[i] += f1[i];
-      for (std::size_t i = 0; ff == 1 && i < nsig * np; ++i) vsigma[i] += vs1[i];
-      for (std::size_t i = 0; ff == 1 && i < nrs * np; ++i) v2rs[i] += f2[i];
-      for (std::size_t i = 0; ff == 1 && i < nss * np; ++i) v2ss[i] += f3[i];
+    std::vector<double>& K = I.kern[k];  // grad, vsigma, v2rr, v2rs, v2ss of D; one element: the kernel is zero
+    std::vector<double>* part[5] = {&grad, &vsigma, &v2rr, &v2rs, &v2ss};
+    const std::size_t len[5] = {ns * 3 * np, nsig * np, n2 * np, nrs * np, nss * np};
+    auto c2 = clk::now();
+    if (K.empty()) {
+      if (densities(B, D, fac, false, Dl, X, rho, grad, tau) < cut) {  // libxc returns zeros at every point (exact)
+        K.assign(1, 0.0);
+        cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
+        return false;
+      }
+      libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
+      c2 = clk::now();
+      vsigma.assign(nsig * np, 0.0), v2rr.assign(n2 * np, 0.0), v2rs.assign(nrs * np, 0.0), v2ss.assign(nss * np, 0.0);
+      vr1.resize(ns * np), vs1.resize(nsig * np), f1.resize(n2 * np), f2.resize(nrs * np), f3.resize(nss * np);
+      for (const auto& fn : funcs) {
+        const int ff = family_of(fn.info->family);
+        if (ff == 0) xc_lda_fxc(&fn, np, rin.data(), f1.data());
+        if (ff == 1)
+          xc_gga_vxc_fxc(&fn, np, rin.data(), sigma.data(), vr1.data(), vs1.data(), f1.data(), f2.data(), f3.data());
+        for (std::size_t i = 0; i < n2 * np; ++i) v2rr[i] += f1[i];
+        for (std::size_t i = 0; ff == 1 && i < nsig * np; ++i) vsigma[i] += vs1[i];
+        for (std::size_t i = 0; ff == 1 && i < nrs * np; ++i) v2rs[i] += f2[i];
+        for (std::size_t i = 0; ff == 1 && i < nss * np; ++i) v2ss[i] += f3[i];
+      }
+      for (int q = 0; q < 5; ++q) K.insert(K.end(), part[q]->begin(), part[q]->end());
+    } else {
+      if (K.size() == 1) return false;
+      for (std::size_t q = 0, at = 0; q < 5; at += len[q++]) part[q]->assign(K.begin() + at, K.begin() + at + len[q]);
     }
     const auto c3 = clk::now();
+    densities(B, dD, fac, false, Dl, X, drho, dgrad, dtau);
+    const auto c3d = clk::now();
     // first-order change of vrho_s and of g_s = 2 vsigma_ss grad rho_s + vsigma_ab grad rho_other (evaluate's terms)
     dvr.assign(ns * np, 0.0), gv.assign(ns * 3 * np, 0.0);
     static constexpr int sym[3][3] = {{0, 1, 2}, {1, 3, 4}, {2, 4, 5}};  // libxc's packed v2sigma2
@@ -422,17 +531,13 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
           gv[(s * 3 + c) * np + p] = 2 * dvs[2 * s] * gr(grad, s, c) + 2 * vsigma[3 * p + 2 * s] * gr(dgrad, s, c) +
                                      dvs[1] * gr(grad, 1 - s, c) + vsigma[3 * p + 1] * gr(dgrad, 1 - s, c);
     }
-    potential(B, ns, dvr.data(), gv.data(), nullptr, V, Z, M, T);
+    potential(B, ns, dvr.data(), gv.data(), nullptr, Vb, Z);
     const auto c4 = clk::now();
-    cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2), cpu[tid][2] += secs(c2, c3), cpu[tid][3] += secs(c3, c4);
+    cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2) + secs(c3, c3d), cpu[tid][2] += secs(c2, c3),
+        cpu[tid][3] += secs(c3d, c4);
+    return true;
   });
-  if (TimerTable* tt = timing::current()) {
-    double s[4] = {0, 0, 0, 0};
-    for (const auto& c : cpu)
-      for (int i = 0; i < 4; ++i) s[i] += c[i];
-    tt->add_cpu("xc_cpu_ao_values", s[0]), tt->add_cpu("xc_cpu_density", s[1]), tt->add_cpu("xc_cpu_libxc", s[2]),
-        tt->add_cpu("xc_cpu_vxc_assembly", s[3]);
-  }
+  report_cpu(cpu);
 }
 
 }  // namespace molscf::dft

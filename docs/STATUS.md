@@ -66,8 +66,17 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   0.69 s, RI-JK 0.60 s. If B does not fit memory: RI-J + exact K (upgrade: `b_tensor_pairs`).
   Speed-phase notes: driver should pass occupied orbitals; ask libgtoint for `[Q][pair]` layout or a
   half-transform primitive. `extern\gtoint` now = libgtoint with items 1-3; `gtoint-next` deleted.
-- RUNNING (worktree): convergence agent (opus: ADIIS, dynamic damping, TRAH, small-basis guess; owns
-  `src\scf\`, `src\guess\`).
+- Convergence: DONE, merged (ce7af41). `src\scf\fock.*` (FockModel), `trah.*`, ADIIS+CDIIS, dynamic damping,
+  `Guess::SmallBasis`, `XC::response` (fxc; meta-GGA by finite difference of Vxc). Hessian-vector vs FD
+  <= 1.2e-8 relative. Full suite incl. slow: 10/10 on main (2026-11-26).
+  Round-2 items: `lowest_hessian_eigenvalue` sits in `Result::components` (move to its own field);
+  UHF stretched water lands on a saddle (eigenvalue -0.61): no instability following; RI-JK under second
+  order untested; UHF RI-K with two densities and thread-count independence untested; no diffuse basis
+  bundled; debug preset never built; Molden sign convention unchecked by a third-party reader.
+
+PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
+- RUNNING: step 4a benchmark harness + baseline profile + occ timing (sonnet, main checkout, no worktree;
+  nothing else may run benchmarks at the same time).
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP
   lands. `build.ps1 -Test` is fast-only now; `-Slow` adds the slow label.

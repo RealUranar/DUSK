@@ -97,9 +97,17 @@ PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
   iteration 2 and trips Auto into second order (defect); RI-K dominated by dgemm/dsyrk/unpack; gly15 RI
   26 GB; direct HF = gtoint build_jk (sucrose 8.9 s/build). gtoint share sent to libgtoint.
 - `extern\gtoint` = libgtoint main b6bbdf1 (all six requests incl. ECP, COSX, J/K gradient, pnucp).
+- ECP: DONE, merged (8bf47f4), fast suite 10/10 on main. `load_ecp`, `SCF::set_ecp`, def2 ECP data Rb-Rn
+  converted from occ's JSON, SAD for ECP atoms to Rn. Three-way exact RHF/def2-SVP: molscf-ORCA <= 7.9e-9 Eh
+  on HI, AgH, RbH, AuH, I2, CH3I, ICl, RbCl; molscf-occ <= 7e-8 (occ's I2 at 2.666 A is an excited
+  closed-shell state). libgtoint withdrew its suspicion against libecpint. Table sent to libgtoint.
+  BLOCKER at libgtoint (being fixed, top priority there): `gtoint::ecp` throws "radial quadrature did not
+  converge" for many pair distances (iodobenzene unusable); `ecp` test for 2 x HI at 10 A is `may_fail`
+  until it reports the fix. The `ecp` suite takes 88 s under the fast label: move long cases to slow.
+  Unverified: def2-tzvp ECP numerics, lanthanide SCF, Molden [Pseudo] meaning, I2 PBE +3.8e-5 vs occ.
 - RUNNING since 2026-11-26 ~17:00 (worktrees): XC speed + DFT convergence defect (opus; `src\dft\`, iteration
-  logic), ECP support + occ check HI/AgH/RbH (sonnet; setup code, data, `tests\test_ecp.cpp`), RI-K rework
-  (opus; `src\integrals\`, J/K call in `fock.cpp`). All three touch `scf.cpp`/`fock.cpp`: expect merge work.
+  logic), RI-K rework (opus; `src\integrals\`, J/K call in `fock.cpp`). Both touch `scf.cpp`/`fock.cpp`,
+  and ECP changed `scf.cpp` (`init()`, `set_ecp`), `sad.cpp`, `small_basis.cpp`: expect merge work.
   After merging: ask libgtoint for the idle window, run the full table, send ECP numbers to libgtoint.
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP

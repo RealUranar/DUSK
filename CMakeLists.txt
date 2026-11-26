@@ -12,7 +12,7 @@ set(DUSK_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromamba
 # bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
 # through bite::bite; point it at our env instead of the path it was built with.
 set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
-set(DUSK_BITE_PREFIX "${CMAKE_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
+set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
 if(NOT EXISTS "${DUSK_BITE_PREFIX}")
   # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
   # remove when bite has a proper shared install location
@@ -26,14 +26,21 @@ add_library(dusk STATIC ${DUSK_SOURCES})
 add_library(dusk::dusk ALIAS dusk)
 target_include_directories(dusk PUBLIC include)
 target_include_directories(dusk PRIVATE src)
-target_compile_definitions(dusk PRIVATE DUSK_DEFAULT_BASIS_DIR="${CMAKE_SOURCE_DIR}/data/basis")
+target_compile_definitions(dusk PRIVATE DUSK_DEFAULT_BASIS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/basis")
 target_link_libraries(dusk PUBLIC bite::bite)
 if(MSVC)
   target_compile_options(dusk PRIVATE /W4 /clang:-ffp-contract=off)
   target_compile_definitions(dusk PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-if(DUSK_WITH_LIBXC)
+if(DUSK_WITH_LIBXC AND TARGET xc)
+  # a parent project builds libxc already (NoSpherA2 through occ): one libxc, its headers from the target's directories
+  get_target_property(_xc_src xc SOURCE_DIR)
+  get_target_property(_xc_bin xc BINARY_DIR)
+  target_include_directories(dusk PRIVATE "${_xc_src}/src" "${_xc_bin}/src" "${_xc_bin}")
+  target_link_libraries(dusk PUBLIC xc)
+  target_compile_definitions(dusk PUBLIC DUSK_WITH_LIBXC=1)
+elseif(DUSK_WITH_LIBXC)
   enable_language(C)
   include(FetchContent)
   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)

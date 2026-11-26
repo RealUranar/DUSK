@@ -1,0 +1,26 @@
+// Internal: molecular integration grid for DFT (Becke-partitioned atomic grids, Mura-Knowles radial x Lebedev).
+#pragma once
+
+#include <vector>
+
+#include "molscf/scf.hpp"
+
+namespace molscf::dft {
+
+struct Grid {
+  std::vector<double> xyz;            ///< 3 per point, bohr
+  std::vector<double> w;              ///< weights (> 0)
+  std::vector<std::size_t> block;     ///< points of block b: [block[b], block[b+1])
+  std::vector<double> block_centre;   ///< 3 per block
+  std::vector<double> block_radius;   ///< every point of block b lies within this distance of its centre
+  std::size_t size() const { return w.size(); }
+  std::size_t nblocks() const { return block.size() - 1; }
+};
+
+/// level 1 (coarse) .. 5 (reference). Throws std::invalid_argument outside 1..5 or for Z > 86.
+Grid make_grid(const Molecule& mol, int level);
+
+/// Lebedev rule with n points (50, 110, 194, 302, 434, 1454): 4 doubles per point (x y z w), sum w = 1.
+std::vector<double> lebedev(int n);
+
+}  // namespace molscf::dft

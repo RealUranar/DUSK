@@ -25,7 +25,9 @@ class JKBuilder {
 };
 
 /// `aux` is the density-fitting basis or null. Throws std::invalid_argument("not implemented yet") for
-/// JKMethod::Stored and RI. Both bases must outlive the builder.
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt);
+/// JKMethod::Stored and RI. Both bases must outlive the builder. omega selects the operator as in
+/// gtoint::ExecOptions: 0 = 1/r, > 0 erf(omega r)/r, < 0 erfc(|omega| r)/r (range-separated exchange).
+std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+                                   double omega = 0.0);
 
 }  // namespace molscf

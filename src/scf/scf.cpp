@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "core/linalg.hpp"
+#include "dft/xc.hpp"
 #include "guess/sad.hpp"
 #include "integrals/jk.hpp"
 #include "scf/diis.hpp"
@@ -56,7 +57,6 @@ struct SCF::Impl {
 };
 
 Result SCF::Impl::run() {
-  if (opt.method != "hf") throw std::invalid_argument("not implemented yet: method " + opt.method);
   if (opt.second_order == SecondOrder::On) throw std::invalid_argument("not implemented yet: second-order SCF");
   const bool uhf = opt.reference == Reference::Unrestricted;
   if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
@@ -68,27 +68,44 @@ Result SCF::Impl::run() {
   const auto jk = make_jk(basis, aux ? &*aux : nullptr, opt);
   const double enuc = mol.nuclear_repulsion();
 
-  std::vector<Matrix> D(ns), C(ns), F(ns), Jacc, Kacc, Dbuilt;
+  // Kohn-Sham: exact exchange ax K(1/r) + bx K(erfc(omega r)/r), plus Vxc; HF is ax = 1
+  std::unique_ptr<dft::XC> xc;
+  std::unique_ptr<JKBuilder> jk_sr;
+  double ax = 1, bx = 0, exc = 0;
+  if (opt.method != "hf") {
+    xc = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads);
+    const dft::Functional& f = xc->functional();
+    ax = f.alpha, bx = f.beta;
+    if (bx != 0) jk_sr = make_jk(basis, aux ? &*aux : nullptr, opt, -f.omega);
+  }
+
+  std::vector<Matrix> D(ns), C(ns), F(ns), Jacc, Kacc, KSacc, Vxc, Dbuilt;
   std::vector<std::vector<double>> eps(ns);
 
-  // J and K of D; from the difference to the density of the previous build unless `full`
+  // J and K of D; from the difference to the density of the previous build unless `full`. XC from the full D.
   auto build_fock = [&](bool full) {
-    std::vector<Matrix> dd = D, J, K;
+    std::vector<Matrix> dd = D, J, K, KS;
     if (!full)
       for (int s = 0; s < ns; ++s) la::axpy(dd[s], -1.0, Dbuilt[s]);
-    jk->build(dd, &J, &K);
-    if (full) {
-      Jacc = std::move(J);
-      Kacc = std::move(K);
-    } else
-      for (int s = 0; s < ns; ++s) la::axpy(Jacc[s], 1.0, J[s]), la::axpy(Kacc[s], 1.0, K[s]);
+    jk->build(dd, &J, ax != 0 ? &K : nullptr);
+    if (jk_sr) jk_sr->build(dd, nullptr, &KS);
+    auto accumulate = [&](std::vector<Matrix>& acc, std::vector<Matrix>& part) {
+      if (full) acc = std::move(part);
+      else for (std::size_t s = 0; s < part.size(); ++s) la::axpy(acc[s], 1.0, part[s]);
+    };
+    accumulate(Jacc, J);
+    accumulate(Kacc, K);
+    accumulate(KSacc, KS);
     Dbuilt = D;
+    if (xc) exc = xc->evaluate(D, Vxc);
     Matrix Jt = Jacc[0];
     if (uhf) la::axpy(Jt, 1.0, Jacc[1]); else la::axpy(Jt, 1.0, Jacc[0]);
     for (int s = 0; s < ns; ++s) {
       F[s] = H;
       la::axpy(F[s], 1.0, Jt);
-      la::axpy(F[s], -1.0, Kacc[s]);
+      if (ax != 0) la::axpy(F[s], -ax, Kacc[s]);
+      if (jk_sr) la::axpy(F[s], -bx, KSacc[s]);
+      if (xc) la::axpy(F[s], 1.0, Vxc[s]);
     }
     return Jt;
   };
@@ -142,14 +159,18 @@ Result SCF::Impl::run() {
     Matrix Dt = D[0];
     la::axpy(Dt, 1.0, D[uhf ? 1 : 0]);
     double e1 = 0, ex = 0;
-    for (int s = 0; s < ns; ++s) e1 += w * la::dot(D[s], H), ex -= 0.5 * w * la::dot(D[s], Kacc[s]);
+    for (int s = 0; s < ns; ++s) {
+      e1 += w * la::dot(D[s], H);
+      if (ax != 0) ex -= 0.5 * w * ax * la::dot(D[s], Kacc[s]);
+      if (jk_sr) ex -= 0.5 * w * bx * la::dot(D[s], KSacc[s]);
+    }
     double epert = 0;
     for (const auto& t : terms) {
       Matrix Fp(n, n);
       epert += t.strength * t.p->evaluate(Dt, Fp);
       for (int s = 0; s < ns; ++s) la::axpy(F[s], t.strength, Fp);
     }
-    const double ec = 0.5 * la::dot(Dt, Jt), E = enuc + e1 + ec + ex + epert;
+    const double ec = 0.5 * la::dot(Dt, Jt), E = enuc + e1 + ec + ex + exc + epert;
 
     // commutator FDS - SDF in the orthogonal basis (concatenated over spins), and max occupied-virtual Fock element
     std::vector<double> fvec, evec;
@@ -186,7 +207,7 @@ Result SCF::Impl::run() {
     r.converged = it > 1 && std::abs(dE) < c.energy && comm < c.commutator && grad < c.gradient &&
                   drms < c.density_rms && dmax < c.density_max;
     r.energy = E;
-    r.components = {{"nuclear", enuc}, {"one_electron", e1}, {"coulomb", ec}, {"exchange", ex}, {"perturbation", epert}};
+    r.components = {{"nuclear", enuc}, {"one_electron", e1}, {"coulomb", ec}, {"exchange", ex}, {"xc", exc}, {"perturbation", epert}};
     if (r.converged || it >= opt.max_iterations) break;
     Eprev = E;
     Dprev = D;

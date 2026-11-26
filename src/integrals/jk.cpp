@@ -23,7 +23,9 @@ Matrix wrap(const gtoint::Basis& b, std::vector<double> v) {
 
 class DirectJK final : public JKBuilder {
  public:
-  DirectJK(const gtoint::Basis& basis, const Options& opt) : basis_(basis), exec_(exec(opt)) {}
+  DirectJK(const gtoint::Basis& basis, const Options& opt, double omega) : basis_(basis), exec_(exec(opt)) {
+    exec_.omega = omega;
+  }
 
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override {
     const std::size_t n = basis_.nbf(), nd = D.size(), nn = n * n;
@@ -51,10 +53,11 @@ OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::Poi
           wrap(basis, gtoint::nuclear(basis, nuclei, e))};
 }
 
-std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt) {
+std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+                                   double omega) {
   (void)aux;
   if (opt.jk == JKMethod::Stored || opt.jk == JKMethod::RI) throw std::invalid_argument("not implemented yet");
-  return std::make_unique<DirectJK>(basis, opt);  // Auto and Direct
+  return std::make_unique<DirectJK>(basis, opt, omega);  // Auto and Direct
 }
 
 }  // namespace molscf

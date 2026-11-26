@@ -40,12 +40,23 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
 
 ## Running agents (2026-11-26, each in its own git worktree, commits on its own branch; coordinator merges)
 
-- occ reference energies -> `tests\ref\` + `tools\gen_occ_refs.py` (main checkout, uncommitted until reviewed)
-- DFT (opus): `src\dft\`, edits `src\scf\scf.cpp`, minimal omega change to `jk.hpp`
+- occ references: DONE, committed (04c7513). 24/24 exact HF cases agree with occ within 1e-7 Eh (incl.
+  alanine/cc-pVTZ). All 80 DFT refs are density-fitted (RI-J; RI-K for hybrids): tight DFT comparison needs
+  RI-J on (pure functionals, possible after merging DFT) and RI-K (hybrids, after libgtoint item 2).
+  occ SCF thresholds are fixed (refs good to ~2e-9). Leftover idle NoSpherA2.exe processes from the ref runs
+  (hang in exit() on the MP2 path): told Lukas, not force-killed.
+- Perturbations/scan/Molden/JSON: DONE, merged (c56485e). XCW notes for step 6: perturbation cannot see its
+  own strength; save/restore unused until TRAH; per-point hook = `keep_going`.
+- DFT: DONE, merged (1cdce7f). RKS/UKS, LDA/GGA/meta-GGA/hybrid/range-separated; grid levels 1-5
+  (Mura-Knowles radial, Lebedev, Becke + Treutler-Ahlrichs adjustment). vs occ (exact J/K here, DF there):
+  2.5e-5..9e-5 Eh, consistent across pure functionals; r2scan stands out on ethane (+3.4e-5), under test.
+  `extern\gtoint` re-installed with `nonsymmetric_k` (caught libgtoint mid-edit on item 2; builds and passes).
+- RUNNING (worktrees, started 2026-11-26 ~14:00): convergence agent (opus: ADIIS, dynamic damping, TRAH,
+  small-basis guess; owns `src\scf\`, `src\guess\`), tight DFT comparison with RI-J (sonnet; owns
+  `tests\test_dft.cpp`), C interface (sonnet; `include\molscf\molscf.h`, `src\capi\`).
 - JK back-ends: DONE, merged (eb9ad42). RI-J error water/def2-SVP -2.93e-5 Eh (jkfit), AutoAux -2.22e-5 Eh.
   RI-K still exact direct K (waits for libgtoint item 2). Finding for Lukas: NoSpherA2's `gen_auto_aux` uses
   `gaussian_int(2l+2)`, which makes a_eff constant; the port uses 2l+3 (radial <r>). Possible NoSpherA2 bug.
-- Perturbations/scan/Molden/JSON (sonnet): `src\scf\perturbation.cpp`, `scan.cpp`, `src\io\`
 
 After merging: 2d (ADIIS, dynamic damping, TRAH, small-basis guess) on the merged driver; C ABI last.
 Open idea from the literature review: batched Fourier integrals <mu|exp(ih.r)|nu> from libgtoint for step 6.

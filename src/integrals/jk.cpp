@@ -1,4 +1,5 @@
 #include "integrals/jk.hpp"
+#include "integrals/jk_builders.hpp"
 
 #include <stdexcept>
 
@@ -52,9 +53,13 @@ OneElectron one_electron(const gtoint::Basis& basis, std::span<const gtoint::Poi
 }
 
 std::unique_ptr<JKBuilder> make_jk(const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt) {
-  (void)aux;
-  if (opt.jk == JKMethod::Stored || opt.jk == JKMethod::RI) throw std::invalid_argument("not implemented yet");
-  return std::make_unique<DirectJK>(basis, opt);  // Auto and Direct
+  switch (resolve_jk_method(basis.nbf(), aux != nullptr, opt)) {
+    case JKMethod::Stored: return std::make_unique<StoredJK>(basis, opt);
+    case JKMethod::RI:
+      if (!aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
+      return std::make_unique<RIJBuilder>(basis, *aux, opt, std::make_unique<DirectJK>(basis, opt));
+    default: return std::make_unique<DirectJK>(basis, opt);
+  }
 }
 
 }  // namespace molscf

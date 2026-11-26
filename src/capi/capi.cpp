@@ -9,6 +9,7 @@
 #include <string>
 
 #include "molscf/autoaux.hpp"
+#include "molscf/ecp.hpp"
 #include "molscf/io.hpp"
 #include "molscf/scf.hpp"
 
@@ -119,6 +120,17 @@ molscf_scf* molscf_create(size_t natom, const int* Z, const double* xyz, int cha
     return 0;
   });
   return st ? nullptr : h.release();
+}
+
+int molscf_set_ecp(molscf_scf* scf, const char* name_or_file) {
+  return guard([&] {
+    auto& s = *need(scf).scf;
+    if (!name_or_file) bad("null ECP name");
+    auto c = molscf::load_ecp(s.molecule(), name_or_file);
+    const int n = static_cast<int>(c.size());
+    s.set_ecp(std::move(c));
+    return n;
+  });
 }
 
 int molscf_destroy(molscf_scf* scf) {

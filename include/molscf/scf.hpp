@@ -31,9 +31,13 @@ struct Molecule {
   std::vector<gtoint::Atom> atoms;  ///< positions in bohr
   int charge = 0;
   int multiplicity = 1;             ///< 2S+1
+  /// Core electrons replaced by an ECP, per atom (empty = none; set by SCF::set_ecp). Atom::Z stays the true
+  /// atomic number; nelectrons(), nuclear_repulsion() and the nuclear attraction use z_eff().
+  std::vector<int> ncore;
 
-  int nelectrons() const;
-  double nuclear_repulsion() const;
+  double z_eff(std::size_t i) const { return atoms[i].Z - (i < ncore.size() ? ncore[i] : 0); }
+  int nelectrons() const;           ///< sum of z_eff - charge
+  double nuclear_repulsion() const; ///< between the z_eff point charges
 };
 
 /// XYZ file (angstrom). Throws std::runtime_error with the line number on malformed input.
@@ -76,6 +80,11 @@ class SCF {
   Options& options();
   /// Auxiliary basis for density fitting (JKMethod::RI or Auto).
   void set_aux_basis(gtoint::Basis aux);
+  /// Effective core potentials (see molscf/ecp.hpp, load_ecp): adds the ECP matrix to the core Hamiltonian and reduces
+  /// charges and electron count by the cores (Molecule::ncore). Call before run() and before creating perturbations that use the nuclear charges
+  /// (electric_field, point_charges); an empty list changes nothing.
+  void set_ecp(std::vector<gtoint::EcpCenter> centers);
+  const std::vector<gtoint::EcpCenter>& ecp() const;
   /// Start the next run() from these orbitals (same basis) instead of Options::guess.
   void set_guess(const Wavefunction& wfn);
 

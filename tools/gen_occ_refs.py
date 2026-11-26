@@ -40,7 +40,26 @@ MOLECULES = {
     "ethane": ("ethane.xyz", 0, 1),
     "nh3_cation": ("nh3_cation.xyz", 1, 2),
     "alanine": ("alanine.xyz", 0, 1),
+    "hi": ("hi.xyz", 0, 1),      # ECP cases (--ecp): iodine, silver and rubidium carry the def2 ECPs in def2-svp
+    "agh": ("agh.xyz", 0, 1),
+    "rbh": ("rbh.xyz", 0, 1),
+    "auh": ("auh.xyz", 0, 1),     # ncore 60 (4f in the core)
+    "i2": ("i2.xyz", 0, 1),       # two ECP centres
+    "ch3i": ("ch3i.xyz", 0, 1),   # ECP centre next to ordinary atoms, off-axis
+    "icl": ("icl.xyz", 0, 1),     # off-centre d functions of Cl next to the I ECP (and I d next to nothing)
+    "rbcl": ("rbcl.xyz", 0, 1),
+    "i_atom": ("i_atom.xyz", 0, 2),   # narrowing cases of the I2 disagreement (--ecp-narrow)
+    "hi_hi": ("hi_hi.xyz", 0, 1),
+    "agi": ("agi.xyz", 0, 1),
+    "hi_h2": ("hi_h2.xyz", 0, 1),
+    "i2_2.3": ("i2_2.3.xyz", 0, 1),
+    "i2_2.9": ("i2_2.9.xyz", 0, 1),
+    "i2_3.2": ("i2_3.2.xyz", 0, 1),
+    "i2_3.6": ("i2_3.6.xyz", 0, 1),
+    "i2_4.5": ("i2_4.5.xyz", 0, 1),
 }
+ECP_HF = ["hi", "agh", "rbh", "auh", "i2", "ch3i", "icl", "rbcl"]      # RHF def2-svp: DF with def2-universal-jkfit and exact (MP2-path trick)
+ECP_DFT = [("hi", f) for f in ("pbe", "b3lyp")]
 HF_BASES = ["sto-3g", "def2-svp", "def2-tzvp", "cc-pvtz"]
 HF_DF = [("water", "def2-svp"), ("ethane", "def2-svp"), ("alanine", "def2-svp")]
 DF_BASIS = "def2-universal-jkfit"
@@ -81,6 +100,41 @@ def cases():
         c["id"] = "_".join(x for x in [c["file"], c["name"], c["basis"], c["method"],
                                         "df" if c["df"] else "", c["grid"] or ""] if x).replace("(", "").replace(")", "")
     out.sort(key=lambda c: (c["name"] == "alanine", c["basis"] in ("cc-pvtz", "def2-tzvp") and c["name"] in ("ethane", "alanine")))
+    return out
+
+
+def ecp_cases():
+    """The ECP cases (python -I tools\\gen_occ_refs.py --ecp -> tests/ref/occ_ecp.json); not part of cases()."""
+    out = []
+    for mol in ECP_HF:
+        xyz, q, m = MOLECULES[mol]
+        for df in (DF_BASIS, None):
+            out.append(dict(file="hf", name=mol, xyz=xyz, basis="def2-svp", method="hf", charge=q, mult=m,
+                            reference="rhf", df=df, grid=None))
+    for mol, f in ECP_DFT:
+        xyz, q, m = MOLECULES[mol]
+        out.append(dict(file="dft", name=mol, xyz=xyz, basis="def2-svp", method=f, charge=q, mult=m,
+                        reference="rks", df=None, grid="fine"))
+    for c in out:
+        c["id"] = "ecp_" + "_".join(x for x in [c["name"], c["basis"], c["method"], "df" if c["df"] else "",
+                                                 c["grid"] or ""] if x)
+    return out
+
+
+def ecp_narrow_cases():
+    """Diagnostics for a disagreement found with ecp_cases(): density-fitted RHF/UHF def2-svp (python -I tools\\gen_occ_refs.py
+    --ecp-narrow -> tests/ref/occ_ecp_narrow.json)."""
+    out = []
+    for mol in ("i_atom", "hi_hi", "agi", "hi_h2", "i2_2.3", "i2_2.9", "i2_3.2", "i2_3.6", "i2_4.5"):
+        xyz, q, m = MOLECULES[mol]
+        out.append(dict(file="hf", name=mol, xyz=xyz, basis="def2-svp", method="hf", charge=q, mult=m,
+                        reference="uhf" if m > 1 else "rhf", df=DF_BASIS, grid=None))
+    for c in out:
+        c["id"] = "ecpn_" + "_".join(x for x in [c["name"], c["basis"], c["method"], "df"] if x)
+    # a functional on the same molecule: is the I2 difference specific to the HF solution found (excited RHF state) or not
+    xyz, q, m = MOLECULES["i2"]
+    out.append(dict(file="dft", name="i2", xyz=xyz, basis="def2-svp", method="pbe", charge=q, mult=m, reference="rks",
+                    df=None, grid="fine", id="ecpn_i2_def2-svp_pbe_fine"))
     return out
 
 
@@ -346,6 +400,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--soscf", action="store_true", help="cross-check with second-order SCF (use with --only)")
     ap.add_argument("--basis-compare", action="store_true")
+    ap.add_argument("--ecp-narrow", action="store_true", help="diagnostic ECP cases, write tests/ref/occ_ecp_narrow.json")
+    ap.add_argument("--ecp", action="store_true", help="run only the ECP cases, write tests/ref/occ_ecp.json")
     a = ap.parse_args()
     global SOSCF
     SOSCF = a.soscf
@@ -356,7 +412,7 @@ def main():
     for p in (EXE, OCC_DATA, GEOM):
         assert p.exists(), f"missing {p}"
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    cl = [c for c in cases() if not a.only or any(s in c["id"] for s in a.only.split(","))]
+    cl = [c for c in (ecp_narrow_cases() if a.ecp_narrow else ecp_cases() if a.ecp else cases()) if not a.only or any(s in c["id"] for s in a.only.split(","))]
     ver = occ_version()
     tag = ("_" + a.tag) if a.tag else ""
     results = {}
@@ -375,6 +431,11 @@ def main():
             results[c["id"]] = entry(c, r, ver)
     if a.only:
         (SCRATCH / f"only{tag}.json").write_text(json.dumps(results, indent=1))
+        return
+    if a.ecp or a.ecp_narrow:
+        rows = [results[c["id"]] for c in cl]
+        (REF / ("occ_ecp_narrow.json" if a.ecp_narrow else "occ_ecp.json")).write_text(json.dumps(rows, indent=1) + "\n")
+        print(f"{len(rows)} ECP cases, {sum(r['energy'] is None for r in rows)} without energy")
         return
     for f in ("hf", "dft"):
         rows = [results[c["id"]] for c in cl if c["file"] == f]

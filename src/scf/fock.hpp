@@ -1,0 +1,51 @@
+// Internal: the SCF energy functional E[D_alpha, D_beta] - one-electron, Coulomb, exact exchange, XC and the
+// perturbation terms - with its first (Fock) and second (response) derivatives.
+//
+// Spin densities as in Wavefunction: unrestricted D[0], D[1]; restricted D[0] = alpha density. F[s] = dE/dD_s
+// (restricted: F = 1/2 dE/dD_alpha, the usual closed-shell Fock matrix).
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "dft/xc.hpp"
+#include "integrals/jk.hpp"
+#include "molscf/scf.hpp"
+
+namespace molscf {
+
+struct Term {
+  std::shared_ptr<Perturbation> p;
+  double strength;
+};
+
+class FockModel {
+ public:
+  FockModel(const Molecule& mol, const gtoint::Basis& basis, const gtoint::Basis* aux, const Options& opt,
+            const Matrix& H, const std::vector<Term>& terms, bool unrestricted);
+
+  /// Fock matrices and total energy (nuclear repulsion included) at D. J/K from D minus the density of the
+  /// previous build unless `full`. Without `with_terms` the perturbations are left out (initial guesses).
+  double build(const std::vector<Matrix>& D, bool full, std::vector<Matrix>& F,
+               std::map<std::string, double>* parts = nullptr, bool with_terms = true);
+  /// dF[s] = first-order change of F[s] at D for the spin-density change dD (symmetric): one J/K build of dD,
+  /// the XC kernel, and strength * Perturbation::response of the total density change.
+  void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF);
+  void save_terms();
+  void restore_terms();
+
+  int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
+
+ private:
+  const Matrix& H_;
+  const std::vector<Term>& terms_;
+  bool uhf_;
+  double enuc_, ax_ = 1, bx_ = 0;
+  std::unique_ptr<JKBuilder> jk_, jk_sr_;
+  std::unique_ptr<dft::XC> xc_;
+  std::vector<Matrix> Jacc_, Kacc_, KSacc_, Vxc_, Dbuilt_;
+};
+
+}  // namespace molscf

@@ -31,6 +31,9 @@ class XC {
   /// D: one ALPHA density (restricted, closed shell) or alpha and beta densities. Returns E_xc and sets
   /// Vxc[s] = dE_xc / dD_s (restricted: derivative with respect to the total density = the alpha Fock term).
   double evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc);
+  /// dVxc[s] = first-order change of Vxc[s] (as evaluate returns it) at D for the symmetric change dD, same spin
+  /// convention. LDA and GGA: libxc's second derivatives (fxc). Meta-GGA: central difference of evaluate along dD.
+  void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc);
   /// Integrated electron number of the last evaluate().
   double electrons() const;
 

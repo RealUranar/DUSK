@@ -1,4 +1,7 @@
+#include <cmath>
 #include <stdexcept>
+
+#include <gtoint/drivers.hpp>
 
 #include "core/linalg.hpp"
 #include "molscf/scf.hpp"
@@ -15,28 +18,45 @@ class CallbackPerturbation final : public Perturbation {
   std::function<double(const Matrix&, Matrix&)> f_;
 };
 
+// E_p = Tr(D V) + e0; linear in D, so the default (zero) response is exact
+std::shared_ptr<Perturbation> linear(Matrix V, double e0) {
+  return std::make_shared<CallbackPerturbation>([V = std::move(V), e0](const Matrix& D, Matrix& F) {
+    F = V;
+    return la::dot(D, V) + e0;
+  });
+}
+
 }  // namespace
 
 std::shared_ptr<Perturbation> callback_perturbation(std::function<double(const Matrix&, Matrix&)> f) {
   return std::make_shared<CallbackPerturbation>(std::move(f));
 }
 
-std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V) {
-  return callback_perturbation([V = std::move(V)](const Matrix& D, Matrix& F) {
-    F = V;
-    return la::dot(D, V);
-  });
+std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V) { return linear(std::move(V), 0.0); }
+
+std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 3> field, std::array<double, 3> origin) {
+  const std::size_t n = scf.basis().nbf();
+  const std::vector<double> r = gtoint::multipole(scf.basis(), origin, 1);  // <mu|r-O|nu>: x, y, z
+  Matrix V(n, n);
+  for (int c = 0; c < 3; ++c)
+    for (std::size_t k = 0; k < n * n; ++k) V.a[k] += field[c] * r[c * n * n + k];  // E_p = -F.mu_nuc + F.Tr(D r)
+  double e0 = 0;
+  for (const auto& a : scf.molecule().atoms)
+    for (int c = 0; c < 3; ++c) e0 -= field[c] * a.Z * (a.position[c] - origin[c]);
+  return linear(std::move(V), e0);
 }
 
-std::shared_ptr<Perturbation> electric_field(const SCF&, std::array<double, 3>, std::array<double, 3>) {
-  throw std::invalid_argument("not implemented yet");
-}
-std::shared_ptr<Perturbation> point_charges(const SCF&, std::vector<gtoint::PointCharge>) {
-  throw std::invalid_argument("not implemented yet");
-}
-
-std::vector<ScanPoint> scan(SCF&, std::size_t, double, double, const std::function<bool(const ScanPoint&)>&, int) {
-  throw std::invalid_argument("not implemented yet");
+std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<gtoint::PointCharge> charges) {
+  double e0 = 0;
+  for (const auto& a : scf.molecule().atoms)
+    for (const auto& q : charges) {
+      double r2 = 0;
+      for (int c = 0; c < 3; ++c) r2 += (a.position[c] - q.position[c]) * (a.position[c] - q.position[c]);
+      e0 += a.Z * q.charge / std::sqrt(r2);
+    }
+  Matrix V(scf.basis().nbf(), scf.basis().nbf());
+  V.a = gtoint::nuclear(scf.basis(), charges);  // already carries the minus sign of the electron attraction
+  return linear(std::move(V), e0);
 }
 
 }  // namespace molscf

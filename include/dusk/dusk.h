@@ -86,6 +86,8 @@ typedef struct dusk_options {
   int grid_level;
   double memory_mb;
   int threads;             /* 0 = OpenMP default */
+  const char* eri_file;    /* stored-integral file (Options::eri_file); NULL = none; copied */
+  int warm_start_second_order;
 } dusk_options;
 
 typedef struct dusk_result {
@@ -95,6 +97,7 @@ typedef struct dusk_result {
   int converged;
   double e_nuclear, e_one_electron, e_coulomb, e_exchange, e_xc, e_perturbation;
   double lowest_hessian_eigenvalue; /* NaN unless the second-order solver ran and converged; appended: older callers keep working */
+  int fock_builds, response_builds; /* J/K builds of this run (Result::fock_builds, response_builds) */
 } dusk_result;
 
 /* Quantities for dusk_get_matrix; sizes in doubles (nbf, nmo from dusk_get_dims). */
@@ -112,8 +115,11 @@ typedef enum dusk_quantity {
  * and nbf*nbf long; return E_p. Called once per SCF iteration. */
 typedef double (*dusk_callback_fn)(void* user, size_t nbf, const double* D, double* F);
 /* optional second-order response: write F1 = sum_kl d2E_p/dD_ij dD_kl * dD_kl and return nonzero, or return 0
- * for "not available" (only slows second-order convergence). */
+ * for "not available" (only slows second-order convergence). D is always that of the most recent dusk_callback_fn call. */
 typedef int (*dusk_response_fn)(void* user, size_t nbf, const double* D, const double* dD, double* F1);
+/* after every Fock build of dusk_run (dusk::IterationInfo): e_p[nterm] are the perturbation energies without strength */
+typedef void (*dusk_iteration_fn)(void* user, int iteration, double energy, double energy_change, double commutator,
+                                  int second_order, size_t nterm, const double* e_p);
 
 DUSK_API const char* dusk_last_error(void); /* never NULL, "" if none yet */
 
@@ -150,6 +156,8 @@ DUSK_API ptrdiff_t dusk_add_electric_field(dusk_scf* scf, const double* field, c
 DUSK_API ptrdiff_t dusk_add_point_charges(dusk_scf* scf, size_t ncharge, const double* charge, const double* xyz,
                                               double strength);
 DUSK_API int dusk_set_strength(dusk_scf* scf, size_t index, double strength);
+/* fn NULL removes the callback */
+DUSK_API int dusk_set_iteration_callback(dusk_scf* scf, dusk_iteration_fn fn, void* user);
 
 /* Start the next run of scf from the orbitals of `other` (finished run, same basis). Within one handle nothing is
  * needed: a second run already restarts from the previous orbitals. */

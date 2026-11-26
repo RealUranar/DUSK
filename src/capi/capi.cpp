@@ -146,7 +146,8 @@ int dusk_options_default(dusk_options* out) {
                                d.convergence.gradient, d.convergence.density_rms, d.convergence.density_max,
                                d.max_iterations, d.diis_size, d.adiis, d.adiis_threshold, d.damping, d.level_shift,
                                DUSK_SECOND_ORDER_AUTO, d.incremental_fock, d.full_rebuild_every,
-                               d.integral_threshold, d.linear_dependence, d.grid_level, d.memory_mb, d.threads};
+                               d.integral_threshold, d.linear_dependence, d.grid_level, d.memory_mb, d.threads,
+                               nullptr, d.warm_start_second_order};
     return 0;
   });
 }
@@ -185,6 +186,8 @@ int dusk_set_options(dusk_scf* scf, const dusk_options* opt) {
     m.memory_mb = c.memory_mb;
     m.threads = c.threads;
     m.verbosity = c.verbosity;
+    m.eri_file = c.eri_file ? c.eri_file : "";
+    m.warm_start_second_order = c.warm_start_second_order != 0;
     target = std::move(m);
     return 0;
   });
@@ -213,6 +216,8 @@ int dusk_run(dusk_scf* scf, dusk_result* result) {
       r.e_xc = comp("xc");
       r.e_perturbation = comp("perturbation");
       r.lowest_hessian_eigenvalue = h.res.lowest_hessian_eigenvalue;
+      r.fock_builds = h.res.fock_builds;
+      r.response_builds = h.res.response_builds;
       std::memcpy(result, &r, std::min(result->struct_size, sizeof r));  // caller sets struct_size
     }
     return h.res.converged ? 0 : 1;
@@ -302,6 +307,19 @@ ptrdiff_t dusk_add_point_charges(dusk_scf* scf, size_t ncharge, const double* ch
 int dusk_set_strength(dusk_scf* scf, size_t index, double strength) {
   return guard([&] {
     need(scf).scf->set_strength(index, strength);  // out_of_range -> DUSK_ERR_FAILED
+    return 0;
+  });
+}
+
+int dusk_set_iteration_callback(dusk_scf* scf, dusk_iteration_fn fn, void* user) {
+  return guard([&] {
+    std::function<void(const dusk::IterationInfo&)> f;
+    if (fn)
+      f = [fn, user](const dusk::IterationInfo& i) {
+        fn(user, i.iteration, i.energy, i.energy_change, i.commutator, i.second_order, i.perturbation_energies.size(),
+           i.perturbation_energies.data());
+      };
+    need(scf).scf->set_iteration_callback(std::move(f));
     return 0;
   });
 }

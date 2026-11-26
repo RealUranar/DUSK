@@ -245,3 +245,46 @@ TEST_CASE("capi: options struct from an older caller keeps defaults for the miss
   o.struct_size = 0;
   CHECK(dusk_set_options(h.p, &o) < 0);
 }
+
+namespace {
+struct IterLog {
+  int calls = 0, last_it = 0;
+  double last_e = 0, last_ep = 0;
+  std::size_t nterm = 0;
+};
+void iter_c(void* user, int it, double e, double, double, int, std::size_t nterm, const double* ep) {
+  auto& l = *static_cast<IterLog*>(user);
+  ++l.calls, l.last_it = it, l.last_e = e, l.nterm = nterm, l.last_ep = nterm ? ep[0] : 0;
+}
+}  // namespace
+
+TEST_CASE("capi: iteration callback, eri_file, build counts") {
+  const auto file = std::filesystem::temp_directory_path() / "dusk_capi_eri.bin";
+  std::filesystem::remove(file);
+  const std::string path = file.string();
+  Handle h{create(water(), "def2-svp")};
+  REQUIRE(h.p);
+  dusk_options o = tight_c(false);
+  o.jk = DUSK_JK_STORED;
+  o.eri_file = path.c_str();
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  double c = 0.3;
+  REQUIRE(dusk_add_callback(h.p, quad_c, &c, 1.0) == 0);
+  IterLog log;
+  REQUIRE(dusk_set_iteration_callback(h.p, iter_c, &log) == 0);
+  dusk_result r;
+  r.struct_size = sizeof r;
+  REQUIRE(dusk_run(h.p, &r) == 0);
+  CHECK(std::filesystem::exists(file));
+  CHECK(log.calls == r.iterations);
+  CHECK(log.last_it == r.iterations);
+  CHECK(log.last_e == r.energy);
+  CHECK(log.nterm == 1);
+  CHECK(std::abs(log.last_ep - r.e_perturbation) < 1e-14);
+  CHECK(r.fock_builds >= r.iterations);
+  REQUIRE(dusk_set_iteration_callback(h.p, nullptr, nullptr) == 0);
+  const int calls = log.calls;
+  REQUIRE(dusk_run(h.p, &r) == 0);
+  CHECK(log.calls == calls);  // removed: not called by the second run
+  std::filesystem::remove(file);
+}

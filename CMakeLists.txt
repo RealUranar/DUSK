@@ -63,6 +63,8 @@ endif()
 add_executable(c_api_demo examples/c_api_demo.c)
 target_link_libraries(c_api_demo PRIVATE molscf::molscf)
 set_target_properties(c_api_demo PROPERTIES LINKER_LANGUAGE CXX)  # molscf is C++ (STL runtime)
+add_executable(dft_vs_occ examples/dft_vs_occ.cpp)
+target_link_libraries(dft_vs_occ PRIVATE molscf::molscf)
 if(gtoint_OPENMP_RUNTIME AND EXISTS "${gtoint_OPENMP_RUNTIME}")
   add_custom_command(TARGET run_scf POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${gtoint_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:run_scf>")

@@ -54,8 +54,8 @@ double trust_update(double trust, double taken, double predicted, double actual,
 
 }  // namespace
 
-Trah::Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold)
-    : model_(model), nocc_(std::move(nocc)), fac_(nocc_.size() == 1 ? 4.0 : 2.0), gtol_(gradient_threshold) {
+Trah::Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S)
+    : model_(model), nocc_(std::move(nocc)), fac_(nocc_.size() == 1 ? 4.0 : 2.0), gtol_(gradient_threshold), S_(S) {
   reset();
 }
 
@@ -113,9 +113,94 @@ void Trah::set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>
     Fvv_[s] = la::gemm(la::gemm(Cv, true, F[s], false), false, Cv, false);
   }
   g_ = gradient(C, F, &hdiag_);
+  model_terms_ = true;
+  // the memory to these orbitals: V' = U_v V U_o^T with U = C^T S C_old per block (a projection where the occupied
+  // spaces differ), then orthonormalised again
+  bool fits = S_ && Cq_.size() == C.size() && !Q_.empty() && Q_[0].size() == g_.size();
+  for (std::size_t s = 0; fits && s < C.size(); ++s) fits = Cq_[s].rows == C[s].rows && Cq_[s].cols == C[s].cols;
+  std::vector<Vec> Q, W;
+  if (fits) {
+    std::vector<Matrix> Uo, Uv;
+    for (std::size_t s = 0; s < C.size(); ++s) {
+      const std::size_t no = nocc_[s], n = C[s].cols;
+      const Matrix U = la::gemm(C[s], true, la::gemm(*S_, false, Cq_[s], false), false);
+      Uo.push_back(Matrix(no, no)), Uv.push_back(Matrix(n - no, n - no));
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+          if (i < no && j < no) Uo[s](i, j) = U(i, j);
+          if (i >= no && j >= no) Uv[s](i - no, j - no) = U(i, j);
+        }
+    }
+    auto move = [&](const Vec& v) {
+      Vec out;
+      out.reserve(v.size());
+      std::size_t at = 0;
+      for (std::size_t s = 0; s < C.size(); ++s) {
+        const std::size_t no = nocc_[s], nv = C[s].cols - no;
+        Matrix V(nv, no);
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t a = 0; a < nv; ++a) V(a, i) = v[at++];
+        const Matrix Vn = la::gemm(la::gemm(Uv[s], false, V, false), false, Uo[s], true);
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t a = 0; a < nv; ++a) out.push_back(Vn(a, i));
+      }
+      return out;
+    };
+    for (std::size_t k = 0; k < Q_.size(); ++k) Q.push_back(move(Q_[k])), W.push_back(move(W_[k]));
+  }
+  Q_ = std::move(Q), W_ = std::move(W);
+  orthonormalise();
+  Cq_ = C;
 }
 
-Vec Trah::hessian_vector(const Vec& v) {
+// Gram-Schmidt of Q_ newest first, W_ following (W = (H - H0) Q is linear in Q). A vector that keeps less than half
+// its norm is dropped, not normalised: that would amplify the error of an older product by the inverse.
+void Trah::orthonormalise() {
+  constexpr std::size_t kMemory = 40;
+  std::vector<Vec> Q, W;
+  for (std::size_t k = 0; k < Q_.size() && Q.size() < kMemory; ++k) {
+    Vec& b = Q_[k];
+    Vec& w = W_[k];
+    const double n0 = norm(b);
+    for (int pass = 0; pass < 2; ++pass)
+      for (std::size_t l = 0; l < Q.size(); ++l) {
+        const double c = dot(Q[l], b);
+        for (std::size_t i = 0; i < b.size(); ++i) b[i] -= c * Q[l][i], w[i] -= c * W[l][i];
+      }
+    const double nb = norm(b);
+    if (!(nb > 0.5 * n0) || nb < 1e-12) continue;
+    scale(b, 1.0 / nb), scale(w, 1.0 / nb);
+    Q.push_back(std::move(b)), W.push_back(std::move(w));
+  }
+  Q_ = std::move(Q), W_ = std::move(W);
+}
+
+void Trah::remember(Vec b, Vec w) {
+  Q_.insert(Q_.begin(), std::move(b)), W_.insert(W_.begin(), std::move(w));
+  orthonormalise();
+}
+
+void Trah::learn(const Vec& b, const Vec& Hb) {
+  Vec w = hessian_vector(b, false);
+  for (std::size_t i = 0; i < w.size(); ++i) w[i] = Hb[i] - w[i];
+  remember(b, std::move(w));
+}
+
+// H0 v + Q W^T v + W Q^T v - Q (Q^T W) Q^T v: exact on span Q where the memory is exact (QW = Q^T W, symmetrised)
+Vec Trah::model_product(const Vec& v, const Matrix& QW) {
+  Vec Hv = hessian_vector(v, false);
+  const std::size_t m = Q_.size();
+  Vec c(m), d(m);
+  for (std::size_t k = 0; k < m; ++k) c[k] = dot(Q_[k], v), d[k] = dot(W_[k], v);
+  for (std::size_t k = 0; k < m; ++k) {
+    double e = d[k];
+    for (std::size_t l = 0; l < m; ++l) e -= QW(k, l) * c[l];
+    for (std::size_t i = 0; i < v.size(); ++i) Hv[i] += e * Q_[k][i] + c[k] * W_[k][i];
+  }
+  return Hv;
+}
+
+Vec Trah::hessian_vector(const Vec& v, bool two_electron) {
   const std::size_t ns = nocc_.size();
   std::vector<Matrix> V(ns), Co(ns), Cv(ns), dD(ns), dF;
   std::size_t at = 0;
@@ -130,7 +215,11 @@ Vec Trah::hessian_vector(const Vec& v) {
     for (std::size_t i = 0; i < X.rows; ++i)
       for (std::size_t j = 0; j < X.cols; ++j) dD[s](i, j) += X(j, i);
   }
-  model_.response(Dref_, dD, dF);
+  if (two_electron) model_.response(Dref_, dD, dF);
+  else {
+    dF.assign(ns, Matrix(Dref_[0].rows, Dref_[0].cols));
+    model_terms_ = model_.term_response(Dref_, dD, dF);
+  }
   Vec Hv;
   Hv.reserve(v.size());
   for (std::size_t s = 0; s < ns; ++s) {
@@ -143,11 +232,39 @@ Vec Trah::hessian_vector(const Vec& v) {
   return Hv;
 }
 
-// shortcut: diagonal only; NoSpherA2 refines it by conjugate gradients on the Hessian without its two-electron part
-// when a stiff model term is active. Add that if perturbations with large responses need many micro-iterations.
-Vec Trah::precondition(const Vec& r, double shift) const {
-  Vec x(r.size());
-  for (std::size_t i = 0; i < r.size(); ++i) x[i] = r[i] / std::max(hdiag_[i] - shift, 1e-2);
+// NoSpherA2's trah_precondition: the diagonal, refined by up to kPcg conjugate-gradient steps on the Hessian without
+// its two-electron part, whose products cost a perturbation response instead of a J/K build. That part is what the
+// diagonal misses: a term like XCW's chi^2 is stiff along few directions. Davidson takes the exact product of
+// whatever comes back, so this only decides how many J/K builds a step costs.
+Vec Trah::precondition(const Vec& r, double shift, bool refine) {
+  constexpr int kPcg = 10;
+  constexpr double kPcgTol = 1e-2;
+  Vec d(r.size()), x(r.size());
+  for (std::size_t i = 0; i < r.size(); ++i) d[i] = std::max(hdiag_[i] - shift, 1e-2), x[i] = r[i] / d[i];
+  if (!refine || (!model_terms_ && Q_.empty())) return x;
+  const std::size_t m = Q_.size();
+  Matrix QW(m, m);
+  for (std::size_t k = 0; k < m; ++k)
+    for (std::size_t l = 0; l <= k; ++l) QW(k, l) = QW(l, k) = 0.5 * (dot(Q_[k], W_[l]) + dot(Q_[l], W_[k]));
+  Vec Ax = model_product(x, QW);
+  // no response and no memory: the model Hessian is the orbital part the diagonal holds
+  if (!model_terms_ && Q_.empty()) return x;
+  Vec res(r.size()), z(r.size());
+  for (std::size_t i = 0; i < r.size(); ++i) res[i] = r[i] - (Ax[i] - shift * x[i]), z[i] = res[i] / d[i];
+  Vec p = z;
+  double rz = dot(res, z);
+  const double stop = kPcgTol * norm(r);
+  for (int k = 0; k < kPcg && norm(res) > stop; ++k) {
+    Vec Ap = model_product(p, QW);
+    for (std::size_t i = 0; i < p.size(); ++i) Ap[i] -= shift * p[i];
+    const double pAp = dot(p, Ap);
+    if (!(pAp > 0)) break;
+    const double a = rz / pAp;
+    for (std::size_t i = 0; i < p.size(); ++i) x[i] += a * p[i], res[i] -= a * Ap[i], z[i] = res[i] / d[i];
+    const double rzn = dot(res, z);
+    for (std::size_t i = 0; i < p.size(); ++i) p[i] = z[i] + (rzn / rz) * p[i];
+    rz = rzn;
+  }
   return x;
 }
 
@@ -204,6 +321,7 @@ void Trah::solve(bool extend) {
     if (nb < 1e-10) return false;
     scale(b, 1.0 / nb);
     HB_.push_back(hessian_vector(b));
+    learn(b, HB_.back());
     B_.push_back(std::move(b));
     return true;
   };
@@ -220,7 +338,7 @@ void Trah::solve(bool extend) {
     return;
   }
   if (extend && B_.empty()) {
-    Vec x = precondition(g, 0);
+    Vec x = precondition(g, 0, true);
     scale(x, -1.0);
     add(std::move(x));
   }
@@ -283,7 +401,7 @@ void Trah::solve(bool extend) {
     for (std::size_t i = 0; i < g.size(); ++i) r[i] = g[i] + Hk[i] - shift * kappa[i];
     if (!extend || norm(r) < tol || micro >= kMicroMax) break;
     scale(r, -1.0);
-    if (!add(precondition(r, shift))) break;
+    if (!add(precondition(r, shift, true))) break;
     ++micro;
   }
   kappa_ = std::move(kappa);
@@ -329,6 +447,7 @@ double Trah::lowest_eigenvalue() {
     if (nb < 1e-10) break;
     scale(b, 1.0 / nb);
     HB.push_back(hessian_vector(b));
+    learn(b, HB.back());
     B.push_back(b);
     const std::size_t m = B.size();
     Matrix Hs(m, m);

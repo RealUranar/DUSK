@@ -230,6 +230,31 @@ TEST_CASE("convergence: warm starts under SecondOrder::Auto, Fock builds of a pe
     }
     MESSAGE("warm start ", std::string(warm ? "second order" : "DIIS"), ": scan after the first point ", it, " iterations, ", fb,
             " Fock builds + ", rb, " response builds = ", fb + rb, " J/K builds; per point (Fock+response):", per);
+    // second order measured 24 + 29 = 53 (DIIS 55 + 6 = 61); 25 + 146 before the model-Hessian preconditioner
+    if (warm) CHECK(fb + rb <= 60);
   }
   for (std::size_t k = 0; k < lambdas.size(); ++k) CHECK(std::abs(energy[0][k] - energy[1][k]) < 1e-9);
+}
+
+TEST_CASE("convergence: warm restart after an electric-field step (HF, PBE), J/K builds of either warm start") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  for (const char* method : {"hf", "pbe"}) {
+    double e[2] = {};
+    for (int warm = 0; warm < 2; ++warm) {
+      Options o = tight();
+      o.method = method;
+      o.warm_start_second_order = warm == 1;
+      SCF scf(mol, basis, o);
+      REQUIRE(scf.run().converged);
+      scf.add_perturbation(electric_field(scf, {0.0, 0.0, 0.005}), 1.0);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      e[warm] = r.energy;
+      MESSAGE(std::string(method), " field step, warm start ", std::string(warm ? "second order" : "DIIS"), ": ", r.iterations, " iterations, ",
+              r.fock_builds, " Fock + ", r.response_builds, " response builds = ", r.fock_builds + r.response_builds, " J/K builds");
+    }
+    CAPTURE(std::string(method));
+    CHECK(std::abs(e[0] - e[1]) < 1e-8);
+  }
 }

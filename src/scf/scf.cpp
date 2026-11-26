@@ -109,6 +109,7 @@ struct SCF::Impl {
   std::optional<Wavefunction> start;
   std::optional<bite::Basis> aux, guess_basis;
   std::function<void(const IterationInfo&)> on_iteration;
+  Trah::Memory trah_memory;  // the preconditioner's J/K part of the Hessian, carried to the next run of a scan
 
   std::vector<bite::EcpCenter> ecp;
   // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
@@ -219,6 +220,7 @@ Result SCF::Impl::run() {
   };
 
   bool second = opt.second_order == SecondOrder::On;
+  const bool started = bool(start);
   if (start && opt.second_order == SecondOrder::Auto && opt.warm_start_second_order) {
     second = true;  // needs all orbitals; a guess without the virtuals starts under DIIS
     for (int s = 0; s < ns; ++s) second = second && (start->C[s].size() ? start->C[s] : start->C[0]).cols == X.cols;
@@ -258,7 +260,8 @@ Result SCF::Impl::run() {
 
   // the micro-iterations stop at a residual below the gradient AND commutator thresholds: a coarser Newton step
   // leaves the commutator creeping to its threshold one diagonal step per Fock build
-  Trah trah(model, std::vector<int>(nocc, nocc + ns), std::min(opt.convergence.gradient, opt.convergence.commutator));
+  Trah trah(model, std::vector<int>(nocc, nocc + ns), std::min(opt.convergence.gradient, opt.convergence.commutator), &S);
+  trah.recall(std::move(trah_memory));
   Diis diis(opt.diis_size);
   const Convergence& c = opt.convergence;
   const bool dynamic = opt.damping == 0 && opt.second_order != SecondOrder::On;
@@ -432,11 +435,12 @@ Result SCF::Impl::run() {
     for (int s = 0; s < ns; ++s) canonicalise(C[s], F[s], nocc[s], eps[s]);
   // stability of a second-order solution within its own parametrisation (RHF->RHF, UHF->UHF): a negative lowest
   // eigenvalue marks a saddle point
-  if (r.converged && used_second) {
+  if (r.converged && used_second && (!started || opt.warm_start_eigenvalue_check)) {
     Timer tso("second_order");
     trah.set_reference(C, D, F);
     r.lowest_hessian_eigenvalue = trah.lowest_eigenvalue();
   }
+  trah_memory = trah.memory();
   r.fock_builds = model.builds - builds0;
   r.response_builds = model.responses - responses0;
 

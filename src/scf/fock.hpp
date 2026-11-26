@@ -36,6 +36,9 @@ class FockModel {
   /// dF[s] = first-order change of F[s] at D for the spin-density change dD (symmetric): one J/K build of dD,
   /// the XC kernel, and strength * Perturbation::response of the total density change.
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF);
+  /// Only the perturbation part of response(), added to dF (sized): no J/K build, not counted. False when no term
+  /// has a response.
+  bool term_response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) const;
   void save_terms();
   void restore_terms();
 

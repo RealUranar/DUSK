@@ -17,7 +17,19 @@ namespace dusk {
 class Trah {
  public:
   /// nocc: occupied orbitals per stored spin (one entry restricted, two unrestricted)
-  Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold);
+  /// S (overlap) lets the preconditioner's memory follow the orbitals from one reference to the next; without it
+  /// the memory is dropped at every new reference.
+  Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S = nullptr);
+
+  /// Exact-minus-model Hessian products (the J/K and XC part H - H0) on an orthonormal set Q of directions, in the
+  /// orbital coordinates of C: a low-rank correction to the model Hessian of the preconditioner. Kept across macro
+  /// steps and, through SCF, across the runs of a scan (the part does not depend on the perturbation strengths).
+  struct Memory {
+    std::vector<std::vector<double>> Q, W;
+    std::vector<Matrix> C;
+  };
+  Memory memory() const { return {Q_, W_, Cq_}; }
+  void recall(Memory m) { Q_ = std::move(m.Q), W_ = std::move(m.W), Cq_ = std::move(m.C); }
 
   void reset();
   std::vector<double> gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F,
@@ -25,7 +37,9 @@ class Trah {
   std::vector<Matrix> rotate(const std::vector<Matrix>& C, const std::vector<double>& kappa) const;
   /// Point the Hessian is taken at: orbitals, their densities and the Fock matrices built from those.
   void set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F);
-  std::vector<double> hessian_vector(const std::vector<double>& v);
+  /// Without `two_electron`: the cheap model Hessian (orbital-energy part and perturbation responses, no J/K
+  /// build) that the preconditioner solves with.
+  std::vector<double> hessian_vector(const std::vector<double>& v, bool two_electron = true);
 
   enum class Outcome { Stepped, Rejected, GiveUp };
   /// One macro iteration at the orbitals C (densities D, Fock F, energy E built from them): judge the previous
@@ -44,17 +58,26 @@ class Trah {
 
  private:
   void solve(bool extend);
-  std::vector<double> precondition(const std::vector<double>& r, double shift) const;
+  void remember(std::vector<double> b, std::vector<double> w);
+  void orthonormalise();
+  void learn(const std::vector<double>& b, const std::vector<double>& Hb);  ///< remember b with Hb - H0 b
+  std::vector<double> model_product(const std::vector<double>& v, const Matrix& QW);
+  /// (H - shift)^-1 r by the diagonal; with `refine` and a perturbation response, improved by a few conjugate-
+  /// gradient steps on the model Hessian (only where the terms were evaluated at the reference density)
+  std::vector<double> precondition(const std::vector<double>& r, double shift, bool refine = false);
 
   FockModel& model_;
   std::vector<int> nocc_;
   double fac_, gtol_;
   double trust_, Eref_ = 0, pred_ = 0;
-  bool boundary_ = false;
+  bool boundary_ = false, model_terms_ = true;
   int floored_ = 0;
   std::vector<Matrix> Cref_, Dref_, Foo_, Fvv_;
   std::vector<double> g_, hdiag_, kappa_;
   std::vector<std::vector<double>> B_, HB_;
+  const Matrix* S_;
+  std::vector<std::vector<double>> Q_, W_;
+  std::vector<Matrix> Cq_;
 };
 
 }  // namespace dusk

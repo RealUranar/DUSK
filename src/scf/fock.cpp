@@ -105,7 +105,6 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
 
 void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) {
   const int ns = (int)D.size();
-  const std::size_t n = H_.rows;
   // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
   std::vector<Matrix> J, K, KS, dV;
   {
@@ -126,16 +125,25 @@ void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>
     if (xc_) la::axpy(dF[s], 1.0, dV[s]);
   }
   ++responses;
-  if (terms_.empty()) return;
+  term_response(D, dD, dF);
+}
+
+bool FockModel::term_response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) const {
+  if (terms_.empty()) return false;
+  const std::size_t n = H_.rows;
   Matrix Dt = D[0], dDt = dD[0];
   la::axpy(Dt, 1.0, D[uhf_ ? 1 : 0]);
   la::axpy(dDt, 1.0, dD[uhf_ ? 1 : 0]);
+  bool any = false;
   for (const auto& t : terms_) {
     Matrix F1(n, n);
     // false: no response available, the term counts as linear in D (zero second derivative)
-    if (t.strength != 0 && t.p->response(Dt, dDt, F1))
-      for (int s = 0; s < ns; ++s) la::axpy(dF[s], t.strength, F1);
+    if (t.strength != 0 && t.p->response(Dt, dDt, F1)) {
+      any = true;
+      for (std::size_t s = 0; s < D.size(); ++s) la::axpy(dF[s], t.strength, F1);
+    }
   }
+  return any;
 }
 
 void FockModel::save_terms() {

@@ -50,9 +50,14 @@ struct Options {
   SecondOrder second_order = SecondOrder::Auto;
   /// With SecondOrder::Auto, a run that starts from orbitals (a previous run of the same SCF object, SCF::set_guess)
   /// goes straight to the second-order solver, as NoSpherA2 does (back to DIIS if it does not halve the commutator
-  /// in 10 iterations); false: DIIS first, as from a guess. Off by default: in the water/def2-SVP scan of
-  /// test_interface.cpp it needs 25 Fock + 146 response builds against DIIS's 55 + 6.
-  bool warm_start_second_order = false;
+  /// in 10 iterations); false: DIIS first, as from a guess. On by default: J/K builds of a scan after its first
+  /// point, second order / DIIS: water/def2-SVP density-dependent scan of test_interface.cpp 53 / 61, XCW P1 scan
+  /// (NoSpherA2, sto-3g) 115 / 149; a single restart after an electric-field step costs 1-2 more (HF 12 / 11,
+  /// PBE 11 / 9).
+  bool warm_start_second_order = true;
+  /// Result::lowest_hessian_eigenvalue (the saddle-point check after a second-order run, a few response builds)
+  /// also for a run that started from orbitals; false: skipped there, such a run follows a converged neighbour.
+  bool warm_start_eigenvalue_check = false;
 
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds

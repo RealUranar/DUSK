@@ -41,17 +41,31 @@ class StoredJK final : public JKBuilder {
 /// Upper bound (no pair dropped) of the StoredJK tensor for nbf basis functions, in bytes.
 std::size_t stored_jk_bytes(std::size_t nbf);
 
-/// J by density fitting (Coulomb metric, gtoint::DensityFitter, the 3-index tensor is never formed).
-/// K from `exact` (a direct builder) until a fitted RI-K tensor is available.
-class RIJBuilder final : public JKBuilder {
+/// Density-fitted J and K (Coulomb metric) from the packed tensor B[pair][Q], (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q].
+/// Memory: 8 nbf (nbf + 1) / 2 naux bytes for B (at most 3/4 of Options::memory_mb, else in_core() is false) plus a
+/// temporary of min(memory_mb / 4, 256 MB) in K. K of any symmetric density D = V diag(lam) V^T costs
+/// rank(D) * nbf^2 * naux multiply-adds (BLAS-3); K is exactly symmetric, both are linear in D.
+/// omega != 0 selects the range-separated operator (one fitter per omega), the same for metric and integrals.
+/// Without room for B: J by the fitter, K from `exact` (an integral-direct builder for the same omega).
+class RIBuilder final : public JKBuilder {
  public:
-  RIJBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, std::unique_ptr<JKBuilder> exact);
+  RIBuilder(const gtoint::Basis& basis, const gtoint::Basis& aux, const Options& opt, double omega,
+            std::unique_ptr<JKBuilder> exact);
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  bool in_core() const { return !B_.empty(); }
+  const gtoint::FitInfo& fit_info() const { return fitter_.info(); }
+  const std::vector<double>& tensor() const { return B_; }  ///< packed B, empty if not in core
 
  private:
+  void coulomb(const Matrix& D, Matrix& J) const;
+  void exchange(const Matrix& D, Matrix& K) const;
+
   const gtoint::Basis& basis_;
+  int threads_;
+  std::size_t temp_bytes_;
   gtoint::DensityFitter fitter_;
   std::unique_ptr<JKBuilder> exact_;
+  std::vector<double> B_;
 };
 
 /// The method make_jk will use: Auto resolved, nothing else changed. Direct, Stored or RI.

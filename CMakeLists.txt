@@ -55,6 +55,8 @@ endif()
 
 add_executable(run_scf examples/run_scf.cpp)
 target_link_libraries(run_scf PRIVATE molscf::molscf)
+add_executable(field_scan examples/field_scan.cpp)
+target_link_libraries(field_scan PRIVATE molscf::molscf)
 if(gtoint_OPENMP_RUNTIME AND EXISTS "${gtoint_OPENMP_RUNTIME}")
   add_custom_command(TARGET run_scf POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${gtoint_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:run_scf>")

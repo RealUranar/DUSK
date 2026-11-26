@@ -8,7 +8,7 @@
 //   t_untimed   wall_total minus the sum of the exclusive t_ columns
 //   peak_ws_mb / peak_commit_mb  process peak working set / pagefile use so far (run one repeat per process for a per-run peak)
 // memory_mb: Options::memory_mb (default 8000; the RI tensor and the stored integrals must fit in it)
-// conv: default | occ:<E_elec>  (occ's rule: |dE| < 1e-6 |E_elec|, commutator < 1e-5; gradient and density criteria off)
+// conv: default | tight | occ:<E_elec>  (occ's rule: |dE| < 1e-6 |E_elec|, commutator < 1e-5; gradient and density criteria off)
 // threads caps OpenMP and MKL for the whole process (the dense linear algebra of the library ignores Options::threads).
 #include <windows.h>
 #include <psapi.h>
@@ -31,7 +31,7 @@
 namespace {
 const char* kWall[] = {"one_electron", "guess", "jk_setup", "ri_fitter", "ri_btensor", "stored_eri_setup", "grid_build",
                        "xc_setup", "jk_build", "ri_j", "ri_k", "ri_k_factor", "ri_k_unpack", "ri_k_dgemm", "ri_k_dsyrk",
-                       "ri_fit_coulomb", "exact_k", "xc", "xc_alloc", "xc_blocks", "xc_reduce", "xc_response", "fock_diag",
+                       "ri_fit_coulomb", "ri_btensor_direct", "exact_k", "xc", "xc_alloc", "xc_blocks", "xc_reduce", "xc_response", "fock_diag",
                        "commutator", "diis", "second_order", "perturbation_eval"};
 const char* kIncl[] = {"guess", "jk_setup", "xc_setup", "jk_build", "xc", "xc_response", "second_order", "ri_k"};
 const char* kCpu[] = {"xc_cpu_ao_values", "xc_cpu_density", "xc_cpu_libxc", "xc_cpu_vxc_assembly"};
@@ -64,12 +64,17 @@ int main(int argc, char** argv) {
     o.grid_level = grid;
     if (argc > 10) o.memory_mb = std::atof(argv[10]);
     o.verbosity = std::getenv("BENCH_VERBOSITY") ? std::atoi(std::getenv("BENCH_VERBOSITY")) : 0;  // debugging only
+    if (conv == "tight") o.convergence = Convergence::tight();
     if (conv.rfind("occ:", 0) == 0) {
       o.convergence.energy = 1e-6 * std::abs(std::atof(conv.c_str() + 4));
       o.convergence.commutator = 1e-5;
       o.convergence.gradient = o.convergence.density_rms = o.convergence.density_max = 1e30;
     }
-    const Molecule mol = read_xyz(xyz);
+    // BENCH_UHF=1 selects Reference::Unrestricted, BENCH_CHARGE / BENCH_MULT the charge and multiplicity
+    if (std::getenv("BENCH_UHF")) o.reference = Reference::Unrestricted;
+    const char* bc = std::getenv("BENCH_CHARGE");
+    const char* bm = std::getenv("BENCH_MULT");
+    const Molecule mol = read_xyz(xyz, bc ? std::atoi(bc) : 0, bm ? std::atoi(bm) : 1);
     const gtoint::Basis basis = load_basis(mol, bas);
     std::vector<gtoint::Basis> auxb;
     if (aux != "-") auxb.push_back(load_basis(mol, aux));

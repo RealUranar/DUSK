@@ -22,6 +22,15 @@ class JKBuilder {
   virtual ~JKBuilder() = default;
   /// For each symmetric density: J = (mu nu|la si) D, K = (mu la|nu si) D (no factor 1/2). Either output may be null.
   virtual void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) = 0;
+  /// As build() for densities D[s] = C[s] C[s]^T with C[s] the occupied block (nbf x nocc_s). Builders whose K cost
+  /// grows with the rank of D use C; the others ignore it.
+  virtual void build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
+                         std::vector<Matrix>* K) {
+    (void)C;
+    build(D, J, K);
+  }
+  /// True if a full build from orbitals is cheaper than an incremental build from a density difference (rank 2 nocc).
+  virtual bool prefers_orbitals() const { return false; }
 };
 
 /// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument; Stored

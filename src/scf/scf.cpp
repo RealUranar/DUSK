@@ -25,12 +25,16 @@ constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
 constexpr double kDampRise = 1e-4;
 
-Matrix occupied_density(const Matrix& C, int nocc) {
-  const std::size_t n = C.rows;
-  if (nocc == 0) return Matrix(n, n);
-  Matrix Co(n, nocc);
-  for (std::size_t i = 0; i < n; ++i)
+Matrix occupied(const Matrix& C, int nocc) {
+  Matrix Co(C.rows, nocc);
+  for (std::size_t i = 0; i < C.rows; ++i)
     for (int j = 0; j < nocc; ++j) Co(i, j) = C(i, j);
+  return Co;
+}
+
+Matrix occupied_density(const Matrix& C, int nocc) {
+  if (nocc == 0) return Matrix(C.rows, C.rows);
+  const Matrix Co = occupied(C, nocc);
   return la::gemm(Co, false, Co, true);
 }
 
@@ -180,9 +184,12 @@ Result SCF::Impl::run() {
   std::vector<Matrix> Dprev, dDprev, bestC;
   Result r;
   int it = 1;
+  bool d_from_c = true;  // D[s] = occupied_density(C[s]) (false after a damped step)
   for (;; ++it) {
     const bool full = second || !opt.incremental_fock || it == 1 || (it - 1) % opt.full_rebuild_every == 0;
-    const double E = model.build(D, full, F, &r.components);
+    std::vector<Matrix> Co;
+    for (int s = 0; s < ns && d_from_c; ++s) Co.push_back(occupied(C[s], nocc[s]));
+    const double E = model.build(D, full, F, &r.components, true, d_from_c ? &Co : nullptr);
 
     // commutator FDS - SDF in the orthogonal basis (concatenated over spins), and max occupied-virtual Fock element
     std::vector<double> fvec, dvec, evec;
@@ -240,6 +247,7 @@ Result SCF::Impl::run() {
         diis.clear();
       }
       for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+      d_from_c = true;
       Dprev.clear(), dDprev.clear();
       continue;
     }
@@ -265,6 +273,7 @@ Result SCF::Impl::run() {
                       E > bestE + 1e-8 ? "best" : "current");
         if (E > bestE + 1e-8) C = bestC;  // NoSpherA2's rescue: from the lowest energy of the run
         for (int s = 0; s < ns; ++s) full_orbitals(s);
+        d_from_c = true;
         second = used_second = true;
         trah.reset();
         diis.clear();
@@ -290,6 +299,7 @@ Result SCF::Impl::run() {
     const std::vector<double> fx = opt.adiis && comm > opt.adiis_threshold ? diis.adiis() : diis.cdiis();
     tdiis.reset();
     const double damp = opt.damping > 0 ? opt.damping : alpha;
+    d_from_c = damp == 0;
     for (int s = 0; s < ns; ++s) {
       Matrix Fs(n, n);
       std::copy(fx.begin() + s * n * n, fx.begin() + (s + 1) * n * n, Fs.a.begin());

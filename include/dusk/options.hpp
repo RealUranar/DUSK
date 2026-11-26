@@ -48,6 +48,11 @@ struct Options {
   double damping = 0.0;            ///< fixed density damping factor in [0,1); 0 = dynamic damping only when the energy rises
   double level_shift = 0.0;        ///< hartree, added to the virtual orbitals
   SecondOrder second_order = SecondOrder::Auto;
+  /// With SecondOrder::Auto, a run that starts from orbitals (a previous run of the same SCF object, SCF::set_guess)
+  /// goes straight to the second-order solver, as NoSpherA2 does (back to DIIS if it does not halve the commutator
+  /// in 10 iterations); false: DIIS first, as from a guess. Off by default: in the water/def2-SVP scan of
+  /// test_interface.cpp it needs 25 Fock + 146 response builds against DIIS's 55 + 6.
+  bool warm_start_second_order = false;
 
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds
@@ -56,6 +61,10 @@ struct Options {
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
   double memory_mb = 8000;         ///< budget for stored integrals and the RI tensor
+  /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
+  /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
+  /// is bite's; files of other programs are not readable. Empty: compute, write nothing.
+  std::string eri_file;
   int threads = 0;                 ///< 0 = OpenMP default
   int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
 };

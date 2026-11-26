@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
+#include <tuple>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -105,9 +107,19 @@ struct SCF::Impl {
   int nalpha = 0, nbeta = 0;
   std::vector<Term> terms;
   std::optional<Wavefunction> start;
-  std::optional<bite::Basis> aux;
+  std::optional<bite::Basis> aux, guess_basis;
+  std::function<void(const IterationInfo&)> on_iteration;
 
   std::vector<bite::EcpCenter> ecp;
+  // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
+  // change; S and H, recomputed when the integral threshold changes. set_aux_basis and set_ecp drop the model.
+  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int>;
+  std::unique_ptr<FockModel> fock;
+  ModelKey fock_key;
+  double h_threshold = 0;
+  ModelKey model_key() const {
+    return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.threads};
+  }
 
   Impl(Molecule m, bite::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
 
@@ -133,6 +145,8 @@ struct SCF::Impl {
       throw std::invalid_argument("charge and multiplicity do not fit the number of electrons");
     nalpha = (nel + unpaired) / 2;
     nbeta = nel - nalpha;
+    fock.reset();  // holds the nuclear repulsion and refers to H
+    h_threshold = opt.integral_threshold;
     for (std::size_t i = 0; i < mol.atoms.size(); ++i) {
       for (double x : mol.atoms[i].position)
         if (!std::isfinite(x)) throw std::invalid_argument("atom " + std::to_string(i) + " has a non-finite coordinate");
@@ -166,6 +180,7 @@ struct SCF::Impl {
 Result SCF::Impl::run() {
   const TimerScope scope(timers);
   validate(opt);
+  if (opt.integral_threshold != h_threshold) init();
   const bool uhf = opt.reference == Reference::Unrestricted;
   if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
@@ -173,7 +188,14 @@ Result SCF::Impl::run() {
   const std::size_t n = basis.nbf();
   const Matrix X = la::orthogonalizer(S, opt.linear_dependence);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
-  FockModel model(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf);
+  if (!fock || fock_key != model_key()) {
+    fock.reset();  // free the old integrals before the new ones are made
+    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf);
+    fock_key = model_key();
+  }
+  FockModel& model = *fock;
+  const int builds0 = model.builds, responses0 = model.responses;
+  for (const Term& t : terms) t.p->strength_changed(t.strength);
 
   std::vector<Matrix> D(ns), C(ns), F(ns);
   std::vector<std::vector<double>> eps(ns);
@@ -196,7 +218,12 @@ Result SCF::Impl::run() {
     D[s] = occupied_density(C[s], nocc[s]);
   };
 
-  bool second = opt.second_order == SecondOrder::On, used_second = second;
+  bool second = opt.second_order == SecondOrder::On;
+  if (start && opt.second_order == SecondOrder::Auto && opt.warm_start_second_order) {
+    second = true;  // needs all orbitals; a guess without the virtuals starts under DIIS
+    for (int s = 0; s < ns; ++s) second = second && (start->C[s].size() ? start->C[s] : start->C[0]).cols == X.cols;
+  }
+  bool used_second = second, warm = second && opt.second_order == SecondOrder::Auto;
   if (start) {
     for (int s = 0; s < ns; ++s) {
       const Matrix& Cg = start->C[s].size() ? start->C[s] : start->C[0];
@@ -219,7 +246,7 @@ Result SCF::Impl::run() {
         for (double& v : D[s].a) v *= 0.5;
       }
     } else if (opt.guess == Guess::SmallBasis)
-      D = small_basis_density(mol, basis, S, X, opt, ecp);
+      D = small_basis_density(mol, basis, S, X, opt, ecp, guess_basis ? &*guess_basis : nullptr);
     if (opt.guess == Guess::Core) F.assign(ns, H);
     else model.build(D, true, F, nullptr, false);
     const std::vector<Matrix> Fg = F;
@@ -286,6 +313,7 @@ Result SCF::Impl::run() {
     }
     const double dE = E - Eprev;
     if (opt.verbosity >= 1) std::printf("%4d %18.10f %12.3e %12.3e%s\n", it, E, dE, comm, second ? "  2nd" : "");
+    if (on_iteration) on_iteration({it, E, dE, comm, second, model.term_energies});
 
     r.converged = it > 1 && std::abs(dE) < c.energy && comm < c.commutator && grad < c.gradient &&
                   drms < c.density_rms && dmax < c.density_max;
@@ -293,13 +321,24 @@ Result SCF::Impl::run() {
     if (r.converged || it >= opt.max_iterations) break;
     Eprev = E;
 
+    // a warm start went to second order on trust: a perturbation without response() leaves its model Hessian wrong
+    // and the steps cycle at the noise, so it gets the DIIS patience and hands over to DIIS like DIIS does to it
+    if (warm) {
+      if (comm < 0.5 * patience_comm) patience_comm = comm, patience_it = it;
+      if (it - patience_it >= kPatience) {
+        if (opt.verbosity >= 1) std::printf("     commutator not halved under second order from the warm start: DIIS\n");
+        second = warm = false;
+        patience_comm = comm, patience_it = it;
+        diis.clear();
+      }
+    }
     if (second) {
       std::optional<Timer> tso(std::in_place, "second_order");
       const Trah::Outcome o = trah.step(E, C, D, F);
       tso.reset();
       if (o == Trah::Outcome::GiveUp) {
         if (opt.verbosity >= 1) std::printf("     second order: no decrease at the smallest trust radius, back to DIIS\n");
-        second = false;
+        second = warm = false;
         bestE = min_comm = inf, patience_comm = comm, patience_it = it;
         diis.clear();
       }
@@ -398,6 +437,8 @@ Result SCF::Impl::run() {
     trah.set_reference(C, D, F);
     r.lowest_hessian_eigenvalue = trah.lowest_eigenvalue();
   }
+  r.fock_builds = model.builds - builds0;
+  r.response_builds = model.responses - responses0;
 
   Wavefunction& wf = r.wfn;
   wf.nbf = n;
@@ -417,7 +458,12 @@ SCF::SCF(SCF&&) noexcept = default;
 SCF& SCF::operator=(SCF&&) noexcept = default;
 
 Options& SCF::options() { return impl_->opt; }
-void SCF::set_aux_basis(bite::Basis aux) { impl_->aux = std::move(aux); }
+void SCF::set_aux_basis(bite::Basis aux) {
+  impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
+  impl_->aux = std::move(aux);
+}
+void SCF::set_guess_basis(bite::Basis guess_basis) { impl_->guess_basis = std::move(guess_basis); }
+void SCF::set_iteration_callback(std::function<void(const IterationInfo&)> f) { impl_->on_iteration = std::move(f); }
 void SCF::set_ecp(std::vector<bite::EcpCenter> centers) { impl_->set_ecp(std::move(centers)); }
 const std::vector<bite::EcpCenter>& SCF::ecp() const { return impl_->ecp; }
 void SCF::set_guess(const Wavefunction& wfn) {
@@ -433,10 +479,15 @@ void SCF::set_guess(const Wavefunction& wfn) {
   impl_->start = wfn;
 }
 std::size_t SCF::add_perturbation(std::shared_ptr<Perturbation> p, double strength) {
+  p->strength_changed(strength);
   impl_->terms.push_back({std::move(p), strength});
   return impl_->terms.size() - 1;
 }
-void SCF::set_strength(std::size_t i, double strength) { impl_->terms.at(i).strength = strength; }
+void SCF::set_strength(std::size_t i, double strength) {
+  Term& t = impl_->terms.at(i);
+  t.strength = strength;
+  t.p->strength_changed(strength);
+}
 double SCF::strength(std::size_t i) const { return impl_->terms.at(i).strength; }
 Result SCF::run() {
   Result r = impl_->run();

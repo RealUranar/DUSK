@@ -50,6 +50,7 @@ StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, double omega) :
 
 StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega)
     : p_(std::make_unique<Impl>()) {
+  Timer tm("stored_eri_load");
   p_->exec = exec(opt, omega);
   std::string reason;
   p_->jk = bite::StoredJK::load(file, basis, p_->exec, budget(opt), &reason);

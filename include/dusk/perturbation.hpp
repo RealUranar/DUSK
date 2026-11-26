@@ -28,10 +28,15 @@ class Perturbation {
   /// Second-order solvers: write F1 = sum_kl d2E_p/dD_ij dD_kl * dD_kl for a trial density change dD and
   /// return true. The default (false) means "no response available": the term is then treated as linear in
   /// D inside the Hessian, which only slows second-order convergence, it does not change the solution.
+  /// D is always the density of the most recent evaluate(): state cached there may be used.
   virtual bool response(const Matrix& D, const Matrix& dD, Matrix& F1) {
     (void)D, (void)dD, (void)F1;
     return false;
   }
+
+  /// The strength the SCF holds this term at: called from SCF::add_perturbation, SCF::set_strength and for every
+  /// term at the start of each SCF::run(). evaluate() and response() return the unscaled E_p and its derivatives.
+  virtual void strength_changed(double strength) { (void)strength; }
 
   /// Internal state that depends on the density history (scale factors, ...) is saved before a trial step
   /// and restored if the step is rejected.

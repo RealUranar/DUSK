@@ -88,11 +88,13 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
     if (jk_sr_) ex -= 0.5 * w * bx_ * la::dot(D[s], KSacc_[s]);
   }
   double epert = 0;
+  if (with_terms) term_energies.clear();
   for (const auto& t : terms_) {
     if (!with_terms) break;
     Timer tm("perturbation_eval");
     Matrix Fp(n, n);
-    epert += t.strength * t.p->evaluate(Dt, Fp);
+    term_energies.push_back(t.p->evaluate(Dt, Fp));
+    epert += t.strength * term_energies.back();
     for (int s = 0; s < ns; ++s) la::axpy(F[s], t.strength, Fp);
   }
   const double ec = 0.5 * la::dot(Dt, Jt), E = enuc_ + e1 + ec + ex + exc + epert;

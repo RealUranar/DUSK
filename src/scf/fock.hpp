@@ -40,6 +40,7 @@ class FockModel {
   void restore_terms();
 
   int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
+  std::vector<double> term_energies;  ///< E_p of each term at the last build with terms
 
  private:
   const Matrix& H_;

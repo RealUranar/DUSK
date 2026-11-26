@@ -1,7 +1,9 @@
 #include "integrals/jk.hpp"
 #include "integrals/jk_builders.hpp"
 
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <stdexcept>
 
 #include <bite/drivers.hpp>
@@ -64,6 +66,17 @@ std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* 
   if (m == JKMethod::RI)
     return std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega),
                                        std::getenv("DUSK_RI_SINGLE") != nullptr);
+  // shortcut: only the 1/r tensor goes to Options::eri_file; give the range-separated one a file of its own when needed
+  if (m == JKMethod::Stored && !opt.eri_file.empty() && omega == 0) {
+    try {
+      return std::make_unique<StoredJK>(basis, opt, std::filesystem::path(opt.eri_file));
+    } catch (const std::runtime_error& e) {  // missing, stale or corrupt: bite says why
+      if (opt.verbosity >= 1) std::printf("     %s; computing the integrals\n", e.what());
+    }
+    auto jk = std::make_unique<StoredJK>(basis, opt);
+    jk->save(opt.eri_file);
+    return jk;
+  }
   if (m == JKMethod::Stored) return std::make_unique<StoredJK>(basis, opt, omega);
   return std::make_unique<DirectJK>(basis, opt, omega);
 }

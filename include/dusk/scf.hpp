@@ -71,7 +71,19 @@ struct Result {
   /// Lowest eigenvalue of the orbital Hessian at the solution (negative: a saddle point). NaN unless the run converged
   /// and the second-order solver was used (SecondOrder::On, or Auto after it took over).
   double lowest_hessian_eigenvalue = std::numeric_limits<double>::quiet_NaN();
+  /// J/K builds of this run(): of densities (one per iteration, plus the guess's) and of trial density changes
+  /// (second-order micro-iterations, the first-step line search, the Hessian eigenvalue above)
+  int fock_builds = 0, response_builds = 0;
   Wavefunction wfn;
+};
+
+/// What SCF::set_iteration_callback receives after each Fock build of run().
+struct IterationInfo {
+  int iteration;
+  double energy, energy_change;  ///< total energy and its change from the previous iteration
+  double commutator;             ///< max |FDS - SDF| in the orthogonal basis
+  bool second_order;             ///< the iteration is a step of the second-order solver
+  std::vector<double> perturbation_energies;  ///< E_p of each perturbation, without the strength, in add order
 };
 
 class SCF {
@@ -91,13 +103,19 @@ class SCF {
   const std::vector<bite::EcpCenter>& ecp() const;
   /// Start the next run() from these orbitals (same basis) instead of Options::guess.
   void set_guess(const Wavefunction& wfn);
+  /// Basis of the Guess::SmallBasis calculation, instead of loading Options::guess_basis by name.
+  void set_guess_basis(bite::Basis guess_basis);
+  /// Called after every Fock build of run(), before the convergence test; an empty function removes it.
+  void set_iteration_callback(std::function<void(const IterationInfo&)> f);
 
   /// Returns the index of the perturbation. May be called between runs.
   std::size_t add_perturbation(std::shared_ptr<Perturbation> p, double strength = 1.0);
   void set_strength(std::size_t index, double strength);
   double strength(std::size_t index) const;
 
-  /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals.
+  /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
+  /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on
+  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level, threads) changed in between.
   Result run();
 
   const Molecule& molecule() const;

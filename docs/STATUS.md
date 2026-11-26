@@ -1,4 +1,51 @@
-# molscf status (resume point for the coordinating session)
+# molscf / DUSK status (resume point for the coordinating session)
+
+## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
+
+The night is SPLIT with the BITE (libgtoint) session, which got the same instruction: BITE 21:00-01:30
+(hard stop 01:25), DUSK 01:30-06:30. Both sides quiet from 20:45. Lock file D:\bench_running.lock (one
+line "<owner> <start time>"): a driver waits for its start time AND for the file to be absent (10 min
+grace), creates it, deletes it at the end. From 20:45 until 06:40: START NOTHING (the hourly check-in only
+reports): no builds, no agents, no re-installs. One-shot crons: 20:10 (prepare) and 06:40 (collect).
+
+A. Preparation at 20:10 (everything CPU-heavy must be over by 20:30, the machine quiet by 20:45):
+A1. Commit whatever is finished and verified in main (round-2 work, bench table). If the DUSK/BITE rename is
+    not already done and verified, do NOT start it now: tonight's run uses the current names.
+A2. ListAgents. Every agent of this job still running: send "stop all CPU work now (no builds, tests, runs),
+    hand back an interim report, you will be resumed tomorrow morning"; wait for the hand-backs; TaskStop
+    any that has not stopped by 20:40. Kill only processes that are mine (molscf_tests, molscf_bench,
+    orca, NoSpherA2.exe started today by my agents).
+A3. Timing worktree from main HEAD, built before 20:30: `git worktree add --detach build\wt-bench HEAD`,
+    then in it `powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Preset win-clang-release -Test`
+    (fast tests must pass). If main does not build, use the already built `build\wt-idle` (f256f6b) with
+    the bench\ directory copied from main.
+A4. `python -I bench\run_bench.py --table overnight --dry` in the worktree: check the budget fits 01:30-
+    06:30 (prepared table: 4.72 h estimated; groups a occ 1.85 h, c scaling 1.64 h, b 0.39 h, d 0.40 h,
+    e 0.44 h). Then launch the driver DETACHED from the WORKTREE (W = D:\Claude_SCF\build\wt-bench):
+    `Start-Process -FilePath (Get-Command python).Source -WorkingDirectory W -WindowStyle Hidden
+     -ArgumentList '-I','-u','W\bench\run_bench.py','--table','overnight','--tag','overnight'
+     -RedirectStandardOutput W\bench\results\overnight_stdout.txt
+     -RedirectStandardError W\bench\results\overnight_stderr.txt`
+    It sleeps until 01:30 and the lock is absent, stops by 06:30; progress in
+    `W\bench\results\<date>_overnight.log`; `--resume` after an interruption. The driver uses
+    `build\win-clang-release\molscf_bench.exe` of its own tree (must exist, must not be rebuilt during the
+    run) and the NoSpherA2.exe path hard-coded in the script (check it exists). A killed driver leaves its
+    DUSK lock behind: delete by hand. Not in the table: ECP cases (bench binary never calls set_ecp).
+    The occ arm of the new table is untested: check the log shortly after 01:30 is NOT possible unattended,
+    so run ONE occ-arm smoke case before 20:30 (`--only` with an alanine occ case, `--repeats 1`,
+    `--start-at` now, `--stop-at` soon) to make sure it works. Fallback if `--table overnight` does not exist: a scheduled 01:30 start is impossible
+    with the old script, so create a one-shot cron at 01:32 that runs
+    `--table full --tag overnight --repeats 5` in the background. NEVER use `--list` on the old script.
+A5. 20:45: confirm quiet (total CPU < 5 % over a minute; name the top processes otherwise). Tell the BITE
+    session: quiet, driver waiting for 01:30 and the lock.
+B. Collection at 06:40:
+B1. Driver ended? (process gone, log says finished, D:\bench_running.lock absent or not ours). If it still
+    runs past 06:40, let the current case finish, then stop it.
+B2. `--summary` on each CSV (markdown file); copy CSVs, log and summary to main `bench\results\`.
+B3. Tell the BITE session the machine is free.
+B4. Sonnet agent writes `docs\performance.md` from the summary (median, 95 % interval, n, load; occ ratios;
+    thread scaling; memory; size scaling; dropped cases; what was not measured). Commit.
+B5. Resume paused agents (round 2, XCW port), then the rename, then report to Lukas.
 
 Plan: `C:\Users\Lukas\.claude\plans\pasted-content-id-92e3-i-want-enchanted-pelican.md`
 Rules: every integral comes from libgtoint (session "libgtoint", `D:\Claude_Integration`); stop at 85 % weekly usage;
@@ -81,6 +128,23 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   order untested; UHF RI-K with two densities and thread-count independence untested; no diffuse basis
   bundled; debug preset never built; Molden sign convention unchecked by a third-party reader.
 
+RENAME (Lukas, 2026-11-26): this library is now DUSK (DFT and Unrestricted/restricted SCF Kernel),
+GitHub https://github.com/RealUranar/DUSK.git (no remote configured yet, nothing pushed: ask Lukas which
+branch before the first push). libgtoint is being renamed to BITE (namespace `bite`, `<bite/...>`,
+`find_package(bite)`, `bite::bite`, options `BITE_*`). Plan: (1) round-2 agent finishes against the current
+install (gtoint 9ae8fb1 with the ECP quadrature fix) and is committed; (2) ONE mechanical commit
+molscf -> dusk and gtoint -> bite after libgtoint confirms BITE is verified (do not rebuild from
+D:\Claude_Integration before that message); (3) idle-window timing run on the renamed code.
+Timing worktree `build\wt-idle` (detached at f256f6b) exists and is built: delete it after the rename and
+build a fresh one. CAUTION: `run_bench.py --table full --list` RUNS benchmarks; use `--dry`.
+
+BUDGET UPDATE (Lukas, 2026-11-26 ~17:35 UTC, weekly at 78 %): "Just go for it, you can start it. Going over
+is worth it" -> step 6 (XCW port) starts now and the 85 % cap no longer stops the job; keep reporting usage.
+The hourly check-in prompt still mentions 85 %: treat that as report-only from now on.
+Step 6 RUNNING (opus): XCW port in a git worktree of NoSpherA2_TEST on local branch `dusk-xcw`; it consumes
+the library snapshot `D:\Claude_SCF\build\wt-idle` (f256f6b) and `extern\gtoint` (9ae8fb1). DO NOT delete
+or re-install either while it runs: install BITE to a NEW prefix `extern\bite`.
+
 BUDGET (2026-11-26 16:30 UTC): weekly 75 % (cap 85 %; the libgtoint session draws on the same account),
 resets 2026-11-28 10:00 UTC. Plan for the remaining ~10 points: merge the two running opus agents, one lean
 round-2 test/fix agent (sonnet), idle-window timing run. Step 6 (XCW port in NoSpherA2_TEST) starts only
@@ -119,8 +183,17 @@ PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
   Round-2 items: per-thread K is not bit-reproducible run to run (< 1e-10): make deterministic; direct-RI
   crossover calibrated on sucrose only; TRAH response stays on the density path. Wishes for libgtoint:
   `b_tensor_pairs` with a Q range, `half_transform_pairs(orb, pairs, nvec, C, Z)`.
-- RUNNING since 2026-11-26 ~17:00 (worktree): XC speed + DFT convergence defect (opus; `src\dft\`, iteration
-  logic in `scf.cpp`). ECP and RI-K both changed `scf.cpp`/`fock.cpp` since it branched: expect merge work.
+- XC rewrite + DFT convergence fix: DONE, merged (9235e38 -> f256f6b). Full suite incl. slow 11/11 on main.
+  Root cause of the 8.6 Eh rise: bare Roothaan step at iteration 2 with a 1.1 eV gap (alanine zwitterion);
+  fix = optimal damping of the first step from E's second-order model (one response build per run).
+  Alanine PBE wall 12.9 -> 1.69 s (10.2x [5.1, 20.4], loaded machine, n=5); XC itself only 1.4x on sucrose
+  (AO cache); grid build sucrose 7.6 -> 1.4 s. XC results bit-identical for 1/8 threads. Details
+  `docs\performance-xc.md`. Left: incremental XC (needs a rigorous shell-pair envelope from libgtoint),
+  Becke partition still O(N^2) per point, AO cache budget fixed at memory_mb/4.
+  Merge note: `d_from_c` is set false when the first-step damping mixes densities (coordinator's fix).
+- STEP 4 code work DONE; idle-window timing run still owed (ask libgtoint after round 2).
+- RUNNING since 2026-11-26 ~19:15 (main checkout): round-2 review/test/fix agent (sonnet). Not in its scope:
+  switching to gtoint's StoredJK (needs a libgtoint re-install, blocked until its ECP fix is announced).
   After merging: ask libgtoint for the idle window, run the full table, send ECP numbers to libgtoint.
 - libgtoint: items 1-3 committed on its main (9874f79); 4 (ECP+pnucp), 5 (COSX), 6 (J/K gradient) in
   progress in its worktrees. Promised to it: occ HF energies for def2-ECP molecules (HI, AgH, RbH) once ECP

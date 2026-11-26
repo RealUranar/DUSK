@@ -31,8 +31,12 @@ local commits per verified milestone, staged by name, no push.
 - 2026-11-26 item 3 non-symmetric K ready (uncommitted there): `ExecOptions::nonsymmetric_k` (trailing field,
   so everything must be recompiled after re-install). NOT yet re-installed: do it when the DFT and
   perturbation agents have finished.
-- Item 2 form agreed: `DensityFitter::b_tensor_packed(orb)` -> `[packed_pair_index(mu,nu)][Q]`,
-  `b_tensor_pairs(orb, shell-pair list, out)`.
+- 2026-11-26 item 2 B tensor ready (uncommitted there): `DensityFitter::b_tensor_packed(orb)` ->
+  `[packed_pair_index(mu,nu)][Q]`, `b_tensor_pairs`, `inverse_root`. Installed to `extern\gtoint-next` (NOT
+  `extern\gtoint`, which running agents use). RI-K agent (sonnet, worktree) builds against gtoint-next.
+  TODO when all running agents are merged: install the same build to `extern\gtoint`, delete gtoint-next.
+- libgtoint stopped after items 1-3 to report to Lukas; items 5, 6 wait for his go, item 4 (ECP/pnucp) for
+  his scope decision.
 
 libgtoint works in order: AO-on-grid, non-symmetric K, B tensor `[pair(mu>=nu)][Q]`
 (blocked over pair ranges), COSX potentials, ECP/pnucp (scope to be confirmed by Lukas there), 4c gradients.

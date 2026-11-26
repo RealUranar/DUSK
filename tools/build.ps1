@@ -4,7 +4,8 @@
 #>
 param(
   [string]$Preset = 'win-clang-release',
-  [switch]$Test,
+  [switch]$Test,    # fast tests only
+  [switch]$Slow,    # with -Test: the slow label as well (minutes)
   [switch]$Clean,
   [string]$CMakeArgs = ''   # e.g. '-DMOLSCF_WITH_LIBXC=OFF'
 )
@@ -50,6 +51,7 @@ function Step([string]$Name, [string]$Exe, [string]$ArgString) {
 Step 'configure' "$cmakeBin\cmake.exe" "--preset $Preset $CMakeArgs"
 Step 'build' "$cmakeBin\cmake.exe" "--build --preset $Preset"
 if ($Test) {
-  Step 'ctest' "$cmakeBin\ctest.exe" "--preset $Preset --no-tests=error"
+  $label = if ($Slow) { '' } else { '-L fast' }
+  Step 'ctest' "$cmakeBin\ctest.exe" "--preset $Preset --no-tests=error $label"
   Select-String -Path (Join-Path $LogDir "ctest.log") -Pattern "tests passed" | ForEach-Object { Write-Output $_.Line.Trim() }
 }

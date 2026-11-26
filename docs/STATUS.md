@@ -2,7 +2,32 @@
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
-STATE AT 18:40 (2026-11-26): A3 and A4 are DONE EARLY. Timing worktree `build\wt-bench` (commit 665dec6,
+STATE AT 19:30 (2026-11-26): ALL AGENTS FINISHED, nothing of this job is running except the sleeping
+benchmark driver (pid 54776). TRAH preconditioner DONE (DUSK main e85d50d; dusk-xcw a4876e68): CG on a
+cheap model Hessian with a J/K memory, ~1.8 response builds per macro step (was ~13);
+`warm_start_second_order` now defaults to true; new `Options::warm_start_eigenvalue_check` (default false).
+P1 scan J/K builds: occ 104, DUSK second-order warm 115 (was 446), DUSK DIIS warm 149 (was 367); iterations
+54 vs occ 55. Remaining gap: lambda = 0.03 waits on the energy criterion (P1 energy jitters +-2e-8 within a
+run). Not met: second-order vs DIIS on P1 agree to 2.4e-8, not 1e-8. Not verified: UHF/RI scans, NH3 cases.
+`build\wt-bench` re-checked-out at e85d50d and rebuilt at 19:26 (fast tests 11/11): this is what gets timed.
+At 20:10 only A5 remains (confirm quiet at 20:45, tell the BITE session).
+Morning list after B1-B4: push question to Lukas (remote `origin` set, nothing pushed), notes-vault
+write-up (lab-notes skill), delete the hourly cron when done, open items in docs\review-round2.md.
+
+STATE AT 19:15 (superseded where it differs): XCW follow-ups DONE and committed (DUSK main 429c81c, f0370e1, 0bfd2bd;
+D:\nos_xcw `dusk-xcw` 8252b016, now on the renamed library at D:\Claude_SCF main): builders/grid kept across
+run(), `Perturbation::strength_changed`, `SCF::set_iteration_callback`, `set_guess_basis`,
+`Options::eri_file`, `warm_start_second_order` (default false), `Result::fock_builds/response_builds`.
+P1 very_tight scan: dusk 103 it / 367 J/K builds vs occ 53 / 102; wall 7.1 s vs 6.4 s (indicative; was
+15.4 vs 8.9). NoSpherA2 ctest 1513/1513, DUSK -Test -Slow 12/12. `build\wt-idle` and `extern\gtoint` are
+DELETED (nothing refers to them). `build\wt-bench` was re-checked-out at main 0bfd2bd and rebuilt (fast
+tests 11/11); driver pid 54776 still sleeping. occ finding: occ puts the unpaired electron of a doublet into
+beta (n_alpha < n_beta), real occ behaviour.
+RUNNING since 19:10: TRAH preconditioner agent (opus; main checkout + D:\nos_xcw), told to be silent by
+20:30. 22 idle leftover NoSpherA2.exe from today's occ reference runs could not be killed (0 CPU): check
+total CPU at 20:45.
+
+STATE AT 18:40 (superseded where it differs): A3 and A4 are DONE EARLY. Timing worktree `build\wt-bench` (commit 665dec6,
 renamed DUSK/BITE code, fast tests 11/11) is built; the occ arm was smoke-tested (alanine PBE: works); the
 detached driver is running as pid 54776 and sleeping until 01:30 + lock absent; its log is
 `build\wt-bench\bench\results\2026-11-26_overnight.log` (CSV `2026-11-26_overnight.csv`). At 20:10 only A2

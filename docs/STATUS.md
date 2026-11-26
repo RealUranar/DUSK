@@ -81,13 +81,20 @@ It messages this session per item. Hourly check-in cron 6080d387 (session-only, 
   order untested; UHF RI-K with two densities and thread-count independence untested; no diffuse basis
   bundled; debug preset never built; Molden sign convention unchecked by a third-party reader.
 
+BUDGET (2026-11-26 16:30 UTC): weekly 75 % (cap 85 %; the libgtoint session draws on the same account),
+resets 2026-11-28 10:00 UTC. Plan for the remaining ~10 points: merge the two running opus agents, one lean
+round-2 test/fix agent (sonnet), idle-window timing run. Step 6 (XCW port in NoSpherA2_TEST) starts only
+after the reset unless usage stays below ~80 % after round 2. At >= 85 %: stop, delete the cron job.
+
 TIMING PROTOCOL with libgtoint (agreed 2026-11-26): the machine is shared; its agents compile and benchmark.
 No timing result counts unless taken in a coordinated idle window. Sequence: libgtoint says its agents are
 stopped -> tell it the expected duration -> run `bench\run_bench.py` full table -> tell it when finished ->
 it runs its ao_values A/B (~10 min) -> no builds from this side during its window.
-libgtoint request 7 (accepted there, after ECP): native stored-integral J/K object (several densities,
-J/K-only, nonsymmetric K, save/load with stale-file check, difference-density skipping). When it lands,
-delete molscf's `StoredJK`.
+libgtoint request 7 DELIVERED (its main 27d1df5): `gtoint/stored_jk.hpp`, `StoredJK::bytes_needed`,
+`create(basis, opt, budget, &reason)`, `contract(ndens, D, J, K, opt)`, `save`/`load` with stale-file check.
+~nbf^4 bytes. TODO (round 2, after the RI-K agent is merged since it owns `src\integrals\`): replace molscf's
+`StoredJK` by a thin wrapper over it and delete `stored_jk.cpp`. DO NOT rebuild libgtoint until its next
+message: its working tree holds the unverified ECP quadrature fix.
 
 PROTOTYPE COMPLETE (steps 2 and 3). Weekly usage 65 % at this point (cap 85 %).
 - Step 4a DONE (a0c3ef9): timers, `molscf_bench`, `bench\run_bench.py`, geometries, INDICATIVE profile in

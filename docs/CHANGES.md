@@ -5,6 +5,11 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- The level shift raises the virtual space of the orbitals of the last diagonalisation (S - S C_o C_o^T S, NoSpherA2's
+  S C_v C_v^T S), not S - S D S of the density: under damping D is a mix and not idempotent, and the shift reached into the
+  occupied space. Damping 0.8 with a 1 Eh shift (NoSpherA2's `slow_conv`): water 37 -> 26 iterations, stretched water
+  66 -> 44 (test "solver: a fixed damping eased as NoSpherA2 does"); P1 XCW lambda 0 with `slow_conv` 35 -> 27 (occ 25).
+  The ROHF shift has the same form and was left as it is (its code carries the do-not-touch warning).
 - Hand-overs to SOSCF/TRAH take their first step in the same iteration also after a difference Fock build (exact to ~1e-11
   Eh, the steps are judged at 1e-8), unless model terms were evaluated incrementally in that iteration. Alanine HF/def2-SVP
   14 -> 13 iterations.

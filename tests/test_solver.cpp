@@ -190,6 +190,7 @@ TEST_CASE("solver: level shift and damping switched off below their commutator t
 TEST_CASE("solver: a fixed damping eased as NoSpherA2 does") {
   // NoSpherA2's `slow_conv` (damping 0.8 until the DIIS error is below 1e-5): held it costs DUSK far more iterations than
   // NoSpherA2 needs (P1/sto-3g, lambda 0: 45 against 25); eased by a quarter per tenfold fall of |dE| it does not
+  int bound = 30;  // the level shift from the orbitals, not from the damped density: water 26 (37 from D), stretched 44 (66)
   for (const Molecule& mol : {water(), stretched_water()}) {
     Options o = tight();
     o.second_order = SecondOrder::Off;
@@ -204,7 +205,16 @@ TEST_CASE("solver: a fixed damping eased as NoSpherA2 does") {
     REQUIRE(eased.converged);
     CHECK(std::abs(held.energy - eased.energy) < 1e-7);
     CHECK(eased.iterations < held.iterations);
-    MESSAGE("damping 0.8: held ", held.iterations, " iterations, eased ", eased.iterations);
+    // NoSpherA2's slow_conv in full: also a level shift of 1 Eh until 1e-5
+    o.damping_eases = true;
+    o.level_shift = 1.0, o.level_shift_off = 1e-5;
+    const Result slow = run(mol, "def2-svp", o);
+    REQUIRE(slow.converged);
+    CHECK(std::abs(slow.energy - eased.energy) < 1e-7);
+    CHECK(slow.iterations <= bound);
+    bound = 50;
+    MESSAGE("damping 0.8: held ", held.iterations, " iterations, eased ", eased.iterations, "; with a level shift of 1 Eh ",
+            slow.iterations);
   }
 }
 

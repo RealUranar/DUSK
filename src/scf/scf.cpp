@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <tuple>
@@ -237,8 +238,12 @@ Result SCF::Impl::run() {
   auto diagonalise = [&](int s, const Matrix& Fs, double shift) {
     Timer tm("fock_diag");
     Matrix Fl = Fs;
-    if (shift != 0.0) {  // raise the virtual space: S (1 - D S) = S - S D S
-      const Matrix SD = la::gemm(S, false, D[s], false);
+    if (shift != 0.0) {
+      // raise the virtual space: S - S P S, P = C_occ C_occ^T of the orbitals of the last diagonalisation (NoSpherA2:
+      // S C_v C_v^T S). The density D can be a damped mix, not idempotent; S - S D S then also shifts part of the occupied
+      // space and slows the convergence
+      const bool own = C[s].rows == n && C[s].cols >= (std::size_t)nocc[s] && nocc[s] > 0;
+      const Matrix SD = la::gemm(S, false, own ? occupied_density(C[s], nocc[s]) : D[s], false);
       la::axpy(Fl, shift, S);
       la::axpy(Fl, -shift, la::gemm(SD, false, S, false));
     }

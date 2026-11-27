@@ -24,6 +24,12 @@ NoSpherA2 side (filling dusk::Input and Options from its parsed settings, callin
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
+PUSHED (Lukas: "Push it", 2026-11-27): `main` at ca1dbdc is on github.com/RealUranar/DUSK (first push,
+upstream set). Later pushes still need Lukas's word. NoSpherA2 branch `dusk-xcw` (D:\nos_xcw) PUBLISHED on
+Lukas's request: github.com/AK-Kleemiss/NoSpherA2, branch `dusk-xcw` at a4876e68 (3 commits on top of
+0781070b; master has moved to f6834f19 since; no pull request opened).
+Performance report committed (00c7a2d); notes-vault note written (vault commit c5a4bd7). No cron active.
+
 STATE AT 02:30 (2026-11-27): OVERNIGHT TIMING RUN IS OVER. Convergence check passed at 02:16 (pass 1
 complete: 544 runs 22:36-01:49; pass 2 partial: 151 runs); benchmark stopped, lock marked RELEASED, BITE
 told the machine is free, all timing crons deleted (30-min check, 06:40 collection, hourly check-in).

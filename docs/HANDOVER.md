@@ -1,0 +1,147 @@
+# DUSK handover (state of 2026-11-27)
+
+For whoever continues the work. Everything here was true at commit `ca1dbdc` plus the commit that adds this file.
+`docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
+"molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
+
+## What exists and where
+
+| Piece | Location | State |
+|---|---|---|
+| DUSK (this library) | github.com/RealUranar/DUSK, branch `main` | everything pushed |
+| BITE (integral library, formerly gtoint) | github.com/RealUranar/BITE; developed in a separate checkout | DUSK needs commit `eb8e903` or later; check that GitHub has it (its maintainer pushes only on request) |
+| XCW backend in NoSpherA2 | github.com/AK-Kleemiss/NoSpherA2, branch `dusk-xcw` (3 commits on `0781070b`) | published, no pull request, not rebased on current `master` |
+| Reference data | `tests/ref/` (occ and ORCA energies as JSON, geometries) | committed; regenerating needs occ/ORCA, running the tests does not |
+| Benchmarks | `bench/`, results in `bench/results/`, report `docs/performance.md` | committed |
+
+Layout: `include/dusk/` public headers; `src/core` (matrix helpers, molecule, timers), `src/integrals` (J/K
+back-ends over BITE: direct, stored, RI), `src/guess`, `src/scf` (driver `scf.cpp`, Fock model `fock.*`, DIIS,
+second-order solver `trah.*`, perturbations, scan), `src/dft` (grid, XC over libxc), `src/io`, `src/capi`;
+`tests/` (doctest, one executable); `tools/` (build script, reference generators); `examples/`; `bench/`.
+About 9-10k lines of C++.
+
+## Building on a fresh machine
+
+See README "Build". Things that are machine-specific and will bite:
+- `CMakePresets.json` hard-codes `D:/Claude_Integration/.mambaenv/...` (compiler, linker, Ninja, PATH).
+- `CMakeLists.txt` falls back to `D:/Claude_SCF/extern/bite` when `extern/bite` is missing (marked `shortcut:`; it
+  exists so that git worktrees of the repository can build). `extern/` is git-ignored: BITE must be installed
+  there by hand (README step 1). After a BITE update: re-install, then rebuild DUSK (everything recompiles).
+- BITE's installed package config points MKL at the environment it was built with; DUSK overrides `MKL_DIR` from
+  `DUSK_ENV_PREFIX`. One MKL (static, LP64, intel_thread) and one OpenMP runtime (libiomp5md) per process; LLVM's
+  `libomp.dll` must never be on the run-time PATH. The test executables get `libiomp5md.dll` copied next to them.
+- The debug preset uses /MD (a /MDd build cannot link the release BITE). ASan preset: `win-clang-asan`.
+- Linux and macOS have never been built. Nothing in the code is known to be Windows-only except the build
+  scripts and presets; BITE has untested placeholders for those platforms too.
+- No licence file yet: the licence of DUSK (and BITE) is undecided.
+
+## Tests
+
+`tools\build.ps1 -Preset win-clang-release -Test` runs the `fast` ctest label (11 entries, about a minute);
+`-Slow` adds the long cases. One ctest entry per doctest name prefix (`unit`, `physics`, `reference`, `jk`,
+`dft`, `perturbation`, `convergence`, `capi`, `ecp`, `hard`; a case named "slow-<suite>: ..." only runs under
+the slow label). The full slow label takes several minutes on a quiet machine and hung for hours when the
+machine was heavily loaded; running `dusk_tests.exe -tc=slow*` directly is the fallback. No test compares time.
+
+Regenerating references (only needed for new cases):
+- `tools/gen_occ_refs.py` drives occ through NoSpherA2 (`NoSpherA2.exe -occ <toml>`; the path to the exe and to
+  occ's data is hard-coded at the top). occ cannot switch density fitting off from its input, so exact-integral
+  HF references go through NoSpherA2's MP2 path; NoSpherA2 then hangs in `exit()` and the script kills it once
+  the SCF is logged (leftover idle `NoSpherA2.exe` processes are a known nuisance).
+- `tools/orca_ecp.py` needs ORCA 6.1.1 (`C:\ORCA_6.1.1\orca.exe`); `tools/convert_occ_basis.py` converts basis
+  sets and def2 ECPs from occ's `share/basis` JSON to Gaussian94 (no downloads were used anywhere).
+- `tests/ref/README.md` documents settings, grids and functional definitions of the references.
+
+## What is verified (numbers are differences DUSK minus reference)
+
+- Exact-integral HF vs occ: 24 cases (water, CH3, CH3F, ethane, NH3+, alanine; sto-3g to cc-pVTZ) within 1e-7 Eh.
+- Density-fitted HF vs occ (RI-J and RI-K, def2-universal-jkfit): -9e-11 (water), -8e-11 (ethane), -1.4e-9 (alanine).
+- DFT vs occ with RI-J, finest grids: LDA, PBE, BLYP, TPSS within 1.8e-6 Eh on 5 cases; hybrids on water
+  (RI-JK): B3LYP +4e-8, PBE0 -2e-8, wB97X +1.1e-6. r2SCAN differs by up to 3.2e-5 (ethane): DUSK is converged
+  to 2e-6 between its two finest grids, occ moves 8e-5 between its own grids - occ's grid is the likely cause,
+  not proven.
+- ECP (def2-SVP, exact RHF): vs ORCA <= 7.9e-9 Eh on HI, AgH, RbH, AuH, I2, CH3I, ICl, RbCl, iodobenzene
+  (-1.35e-9); vs occ <= 7e-8.
+- Internal: Vxc and Hessian-vector products against finite differences (<= 1.2e-8 relative), energy components
+  sum to the total, rotation/translation invariance, 1 vs 8 threads, RI-K bit-reproducible for a fixed thread
+  count, Molden output against an independent evaluator (4e-16), ASan-clean suites.
+- XCW through NoSpherA2 (branch `dusk-xcw`, `scf_backend dusk`; occ stays the default): P1 test lambda = 0
+  energy -1961.925585145 Eh (= reference); lambda scans agree with the occ backend to <= 1.2e-7 Eh at tight
+  settings; NoSpherA2 ctest 1513/1513. P1 scan cost: 54 iterations / 115 J/K builds vs occ 55 / 104.
+
+## Performance (details and caveats in `docs/performance.md`)
+
+Same basis, density fitting and thread count; SCF time DUSK / occ: sucrose (45 atoms) HF 0.93, PBE 0.72, B3LYP
+0.79 at 8 threads, r2SCAN 0.84 at 24; alanine HF 1.13 (1.56 at 24 threads), PBE 0.72, B3LYP 0.91, r2SCAN 0.67.
+Neither program gains beyond 8 threads on an i9-13900 (8 P + 16 E cores); DUSK is best at 12-16. Background
+load was 6-13 % during the run; DFT grids differ between the programs.
+
+How to time: `bench/README.md`. `python -I bench\run_bench.py --table overnight --dry` shows the plan,
+`--start-at`/`--stop-at`/`--resume` control a run, `--only` filters on the case id (last column of `--list`),
+`bench/conv_check.py <results dir>` says whether the intervals are tight enough to stop,
+`bench/analyse_overnight.py` rebuilds the report tables. The development machine was shared with BITE's
+benchmarks: the two sides took turns and used a lock file `D:\bench_running.lock` (first word RELEASED = free).
+House rules that were followed: every comparison with a 95 % interval and n, same-sitting interleaved A/B only,
+a difference inside the noise is "no difference".
+
+## Open work, most useful first
+
+1. **XC build**: DUSK's own density and Vxc assembly loops are 61 % (PBE) to 83 % (r2SCAN) of a DFT run on
+   sucrose (`src/dft/xc.cpp`). Next step written up in `docs/performance-xc.md`: incremental XC with a rigorous
+   per-block bound, which needs a shell-pair envelope max|chi_mu chi_nu| from BITE (asked for, not delivered).
+   The Becke partition is still O(N_atom^2) per point; the AO cache budget is a fixed `memory_mb / 4`.
+2. **RI-K**: dgemm/dsyrk are 69 % of density-fitted HF on sucrose (`src/integrals/ri_jk.cpp`). BITE has two
+   requests in its `docs/optimization-backlog.md` (a half-transform over shell pairs; a Q range for the tensor).
+   The second-order solver's response builds still use the density path, not occupied orbitals.
+3. **Thread scaling**: nothing gains beyond 8 threads; `ri_j` gains 1.4x from 1 to 8, Fock diagonalisation does
+   not scale. Per-section, per-thread-count data: group c in `bench/results/2026-11-26_overnight.csv`.
+4. **Small-molecule HF** is slower than occ (fixed costs: guess, B-tensor set-up, diagonalisation).
+5. **XCW**: the P1 energy jitters by about +-2e-8 Eh within a run (source not found: XCW evaluation or build),
+   which costs iterations at tight convergence; the 115-vs-104 build gap is mostly that. NoSpherA2 settings
+   without a DUSK equivalent: damp, shift, diis_damping, diis_shift, slow/fast_conv, check_hessian,
+   hessian_df_basis, GPU Fock. The GPU build of the branch was never compiled.
+6. **Robustness**: two centres 0.05 A apart (forced linear dependence) do not converge in 100 iterations;
+   UHF has no instability following (stretched water lands on a saddle, lowest Hessian eigenvalue -0.61).
+7. **Review leftovers** (`docs/review-round2.md`, section "left"): exceptions inside OpenMP regions terminate the
+   process; per-thread RI-K buffers are not counted against `memory_mb`; the SAD density cache is keyed by Z
+   only; `set_basis_directory` races with `load_basis`; under the second-order solver `level_shift`, `damping`
+   and the DIIS options are ignored silently; `electric_field`/`point_charges` created before `set_ecp` use Z
+   instead of the effective charge.
+8. **Not implemented**, with what BITE already offers for it: nuclear gradients (`coulomb_4c_gradient`,
+   3-centre and ECP gradients), X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
+   functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
+   part), a shared-library build (the Python ctypes sketch in the README is untested), Fortran bindings,
+   Linux/macOS.
+9. **Not verified**: def2-TZVP ECP numerics (only the data conversion was checked), a full SCF on a lanthanide,
+   the meaning of the Molden `[Pseudo]` field as written, I2 PBE (+3.8e-5 vs occ, unexplained), unrestricted
+   and density-fitted scans with the new second-order preconditioner, meta-GGA response other than r2SCAN,
+   anything above 108 atoms, ECP timings (the bench binary never attaches an ECP; BITE's ECP has no screening).
+
+Deliberate limits in the code are marked `// shortcut: <limit>, <when to upgrade>`; `git grep "shortcut:"`
+lists them all.
+
+## Findings about other programs (worth knowing, not DUSK bugs)
+
+- occ converges I2 at 2.666 A (RHF/def2-SVP) to an excited closed-shell state 0.22 Eh above the ground state.
+- occ puts the unpaired electron of a doublet into beta (n_alpha < n_beta), so occ-based XCW wavefunctions of
+  radicals carry negative spin density; energies are unaffected.
+- occ's SCF thresholds cannot be set from its input (|dE|/E < 1e-6, commutator 1e-5); its default basis
+  functions are cartesian unless `spherical = true` is set.
+- NoSpherA2's `gen_auto_aux` uses `gaussian_int(2l+2)`, which makes the effective exponent constant; DUSK's port
+  uses `2l+3`. Flagged as a possible NoSpherA2 bug, not checked against the AutoAux paper.
+- occ and BITE order spherical functions identically (m = -l..l, p as y z x): no index or sign map is needed
+  between NoSpherA2/occ and DUSK, only row-/column-major copies and occ's factor 1/2 on the density.
+
+## Working with BITE
+
+BITE is a separate project with its own maintainer. The rule set by the owner: every integral DUSK needs is
+implemented in BITE, never in DUSK. Requests go to BITE's maintainer with an exact signature and layout; its
+`docs/STATUS.md` and `docs/optimization-backlog.md` track them. Delivered for DUSK so far: AO values on grids,
+non-symmetric K, the fitted three-index tensor (packed and per shell pair), ECP integrals and gradients, pnucp,
+point potentials for COSX, the four-centre J/K gradient, the stored-integral J/K object.
+
+## Conventions used in this repository
+
+Commits: files staged by name, one logical change each; pushes only when the owner says so. Tests are never
+weakened to pass; a failure is reported with its output. `docs/literature.md` is the method survey the design
+started from; `docs/conventions.md` is the user-facing reference and was checked against the code.

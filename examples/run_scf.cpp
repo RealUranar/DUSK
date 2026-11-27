@@ -14,6 +14,8 @@ int main(int argc, char** argv) {
   int i = 3;
   dusk::Options opt;
   if (i < argc && std::string(argv[i]) == "uhf") opt.reference = dusk::Reference::Unrestricted, ++i;
+  if (const char* v = std::getenv("DUSK_VERBOSITY")) opt.verbosity = std::atoi(v);  // 2: section timers
+  if (const char* v = std::getenv("DUSK_THREADS")) opt.threads = std::atoi(v);
   const int charge = i < argc ? std::atoi(argv[i++]) : 0;
   const int mult = i < argc ? std::atoi(argv[i++]) : 1;
   try {

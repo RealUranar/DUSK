@@ -9,6 +9,9 @@
 
 namespace dusk::la {
 
+/// eigh (also inside solve_fock and orthogonalizer) and lstsq up to this dimension run with one MKL thread (linalg.cpp).
+inline constexpr std::size_t kSerialDim = 1000;
+
 /// op(A) op(B), op = transpose when the flag is set.
 Matrix gemm(const Matrix& A, bool transA, const Matrix& B, bool transB);
 

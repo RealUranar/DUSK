@@ -5,6 +5,10 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- DFT grid: the Becke cell products visit the other atoms nearest-first and stop below 1e-30, instead of the full O(natom^2)
+  product per point. Sucrose level 3: point count, weight sum and a smooth integral equal to 16 digits (test "dft: Becke
+  weights of sucrose ..."); gly15 (108 atoms) grid build 5.44 -> 1.74 s at level 3, 2.69 -> 0.86 s at level 2 (test
+  "slow-dft: grid build time of gly15", report only; measured beside another 12-thread job).
 - An exception inside the XC quadrature or the RI-K half transform (bad_alloc of a per-thread buffer, a throwing XC
   body) reaches the caller of `SCF::run` instead of terminating the process (`src\core\omp_exceptions.hpp`; review-round2
   item 9). The XC loop also clears its per-block flag before each block, so a failed block cannot be scattered from a

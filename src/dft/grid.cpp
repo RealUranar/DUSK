@@ -257,24 +257,31 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
 #pragma omp parallel num_threads(threads > 0 ? threads : omp_get_max_threads())
   {
     std::vector<double> d(na), P(na);
+    std::vector<std::size_t> near(na);
 #pragma omp for schedule(static)
     for (std::ptrdiff_t k = 0; k < ncand; ++k) {
       const double* p = &cxyz[3 * k];
       for (std::size_t j = 0; j < na; ++j) {
         const auto& q = mol.atoms[j].position;
         d[j] = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+        near[j] = j;
       }
-      // shortcut: full Becke product, O(natom^2) per point, no SSF/distance cutoff; gly15 (108 atoms) still spends
-      // 12.7 s here at 8 threads (89 s serial): upgrade to a neighbour cutoff for > ~100 atoms
+      // the cell product of atom i2 over the other atoms, nearest to the point first: a far atom's product falls below
+      // 1e-30 after a few factors (s(mu) ~ 1e-7 at mu = 0.9) and is not refined further. That moves sum by < 1e-30 per
+      // atom against the products of the atoms near the point, and a weight cw P / sum that small is dropped below anyway.
+      // Was the full O(natom^2) product per point; sucrose's grid is unchanged to 16 digits (test "dft: Becke weights")
+      std::sort(near.begin(), near.end(), [&](std::size_t a, std::size_t b) { return d[a] < d[b]; });
       double sum = 0;
       for (std::size_t i2 = 0; i2 < na; ++i2) {
-        P[i2] = 1;
-        for (std::size_t j = 0; j < na && P[i2] > 0; ++j) {
+        double Pi = 1;
+        for (std::size_t o = 0; o < na && Pi > 1e-30; ++o) {
+          const std::size_t j = near[o];
           if (j == i2) continue;
           const double mu = (d[i2] - d[j]) * rinv[i2 * na + j];
-          P[i2] *= becke_s(mu + aij[i2 * na + j] * (1 - mu * mu));
+          Pi *= becke_s(mu + aij[i2 * na + j] * (1 - mu * mu));
         }
-        sum += P[i2];
+        P[i2] = Pi;
+        sum += Pi;
       }
       wt[k] = cw[k] * P[catom[k]] / sum;
     }

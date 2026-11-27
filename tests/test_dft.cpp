@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +11,7 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "dft/grid.hpp"
 #include "dft/xc.hpp"
 
 using namespace dusk;
@@ -61,6 +63,42 @@ std::string field(const std::string& obj, const std::string& key) {
 }
 
 }  // namespace
+
+constexpr std::size_t kSucrosePoints = 453746;
+constexpr double kSucroseSumW = 1.237842418106797e+05, kSucroseSumG = 4.278503403973843e+02;
+
+TEST_CASE("dft: Becke weights of sucrose equal those of the full O(N^2) cell products") {
+  // the cell products skip the far atoms once they are below 1e-30 (nearest atoms first): pinned to the point count, the
+  // weight sum and a smooth integral of the grid the full product gave (DUSK c1d4b75, 2026-11-27)
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR).parent_path() / "bench" / "geom" / "sucrose.xyz");
+  const dft::Grid g = dft::make_grid(mol, 3, 0);
+  double sw = 0, sg = 0;
+  for (std::size_t k = 0; k < g.size(); ++k) {
+    sw += g.w[k];
+    for (const auto& a : mol.atoms) {
+      double r2 = 0;
+      for (int c = 0; c < 3; ++c) r2 += (g.xyz[3 * k + c] - a.position[c]) * (g.xyz[3 * k + c] - a.position[c]);
+      sg += g.w[k] * std::exp(-0.7 * r2);
+    }
+  }
+  char line[160];
+  std::snprintf(line, sizeof line, "sucrose level 3: %zu points, sum w %.15e, sum w g %.15e", g.size(), sw, sg);
+  MESSAGE(line);
+  CHECK(g.size() == kSucrosePoints);
+  CHECK(std::abs(sw / kSucroseSumW - 1) < 1e-12);
+  CHECK(std::abs(sg / kSucroseSumG - 1) < 1e-12);
+}
+
+TEST_CASE("slow-dft: grid build time of gly15, 108 atoms (report only)") {
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR).parent_path() / "bench" / "geom" / "gly15.xyz");
+  for (int level : {2, 3}) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const dft::Grid g = dft::make_grid(mol, level, 0);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("gly15 grid level ", level, ": ", g.size(), " points in ", s, " s");
+    CHECK(g.size() > 0);
+  }
+}
 
 TEST_CASE("dft: Lebedev rules and grid quadrature") {
   for (int n : {50, 110, 194, 302, 434, 1454}) {

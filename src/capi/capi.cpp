@@ -328,7 +328,11 @@ ptrdiff_t dusk_add_point_charges(dusk_scf* scf, size_t ncharge, const double* ch
 
 int dusk_set_strength(dusk_scf* scf, size_t index, double strength) {
   return guard([&] {
-    need(scf).scf->set_strength(index, strength);  // out_of_range -> DUSK_ERR_FAILED
+    try {
+      need(scf).scf->set_strength(index, strength);
+    } catch (const std::out_of_range&) {
+      bad("perturbation index " + std::to_string(index) + " out of range");
+    }
     return 0;
   });
 }

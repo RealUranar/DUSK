@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 #include "doctest.h"
 
@@ -216,7 +217,8 @@ TEST_CASE("capi: errors do not crash and leave a message") {
   Handle h{create(mol, "sto-3g")};
   REQUIRE(h.p);
   CHECK(dusk_get_matrix(h.p, DUSK_Q_D, 0, nullptr, 0) == DUSK_ERR_NO_RESULT);
-  CHECK(dusk_set_strength(h.p, 5, 1.0) < 0);
+  CHECK(dusk_set_strength(h.p, 5, 1.0) == DUSK_ERR_INVALID_ARGUMENT);  // the header's promise (review-round2 item 15)
+  CHECK(std::string(dusk_last_error()).find("out of range") != std::string::npos);
 }
 
 TEST_CASE("capi: options struct from an older caller keeps defaults for the missing tail") {

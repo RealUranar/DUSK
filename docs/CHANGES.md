@@ -5,6 +5,8 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- C API: `dusk_set_strength` with an index out of range returns `DUSK_ERR_INVALID_ARGUMENT`, as `dusk.h` says (was
+  `DUSK_ERR_FAILED`; review-round2 item 15). Test "capi: errors do not crash and leave a message".
 - SAD guess: the atomic densities are cached per element, shell set and ECP instead of per element. Two atoms of one
   element with different shells (a per-atom basis through `BasisInput::atoms`) shared one block: the second got the
   first's density, and read past its end when its block was larger (review-round2 item 11). Test "input: atoms of one

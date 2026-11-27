@@ -739,8 +739,10 @@ Result SCF::Impl::run() {
         Dprev.clear(), dDprev.clear();
         alpha = 0;
         // NoSpherA2's fresh start: natural orbitals that reproduce the density this iteration's Fock matrix was built
-        // from in full take their first step now; otherwise the next iteration builds it at them
-        bool fresh = !worse && model.last_full;
+        // from take their first step now; otherwise the next iteration builds it at them. NoSpherA2 asks for a full
+        // build; a difference build is exact to ~1e-11 Eh here (alanine HF), far below the 1e-8 the steps are judged by,
+        // but model terms evaluated incrementally in this DIIS iteration (exact_evaluation(false)) are not
+        bool fresh = !worse && (terms.empty() || model.exact_terms);
         for (int s = 0; s < ns && fresh; ++s) {
           Matrix d = D[s];
           la::axpy(d, -1.0, Dbuilt[s]);

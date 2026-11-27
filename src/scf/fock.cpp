@@ -41,7 +41,6 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   const double w = uhf_ ? 1.0 : 2.0;  // restricted: the stored spin density stands for both spins
   const bool occ = Cocc && jk_->prefers_orbitals() && (!jk_sr_ || jk_sr_->prefers_orbitals());
   full = full || occ;
-  last_full = full;
   std::vector<Matrix> dd = D, J, K, KS;
   if (!full)
     for (int s = 0; s < ns; ++s) la::axpy(dd[s], -1.0, Dbuilt_[s]);

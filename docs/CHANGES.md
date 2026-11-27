@@ -5,11 +5,15 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- Hand-overs to SOSCF/TRAH take their first step in the same iteration also after a difference Fock build (exact to ~1e-11
+  Eh, the steps are judged at 1e-8), unless model terms were evaluated incrementally in that iteration. Alanine HF/def2-SVP
+  14 -> 13 iterations.
 - The eigensolvers of the SCF step (`la::eigh`, also inside `solve_fock`, and `la::lstsq`) run with one MKL thread up to
   dimension 1000 (`la::kSerialDim`; `DUSK_SERIAL_DENSE=<dim>` overrides it for measurements). Threaded dsyevd waits at every
   barrier: sucrose HF/def2-SVP at 8 threads, diagonalisations of one run 2.15 s threaded, 0.12 s serial (measured on a host
   loaded by another job); the gemms stay threaded (they gain: 0.21 s against 0.30 s serial). NoSpherA2's SCF runs these serial
-  too. `examplesun_scf` reads `DUSK_VERBOSITY` and `DUSK_THREADS`.
+  too. `examples
+un_scf` reads `DUSK_VERBOSITY` and `DUSK_THREADS`.
 - DFT grid: the Becke cell products visit the other atoms nearest-first and stop below 1e-30, instead of the full O(natom^2)
   product per point. Sucrose level 3: point count, weight sum and a smooth integral equal to 16 digits (test "dft: Becke
   weights of sucrose ..."); gly15 (108 atoms) grid build 5.44 -> 1.74 s at level 3, 2.69 -> 0.86 s at level 2 (test

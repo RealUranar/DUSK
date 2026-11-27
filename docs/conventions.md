@@ -72,14 +72,17 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   `gradient_norm` / `commutator_ao` switch to NoSpherA2's measures (norm of the occupied-virtual Fock block, 2 |F_vo| restricted,
   sqrt of the summed squares of both spins unrestricted; max |FDS - SDF| in the AO basis); the commutator measure then also drives
   every commutator gate. `Result::criteria` holds the five values of the last iteration.
-- Solver: `adiis` (ADIIS while the commutator is above `adiis_threshold`, then CDIIS), `diis_size`, `damping` in [0,1) (0 = dynamic
-  damping when the energy rises), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian
+- Solver: `adiis` (ADIIS while the commutator is above `adiis_threshold`, then CDIIS), `diis_size`, `damping` in [0,1): NoSpherA2's dynamic
+  damping (`damping_eases`, default): the set value, times 0.75 each time |dE| has fallen tenfold, off once |dE| is below
+  10 x the energy threshold or the commutator below `damping_off`; `damping_eases = false` holds it. 0 = no set damping,
+  then DUSK's own damping on energy rises and sloshing densities (not in NoSpherA2), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian
   when DIIS stalls) | On. Under `On`, `level_shift`, `damping`, `diis_size` and `adiis` are not used. `incremental_fock`,
   `full_rebuild_every` >= 1.
 - `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT). `verbosity` 0 | 1 | 2.
 - Invalid values (`full_rebuild_every = 0`, `damping >= 1`, `memory_mb <= 0`, ...) throw `std::invalid_argument` from `run()`; through
   the C interface a rejected enum leaves the live options unchanged.
-- NoSpherA2 solver features (all off by default; with the defaults a run does what it did before them, except the two "always on" items):
+- NoSpherA2 solver features. Default since 2026-11-27: NoSpherA2's ladder Roothaan < DIIS < SOSCF < TRAH (`soscf`, `second_order =
+  Auto`, `warm_start_second_order`) and its dynamic damping (`damping_eases`); the others are off by default:
   - `stability_check`: after convergence, Davidson for the lowest orbital Hessian eigenvalue (3 seeded starts, at most 40 response
     builds, residual 1e-3, stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
     0.1, 0.2, 0.4, 0.8 along the eigenvector (the other sign if the first rises), the run goes on from the lowest point as from a
@@ -90,7 +93,10 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
     without shift or damping, all criteria judged again (density change = that Roothaan step). It counts as an iteration and the
     iteration callback sees it (`IterationInfo::confirmation`). The returned C and eps are canonical, D is the density of C, and
     E and F belong to the density before that step (they differ by the convergence threshold). Not confirmed: on as a warm start.
-  - `soscf` (`soscf_start` 3.3e-3): L-BFGS steps on the orbital rotations, the ladder DIIS < SOSCF < second order. `second_order_start`
+  - `soscf` (default on, `soscf_start` 3.3e-3): L-BFGS steps on the orbital rotations, the ladder DIIS < SOSCF < second order. A
+    hand-over whose natural orbitals reproduce the density of a full Fock build takes its first step in that iteration
+    (NoSpherA2's fresh start). Measured cost against DIIS alone on small-gap DFT (alanine zwitterion, def2-SVP, RI):
+    PBE 18 against 16 iterations, B3LYP 16 against 14; P1 XCW (HF, sto-3g) is on a par with NoSpherA2's own SCF. `second_order_start`
     hands over to second order at a commutator threshold (NoSpherA2 without SOSCF). Hand-overs to SOSCF or second order (from
     DIIS, or from SOSCF giving up) start from the natural orbitals of the lowest-energy density of the run, semicanonical in the current Fock matrix (this replaces the
     earlier start from the orbitals of the lowest-energy iteration, also with the defaults).
@@ -131,7 +137,7 @@ What reproduces NoSpherA2's `SCF_solver` (`Src\core\xcw\SCF_solver.*`, settings 
 | `stability_check` | `stability_check = true` |
 | `broken_symmetry [angle]` | `broken_symmetry = angle` |
 | `nodiis` | `diis_size = 1` (with the optimal-damping line search every step) |
-| default ladder DIIS < SOSCF < TRAH | `soscf = true`, `second_order = Auto` |
+| default ladder DIIS < SOSCF < TRAH | the defaults (`soscf = true`, `second_order = Auto`) |
 | `nososcf` | `soscf = false`, `second_order_start = 3.3e-3` |
 | `notrah` | `second_order = Off` |
 | `rohf` (EXPERIMENTAL) | `reference = RestrictedOpen` (EXPERIMENTAL) |

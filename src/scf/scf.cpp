@@ -373,6 +373,7 @@ Result SCF::Impl::run() {
   bool qn_gave_up = false;  // SOSCF gave up: the next DIIS iteration does not hand back to it (NoSpherA2)
   // the stabilisers of this run: the options, raised by a rescue, each off for good below its commutator threshold
   double shift = opt.level_shift, fixed_damp = opt.damping, shift_off = opt.level_shift_off, damp_off = opt.damping_off;
+  double ease_ref = -1;  // |dE| at the last easing of a fixed damping (damping_eases), < 0 before the first
   const bool to_second = opt.second_order != SecondOrder::Off;
 
   auto passes = [&](const Criteria& q) {
@@ -608,7 +609,9 @@ Result SCF::Impl::run() {
         diis.clear();
       }
     }
-    if (second) {
+    // one second-order step and one SOSCF step from the orbitals C with D, F and E built from them; second_step returns
+    // true when the run ends (TRAH stalled)
+    auto second_step = [&]() {
       if (opt.check_hessian && !checked) {
         Timer tso("second_order");
         checked = true;
@@ -631,16 +634,16 @@ Result SCF::Impl::run() {
           // F, the components and the energy at the orbitals handed back, not at the rejected trial
           model.exact_terms = true;
           r.energy = model.build(D, true, F, &r.components);
-          break;
+          return true;
         }
         if (opt.verbosity >= 1) std::printf("     second order: no decrease at the smallest trust radius, back to DIIS\n");
         second = warm = false;
         bestE = min_comm = inf, patience_comm = comm, patience_it = it;
         diis.clear();
       }
-      continue;
-    }
-    if (soscf_on) {
+      return false;
+    };
+    auto soscf_step = [&]() {
       if (E < bestE) bestE = E, bestC = C, bestD = D;  // the accepted SOSCF steps, for the hand-over below
       std::optional<Timer> tqn(std::in_place, "soscf");
       const Soscf::Outcome o = qn.step(E, it, C, F);
@@ -649,7 +652,7 @@ Result SCF::Impl::run() {
         Dprev = D, dDprev = dD;
         for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
         d_from_c = true;
-        continue;
+        return;
       }
       // NoSpherA2: SOSCF giving up hands its last accepted orbitals to the second-order solver, or back to DIIS
       soscf_on = false;
@@ -666,6 +669,13 @@ Result SCF::Impl::run() {
       d_from_c = true;
       Dprev.clear(), dDprev.clear();
       alpha = 0;
+    };
+    if (second) {
+      if (second_step()) break;
+      continue;
+    }
+    if (soscf_on) {
+      soscf_step();
       continue;
     }
 
@@ -690,6 +700,7 @@ Result SCF::Impl::run() {
       fixed_damp = 1 - (1 - opt.damping) / k2;
       shift_off = (opt.level_shift_off > 0 ? opt.level_shift_off : 1e-2) / k10;
       damp_off = (opt.damping_off > 0 ? opt.damping_off : 1e-3) / k10;
+      ease_ref = -1;
       if (opt.verbosity >= 1)
         std::printf("     energy %.3f Eh above its lowest: rescue %d/%d from the lowest point, level shift %.2f, damping %.2f until "
                     "commutator %.0e / %.0e\n", E - bestE, r.rescues, opt.rescues, shift, fixed_damp, shift_off, damp_off);
@@ -719,13 +730,24 @@ Result SCF::Impl::run() {
                       to == To::Second ? "second-order" : "quasi-Newton (SOSCF)", worse ? "best" : "current");
         // from the natural orbitals of the lowest density of the run, not from wherever DIIS left the orbitals (which
         // can be far uphill), nor from orbitals whose density the damping never used
-        natural_start(worse ? bestD : std::vector<Matrix>(D));
+        const std::vector<Matrix> Dbuilt = D;
+        natural_start(worse ? bestD : Dbuilt);
         d_from_c = true;
         if (to == To::Second) second = used_second = true, trah.reset();
         else soscf_on = true, ++soscf_entries, qn.reset();
         diis.clear();
         Dprev.clear(), dDprev.clear();
         alpha = 0;
+        // NoSpherA2's fresh start: natural orbitals that reproduce the density this iteration's Fock matrix was built
+        // from in full take their first step now; otherwise the next iteration builds it at them
+        bool fresh = !worse && model.last_full;
+        for (int s = 0; s < ns && fresh; ++s) {
+          Matrix d = D[s];
+          la::axpy(d, -1.0, Dbuilt[s]);
+          fresh = la::maxabs(d) < 1e-10;
+        }
+        if (fresh && to == To::Second && second_step()) break;
+        if (fresh && to == To::Soscf) soscf_step();
         continue;
       }
     }
@@ -737,6 +759,16 @@ Result SCF::Impl::run() {
     if (fixed_damp > 0 && comm < damp_off) {
       fixed_damp = 0;
       if (opt.verbosity >= 1) std::printf("     damping off\n");
+    }
+    // NoSpherA2's dynamic_damping of a fixed damping: eased by a quarter whenever |dE| has fallen tenfold
+    if (opt.damping_eases && fixed_damp > 0 && it > 1) {
+      const double adE = std::abs(dE);
+      if (ease_ref < 0) ease_ref = adE;
+      else if (adE < ease_ref / 10) {
+        ease_ref = adE;
+        fixed_damp = adE < 10 * c.energy ? 0.0 : 0.75 * fixed_damp;
+        if (opt.verbosity >= 1) std::printf("     damping %s\n", fixed_damp > 0 ? std::to_string(fixed_damp).c_str() : "off");
+      }
     }
     // Dynamic damping: on when the energy rises or the density sloshes (each repeat halves the undamped share, as
     // NoSpherA2's rescue does), halved by every iteration that lowers the energy, off once |dE| is near the energy

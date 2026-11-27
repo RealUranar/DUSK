@@ -5,6 +5,18 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- SOSCF: the L-BFGS seed diag(h)^-1 is scaled every step by gamma = s.y / y.diag(h)^-1.y of the newest curvature pair
+  (Nocedal & Wright 7.20); NoSpherA2's SOSCF does not scale it. Alanine zwitterion def2-SVP RI: PBE 23 -> 18 iterations,
+  B3LYP 19 -> 16; hard HF cases: methyl/TZVP 15 -> 14, TiO 29 -> 27, stretched water 18 -> 19, O2 and F- unchanged.
+- DEFAULT CHANGE: NoSpherA2's ladder Roothaan < DIIS < SOSCF < TRAH is the standard (`Options::soscf` now true). A cold
+  start hands over to SOSCF once the commutator is below 3.3e-3, to TRAH when SOSCF gives up or DIIS is stuck or lost; warm
+  starts go to TRAH. Hand-overs whose natural orbitals reproduce the density of a full Fock build take their first step in
+  the same iteration (saves one Fock build per hand-over). Cost against DIIS alone, alanine zwitterion def2-SVP RI: PBE 18
+  vs 16 iterations, B3LYP 16 vs 14 (test "convergence: alanine ..." pins both). `soscf = false` gives the old behaviour.
+- DEFAULT CHANGE: a set `damping` follows NoSpherA2's dynamic damping (`Options::damping_eases`, default true): times
+  0.75 per tenfold fall of |dE|, off below 10 x the energy threshold or at `damping_off`. Damping 0.8 (NoSpherA2's
+  `slow_conv`): 45 -> 25 iterations on water, 45 -> 24 on stretched water (test "solver: a fixed damping eased as NoSpherA2
+  does"); P1 XCW lambda 0 with `slow_conv` 45 -> 35 (NoSpherA2's own SCF 25). Also in the C API (`damping_eases`).
 - C API: `dusk_set_strength` with an index out of range returns `DUSK_ERR_INVALID_ARGUMENT`, as `dusk.h` says (was
   `DUSK_ERR_FAILED`; review-round2 item 15). Test "capi: errors do not crash and leave a message".
 - SAD guess: the atomic densities are cached per element, shell set and ECP instead of per element. Two atoms of one

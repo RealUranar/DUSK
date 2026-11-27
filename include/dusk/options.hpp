@@ -55,7 +55,7 @@ struct Options {
   int diis_size = 8;               ///< stored Fock/error pairs
   bool adiis = true;               ///< ADIIS while the commutator is above adiis_threshold, CDIIS below
   double adiis_threshold = 1e-1;
-  double damping = 0.0;            ///< fixed density damping factor in [0,1); 0 = dynamic damping only when the energy rises
+  double damping = 0.0;            ///< density damping in [0,1), eased as in NoSpherA2 (damping_eases); 0 = DUSK's damping only on energy rises
   double level_shift = 0.0;        ///< hartree, added to the virtual orbitals
   SecondOrder second_order = SecondOrder::Auto;
   /// With SecondOrder::Auto, a run that starts from orbitals (a previous run of the same SCF object, SCF::set_guess)
@@ -69,9 +69,10 @@ struct Options {
   /// also for a run that started from orbitals; false: skipped there, such a run follows a converged neighbour.
   bool warm_start_eigenvalue_check = false;
 
-  // Solver features of NoSpherA2's SCF_solver, off by default; docs/conventions.md lists the values that reproduce
-  // NoSpherA2. Taken over without an option: hand-overs start from natural orbitals, stalled TRAH -> DIIS hand-offs end
-  // the run, the trust radius carries into the next run.
+  // Solver features of NoSpherA2's SCF_solver; docs/conventions.md lists the values that reproduce NoSpherA2. On by
+  // default: its ladder Roothaan < DIIS < SOSCF < TRAH (soscf, second_order = Auto, warm_start_second_order) and its
+  // dynamic damping (damping_eases). Taken over without an option: hand-overs start from natural orbitals, stalled
+  // TRAH -> DIIS hand-offs end the run, the trust radius carries into the next run.
   /// After the run converged: the lowest eigenvalue of the orbital Hessian (Davidson, at most 40 response builds) into
   /// Result::lowest_hessian_eigenvalue, also after a DIIS-only run. A saddle point (eigenvalue < -1e-4) is followed:
   /// the orbitals rotate along its eigenvector by 0.1, 0.2, 0.4, 0.8 (the other sign if the first step rises) while the
@@ -82,10 +83,11 @@ struct Options {
   /// without shift or damping; every criterion is judged again, the orbitals returned are canonical. Not confirmed:
   /// the run goes on from those orbitals as from a warm start.
   bool confirm_convergence = false;
-  /// Quasi-Newton (L-BFGS) steps on the orbital rotations once the commutator is below soscf_start, one Fock build per
-  /// step. A step that raises the energy is halved once; a second rise, or a gradient not halved in 8 steps, hands the
-  /// orbitals to the second-order solver (DIIS under SecondOrder::Off). At most three entries per run.
-  bool soscf = false;
+  /// The SOSCF rung of NoSpherA2's ladder (default): quasi-Newton (L-BFGS) steps on the orbital rotations once the
+  /// commutator of a cold start is below soscf_start, one Fock build per step. A step that raises the energy is halved
+  /// once; a second rise, or a gradient not halved in 8 steps, hands the orbitals to the second-order solver (DIIS under
+  /// SecondOrder::Off). At most three entries per run. false: DIIS until stuck or lost, then second order.
+  bool soscf = true;
   double soscf_start = 3.3e-3;
   /// SecondOrder::Auto also hands over to the second-order solver once the commutator is below this (NoSpherA2 without
   /// SOSCF: its soscf_start, 3.3e-3); 0: only when DIIS is stuck or lost, or SOSCF gives up.
@@ -98,6 +100,10 @@ struct Options {
   /// The commutator below which level_shift, and a fixed `damping`, are switched off for the rest of the run; 0 keeps them on.
   double level_shift_off = 0.0;
   double damping_off = 0.0;
+  /// NoSpherA2's dynamic damping of a set `damping` (also a rescue's): times 0.75 each time |dE| has fallen tenfold since
+  /// the last easing (the second iteration sets the first reference), off once |dE| < 10 x convergence.energy or the
+  /// commutator is below damping_off. false: held at its value until damping_off.
+  bool damping_eases = true;
   /// The alpha HOMO and LUMO of the guess of a UHF run with nalpha = nbeta rotated by this angle (degrees, ORCA's
   /// GuessMix), so the run can leave the spin-symmetric solution; 0 = off. Not applied to a run started from orbitals.
   double broken_symmetry = 0.0;

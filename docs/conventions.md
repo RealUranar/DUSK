@@ -96,7 +96,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   - `soscf` (default on, `soscf_start` 3.3e-3): L-BFGS steps on the orbital rotations, the ladder DIIS < SOSCF < second order. A
     hand-over whose natural orbitals reproduce the density of a full Fock build takes its first step in that iteration
     (NoSpherA2's fresh start). Measured cost against DIIS alone on small-gap DFT (alanine zwitterion, def2-SVP, RI):
-    PBE 18 against 16 iterations, B3LYP 16 against 14; P1 XCW (HF, sto-3g) is on a par with NoSpherA2's own SCF. `second_order_start`
+    PBE 23 against 16 iterations, B3LYP 19 against 14; P1 XCW (HF, sto-3g) is on a par with NoSpherA2's own SCF. `second_order_start`
     hands over to second order at a commutator threshold (NoSpherA2 without SOSCF). Hand-overs to SOSCF or second order (from
     DIIS, or from SOSCF giving up) start from the natural orbitals of the lowest-energy density of the run, semicanonical in the current Fock matrix (this replaces the
     earlier start from the orbitals of the lowest-energy iteration, also with the defaults).

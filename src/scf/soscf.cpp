@@ -59,17 +59,8 @@ Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::
     a[i] = rho[i] * dot(s_[i], q);
     for (std::size_t k = 0; k < q.size(); ++k) q[k] -= a[i] * y_[i][k];
   }
-  // B_0^-1 = gamma diag(h)^-1, gamma = s.y / y.diag(h)^-1.y of the newest pair (Nocedal & Wright, eq. 7.20, with the
-  // diagonal as the metric): the orbital-energy diagonal misses the two-electron part of the Hessian, the newest pair
-  // measures by how much along the last step
-  double gamma = 1;
-  if (np > 0) {
-    double yhy = 0;
-    for (std::size_t k = 0; k < q.size(); ++k) yhy += y_[np - 1][k] * y_[np - 1][k] / h[k];
-    if (yhy > 0) gamma = dot(s_[np - 1], y_[np - 1]) / yhy;
-  }
   Vec kappa(q.size());
-  for (std::size_t k = 0; k < q.size(); ++k) kappa[k] = gamma * q[k] / h[k];
+  for (std::size_t k = 0; k < q.size(); ++k) kappa[k] = q[k] / h[k];
   for (std::size_t i = 0; i < np; ++i) {
     const double b = a[i] - rho[i] * dot(y_[i], kappa);
     for (std::size_t k = 0; k < kappa.size(); ++k) kappa[k] += b * s_[i][k];

@@ -374,7 +374,7 @@ TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise 
     CHECK(r[2].converged);
     CHECK(p.converged);
     CHECK(p.iterations <= 20);
-    CHECK(r[2].iterations <= 20);  // the ladder: PBE 18, B3LYP 16 with the scaled L-BFGS seed (23, 19 without)
+    CHECK(r[2].iterations <= 24);  // the ladder: PBE 23, B3LYP 19 (NoSpherA2's SOSCF, unscaled diagonal seed)
     CHECK(std::abs(r[2].energy - p.energy) < 1e-8);
     CHECK(std::isnan(r[2].lowest_hessian_eigenvalue));  // set only when TRAH ran
   }

@@ -1,3 +1,4 @@
+#include <mutex>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -69,16 +70,25 @@ Molecule read_xyz(const std::filesystem::path& file, int charge, int multiplicit
 }
 
 namespace {
-std::filesystem::path& basis_dir() {
+// the directory is shared by every thread: set_basis_directory and load_basis may run at once (review-round2 item 16)
+std::mutex basis_dir_mutex;
+std::filesystem::path& basis_dir_storage() {
   static std::filesystem::path dir = [] {
     const char* env = std::getenv("DUSK_BASIS_DIR");
     return std::filesystem::path(env && *env ? env : DUSK_DEFAULT_BASIS_DIR);
   }();
   return dir;
 }
+std::filesystem::path basis_dir() {
+  const std::lock_guard<std::mutex> lock(basis_dir_mutex);
+  return basis_dir_storage();
+}
 }  // namespace
 
-void set_basis_directory(std::filesystem::path dir) { basis_dir() = std::move(dir); }
+void set_basis_directory(std::filesystem::path dir) {
+  const std::lock_guard<std::mutex> lock(basis_dir_mutex);
+  basis_dir_storage() = std::move(dir);
+}
 
 namespace {
 std::filesystem::path basis_file(const std::string& name_or_file) {

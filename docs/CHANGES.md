@@ -5,6 +5,13 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
+- REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
+  sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor
+  DIIS converged (slow test "slow-dft: reference energies against occ_dft.json"); capping gamma at 1 did not help, the
+  unscaled seed (NoSpherA2's) converges there in 9 iterations. Alanine back to PBE 23 / B3LYP 19 iterations.
 - C API: `dusk_create_shells` / `dusk_shells` take the orbital basis (and optionally the auxiliary basis) as shells per atom,
   for C, Fortran or Python hosts with their own basis library, built through `dusk::Input` like a C++ host's. Test "capi: a
   basis given as shells equals the bundled file, with and without density fitting" (bit-identical energies, malformed
@@ -37,8 +44,8 @@ un_scf` reads `DUSK_VERBOSITY` and `DUSK_THREADS`.
 - DEFAULT CHANGE: NoSpherA2's ladder Roothaan < DIIS < SOSCF < TRAH is the standard (`Options::soscf` now true). A cold
   start hands over to SOSCF once the commutator is below 3.3e-3, to TRAH when SOSCF gives up or DIIS is stuck or lost; warm
   starts go to TRAH. Hand-overs whose natural orbitals reproduce the density of a full Fock build take their first step in
-  the same iteration (saves one Fock build per hand-over). Cost against DIIS alone, alanine zwitterion def2-SVP RI: PBE 18
-  vs 16 iterations, B3LYP 16 vs 14 (test "convergence: alanine ..." pins both). `soscf = false` gives the old behaviour.
+  the same iteration (saves one Fock build per hand-over). Cost against DIIS alone, alanine zwitterion def2-SVP RI: PBE 23
+  vs 16 iterations, B3LYP 19 vs 14 (test "convergence: alanine ..." pins both). `soscf = false` gives the old behaviour.
 - DEFAULT CHANGE: a set `damping` follows NoSpherA2's dynamic damping (`Options::damping_eases`, default true): times
   0.75 per tenfold fall of |dE|, off below 10 x the energy threshold or at `damping_off`. Damping 0.8 (NoSpherA2's
   `slow_conv`): 45 -> 25 iterations on water, 45 -> 24 on stretched water (test "solver: a fixed damping eased as NoSpherA2

@@ -1,3 +1,4 @@
+#include <thread>
 #include <atomic>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,21 @@ TEST_CASE("unit: an exception inside an OpenMP loop reaches the caller") {
   CHECK(loop(-1) == 1000);
   CHECK_THROWS_WITH_AS(loop(537), "iteration 537", std::runtime_error);
   CHECK_THROWS_AS(loop(0), std::runtime_error);
+}
+
+TEST_CASE("unit: set_basis_directory while another thread loads bases") {
+  // review-round2 item 16: the directory was an unguarded static path
+  const auto dir = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis";
+  const Molecule mol = testing_dusk::water();
+  std::atomic<bool> stop{false};
+  std::thread writer([&] {
+    while (!stop) set_basis_directory(dir);
+  });
+  bool ok = true;
+  for (int k = 0; k < 50 && ok; ++k) ok = load_basis(mol, "sto-3g").nbf() == 7;
+  stop = true;
+  writer.join();
+  CHECK(ok);
 }
 
 TEST_CASE("unit: orthogonaliser, full and near-dependent basis") {

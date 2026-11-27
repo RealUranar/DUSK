@@ -16,12 +16,17 @@ int main(int argc, char** argv) {
   if (i < argc && std::string(argv[i]) == "uhf") opt.reference = dusk::Reference::Unrestricted, ++i;
   if (const char* v = std::getenv("DUSK_VERBOSITY")) opt.verbosity = std::atoi(v);  // 2: section timers
   if (const char* v = std::getenv("DUSK_THREADS")) opt.threads = std::atoi(v);
+  if (const char* v = std::getenv("DUSK_METHOD")) opt.method = v;
+  if (const char* v = std::getenv("DUSK_GRID")) opt.grid_level = std::atoi(v);
+  if (const char* v = std::getenv("DUSK_SOSCF")) opt.soscf = std::atoi(v) != 0;
+  const char* aux = std::getenv("DUSK_AUX");  // auxiliary basis name: RI-JK
   const int charge = i < argc ? std::atoi(argv[i++]) : 0;
   const int mult = i < argc ? std::atoi(argv[i++]) : 1;
   try {
     const auto t0 = std::chrono::steady_clock::now();
     const auto mol = dusk::read_xyz(argv[1], charge, mult);
     dusk::SCF scf(mol, dusk::load_basis(mol, argv[2]), opt);
+    if (aux) scf.set_aux_basis(dusk::load_basis(mol, aux));
     const auto r = scf.run();
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     for (const auto& [name, e] : r.components) std::printf("%-14s %20.10f\n", name.c_str(), e);

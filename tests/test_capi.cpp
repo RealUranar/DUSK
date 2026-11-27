@@ -9,6 +9,8 @@
 
 #include "doctest.h"
 
+#include <bite/basis_io.hpp>
+
 #include "common.hpp"
 #include "dusk/autoaux.hpp"
 #include "dusk/dusk.h"
@@ -185,6 +187,62 @@ TEST_CASE("capi: too-small buffer is an error and writes nothing") {
     CHECK(std::strlen(dusk_last_error()) > 0);
     for (double x : buf) CHECK(x == -777.0);
   }
+}
+
+namespace {
+// a basis file as the flat shell arrays of dusk_shells, atom by atom (what a host's own library would hand over)
+struct FlatShells {
+  std::vector<int> atom, l, nprim;
+  std::vector<double> e, c;
+  dusk_shells view() const { return {atom.size(), atom.data(), l.data(), nprim.data(), e.data(), c.data()}; }
+};
+FlatShells flat(const Molecule& m, const char* name) {
+  const bite::BasisSet set = bite::load_gaussian94(std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis" / (std::string(name) + ".gbs"));
+  FlatShells f;
+  for (std::size_t a = 0; a < m.atoms.size(); ++a)
+    for (const bite::ElementShell& s : set.shells(m.atoms[a].Z)) {
+      REQUIRE(s.ncontr == 1);
+      f.atom.push_back((int)a), f.l.push_back(s.l), f.nprim.push_back((int)s.exponents.size());
+      f.e.insert(f.e.end(), s.exponents.begin(), s.exponents.end());
+      f.c.insert(f.c.end(), s.coefficients.begin(), s.coefficients.end());
+    }
+  return f;
+}
+}  // namespace
+
+TEST_CASE("capi: a basis given as shells equals the bundled file, with and without density fitting") {
+  const Molecule mol = water();
+  std::vector<int> Z;
+  std::vector<double> xyz;
+  for (const auto& a : mol.atoms) Z.push_back(a.Z), xyz.insert(xyz.end(), a.position.begin(), a.position.end());
+  const FlatShells orb = flat(mol, "def2-svp"), fit = flat(mol, "def2-universal-jkfit");
+  const dusk_shells ob = orb.view(), fb = fit.view();
+  for (int ri = 0; ri < 2; ++ri) {
+    Handle a{dusk_create_shells(Z.size(), Z.data(), xyz.data(), 0, 1, &ob, ri ? &fb : nullptr)};
+    Handle b{create(mol, "def2-svp", ri ? "def2-universal-jkfit" : nullptr)};
+    REQUIRE(a.p);
+    REQUIRE(b.p);
+    const dusk_options o = tight_c(false);
+    REQUIRE(dusk_set_options(a.p, &o) == 0);
+    REQUIRE(dusk_set_options(b.p, &o) == 0);
+    dusk_result ra, rb;
+    ra.struct_size = rb.struct_size = sizeof ra;
+    REQUIRE(dusk_run(a.p, &ra) == 0);
+    REQUIRE(dusk_run(b.p, &rb) == 0);
+    CAPTURE(ri);
+    CHECK(ra.energy == rb.energy);
+  }
+  // malformed shells are refused with a message
+  FlatShells bad = orb;
+  bad.atom[0] = 3;
+  const dusk_shells bv = bad.view();
+  CHECK(dusk_create_shells(Z.size(), Z.data(), xyz.data(), 0, 1, &bv, nullptr) == nullptr);
+  CHECK(std::string(dusk_last_error()).find("atom 3") != std::string::npos);
+  FlatShells none = orb;
+  for (int& at : none.atom) at = at == 2 ? 1 : at;  // the second hydrogen without shells
+  const dusk_shells nv = none.view();
+  CHECK(dusk_create_shells(Z.size(), Z.data(), xyz.data(), 0, 1, &nv, nullptr) == nullptr);
+  CHECK(std::string(dusk_last_error()).find("atom 2") != std::string::npos);
 }
 
 TEST_CASE("capi: errors do not crash and leave a message") {

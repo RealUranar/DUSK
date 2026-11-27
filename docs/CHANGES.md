@@ -5,6 +5,10 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- C API: `dusk_create_shells` / `dusk_shells` take the orbital basis (and optionally the auxiliary basis) as shells per atom,
+  for C, Fortran or Python hosts with their own basis library, built through `dusk::Input` like a C++ host's. Test "capi: a
+  basis given as shells equals the bundled file, with and without density fitting" (bit-identical energies, malformed
+  shells refused with a message).
 - The level shift raises the virtual space of the orbitals of the last diagonalisation (S - S C_o C_o^T S, NoSpherA2's
   S C_v C_v^T S), not S - S D S of the density: under damping D is a mix and not idempotent, and the shift reached into the
   occupied space. Damping 0.8 with a 1 Eh shift (NoSpherA2's `slow_conv`): water 37 -> 26 iterations, stretched water

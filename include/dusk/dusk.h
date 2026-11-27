@@ -146,6 +146,23 @@ DUSK_API dusk_scf* dusk_create(size_t natom, const int* Z, const double* xyz, in
                                      const char* basis, const char* aux);
 DUSK_API int dusk_destroy(dusk_scf* scf);
 
+/* A basis as shells, for a host with its own basis library (dusk::Input's per-atom shells): shell k sits on atom atom[k]
+ * (0-based), has angular momentum l[k] and nprim[k] primitives; exponents and coefficients hold them shell after shell
+ * (sum of nprim entries each). One contracted function per shell, coefficients of normalised primitives (the Gaussian94
+ * convention), spherical functions in DUSK's order: atom by atom, shells in the order given. */
+typedef struct dusk_shells {
+  size_t nshell;
+  const int* atom;
+  const int* l;
+  const int* nprim;
+  const double* exponents;
+  const double* coefficients;
+} dusk_shells;
+/* As dusk_create with the orbital basis (and, unless aux is NULL, the auxiliary basis of density fitting) given as shells.
+ * Every atom needs at least one orbital shell. NULL on failure (dusk_last_error). */
+DUSK_API dusk_scf* dusk_create_shells(size_t natom, const int* Z, const double* xyz, int charge, int multiplicity,
+                                      const dusk_shells* basis, const dusk_shells* aux);
+
 /* Effective core potentials by basis name or Gaussian94 file path (e.g. "def2-svp": the def2 ECPs of Rb-Rn). Call
  * before dusk_run. Returns the number of atoms that got an ECP (>= 0; 0 changes nothing) or a negative error. */
 DUSK_API int dusk_set_ecp(dusk_scf* scf, const char* name_or_file);

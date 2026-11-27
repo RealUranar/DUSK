@@ -62,6 +62,9 @@ DUSK can be consumed with `add_subdirectory` (NoSpherA2 does this on its branch 
 1 not converged), no exception crosses the boundary, `dusk_last_error()` gives a thread-local message. Atomic units,
 row-major matrices in bite's basis-function order, explicit lengths on every buffer. `dusk::scan` is not wrapped:
 loop over `dusk_set_strength` + `dusk_run`. Demo: `examples\c_api_demo.c`.
+A host with its own basis library passes the shells instead of a name: `dusk_create_shells` with `dusk_shells` (per shell its atom,
+l, primitive count; exponents and coefficients concatenated), orbital basis and optionally the auxiliary one; C++ hosts use
+`dusk::Input` (`include\dusk\input.hpp`).
 
 ```c
 #include "dusk/dusk.h"

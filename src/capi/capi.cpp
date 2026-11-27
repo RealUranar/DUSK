@@ -10,6 +10,7 @@
 
 #include "dusk/autoaux.hpp"
 #include "dusk/ecp.hpp"
+#include "dusk/input.hpp"
 #include "dusk/io.hpp"
 #include "dusk/scf.hpp"
 
@@ -117,6 +118,44 @@ dusk_scf* dusk_create(size_t natom, const int* Z, const double* xyz, int charge,
     } else {
       h->scf = std::make_unique<dusk::SCF>(mol, std::move(b));
     }
+    return 0;
+  });
+  return st ? nullptr : h.release();
+}
+
+dusk_scf* dusk_create_shells(size_t natom, const int* Z, const double* xyz, int charge, int multiplicity,
+                             const dusk_shells* basis, const dusk_shells* aux) {
+  std::unique_ptr<dusk_scf> h;
+  const int st = guard([&] {
+    if (!natom || !Z || !xyz || !basis) bad("natom must be > 0 and Z, xyz, basis must not be NULL");
+    // the shells per atom of dusk::BasisInput, so dusk::make_scf checks them as for a C++ host
+    auto shells = [&](const dusk_shells& b) {
+      if (!b.nshell || !b.atom || !b.l || !b.nprim || !b.exponents || !b.coefficients)
+        bad("dusk_shells: nshell must be > 0 and no array may be NULL");
+      dusk::BasisInput in;
+      in.atoms.resize(natom);
+      size_t at = 0;
+      for (size_t k = 0; k < b.nshell; ++k) {
+        if (b.atom[k] < 0 || (size_t)b.atom[k] >= natom) bad("dusk_shells: shell " + std::to_string(k) + " on atom " + std::to_string(b.atom[k]));
+        if (b.nprim[k] < 1) bad("dusk_shells: shell " + std::to_string(k) + " has no primitive");
+        dusk::BasisShell s;
+        s.l = b.l[k];
+        s.exponents.assign(b.exponents + at, b.exponents + at + b.nprim[k]);
+        s.coefficients.assign(b.coefficients + at, b.coefficients + at + b.nprim[k]);
+        in.atoms[b.atom[k]].push_back(std::move(s));
+        at += b.nprim[k];
+      }
+      return in;
+    };
+    dusk::Input in;
+    in.atomic_numbers.assign(Z, Z + natom);
+    for (size_t i = 0; i < natom; ++i) in.positions.push_back({xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]});
+    in.charge = charge;
+    in.multiplicity = multiplicity;
+    in.basis = shells(*basis);
+    if (aux) in.aux_basis = shells(*aux);
+    h = std::make_unique<dusk_scf>();
+    h->scf = std::make_unique<dusk::SCF>(dusk::make_scf(in));
     return 0;
   });
   return st ? nullptr : h.release();

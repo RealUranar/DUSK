@@ -149,18 +149,29 @@ Differences that remain: NoSpherA2's dynamic damping eases only after a tenfold 
 iteration, measured faster, see the comment in scf.cpp); DUSK adds the optimal first step, ADIIS on the DIIS vectors of all
 spins and the TRAH preconditioner memory; after a TRAH hand-back to DIIS NoSpherA2 keeps its trust radius, DUSK restarts at 0.5.
 
-### Input from NoSpherA2 (`include\dusk\nosphera2.hpp`)
-NoSpherA2 parses its XCW settings file (`-XCW_settings`, `options_parse.cpp`) and owns the basis library; DUSK has no parser for
-the file. `nosphera2::Settings` mirrors `options::SCF_settings` after parsing (presets applied, then single keywords), field for
-field with SCF_settings' names; `nosphera2::Input` adds the atoms (Z, bohr), the bases as `bite::BasisSet` (element -> shells,
-coefficients of normalised primitives, shells per atom in the element's order = NoSpherA2's `BasisSet::to_AOBasis`), optional
-`df_basis`, `guess_basis`, an `EcpSet`, start orbitals (`load_wfn`), method, threads, integral threshold, memory.
-`to_options(Settings)` applies the table above, plus: verbosity 0 (log through the iteration callback), `read_eri`/`save_eri`
--> `eri_file = <path>.dusk` (DUSK's own format beside occ's), `fast_conv` -> no fixed damping/shift (DUSK's dynamic damping then
-acts on energy rises). `make_scf(Input)` returns the SCF ready for the XCW perturbation (`add_perturbation`, strength lambda);
-`df_basis` switches to `JKMethod::RI`. Both take an optional list that gets one line per setting carried over differently or
-not at all (`hessian_df_basis`, `rohf`'s warning, held damping). Tests: "nosphera2: ..." (fills Settings and Input as NoSpherA2's
-parse would, compares with the SCF built by hand bit for bit, runs a lambda scan with an XCW-like criterion).
+### Input from a host program (`include\dusk\input.hpp`)
+A program that keeps its own input files, basis library and geometry handling hands DUSK an SCF job as plain data,
+`dusk::Input`, and `make_scf` builds the SCF; nothing in it refers to a particular host. Fields: atomic numbers (true Z,
+also under an ECP) and positions (bohr), charge, multiplicity; the orbital basis and optional auxiliary (density fitting) and
+guess bases as `BasisInput`: shells (l, exponents, `ncontr` x nprim coefficients) per element, or per atom where atoms of one
+element differ (a non-empty per-atom list replaces the element's), with the coefficient convention `BasisNormalization::Unit`
+(default: coefficients of normalised primitives, contracted functions scaled to unit norm, Gaussian94's convention; Molden
+output needs it), `Primitive` or `Raw`; ECPs per element as plain terms (`ElementEcp`: ncore, local U_L, semi-local U_l - U_L);
+`Options`; start orbitals; model terms with their start strengths (`InputTerm`, term i = perturbation index i). Functions are
+spherical, in the order atom by atom, shells as given, m = -l..l, p as y z x. `molecule(in)` and `basis(in, b)` give the parts;
+invalid input throws `std::invalid_argument` naming the atom or shell. A host maps its own settings onto `Options`; the table
+above is that mapping for NoSpherA2's XCW settings file (host code, not part of DUSK), plus what such a host would add:
+verbosity 0 with the log written from `SCF::set_iteration_callback`, its own file name for `eri_file` (DUSK's format is
+bite's), and no fixed damping/shift for `fast_conv` (DUSK's dynamic damping then acts on energy rises).
+
+Model terms such as the XCW criterion cost exactly what the host's `Perturbation` costs, nothing on top (test "input: an
+XCW-like model term ..."): one `evaluate()` per Fock build of a density (the guess's Fock build has no terms), preceded by
+`exact_evaluation(false)` in DIIS and SOSCF iterations so the term may update from its last evaluation, `true` elsewhere;
+`response()` only for terms of nonzero strength, always at the density of the last `evaluate()`, and only from second-order
+steps, the stability analysis and the line search of a DIIS step without history (first iteration of a cold or DIIS warm
+start, every iteration with `diis_size = 1`); `save()`/`restore()` around trial steps. All matrices handed to a term (D, F,
+dD, F1) are symmetric, so a column-major host maps `Matrix::data()` directly, without a transpose or a copy. A scan keeps one
+SCF object: `set_strength(i, lambda)` then `run()`, warm-started, with the J/K builder, grid and TRAH memory kept.
 
 ## Threads and memory
 `threads` = 0 uses the OpenMP default, else that many threads in dusk's own regions and in bite calls. MKL calls inside the RI and

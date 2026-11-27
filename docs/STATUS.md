@@ -13,13 +13,14 @@ Not ported: Hessian-only DF, GPU. Linkage to XCW_wrapper NOT started (the dusk-x
 Machine C:\Users\Johannes: toolchain from BITE's `cmake -P cmake/Bootstrap.cmake` (C:\Users\Johannes\source\BITE\.mambaenv),
 BITE 5914ed0 installed to `extern\bite`, git-ignored `CMakeUserPresets.json` presets local-release / local-debug.
 `tools\build.ps1 -Preset local-release -Test -Slow`: 13/13 (fast 12 incl. new `solver`, slow 333 s).
-Committed on branch `nosphera2-solver` (65e1d48). Then: input interface for NoSpherA2 (`include\dusk\nosphera2.hpp`,
-`src\io\nosphera2.cpp`: Settings = parsed options::SCF_settings, Input, to_options, make_scf; suite `nosphera2`) and
+Committed on branch `nosphera2-solver` (65e1d48). Then: a host-independent input interface (`include\dusk\input.hpp`,
+`src\io\input.cpp`: Input as plain data incl. model terms, make_scf; suite `input`; it replaced a first NoSpherA2-specific
+version at Johannes' request, NoSpherA2 maps its parsed XCW settings onto Options itself) and
 tests against ORCA 6.1.0 (`tools\orca_solver_refs.py`, `tests\ref\orca_solver.json`): ROHF methyl, UHF O2, stability
 following of stretched H2 / water agree < 1e-9 Eh. ROHF O2 triplet: ORCA's solution (-149.470329982) is a saddle
 point; DUSK agrees there and its stability analysis finds the ROHF minimum, -149.470593945 (Johannes: test passes on the
 saddle-point agreement, ORCA not finding the minimum is not a DUSK problem).
-NoSpherA2 side (filling Settings/Input from its parsed settings and calling make_scf) not written.
+NoSpherA2 side (filling dusk::Input and Options from its parsed settings, calling make_scf) not written.
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 

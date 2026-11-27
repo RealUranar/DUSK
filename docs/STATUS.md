@@ -13,6 +13,12 @@ Not ported: Hessian-only DF, GPU. Linkage to XCW_wrapper NOT started (the dusk-x
 Machine C:\Users\Johannes: toolchain from BITE's `cmake -P cmake/Bootstrap.cmake` (C:\Users\Johannes\source\BITE\.mambaenv),
 BITE 5914ed0 installed to `extern\bite`, git-ignored `CMakeUserPresets.json` presets local-release / local-debug.
 `tools\build.ps1 -Preset local-release -Test -Slow`: 13/13 (fast 12 incl. new `solver`, slow 333 s).
+Committed on branch `nosphera2-solver` (65e1d48). Then: input interface for NoSpherA2 (`include\dusk\nosphera2.hpp`,
+`src\io\nosphera2.cpp`: Settings = parsed options::SCF_settings, Input, to_options, make_scf; suite `nosphera2`) and
+tests against ORCA 6.1.0 (`tools\orca_solver_refs.py`, `tests\ref\orca_solver.json`): ROHF methyl, UHF O2, stability
+following of stretched H2 / water agree < 1e-9 Eh. FINDING for Johannes: ORCA's ROHF O2 triplet (-149.470329982) is a
+saddle point of DUSK's ROHF Hessian (-0.026); DUSK's stability analysis finds a lower ROHF solution, -149.470593945.
+NoSpherA2 side (filling Settings/Input from its parsed settings and calling make_scf) not written.
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 

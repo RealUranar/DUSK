@@ -371,6 +371,76 @@ TEST_CASE("solver: ROHF (experimental) Hessian-vector product against finite dif
   }
 }
 
+// References: ORCA 6.1.0, def2-SVP, exact integrals, VeryTightSCF, the same coordinates in bohr (tools/orca_solver_refs.py
+// -> tests/ref/orca_solver.json). ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET (src/scf/rohf.hpp); agreeing with
+// ORCA here does not lift that warning.
+TEST_CASE("solver: ROHF and the stability analysis against ORCA 6.1.0") {
+  const Molecule o2 = make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3);
+  Options ro = tight(true);
+  ro.reference = Reference::RestrictedOpen;
+
+  // ROHF methyl: a minimum, ORCA's energy
+  Options so = ro;
+  so.stability_check = true;
+  const Result me = run(methyl(), "def2-svp", so);
+  REQUIRE(me.converged);
+  CHECK(std::abs(me.energy - -39.528878261728) < 1e-7);
+  CHECK(me.stability_follows == 0);
+  CHECK(me.lowest_hessian_eigenvalue > 0);
+
+  // ROHF O2: DIIS and second order reach ORCA's stationary point, which the ROHF Hessian shows to be a saddle point
+  // (eigenvalue -0.0263 measured); the stability analysis follows it 2.64e-4 Eh down to a lower ROHF solution
+  for (SecondOrder m : {SecondOrder::Off, SecondOrder::On}) {
+    Options o = ro;
+    o.second_order = m;
+    const Result r = run(o2, "def2-svp", o);
+    CAPTURE(m == SecondOrder::On);
+    REQUIRE(r.converged);
+    CHECK(std::abs(r.energy - -149.470329982438) < 1e-7);
+    if (m == SecondOrder::On) CHECK(r.lowest_hessian_eigenvalue == doctest::Approx(-0.0263).epsilon(0.02));
+  }
+  const Result os = run(o2, "def2-svp", so);
+  REQUIRE(os.converged);
+  CHECK(os.stability_follows >= 1);
+  CHECK(os.energy < -149.470329982438 - 2e-4);
+  CHECK(std::abs(os.energy - -149.4705939454) < 1e-7);  // DUSK's own value (2026-11-27), no external reference
+  CHECK(os.lowest_hessian_eigenvalue > -1e-4);
+  CHECK(std::abs(os.s_squared - 2.0) < 1e-10);
+
+  // UHF O2: no instability, ORCA's energy and <S^2>
+  Options uo = tight(true);
+  uo.stability_check = true;
+  const Result ou = run(o2, "def2-svp", uo);
+  REQUIRE(ou.converged);
+  CHECK(std::abs(ou.energy - -149.490299174379) < 1e-7);
+  CHECK(std::abs(ou.s_squared - 2.03387) < 1e-5);
+  CHECK(ou.stability_follows == 0);
+
+  // UHF singlets from the spin-symmetric start: the stability analysis lands where ORCA's STABRestartUHFifUnstable does
+  struct Case {
+    const char* name;
+    Molecule mol;
+    double e_orca, s2_orca, e_symmetric;
+  };
+  const double r = 2.0, a = 104.5 / 2 * 3.14159265358979323846 / 180;
+  const std::vector<Case> cases = {
+      {"H2 at 2.5 A", make_mol({{1, {0, 0, 0}}, {1, {0, 0, 2.5}}}), -0.999362218364, 0.977701, -0.865262},
+      {"water at 2 A", make_mol({{8, {0, 0, 0}}, {1, {0, r * std::sin(a), -r * std::cos(a)}}, {1, {0, -r * std::sin(a), -r * std::cos(a)}}}),
+       -75.720833233913, 1.834666, -75.4994591425}};
+  for (const Case& c : cases) {
+    CAPTURE(std::string(c.name));
+    const Result sym = run(c.mol, "def2-svp", tight(true));
+    const Result st = run(c.mol, "def2-svp", uo);
+    REQUIRE(sym.converged);
+    REQUIRE(st.converged);
+    CHECK(std::abs(sym.energy - c.e_symmetric) < 1e-5);
+    CHECK(std::abs(st.energy - c.e_orca) < 1e-7);
+    CHECK(std::abs(st.s_squared - c.s2_orca) < 1e-5);
+    CHECK(st.stability_follows == 1);
+    CHECK(st.lowest_hessian_eigenvalue > 0);
+  }
+}
+
 TEST_CASE("slow-solver: hard cases with NoSpherA2's solver configuration against DUSK's default (report table)") {
   struct Case {
     const char* name;

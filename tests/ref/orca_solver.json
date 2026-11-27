@@ -1,0 +1,61 @@
+{
+ "orca": "6.1.0",
+ "basis": "def2-SVP",
+ "cases": [
+  {
+   "name": "methyl_rohf",
+   "method": "ROHF",
+   "multiplicity": 2,
+   "stability": false,
+   "input": "! ROHF def2-SVP NoRI NoCOSX VeryTightSCF Bohrs\n* xyz 0 2\nC 0.000000000000000 0.000000000000000 0.000000000000000\nH 2.039014488471206 0.000000000000000 0.000000000000000\nH -1.019507244235603 1.765837569621429 0.000000000000000\nH -1.019507244235603 -1.765837569621429 0.000000000000000\n*\n",
+   "energy": -39.528878261728,
+   "s_squared": null,
+   "unstable_found": false,
+   "terminated_normally": true
+  },
+  {
+   "name": "o2_rohf",
+   "method": "ROHF",
+   "multiplicity": 3,
+   "stability": false,
+   "input": "! ROHF def2-SVP NoRI NoCOSX VeryTightSCF Bohrs\n* xyz 0 3\nO 0.000000000000000 0.000000000000000 0.000000000000000\nO 0.000000000000000 0.000000000000000 2.282789158547930\n*\n",
+   "energy": -149.470329982438,
+   "s_squared": null,
+   "unstable_found": false,
+   "terminated_normally": true
+  },
+  {
+   "name": "o2_uhf",
+   "method": "UHF",
+   "multiplicity": 3,
+   "stability": false,
+   "input": "! UHF def2-SVP NoRI NoCOSX VeryTightSCF Bohrs\n* xyz 0 3\nO 0.000000000000000 0.000000000000000 0.000000000000000\nO 0.000000000000000 0.000000000000000 2.282789158547930\n*\n",
+   "energy": -149.490299174379,
+   "s_squared": 2.03387,
+   "unstable_found": false,
+   "terminated_normally": true
+  },
+  {
+   "name": "h2_stretched_uhf",
+   "method": "UHF",
+   "multiplicity": 1,
+   "stability": true,
+   "input": "! UHF def2-SVP NoRI NoCOSX VeryTightSCF Bohrs\n%scf\n  STABPerform true\n  STABRestartUHFifUnstable true\nend\n* xyz 0 1\nH 0.000000000000000 0.000000000000000 0.000000000000000\nH 0.000000000000000 0.000000000000000 4.724315311564426\n*\n",
+   "energy": -0.999362218364,
+   "s_squared": 0.977701,
+   "unstable_found": true,
+   "terminated_normally": true
+  },
+  {
+   "name": "water_stretched_uhf",
+   "method": "UHF",
+   "multiplicity": 1,
+   "stability": true,
+   "input": "! UHF def2-SVP NoRI NoCOSX VeryTightSCF Bohrs\n%scf\n  STABPerform true\n  STABRestartUHFifUnstable true\nend\n* xyz 0 1\nO 0.000000000000000 0.000000000000000 0.000000000000000\nH 0.000000000000000 2.988373487945910 -2.313845976056859\nH 0.000000000000000 -2.988373487945910 -2.313845976056859\n*\n",
+   "energy": -75.720833233913,
+   "s_squared": 1.834666,
+   "unstable_found": true,
+   "terminated_normally": true
+  }
+ ]
+}

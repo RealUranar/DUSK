@@ -109,7 +109,15 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
     from its last evaluation, as NoSpherA2's structure factors do), true wherever the SCF needs E_p exactly.
   - `Result::s_squared`: <S^2> = sz^2 + (N_alpha + N_beta)/2 - sum |<i_alpha|j_beta>|^2 (sz(sz+1) for a restricted run).
 - `Result::lowest_hessian_eigenvalue`: NaN unless the second-order solver ran and converged, or `stability_check` is on; negative =
-  saddle point.
+  saddle point. `Result::components` (nuclear, one_electron, coulomb, exchange, xc, perturbation) add up to `energy`; nothing
+  else is stored there.
+- Checked against ORCA 6.1.0 (def2-SVP, exact integrals, `tools\orca_solver_refs.py` -> `tests\ref\orca_solver.json`, test
+  "solver: ROHF and the stability analysis against ORCA 6.1.0"), differences below 1e-9 Eh: ROHF methyl -39.528878262; UHF O2
+  triplet -149.490299174 (<S^2> 2.0339); `stability_check` from the spin-symmetric UHF singlet lands where ORCA's
+  STABRestartUHFifUnstable does: H2 at 2.5 A -0.999362218 (<S^2> 0.9777), water with O-H 2 A -75.720833234 (1.8347).
+  ROHF O2 triplet: DUSK and ORCA reach the same stationary point, -149.470329982; DUSK's ROHF Hessian has the eigenvalue
+  -0.026 there (a saddle point within ROHF) and `stability_check` goes on to -149.470593945, a lower ROHF solution ORCA does not
+  report (ORCA has no ROHF stability analysis). Not checked further: whether that lower solution is the physically wanted one.
 
 ### NoSpherA2 XCW settings -> DUSK options
 What reproduces NoSpherA2's `SCF_solver` (`Src\core\xcw\SCF_solver.*`, settings in `options::SCF_settings`). Not ported:
@@ -140,7 +148,19 @@ What reproduces NoSpherA2's `SCF_solver` (`Src\core\xcw\SCF_solver.*`, settings 
 Differences that remain: NoSpherA2's dynamic damping eases only after a tenfold drop of |dE| (DUSK's halves per falling
 iteration, measured faster, see the comment in scf.cpp); DUSK adds the optimal first step, ADIIS on the DIIS vectors of all
 spins and the TRAH preconditioner memory; after a TRAH hand-back to DIIS NoSpherA2 keeps its trust radius, DUSK restarts at 0.5.
-  `Result::components` (nuclear, one_electron, coulomb, exchange, xc, perturbation) add up to `energy`; nothing else is stored there.
+
+### Input from NoSpherA2 (`include\dusk\nosphera2.hpp`)
+NoSpherA2 parses its XCW settings file (`-XCW_settings`, `options_parse.cpp`) and owns the basis library; DUSK has no parser for
+the file. `nosphera2::Settings` mirrors `options::SCF_settings` after parsing (presets applied, then single keywords), field for
+field with SCF_settings' names; `nosphera2::Input` adds the atoms (Z, bohr), the bases as `bite::BasisSet` (element -> shells,
+coefficients of normalised primitives, shells per atom in the element's order = NoSpherA2's `BasisSet::to_AOBasis`), optional
+`df_basis`, `guess_basis`, an `EcpSet`, start orbitals (`load_wfn`), method, threads, integral threshold, memory.
+`to_options(Settings)` applies the table above, plus: verbosity 0 (log through the iteration callback), `read_eri`/`save_eri`
+-> `eri_file = <path>.dusk` (DUSK's own format beside occ's), `fast_conv` -> no fixed damping/shift (DUSK's dynamic damping then
+acts on energy rises). `make_scf(Input)` returns the SCF ready for the XCW perturbation (`add_perturbation`, strength lambda);
+`df_basis` switches to `JKMethod::RI`. Both take an optional list that gets one line per setting carried over differently or
+not at all (`hessian_df_basis`, `rohf`'s warning, held damping). Tests: "nosphera2: ..." (fills Settings and Input as NoSpherA2's
+parse would, compares with the SCF built by hand bit for bit, runs a lambda scan with an XCW-like criterion).
 
 ## Threads and memory
 `threads` = 0 uses the OpenMP default, else that many threads in dusk's own regions and in bite calls. MKL calls inside the RI and

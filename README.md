@@ -1,19 +1,44 @@
-# dusk
+# DUSK
 
-C++20 molecular SCF library (work in progress). Build chain only; no SCF code yet.
+DUSK (DFT and Unrestricted/restricted SCF Kernel) is a C++20 library for molecular Hartree-Fock and Kohn-Sham
+calculations with Gaussian basis sets. All integrals come from the integral library BITE (formerly "gtoint");
+functionals come from libxc. Windows + clang-cl is the only platform built and tested so far.
 
-Needs: Visual Studio (C++ tools), CMake >= 3.25, and the bite toolchain env
-(`D:\Claude_Integration\.mambaenv`: clang-cl, lld, Ninja, static MKL, libiomp5md).
+**New here? Read [docs/HANDOVER.md](docs/HANDOVER.md) first**: state of the project, how to build on a fresh
+machine, what is verified, what is open. Conventions (units, basis-function order, options): `docs/conventions.md`.
 
-    # 1. bite, installed into extern\bite (once, or after bite changes)
-    cd D:\Claude_Integration; tools\build.ps1 -BuildDir build\scf-install -CMakeArgs '-DBITE_BUILD_TESTS=OFF -DBITE_WITH_LIBCINT_REF=OFF'
-    cmake --install D:\Claude_Integration\build\scf-install --prefix D:\Claude_SCF\extern\bite
-    # 2. dusk
-    tools\build.ps1 -Preset win-clang-release -Test        # or win-clang-debug; -Clean wipes the build dir
+What it does: RHF/UHF/RKS/UKS (LDA, GGA, meta-GGA, global and range-separated hybrids); J/K integral-direct,
+from stored integrals, or density-fitted (RI-J, RI-JK, AutoAux); ECPs (def2, Rb-Rn); SAD / core / small-basis
+guesses; CDIIS + ADIIS and a trust-region second-order solver; external perturbations with a strength scan
+(the hook for X-ray constrained wavefunction fitting); Molden and JSON output; a C interface.
+
+```cpp
+#include <dusk/scf.hpp>
+dusk::Molecule mol = dusk::read_xyz("water.xyz");
+dusk::Options opt;  opt.method = "pbe";                       // default: RHF
+dusk::SCF scf(mol, dusk::load_basis(mol, "def2-svp"), opt);
+scf.set_aux_basis(dusk::load_basis(mol, "def2-universal-jkfit"));   // optional: density fitting
+dusk::Result r = scf.run();                                   // r.energy, r.wfn.C, r.wfn.D, ...
+```
+
+## Build
+
+Needs: Visual Studio (C++ tools: MSVC STL and Windows SDK), CMake >= 3.25, and the BITE toolchain environment
+(a micromamba prefix with clang-cl 22, lld, Ninja, static MKL and libiomp5md; on the development machine
+`D:\Claude_Integration\.mambaenv`, created by BITE's own set-up - see BITE's README). `CMakePresets.json` pins
+those paths: on another machine change them there (or in a `CMakeUserPresets.json`) and set `DUSK_ENV_PREFIX`.
+
+    # 1. BITE (commit eb8e903 or later), installed into extern\bite (once, and again after BITE changes)
+    cd <BITE checkout>; tools\build.ps1 -Preset win-clang-release -BuildDir build\dusk-install -CMakeArgs '-DBITE_BUILD_TESTS=OFF -DBITE_WITH_LIBCINT_REF=OFF'
+    cmake --install <BITE checkout>\build\dusk-install --prefix <DUSK checkout>\extern\bite
+    # 2. DUSK
+    tools\build.ps1 -Preset win-clang-release -Test        # fast tests (~1 min); add -Slow for the long ones
+                                                           # presets: win-clang-debug, win-clang-asan; -Clean wipes the build dir
 
 Options: `DUSK_BUILD_TESTS` (ON), `DUSK_WITH_LIBXC` (ON, libxc 6.2.2 via FetchContent, needs network on the first
-configure), `DUSK_ENV_PREFIX`. Extra configure args: `-CMakeArgs '-DDUSK_WITH_LIBXC=OFF'`.
-Basis files (Gaussian94) in `data\basis`.
+configure; a parent project's `xc` target is reused), `DUSK_ENV_PREFIX`, `DUSK_BITE_PREFIX`. Extra configure
+args: `-CMakeArgs '-DDUSK_WITH_LIBXC=OFF'`. Basis files (Gaussian94, with def2 ECPs) in `data\basis`.
+DUSK can be consumed with `add_subdirectory` (NoSpherA2 does this on its branch `dusk-xcw`).
 
 ## C interface
 

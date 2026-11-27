@@ -1,6 +1,25 @@
 # molscf / DUSK status (resume point for the coordinating session)
 
-## NOSPHERA2 SOLVER FEATURES PORTED (2026-11-27, C:\Users\Johannes\source\DUSK, built and tested, not committed)
+## STATE 2026-11-27 ~21:00 (Johannes' run: "implement the interface in NoSpherA2_DUSK, then improve DUSK or BITE, push,
+## keep track, add tests, work until 50 % of the weekly token limit")
+
+DUSK branch `nosphera2-solver` (pushed to origin), newest first in `docs\CHANGES.md` (every change, its numbers and test).
+Defaults changed today at Johannes' request: NoSpherA2's ladder Roothaan < DIIS < SOSCF < TRAH (`soscf` true) and its
+dynamic damping (`damping_eases` true). Also: SOSCF's scaled L-BFGS seed, fresh hand-overs, serial eigensolvers up to nbf
+1000, the level shift from the orbitals, Becke grid nearest-first cut (gly15 grid 3.1x faster), exceptions in OpenMP loops
+reach the caller, SAD cache per element+shells+ECP, C API strength index error code.
+NoSpherA2_DUSK branch `dusk-xcw` (pushed to origin AK-Kleemiss/NoSpherA2): `SCF_stability` merged in; `scf_backend dusk`
+builds dusk through `dusk::Input` (`dusk_occ::input`, `dusk_occ::scf_options` maps every SCF setting), the XCW term
+evaluates incrementally in DIIS/SOSCF iterations, `-tune NOSPHERA2_DUSK_VERBOSE=1`. ctest 1522/1522 (2 disabled).
+NoSpherA2_DUSK\.mambaenv = junctions to NoSpherA2\.mambaenv\env and BITE\.mambaenv\llvm (same specs, no download).
+P1 XCW (sto-3g, lambda 0..0.05): occ 37 it / 82 Fock builds, dusk 46 it / 47 Fock + 35 response, same final model.
+Lambda 0 iterations dusk / occ: normal_conv 19 / 15, slow_conv 27 / 25, fast_conv 15 / 13 (dusk counts its confirmation).
+Measured cost of the ladder against DIIS alone (DUSK): alanine PBE 18 / 16, B3LYP 16 / 14; HF hard cases +1..+4.
+Timing caveat: a 12-thread XCW job of Johannes' (Olex2 NoSpherA2, Fe_phen, since 2026-11-18) loads this machine;
+wall times are not comparable, counts are. Not done: BITE (build_jk thread scaling needs an idle machine), the ROHF level
+shift (same density-based form as the fixed RHF/UHF one; the ROHF warning asks for Johannes' go-ahead before any change).
+
+## NOSPHERA2 SOLVER FEATURES PORTED (2026-11-27, superseded where the state above differs)
 
 Ported from NoSpherA2 `SCF_stability` (f4477090) `Src\core\xcw\SCF_solver.*` into `src\scf\scf.cpp`, `trah.*`, new
 `soscf.*`, `rohf.*`: stability analysis + instability following, confirmation iteration, SOSCF, rescue, shift/damping

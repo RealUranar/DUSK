@@ -8,6 +8,7 @@
 // Hessian of E(kappa) at kappa = 0, also away from stationarity.
 #pragma once
 
+#include <limits>
 #include <vector>
 
 #include "scf/fock.hpp"
@@ -19,17 +20,23 @@ class Trah {
   /// nocc: occupied orbitals per stored spin (one entry restricted, two unrestricted)
   /// S (overlap) lets the preconditioner's memory follow the orbitals from one reference to the next; without it
   /// the memory is dropped at every new reference.
-  Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S = nullptr);
+  /// rohf: Reference::RestrictedOpen, the two spin blocks share their orbitals and kappa holds the ROHF parameters
+  /// (src/scf/rohf.hpp). WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET: read the warning there before touching it.
+  Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S = nullptr, bool rohf = false);
 
   /// Exact-minus-model Hessian products (the J/K and XC part H - H0) on an orthonormal set Q of directions, in the
   /// orbital coordinates of C: a low-rank correction to the model Hessian of the preconditioner. Kept across macro
   /// steps and, through SCF, across the runs of a scan (the part does not depend on the perturbation strengths).
+  /// `trust`: the radius the run reached (NoSpherA2): consecutive runs solve nearly the same problem, and learning the
+  /// radius again costs a rejected step per halving. recall() clamps it to [smallest, first] radius, so an easy run
+  /// cannot set a hard one up for a fall; 0 = none.
   struct Memory {
     std::vector<std::vector<double>> Q, W;
     std::vector<Matrix> C;
+    double trust = 0;
   };
-  Memory memory() const { return {Q_, W_, Cq_}; }
-  void recall(Memory m) { Q_ = std::move(m.Q), W_ = std::move(m.W), Cq_ = std::move(m.C); }
+  Memory memory() const { return {Q_, W_, Cq_, trust_}; }
+  void recall(Memory m);
 
   void reset();
   std::vector<double> gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F,
@@ -54,6 +61,21 @@ class Trah {
   /// Lowest eigenvalue of the Hessian at the reference (Davidson, one response build per iteration).
   double lowest_eigenvalue();
 
+  struct Mode {
+    double value = std::numeric_limits<double>::quiet_NaN(), residual = std::numeric_limits<double>::quiet_NaN();
+    int products = 0;
+    std::vector<double> vector;  ///< unit length, in the coordinates of kappa
+  };
+  /// Lowest eigenpair of the Hessian at the reference by Davidson (NoSpherA2's stability_analysis): `starts` vectors at
+  /// the smallest diagonal elements, each with seeded noise of norm 1e-2 so that a symmetry of the start cannot hide
+  /// the lowest mode, grown by the diagonal-preconditioned residual until it is below `tol` or after `max_products` products.
+  /// With `saddle_stop` it also stops once the Ritz value is below -1e-4 with a residual below a quarter of its size:
+  /// a Ritz value bounds the lowest eigenvalue from above, so that proves a saddle point.
+  Mode lowest_mode(int starts, double tol, int max_products, bool saddle_stop);
+  /// Energy and |gradient| of the current reference (the last accepted orbitals)
+  double reference_energy() const { return Eref_; }
+  double reference_gradient() const;
+
   int rejected = 0;
 
  private:
@@ -62,6 +84,9 @@ class Trah {
   void orthonormalise();
   void learn(const std::vector<double>& b, const std::vector<double>& Hb);  ///< remember b with Hb - H0 b
   std::vector<double> model_product(const std::vector<double>& v, const Matrix& QW);
+  /// the diagonal of the orbital part of the Hessian, fac (F_aa - F_ii), unfloored
+  std::vector<double> diagonal() const;
+  std::vector<double> rohf_hessian_vector(const std::vector<double>& v, bool two_electron);
   /// (H - shift)^-1 r by the diagonal; with `refine` and a perturbation response, improved by a few conjugate-
   /// gradient steps on the model Hessian (only where the terms were evaluated at the reference density)
   std::vector<double> precondition(const std::vector<double>& r, double shift, bool refine = false);
@@ -70,9 +95,9 @@ class Trah {
   std::vector<int> nocc_;
   double fac_, gtol_;
   double trust_, Eref_ = 0, pred_ = 0;
-  bool boundary_ = false, model_terms_ = true;
+  bool boundary_ = false, model_terms_ = true, rohf_ = false;
   int floored_ = 0;
-  std::vector<Matrix> Cref_, Dref_, Foo_, Fvv_;
+  std::vector<Matrix> Cref_, Dref_, Fref_, Foo_, Fvv_;
   std::vector<double> g_, hdiag_, kappa_;
   std::vector<std::vector<double>> B_, HB_;
   const Matrix* S_;

@@ -43,6 +43,8 @@ class FockModel {
   void restore_terms();
 
   int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
+  /// Handed to Perturbation::exact_evaluation before every evaluate(): false in DIIS and SOSCF iterations
+  bool exact_terms = true;
   std::vector<double> term_energies;  ///< E_p of each term at the last build with terms
 
  private:

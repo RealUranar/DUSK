@@ -29,6 +29,12 @@ if (-not $env:VSCMD_VER -and -not $env:VCINSTALLDIR) {
   }
 }
 $cmakeBin = 'C:\Program Files\CMake\bin'
+if (-not (Test-Path "$cmakeBin\cmake.exe")) {
+  # no standalone CMake: the one on PATH (after vcvars that includes Visual Studio's own)
+  $found = Get-Command cmake -ErrorAction SilentlyContinue
+  if (-not $found) { Write-Output "FAILED: cmake.exe neither in $cmakeBin nor on PATH"; exit 2 }
+  $cmakeBin = Split-Path $found.Source
+}
 $env:PATH = "$cmakeBin;$env:PATH"
 
 function Step([string]$Name, [string]$Exe, [string]$ArgString) {

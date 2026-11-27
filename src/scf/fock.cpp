@@ -93,6 +93,7 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
     if (!with_terms) break;
     Timer tm("perturbation_eval");
     Matrix Fp(n, n);
+    t.p->exact_evaluation(exact_terms);
     term_energies.push_back(t.p->evaluate(Dt, Fp));
     epert += t.strength * term_energies.back();
     for (int s = 0; s < ns; ++s) la::axpy(F[s], t.strength, Fp);

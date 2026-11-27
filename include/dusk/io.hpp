@@ -14,7 +14,7 @@ namespace dusk {
 void write_molden(const std::filesystem::path& file, const Molecule& mol, const bite::Basis& basis,
                   const Wavefunction& wfn);
 
-/// JSON with energy, components, converged, iterations, lowest_hessian_eigenvalue, electron counts and orbital energies; with `matrices`
+/// JSON with energy, components, converged, iterations, lowest_hessian_eigenvalue, s_squared, stability_follows, electron counts and orbital energies; with `matrices`
 /// also the MO coefficients, densities and Fock matrices (rows as arrays). Non-finite numbers are written as null.
 void write_json(const std::filesystem::path& file, const Result& result, bool matrices = false);
 

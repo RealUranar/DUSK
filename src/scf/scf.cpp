@@ -5,7 +5,9 @@
 #include <functional>
 #include <limits>
 #include <tuple>
+#include <utility>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 
@@ -14,6 +16,8 @@
 #include "guess/small_basis.hpp"
 #include "scf/diis.hpp"
 #include "scf/fock.hpp"
+#include "scf/rohf.hpp"
+#include "scf/soscf.hpp"
 #include "scf/timers.hpp"
 #include "scf/trah.hpp"
 
@@ -27,6 +31,12 @@ constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
 constexpr double kDampRise = 1e-4;
+// NoSpherA2's SCF_solver: the energy rise a Fock build's noise explains (occ::qm::SecondOrderSettings::noise); the
+// stability analysis (response builds at most, saddle points followed per run); TRAH -> DIIS hand-offs without a lower
+// energy or a halved gradient that end the run; SOSCF entries per run; the hand-over commutator of check_hessian
+constexpr double kNoise = 1e-8;
+constexpr int kStabilityProducts = 40, kStabilityFollows = 2, kStallHandoffs = 2, kSoscfEntries = 3;
+constexpr double kCheckHessianStart = 1e-2;
 
 Matrix occupied(const Matrix& C, int nocc) {
   Matrix Co(C.rows, nocc);
@@ -70,6 +80,19 @@ void canonicalise(Matrix& C, const Matrix& F, int nocc, std::vector<double>& eps
   C = std::move(out);
 }
 
+// Natural orbitals of the density D (S D S c = n S c through X, by decreasing occupation): with the first nocc of them
+// occupied, the idempotent density closest to a damped D (NoSpherA2's natural_orbitals); the caller makes them
+// semicanonical, so that their Fock diagonal preconditions the rotations
+Matrix natural_orbitals(const Matrix& D, const Matrix& S, const Matrix& X) {
+  const Matrix SX = la::gemm(S, false, X, false);
+  std::vector<double> w;
+  const Matrix V = la::eigh(la::gemm(la::gemm(SX, true, D, false), false, SX, false), w);
+  Matrix Vr(V.rows, V.cols);
+  for (std::size_t i = 0; i < V.rows; ++i)
+    for (std::size_t j = 0; j < V.cols; ++j) Vr(i, j) = V(i, V.cols - 1 - j);
+  return la::gemm(X, false, Vr, false);
+}
+
 // Options that would divide by zero, loop forever or silently mean something else are rejected here, for the C++ and the C API alike
 void validate(const Options& o) {
   auto bad = [](const char* what) { throw std::invalid_argument(std::string("Options: ") + what); };
@@ -83,6 +106,13 @@ void validate(const Options& o) {
   if (!(o.integral_threshold > 0)) bad("integral_threshold must be > 0");
   if (!(o.linear_dependence >= 0)) bad("linear_dependence must be >= 0");
   if (o.method.empty()) bad("method is empty");
+  if (!(o.soscf_start > 0)) bad("soscf_start must be > 0");
+  if (!(o.second_order_start >= 0)) bad("second_order_start must be >= 0");
+  if (o.rescues < 0) bad("rescues must be >= 0");
+  if (!(o.level_shift_off >= 0)) bad("level_shift_off must be >= 0");
+  if (!(o.damping_off >= 0)) bad("damping_off must be >= 0");
+  if (!(o.full_rebuild_drop == 0 || o.full_rebuild_drop > 1)) bad("full_rebuild_drop must be 0 (off) or > 1");
+  if (!std::isfinite(o.broken_symmetry)) bad("broken_symmetry must be finite");
 }
 
 TimerTable& last_timers() {
@@ -182,7 +212,10 @@ Result SCF::Impl::run() {
   const TimerScope scope(timers);
   validate(opt);
   if (opt.integral_threshold != h_threshold) init();
-  const bool uhf = opt.reference == Reference::Unrestricted;
+  // ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET; read the warning at the top of src/scf/rohf.hpp before
+  // touching any rohf branch. Held as an unrestricted wavefunction whose spin blocks carry the same orbitals.
+  const bool rohf = opt.reference == Reference::RestrictedOpen;
+  const bool uhf = opt.reference != Reference::Restricted;
   if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
   const int ns = uhf ? 2 : 1, nocc[2] = {nalpha, nbeta};
@@ -212,6 +245,46 @@ Result SCF::Impl::run() {
     la::solve_fock(Fl, X, eps[s], C[s]);
     for (std::size_t i = nocc[s]; shift != 0.0 && i < eps[s].size(); ++i) eps[s][i] -= shift;
   };
+  // ROHF (experimental, see rohf.hpp): F C = S C eps for the effective Fock matrix Fe, the same orbitals in both spin
+  // blocks; a level shift raises the virtuals of each spin by half of it (NoSpherA2: both blocks shifted, then their mean)
+  auto diagonalise_rohf = [&](const Matrix& Fe, double shift) {
+    Timer tm("fock_diag");
+    Matrix Fl = Fe;
+    for (int s = 0; s < 2 && shift != 0.0; ++s) {
+      const Matrix SD = la::gemm(S, false, D[s], false);
+      la::axpy(Fl, 0.5 * shift, S);
+      la::axpy(Fl, -0.5 * shift, la::gemm(SD, false, S, false));
+    }
+    la::solve_fock(Fl, X, eps[0], C[0]);
+    C[1] = C[0], eps[1] = eps[0];
+  };
+  auto effective_fock = [&] { return rohf::effective_fock(F, C[0], S, nalpha, nbeta); };
+  auto mean_fock = [&](const std::vector<Matrix>& Fs) {
+    Matrix Fm = Fs[0];
+    la::axpy(Fm, 1.0, Fs[1]);
+    for (double& v : Fm.a) v *= 0.5;
+    return Fm;
+  };
+  // C semicanonical in F within the occupied and the virtual block; ROHF: in the mean Fock matrix within c, o, v
+  auto semicanonical = [&] {
+    if (rohf) {
+      rohf::canonicalise(C[0], mean_fock(F), nalpha, nbeta, eps[0]);
+      C[1] = C[0], eps[1] = eps[0];
+    } else
+      for (int s = 0; s < ns; ++s) canonicalise(C[s], F[s], nocc[s], eps[s]);
+  };
+  // the start of a hand-over to SOSCF or second order: the natural orbitals of the densities Ds, semicanonical in the
+  // current F; ROHF: of the total density (occupations 2, 1, 0)
+  auto natural_start = [&](const std::vector<Matrix>& Ds) {
+    if (rohf) {
+      Matrix Dt = Ds[0];
+      la::axpy(Dt, 1.0, Ds[1]);
+      C[0] = C[1] = natural_orbitals(Dt, S, X);
+    } else
+      for (int s = 0; s < ns; ++s) C[s] = natural_orbitals(Ds[s], S, X);
+    semicanonical();
+    for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+  };
   // TRAH rotates the whole orbital set, which must be S-orthonormal (a scan's extrapolated guess is not)
   auto full_orbitals = [&](int s) {
     if (C[s].cols == X.cols) C[s] = orthonormalise(C[s], S);
@@ -223,15 +296,15 @@ Result SCF::Impl::run() {
   const bool started = bool(start);
   if (start && opt.second_order == SecondOrder::Auto && opt.warm_start_second_order) {
     second = true;  // needs all orbitals; a guess without the virtuals starts under DIIS
-    for (int s = 0; s < ns; ++s) second = second && (start->C[s].size() ? start->C[s] : start->C[0]).cols == X.cols;
+    for (int s = 0; s < ns; ++s) second = second && (start->C[s].size() && !rohf ? start->C[s] : start->C[0]).cols == X.cols;
   }
   bool used_second = second, warm = second && opt.second_order == SecondOrder::Auto;
   if (start) {
     for (int s = 0; s < ns; ++s) {
-      const Matrix& Cg = start->C[s].size() ? start->C[s] : start->C[0];
+      const Matrix& Cg = start->C[s].size() && !rohf ? start->C[s] : start->C[0];  // ROHF: one orbital set
       if (Cg.rows != n || Cg.cols < (std::size_t)nocc[s]) throw std::invalid_argument("set_guess: orbitals do not fit");
       C[s] = Cg;
-      eps[s] = start->eps[s].size() ? start->eps[s] : start->eps[0];
+      eps[s] = start->eps[s].size() && !rohf ? start->eps[s] : start->eps[0];
       D[s] = occupied_density(C[s], nocc[s]);
       if (second && Cg.cols != X.cols) throw std::invalid_argument("set_guess: second-order SCF needs all orbitals");
       if (second) full_orbitals(s);
@@ -252,76 +325,276 @@ Result SCF::Impl::run() {
     if (opt.guess == Guess::Core) F.assign(ns, H);
     else model.build(D, true, F, nullptr, false);
     const std::vector<Matrix> Fg = F;
+    if (rohf) {  // ROHF (experimental, see rohf.hpp): the orbitals of the mean of the guess Fock matrices
+      la::solve_fock(mean_fock(Fg), X, eps[0], C[0]);
+      C[1] = C[0], eps[1] = eps[0];
+    }
     for (int s = 0; s < ns; ++s) {
-      diagonalise(s, Fg[s], 0.0);
+      if (!rohf) diagonalise(s, Fg[s], 0.0);
       D[s] = occupied_density(C[s], nocc[s]);
+    }
+    if (uhf && !rohf && opt.broken_symmetry != 0 && nalpha == nbeta && nalpha > 0 && C[0].cols > (std::size_t)nalpha) {
+      // ORCA's GuessMix (NoSpherA2's broken_symmetry): the alpha HOMO and LUMO rotated, the beta orbitals left
+      const double t = opt.broken_symmetry * 3.14159265358979323846 / 180, ct = std::cos(t), st = std::sin(t);
+      const std::size_t h = nalpha - 1;
+      for (std::size_t i = 0; i < n; ++i) {
+        const double a = C[0](i, h), b = C[0](i, h + 1);
+        C[0](i, h) = ct * a + st * b, C[0](i, h + 1) = -st * a + ct * b;
+      }
+      D[0] = occupied_density(C[0], nocc[0]);
+      if (opt.verbosity >= 1) std::printf("     broken-symmetry guess: alpha HOMO and LUMO rotated by %.1f degrees\n", opt.broken_symmetry);
     }
   }
 
   // the micro-iterations stop at a residual below the gradient AND commutator thresholds: a coarser Newton step
   // leaves the commutator creeping to its threshold one diagonal step per Fock build
-  Trah trah(model, std::vector<int>(nocc, nocc + ns), std::min(opt.convergence.gradient, opt.convergence.commutator), &S);
+  Trah trah(model, std::vector<int>(nocc, nocc + ns), std::min(opt.convergence.gradient, opt.convergence.commutator), &S, rohf);
   trah.recall(std::move(trah_memory));
+  Soscf qn(trah);
   Diis diis(opt.diis_size);
   const Convergence& c = opt.convergence;
   const bool dynamic = opt.damping == 0 && opt.second_order != SecondOrder::On;
   const double inf = std::numeric_limits<double>::infinity();
-  double Eprev = 0, bestE = inf, patience_comm = inf, min_comm = inf, alpha = 0;
+  auto noise = [](double E) { return std::max(kNoise, 1e-10 * std::abs(E)); };
+  double Eprev = 0, bestE = inf, patience_comm = inf, min_comm = inf, alpha = 0, comm_last = 0, next_full = 0;
   int patience_it = 1;
-  std::vector<Matrix> Dprev, dDprev, bestC;
+  std::vector<Matrix> Dprev, dDprev, bestC, bestD;
   Result r;
   int it = 1;
   bool d_from_c = true;  // D[s] = occupied_density(C[s]) (false after a damped step)
-  for (;; ++it) {
-    const bool full = second || !opt.incremental_fock || it == 1 || (it - 1) % opt.full_rebuild_every == 0;
-    std::vector<Matrix> Co;
-    for (int s = 0; s < ns && d_from_c; ++s) Co.push_back(occupied(C[s], nocc[s]));
-    const double E = model.build(D, full, F, &r.components, true, d_from_c ? &Co : nullptr);
+  // NoSpherA2's ladder DIIS < SOSCF < TRAH and its safeguards. cold: no orbitals to start from (rescues allowed);
+  // canonical: C diagonalises F (after a confirmation iteration)
+  bool soscf_on = false, cold = !started, canonical = false, checked = false;
+  int soscf_entries = 0, stalled = 0;
+  double handoff_E = inf, handoff_g = inf;
+  // the density the perturbations last saw when it is not D (after a confirmation iteration): Perturbation::response()
+  // is promised it, so it is the reference density of every Hessian taken afterwards
+  std::vector<Matrix> Deval;
+  bool qn_gave_up = false;  // SOSCF gave up: the next DIIS iteration does not hand back to it (NoSpherA2)
+  // the stabilisers of this run: the options, raised by a rescue, each off for good below its commutator threshold
+  double shift = opt.level_shift, fixed_damp = opt.damping, shift_off = opt.level_shift_off, damp_off = opt.damping_off;
+  const bool to_second = opt.second_order != SecondOrder::Off;
 
-    // commutator FDS - SDF in the orthogonal basis (concatenated over spins), and max occupied-virtual Fock element
-    std::vector<double> fvec, dvec, evec;
-    double comm = 0, grad = 0;
-    std::optional<Timer> tcomm(std::in_place, "commutator");
+  auto passes = [&](const Criteria& q) {
+    return q.energy < c.energy && q.commutator < c.commutator && q.gradient < c.gradient && q.density_rms < c.density_rms &&
+           q.density_max < c.density_max;
+  };
+  // commutator FDS - SDF (orthogonal basis, or AO basis with commutator_ao) with its orthogonal-basis DIIS error
+  // vector, and the orbital gradient from the occupied-virtual block of C^T F C (largest element, or NoSpherA2's norm)
+  auto measure = [&](std::vector<double>* evec, double& comm, double& grad) {
+    Timer tm("commutator");
+    double gmax = 0, gsq = 0;
+    comm = 0;
+    const Matrix Fe = rohf ? effective_fock() : Matrix();  // ROHF (experimental): the commutator of Fe with each spin density
     for (int s = 0; s < ns; ++s) {
-      const Matrix FDS = la::gemm(la::gemm(F[s], false, D[s], false), false, S, false);
+      const Matrix FDS = la::gemm(la::gemm(rohf ? Fe : F[s], false, D[s], false), false, S, false);
       Matrix err = FDS;
       for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j) err(i, j) -= FDS(j, i);
-      err = la::gemm(la::gemm(X, true, err, false), false, X, false);
-      comm = std::max(comm, la::maxabs(err));
-      evec.insert(evec.end(), err.a.begin(), err.a.end());
-      fvec.insert(fvec.end(), F[s].a.begin(), F[s].a.end());
-      dvec.insert(dvec.end(), D[s].a.begin(), D[s].a.end());
+      if (c.commutator_ao) comm = std::max(comm, la::maxabs(err));
+      if (evec || !c.commutator_ao) {
+        err = la::gemm(la::gemm(X, true, err, false), false, X, false);
+        if (!c.commutator_ao) comm = std::max(comm, la::maxabs(err));
+        if (evec) evec->insert(evec->end(), err.a.begin(), err.a.end());
+      }
+      if (rohf) continue;
       const Matrix M = la::gemm(la::gemm(C[s], true, F[s], false), false, C[s], false);
+      double gs = 0;
       for (int i = 0; i < nocc[s]; ++i)
-        for (std::size_t a = nocc[s]; a < M.cols; ++a) grad = std::max(grad, std::abs(M(i, a)));
+        for (std::size_t a = nocc[s]; a < M.cols; ++a) gmax = std::max(gmax, std::abs(M(i, a))), gs += M(i, a) * M(i, a);
+      gsq += uhf ? gs : 4 * gs;
     }
-    tcomm.reset();
-    // density change: under DIIS from the previous iteration, under second order the step still to come
+    if (rohf)  // NoSpherA2: half the ROHF parameter gradient (P^T of the unrestricted one)
+      for (double g : trah.gradient(C, F)) gmax = std::max(gmax, 0.5 * std::abs(g)), gsq += 0.25 * g * g;
+    grad = c.gradient_norm ? std::sqrt(gsq) : gmax;
+  };
+  auto density_change = [&](const std::vector<Matrix>& Da, const std::vector<Matrix>& Db, double& drms, double& dmax,
+                            std::vector<Matrix>* dD) {
+    double sq = 0;
+    dmax = 0;
+    for (int s = 0; s < ns; ++s) {
+      Matrix d = Da[s];
+      la::axpy(d, -1.0, Db[s]);
+      for (double v : d.a) sq += v * v, dmax = std::max(dmax, std::abs(v));
+      if (dD) (*dD)[s] = std::move(d);
+    }
+    drms = std::sqrt(sq / (double(ns) * n * n));
+  };
+  // the run goes on from C as from a warm start: second order unless it is off (NoSpherA2 after a confirmation iteration
+  // that did not hold, or a saddle point followed)
+  auto restart_warm = [&] {
+    trah.reset(), qn.reset(), diis.clear();
+    soscf_on = cold = false;
+    second = used_second = to_second;
+    warm = second && opt.second_order == SecondOrder::Auto;
+    for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+    d_from_c = true;
+    Dprev.clear(), dDprev.clear();
+    alpha = 0, bestE = min_comm = patience_comm = inf, patience_it = it;
+  };
+  // |H v - FD| / |FD| for a random direction v, FD the central difference of the gradient along C exp(+-h v)
+  auto hessian_check = [&]() {
+    trah.set_reference(C, D, F);
+    std::vector<double> v = trah.gradient(C, F);
+    if (v.empty()) return std::numeric_limits<double>::quiet_NaN();
+    std::mt19937 rng(7);
+    std::normal_distribution<double> gauss;
+    double nv = 0;
+    for (double& x : v) x = gauss(rng), nv += x * x;
+    for (double& x : v) x /= std::sqrt(nv);
+    const std::vector<double> Hv = trah.hessian_vector(v);
+    model.save_terms();
+    model.exact_terms = true;
+    const double h = 1e-4;
+    std::vector<double> g[2];
+    for (int k = 0; k < 2; ++k) {
+      std::vector<double> hv = v;
+      for (double& x : hv) x *= k ? -h : h;
+      const std::vector<Matrix> Ck = trah.rotate(C, hv);
+      std::vector<Matrix> Dk(ns), Fk;
+      for (int s = 0; s < ns; ++s) Dk[s] = occupied_density(Ck[s], nocc[s]);
+      model.build(Dk, true, Fk);
+      g[k] = trah.gradient(Ck, Fk);
+    }
+    model.restore_terms();
+    // back at C: Perturbation::response() is promised the density of the last evaluate()
+    model.build(D, true, F, &r.components);
+    double num = 0, den = 0;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      const double fd = (g[0][i] - g[1][i]) / (2 * h);
+      num += (Hv[i] - fd) * (Hv[i] - fd), den += fd * fd;
+    }
+    const double err = std::sqrt(num / den);
+    if (opt.verbosity >= 1) std::printf("     Hessian check: |Hv - FD| / |FD| = %.2e\n", err);
+    return err;
+  };
+
+  for (;; ++it) {
+    canonical = false;
+    Deval.clear();
+    model.exact_terms = second;  // DIIS and SOSCF iterations may let a perturbation update from its last evaluation
+    const bool full = second || soscf_on || !opt.incremental_fock || it == 1 || (it - 1) % opt.full_rebuild_every == 0 ||
+                      (opt.full_rebuild_drop > 0 && comm_last < next_full);
+    if (full && opt.full_rebuild_drop > 0) next_full = comm_last / opt.full_rebuild_drop;
+    std::vector<Matrix> Co;
+    for (int s = 0; s < ns && d_from_c; ++s) Co.push_back(occupied(C[s], nocc[s]));
+    double E = model.build(D, full, F, &r.components, true, d_from_c ? &Co : nullptr);
+
+    std::vector<double> fvec, dvec, evec;
+    double comm = 0, grad = 0;
+    measure(&evec, comm, grad);
+    const Matrix Fe = rohf ? effective_fock() : Matrix();  // ROHF (experimental): DIIS extrapolates Fe in both blocks
+    for (int s = 0; s < ns; ++s) {
+      const Matrix& Fs = rohf ? Fe : F[s];
+      fvec.insert(fvec.end(), Fs.a.begin(), Fs.a.end());
+      dvec.insert(dvec.end(), D[s].a.begin(), D[s].a.end());
+    }
+    comm_last = comm;
+    // density change: under DIIS and SOSCF from the previous iteration, under second order the step still to come
     // (NoSpherA2: the last rotation says nothing about how far the density is from converged)
     std::vector<Matrix> dD(ns);
     double drms = 1, dmax = 1;
-    if (second || !Dprev.empty()) {
-      std::optional<Timer> tprev;
-      if (second) tprev.emplace("second_order");
-      const std::vector<Matrix> Dn = second ? trah.preview(C, F) : D;
-      double sq = 0;
-      dmax = 0;
-      for (int s = 0; s < ns; ++s) {
-        dD[s] = second ? Dn[s] : D[s];
-        la::axpy(dD[s], -1.0, second ? D[s] : Dprev[s]);
-        for (double d : dD[s].a) sq += d * d, dmax = std::max(dmax, std::abs(d));
-      }
-      drms = std::sqrt(sq / (double(ns) * n * n));
-    }
+    if (second) {
+      Timer tprev("second_order");
+      density_change(trah.preview(C, F), D, drms, dmax, &dD);
+    } else if (!Dprev.empty())
+      density_change(D, Dprev, drms, dmax, &dD);
     const double dE = E - Eprev;
-    if (opt.verbosity >= 1) std::printf("%4d %18.10f %12.3e %12.3e%s\n", it, E, dE, comm, second ? "  2nd" : "");
-    if (on_iteration) on_iteration({it, E, dE, comm, second, model.term_energies});
+    if (opt.verbosity >= 1) std::printf("%4d %18.10f %12.3e %12.3e%s\n", it, E, dE, comm, second ? "  2nd" : soscf_on ? "  qn" : "");
+    if (on_iteration) on_iteration({it, E, dE, comm, second, model.term_energies, grad, soscf_on, false});
 
-    r.converged = it > 1 && std::abs(dE) < c.energy && comm < c.commutator && grad < c.gradient &&
-                  drms < c.density_rms && dmax < c.density_max;
+    r.criteria = {std::abs(dE), comm, grad, drms, dmax};
+    bool converged = it > 1 && passes(r.criteria);
     r.energy = E;
-    if (r.converged || it >= opt.max_iterations) break;
+    if (converged && opt.confirm_convergence) {
+      // NoSpherA2's confirmation iteration: a full Fock build at the converged density, then F C = S C eps without
+      // shift or damping; the orbitals are canonical and every criterion is judged as an iteration from that density
+      ++it;
+      model.exact_terms = true;
+      const double E1 = model.build(D, true, F, &r.components, true, nullptr);
+      measure(nullptr, comm, grad);
+      const std::vector<Matrix> Dc = D;
+      Deval = Dc;
+      if (rohf) diagonalise_rohf(effective_fock(), 0.0);
+      for (int s = 0; s < ns; ++s) {
+        if (!rohf) diagonalise(s, F[s], 0.0);
+        D[s] = occupied_density(C[s], nocc[s]);
+      }
+      density_change(D, Dc, drms, dmax, nullptr);
+      r.criteria = {std::abs(E1 - E), comm, grad, drms, dmax};
+      converged = passes(r.criteria);
+      if (opt.verbosity >= 1) std::printf("%4d %18.10f %12.3e %12.3e  confirmation%s\n", it, E1, E1 - E, comm, converged ? "" : ", not converged");
+      if (on_iteration) on_iteration({it, E1, E1 - E, comm, false, model.term_energies, grad, false, true});
+      E = Eprev = r.energy = E1;
+      d_from_c = canonical = true;
+      if (!converged) {
+        if (it >= opt.max_iterations) break;
+        if (opt.verbosity >= 1) std::printf("     on from the canonical orbitals of the confirmation iteration\n");
+        restart_warm();
+        continue;
+      }
+    }
+    if (converged && opt.stability_check) {
+      // NoSpherA2's stability_analysis: the lowest eigenpair of the orbital Hessian; a saddle point is followed
+      // along its eigenvector to the lowest point found there, and the run goes on from it
+      std::optional<Timer> tso(std::in_place, "second_order");
+      if (!terms.empty() && !model.exact_terms) {
+        // the line search below compares exact evaluations: the baseline must be one too
+        model.exact_terms = true;
+        E = r.energy = model.build(D, true, F, &r.components);
+      }
+      trah.set_reference(C, Deval.empty() ? D : Deval, F);
+      const Trah::Mode m = trah.lowest_mode(3, 1e-3, kStabilityProducts, true);
+      r.lowest_hessian_eigenvalue = m.value;
+      const bool saddle = m.value < -1e-4;
+      if (opt.verbosity >= 1)
+        std::printf("     stability: lowest orbital Hessian eigenvalue %.3e (residual %.1e, %d response builds): %s\n", m.value,
+                    m.residual, m.products, saddle ? "a saddle point" : m.residual < 1e-3 ? "a minimum" : "no negative eigenvalue found");
+      if (saddle && r.stability_follows >= kStabilityFollows) {
+        if (opt.verbosity >= 1) std::printf("     saddle point found twice already in this run: not followed again\n");
+      } else if (saddle) {
+        const std::vector<Matrix> C0 = C;
+        model.save_terms();
+        model.exact_terms = true;
+        double best = E, s_best = 0;
+        std::vector<Matrix> Cb, Db, Fb;
+        std::map<std::string, double> comp_b;
+        for (double sign = 1; sign > -2 && s_best == 0; sign -= 2)
+          for (double step = 0.1; step < 1.0; step *= 2) {
+            std::vector<double> k = m.vector;
+            for (double& x : k) x *= sign * step;
+            std::vector<Matrix> Cs = trah.rotate(C0, k), Ds(ns), Fs;
+            for (int s = 0; s < ns; ++s) Ds[s] = occupied_density(Cs[s], nocc[s]);
+            std::map<std::string, double> comp;
+            const double Es = model.build(Ds, true, Fs, &comp, true, nullptr);
+            if (opt.verbosity >= 1) std::printf("     along the eigenvector by %4.1f: %18.10f\n", sign * step, Es);
+            if (!(Es < best - noise(E))) break;
+            best = Es, s_best = sign * step;
+            Cb = std::move(Cs), Db = std::move(Ds), Fb = std::move(Fs), comp_b = std::move(comp);
+          }
+        if (s_best == 0) {
+          model.restore_terms();
+          if (opt.verbosity >= 1) std::printf("     no lower point along the eigenvector: the run ends here\n");
+        } else {
+          ++r.stability_follows;
+          if (opt.verbosity >= 1)
+            std::printf("     saddle point: on from the orbitals %.1f along its eigenvector, %.3e Eh lower\n", s_best, E - best);
+          C = std::move(Cb), F = std::move(Fb), r.components = std::move(comp_b);
+          r.energy = Eprev = best;
+          r.lowest_hessian_eigenvalue = std::numeric_limits<double>::quiet_NaN();
+          if (it >= opt.max_iterations) {
+            semicanonical();
+            for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+            canonical = true;
+            break;
+          }
+          restart_warm();
+          continue;
+        }
+      }
+    }
+    r.converged = converged;
+    if (converged || it >= opt.max_iterations) break;
     Eprev = E;
 
     // a warm start went to second order on trust: a perturbation without response() leaves its model Hessian wrong
@@ -336,18 +609,63 @@ Result SCF::Impl::run() {
       }
     }
     if (second) {
+      if (opt.check_hessian && !checked) {
+        Timer tso("second_order");
+        checked = true;
+        r.hessian_check = hessian_check();
+      }
       std::optional<Timer> tso(std::in_place, "second_order");
       const Trah::Outcome o = trah.step(E, C, D, F);
       tso.reset();
+      for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+      d_from_c = true;
+      Dprev.clear(), dDprev.clear();
       if (o == Trah::Outcome::GiveUp) {
+        // NoSpherA2: progress since the last hand-off is a lower energy beyond the noise or a halved gradient; without
+        // either, DIIS and TRAH are passing the same orbitals back and forth and the run ends (a scan halves its step)
+        const double Eh = trah.reference_energy(), gh = trah.reference_gradient();
+        if (Eh < handoff_E - noise(Eh) || gh < 0.5 * handoff_g) handoff_E = Eh, handoff_g = gh, stalled = 0;
+        else if (++stalled >= kStallHandoffs) {
+          if (opt.verbosity >= 1)
+            std::printf("     %d hand-offs to DIIS without a lower energy or a halved gradient: giving up this SCF\n", stalled + 1);
+          // F, the components and the energy at the orbitals handed back, not at the rejected trial
+          model.exact_terms = true;
+          r.energy = model.build(D, true, F, &r.components);
+          break;
+        }
         if (opt.verbosity >= 1) std::printf("     second order: no decrease at the smallest trust radius, back to DIIS\n");
         second = warm = false;
         bestE = min_comm = inf, patience_comm = comm, patience_it = it;
         diis.clear();
       }
+      continue;
+    }
+    if (soscf_on) {
+      if (E < bestE) bestE = E, bestC = C, bestD = D;  // the accepted SOSCF steps, for the hand-over below
+      std::optional<Timer> tqn(std::in_place, "soscf");
+      const Soscf::Outcome o = qn.step(E, it, C, F);
+      tqn.reset();
+      if (o != Soscf::Outcome::GiveUp) {
+        Dprev = D, dDprev = dD;
+        for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+        d_from_c = true;
+        continue;
+      }
+      // NoSpherA2: SOSCF giving up hands its last accepted orbitals to the second-order solver, or back to DIIS
+      soscf_on = false;
+      qn_gave_up = true;
+      patience_comm = comm, patience_it = it;
+      if (opt.verbosity >= 1)
+        std::printf("     SOSCF gave up (a second rise, or the gradient not halved in 8 steps): %s\n", to_second ? "second order" : "DIIS");
+      diis.clear();
       for (int s = 0; s < ns; ++s) D[s] = occupied_density(C[s], nocc[s]);
+      if (to_second) {  // as from DIIS: the natural orbitals of the lowest density of the run, semicanonical
+        second = used_second = true, trah.reset();
+        natural_start(bestD.empty() ? std::vector<Matrix>(D) : bestD);
+      }
       d_from_c = true;
       Dprev.clear(), dDprev.clear();
+      alpha = 0;
       continue;
     }
 
@@ -360,25 +678,65 @@ Result SCF::Impl::run() {
           d01 += dD[s].a[k] * dDprev[s].a[k], n0 += dDprev[s].a[k] * dDprev[s].a[k], n1 += dD[s].a[k] * dD[s].a[k];
       oscillating = d01 < 0 && n1 >= n0;
     }
-    if (E < bestE) bestE = E, bestC = C;
+    if (E < bestE) bestE = E, bestC = C, bestD = D;
     min_comm = std::min(min_comm, comm);
     if (comm < 0.5 * patience_comm) patience_comm = comm, patience_it = it;
-    if (opt.second_order != SecondOrder::Off) {
+    // NoSpherA2's rescue of a lost cold start: back to the lowest point of the run with DIIS cleared, a stronger level
+    // shift and damping held longer; the start state with the start settings would only repeat the failure
+    if (cold && r.rescues < opt.rescues && E > bestE + kLostRise) {
+      ++r.rescues;
+      const double k2 = std::pow(2.0, r.rescues), k10 = std::pow(10.0, r.rescues);
+      shift = std::max(opt.level_shift, 0.25) * k2;
+      fixed_damp = 1 - (1 - opt.damping) / k2;
+      shift_off = (opt.level_shift_off > 0 ? opt.level_shift_off : 1e-2) / k10;
+      damp_off = (opt.damping_off > 0 ? opt.damping_off : 1e-3) / k10;
+      if (opt.verbosity >= 1)
+        std::printf("     energy %.3f Eh above its lowest: rescue %d/%d from the lowest point, level shift %.2f, damping %.2f until "
+                    "commutator %.0e / %.0e\n", E - bestE, r.rescues, opt.rescues, shift, fixed_damp, shift_off, damp_off);
+      C = bestC, D = bestD;
+      d_from_c = false;
+      diis.clear();
+      Dprev.clear(), dDprev.clear();
+      alpha = 0;
+      continue;
+    }
+    if (to_second || opt.soscf) {
       const bool stuck = it - patience_it >= kPatience;
       const bool lost = E > bestE + kLostRise || (min_comm < kQuadraticRegion && E > bestE + kQuadraticRise);
-      if (stuck || lost) {
+      const bool can_qn = opt.soscf && soscf_entries < kSoscfEntries && !std::exchange(qn_gave_up, false);
+      const double so_start = std::max(opt.second_order_start, opt.check_hessian ? kCheckHessianStart : 0.0);
+      // the ladder DIIS < SOSCF < TRAH: stuck or lost goes to second order (SOSCF without it); otherwise SOSCF once the
+      // commutator is below soscf_start, second order (Auto) below second_order_start
+      enum class To { None, Soscf, Second } to = To::None;
+      if (stuck || lost) to = to_second ? To::Second : can_qn ? To::Soscf : To::None;
+      else if (opt.second_order == SecondOrder::Auto && comm < so_start) to = To::Second;
+      else if (can_qn && comm < opt.soscf_start) to = To::Soscf;
+      if (to != To::None) {
+        const bool worse = E > bestE + noise(E);
         if (opt.verbosity >= 1)
-          std::printf("     %s: second-order steps from the %s orbitals\n", stuck ? "commutator not halved" : "energy rose",
-                      E > bestE + 1e-8 ? "best" : "current");
-        if (E > bestE + 1e-8) C = bestC;  // NoSpherA2's rescue: from the lowest energy of the run
-        for (int s = 0; s < ns; ++s) full_orbitals(s);
+          std::printf("     %s: %s steps from the natural orbitals of the %s density\n",
+                      stuck ? "commutator not halved" : lost ? "energy rose" : "commutator below the hand-over",
+                      to == To::Second ? "second-order" : "quasi-Newton (SOSCF)", worse ? "best" : "current");
+        // from the natural orbitals of the lowest density of the run, not from wherever DIIS left the orbitals (which
+        // can be far uphill), nor from orbitals whose density the damping never used
+        natural_start(worse ? bestD : std::vector<Matrix>(D));
         d_from_c = true;
-        second = used_second = true;
-        trah.reset();
+        if (to == To::Second) second = used_second = true, trah.reset();
+        else soscf_on = true, ++soscf_entries, qn.reset();
         diis.clear();
+        Dprev.clear(), dDprev.clear();
         alpha = 0;
         continue;
       }
+    }
+    // the stabilisers off for good once the commutator is below their thresholds (NoSpherA2's diis_stop_shift/_damping)
+    if (shift > 0 && comm < shift_off) {
+      shift = 0;
+      if (opt.verbosity >= 1) std::printf("     level shift off\n");
+    }
+    if (fixed_damp > 0 && comm < damp_off) {
+      fixed_damp = 0;
+      if (opt.verbosity >= 1) std::printf("     damping off\n");
     }
     // Dynamic damping: on when the energy rises or the density sloshes (each repeat halves the undamped share, as
     // NoSpherA2's rescue does), halved by every iteration that lowers the energy, off once |dE| is near the energy
@@ -395,15 +753,17 @@ Result SCF::Impl::run() {
 
     std::optional<Timer> tdiis(std::in_place, "diis");
     diis.push(std::move(fvec), std::move(dvec), std::move(evec));
-    const std::vector<double> fx = opt.adiis && comm > opt.adiis_threshold ? diis.adiis() : diis.cdiis();
+    // ROHF: CDIIS alone, ADIIS's energy model takes F as dE/dD
+    const std::vector<double> fx = opt.adiis && !rohf && comm > opt.adiis_threshold ? diis.adiis() : diis.cdiis();
     tdiis.reset();
-    const double damp = opt.damping > 0 ? opt.damping : alpha;
+    const double damp = fixed_damp > 0 ? fixed_damp : alpha;
     d_from_c = damp == 0;
     std::vector<Matrix> Dn(ns);
     for (int s = 0; s < ns; ++s) {
       Matrix Fs(n, n);
       std::copy(fx.begin() + s * n * n, fx.begin() + (s + 1) * n * n, Fs.a.begin());
-      diagonalise(s, Fs, opt.level_shift);
+      if (!rohf) diagonalise(s, Fs, shift);
+      else if (s == 0) diagonalise_rohf(Fs, shift);
       Dn[s] = occupied_density(C[s], nocc[s]);
     }
     // A one-vector DIIS history makes this a bare Roothaan step, whose length nothing controls: for a small gap it
@@ -430,19 +790,35 @@ Result SCF::Impl::run() {
     }
   }
   r.iterations = it;
+  if (opt.verbosity >= 1 && !r.converged) {
+    const struct { const char* what; double target, current; } rows[] = {
+        {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},
+        {"orbital gradient", c.gradient, r.criteria.gradient}, {"RMS density change", c.density_rms, r.criteria.density_rms},
+        {"largest density change", c.density_max, r.criteria.density_max}};
+    for (const auto& q : rows)
+      std::printf("     %s for %s: %.1e (current %.3e)\n", q.current < q.target ? "CONVERGED" : "NOT CONVERGED", q.what, q.target, q.current);
+  }
   if (opt.verbosity >= 2) print_timers(timers);
-  if (second)  // rotated orbitals are not canonical
-    for (int s = 0; s < ns; ++s) canonicalise(C[s], F[s], nocc[s], eps[s]);
+  // rotated orbitals are not canonical; ROHF orbitals are returned semicanonical in the mean Fock matrix (c, o, v)
+  if (rohf || ((second || soscf_on) && !canonical)) semicanonical();
   // stability of a second-order solution within its own parametrisation (RHF->RHF, UHF->UHF): a negative lowest
-  // eigenvalue marks a saddle point
-  if (r.converged && used_second && (!started || opt.warm_start_eigenvalue_check)) {
+  // eigenvalue marks a saddle point (Options::stability_check has done this already)
+  if (r.converged && used_second && !opt.stability_check && (!started || opt.warm_start_eigenvalue_check)) {
     Timer tso("second_order");
-    trah.set_reference(C, D, F);
+    trah.set_reference(C, Deval.empty() ? D : Deval, F);
     r.lowest_hessian_eigenvalue = trah.lowest_eigenvalue();
   }
   trah_memory = trah.memory();
   r.fock_builds = model.builds - builds0;
   r.response_builds = model.responses - responses0;
+  // <S^2> = sz^2 + (N_alpha + N_beta) / 2 - sum_ij |<i_alpha|S|j_beta>|^2 over the occupied orbitals
+  const double sz = 0.5 * (nalpha - nbeta);
+  r.s_squared = sz * (sz + 1);
+  if (uhf && nbeta > 0) {
+    const Matrix O = la::gemm(la::gemm(occupied(C[0], nalpha), true, S, false), false, occupied(C[1], nbeta), false);
+    r.s_squared = sz * sz + 0.5 * (nalpha + nbeta) - la::dot(O, O);
+    if (opt.verbosity >= 1) std::printf("     <S^2> = %.4f (exact %.4f)\n", r.s_squared, sz * (sz + 1));
+  }
 
   Wavefunction& wf = r.wfn;
   wf.nbf = n;
@@ -450,6 +826,7 @@ Result SCF::Impl::run() {
   wf.nalpha = nalpha;
   wf.nbeta = nbeta;
   wf.unrestricted = uhf;
+  wf.restricted_open = rohf;
   for (int s = 0; s < ns; ++s) wf.C[s] = C[s], wf.eps[s] = eps[s], wf.D[s] = D[s], wf.F[s] = F[s];
   start = wf;
   return r;

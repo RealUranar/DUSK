@@ -57,7 +57,8 @@ typedef enum dusk_status {
 typedef struct dusk_scf dusk_scf;
 
 /* enums of dusk::Options, as plain ints in the structs */
-enum { DUSK_RESTRICTED = 0, DUSK_UNRESTRICTED = 1 };
+/* DUSK_RESTRICTED_OPEN: ROHF / ROKS, HIGHLY EXPERIMENTAL, DO NOT USE YET (see dusk::Reference in options.hpp) */
+enum { DUSK_RESTRICTED = 0, DUSK_UNRESTRICTED = 1, DUSK_RESTRICTED_OPEN = 2 };
 enum { DUSK_JK_DIRECT = 0, DUSK_JK_STORED = 1, DUSK_JK_RI = 2, DUSK_JK_AUTO = 3 };
 enum { DUSK_GUESS_CORE = 0, DUSK_GUESS_SAD = 1, DUSK_GUESS_SMALL_BASIS = 2, DUSK_GUESS_READ = 3 };
 enum { DUSK_SECOND_ORDER_OFF = 0, DUSK_SECOND_ORDER_AUTO = 1, DUSK_SECOND_ORDER_ON = 2 };
@@ -88,6 +89,16 @@ typedef struct dusk_options {
   int threads;             /* 0 = OpenMP default */
   const char* eri_file;    /* stored-integral file (Options::eri_file); NULL = none; copied */
   int warm_start_second_order;
+  /* appended: the solver features of NoSpherA2's SCF_solver (options.hpp); dusk_options_default gives the defaults.
+   * reserved0 lies in the tail padding of the previous version, which an older caller's struct_size includes: ignored. */
+  int reserved0;
+  int stability_check, confirm_convergence, soscf;
+  double soscf_start, second_order_start;
+  int rescues;
+  double level_shift_off, damping_off, broken_symmetry;
+  int check_hessian;
+  double full_rebuild_drop;
+  int conv_gradient_norm, conv_commutator_ao; /* Convergence::gradient_norm, commutator_ao */
 } dusk_options;
 
 typedef struct dusk_result {
@@ -98,6 +109,11 @@ typedef struct dusk_result {
   double e_nuclear, e_one_electron, e_coulomb, e_exchange, e_xc, e_perturbation;
   double lowest_hessian_eigenvalue; /* NaN unless the second-order solver ran and converged; appended: older callers keep working */
   int fock_builds, response_builds; /* J/K builds of this run (Result::fock_builds, response_builds) */
+  /* appended: Result::s_squared, stability_follows, rescues, hessian_check (NaN unless checked) and Result::criteria */
+  double s_squared;
+  int stability_follows, rescues;
+  double hessian_check;
+  double crit_energy, crit_commutator, crit_gradient, crit_density_rms, crit_density_max;
 } dusk_result;
 
 /* Quantities for dusk_get_matrix; sizes in doubles (nbf, nmo from dusk_get_dims). */

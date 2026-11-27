@@ -54,12 +54,19 @@ struct Wavefunction {
   std::size_t nbf = 0, nmo = 0;  ///< nmo < nbf if linear dependencies were projected out
   int nalpha = 0, nbeta = 0;
   bool unrestricted = false;
+  /// Reference::RestrictedOpen (EXPERIMENTAL, see options.hpp): held as unrestricted with C[0] == C[1]
+  bool restricted_open = false;
   std::array<Matrix, 2> C;                  ///< nbf x nmo, MOs in columns
   std::array<std::vector<double>, 2> eps;   ///< orbital energies, ascending
   std::array<Matrix, 2> D;                  ///< nbf x nbf spin densities
   std::array<Matrix, 2> F;                  ///< converged Fock matrices (AO basis)
 
   Matrix total_density() const;
+};
+
+/// The five convergence quantities as the last iteration measured them (Convergence says which measure).
+struct Criteria {
+  double energy = 0, commutator = 0, gradient = 0, density_rms = 0, density_max = 0;
 };
 
 struct Result {
@@ -69,11 +76,19 @@ struct Result {
   /// "nuclear", "one_electron", "coulomb", "exchange", "xc", "perturbation" (sum over strength * E_p): they add up to `energy`
   std::map<std::string, double> components;
   /// Lowest eigenvalue of the orbital Hessian at the solution (negative: a saddle point). NaN unless the run converged
-  /// and the second-order solver was used (SecondOrder::On, or Auto after it took over).
+  /// and either the second-order solver was used (SecondOrder::On, or Auto after it took over) or
+  /// Options::stability_check is on.
   double lowest_hessian_eigenvalue = std::numeric_limits<double>::quiet_NaN();
   /// J/K builds of this run(): of densities (one per iteration, plus the guess's) and of trial density changes
   /// (second-order micro-iterations, the first-step line search, the Hessian eigenvalue above)
   int fock_builds = 0, response_builds = 0;
+  Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
+  /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
+  double s_squared = 0.0;
+  int stability_follows = 0;     ///< saddle points followed downhill (Options::stability_check)
+  int rescues = 0;               ///< rescues of a lost run (Options::rescues)
+  /// |H v - FD| / |FD| of the Hessian check (Options::check_hessian); NaN when no second-order step was taken
+  double hessian_check = std::numeric_limits<double>::quiet_NaN();
   Wavefunction wfn;
 };
 
@@ -81,9 +96,12 @@ struct Result {
 struct IterationInfo {
   int iteration;
   double energy, energy_change;  ///< total energy and its change from the previous iteration
-  double commutator;             ///< max |FDS - SDF| in the orthogonal basis
+  double commutator;             ///< max |FDS - SDF| in the orthogonal basis (AO basis with Convergence::commutator_ao)
   bool second_order;             ///< the iteration is a step of the second-order solver
   std::vector<double> perturbation_energies;  ///< E_p of each perturbation, without the strength, in add order
+  double gradient = 0;           ///< orbital gradient, as Convergence measures it
+  bool soscf = false;            ///< the iteration is a quasi-Newton (SOSCF) step
+  bool confirmation = false;     ///< the confirmation iteration (Options::confirm_convergence)
 };
 
 class SCF {

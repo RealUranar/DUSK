@@ -1,5 +1,19 @@
 # molscf / DUSK status (resume point for the coordinating session)
 
+## NOSPHERA2 SOLVER FEATURES PORTED (2026-11-27, C:\Users\Johannes\source\DUSK, built and tested, not committed)
+
+Ported from NoSpherA2 `SCF_stability` (f4477090) `Src\core\xcw\SCF_solver.*` into `src\scf\scf.cpp`, `trah.*`, new
+`soscf.*`, `rohf.*`: stability analysis + instability following, confirmation iteration, SOSCF, rescue, shift/damping
+switch-off, TRAH stall give-up, natural-orbital hand-over start (also SOSCF -> TRAH), trust radius across runs, Hessian
+check, broken-symmetry guess, <S^2>, NoSpherA2 convergence measures (`Convergence::nosphera2()`), commutator-drop full
+rebuild, `Perturbation::exact_evaluation`, and ROHF/ROKS as `Reference::RestrictedOpen` (HIGHLY EXPERIMENTAL, NoSpherA2's
+warning carried in `src\scf\rohf.hpp`). Options, C API fields and the NoSpherA2 -> DUSK mapping: `docs\conventions.md`.
+Not ported: Hessian-only DF, GPU. Linkage to XCW_wrapper NOT started (the dusk-xcw prototype converter
+`dusk_occ::scf_options` maps only reference, thresholds, max_iterations, guess basis).
+Machine C:\Users\Johannes: toolchain from BITE's `cmake -P cmake/Bootstrap.cmake` (C:\Users\Johannes\source\BITE\.mambaenv),
+BITE 5914ed0 installed to `extern\bite`, git-ignored `CMakeUserPresets.json` presets local-release / local-debug.
+`tools\build.ps1 -Preset local-release -Test -Slow`: 13/13 (fast 12 incl. new `solver`, slow 333 s).
+
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
 STATE AT 02:30 (2026-11-27): OVERNIGHT TIMING RUN IS OVER. Convergence check passed at 02:16 (pass 1

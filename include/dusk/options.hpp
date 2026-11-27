@@ -5,7 +5,9 @@
 
 namespace dusk {
 
-enum class Reference { Restricted, Unrestricted };
+/// RestrictedOpen: ROHF / ROKS. WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET: not validated, not for production work;
+/// read the warning at the top of src/scf/rohf.hpp before touching it (only Johannes Bartusel removes that warning).
+enum class Reference { Restricted, Unrestricted, RestrictedOpen };
 enum class JKMethod {
   Direct,  ///< integral-direct four-centre J/K (bite::build_jk)
   Stored,  ///< four-centre integrals held in memory
@@ -26,8 +28,16 @@ struct Convergence {
   double gradient = 7e-5;     ///< max occupied-virtual Fock element
   double density_rms = 1e-6;  ///< RMS change of the density matrix
   double density_max = 1e-5;  ///< largest change of a density-matrix element
+  /// NoSpherA2's measures instead of the two above: `gradient_norm` takes the norm of the occupied-virtual Fock block,
+  /// 2 |C_v^T F C_o| restricted, sqrt(|alpha block|^2 + |beta block|^2) unrestricted; `commutator_ao` takes
+  /// max |FDS - SDF| in the AO basis. The commutator measure also drives every gate that compares the commutator
+  /// (adiis_threshold, soscf_start, level_shift_off, damping_off, full_rebuild_drop, the second-order hand-over).
+  bool gradient_norm = false;
+  bool commutator_ao = false;
   static Convergence sloppy() { return {1e-5, 1e-4, 7e-4, 1e-5, 1e-4}; }
   static Convergence tight() { return {1e-9, 1e-7, 7e-6, 1e-8, 1e-7}; }
+  /// The `normal` preset of NoSpherA2's XCW settings file, with NoSpherA2's measures
+  static Convergence nosphera2() { return {1e-6, 1e-5, 7e-5, 1e-6, 1e-5, true, true}; }
 };
 
 struct Options {
@@ -59,8 +69,48 @@ struct Options {
   /// also for a run that started from orbitals; false: skipped there, such a run follows a converged neighbour.
   bool warm_start_eigenvalue_check = false;
 
+  // Solver features of NoSpherA2's SCF_solver, off by default; docs/conventions.md lists the values that reproduce
+  // NoSpherA2. Taken over without an option: hand-overs start from natural orbitals, stalled TRAH -> DIIS hand-offs end
+  // the run, the trust radius carries into the next run.
+  /// After the run converged: the lowest eigenvalue of the orbital Hessian (Davidson, at most 40 response builds) into
+  /// Result::lowest_hessian_eigenvalue, also after a DIIS-only run. A saddle point (eigenvalue < -1e-4) is followed:
+  /// the orbitals rotate along its eigenvector by 0.1, 0.2, 0.4, 0.8 (the other sign if the first step rises) while the
+  /// energy falls, and the run goes on from the lowest point, at most twice per run. Within the parametrisation of the
+  /// run (RHF stays RHF); from a closed-shell UHF start it is what breaks the spin symmetry.
+  bool stability_check = false;
+  /// After the criteria hold: one more iteration with a full Fock build at the converged density and F C = S C eps
+  /// without shift or damping; every criterion is judged again, the orbitals returned are canonical. Not confirmed:
+  /// the run goes on from those orbitals as from a warm start.
+  bool confirm_convergence = false;
+  /// Quasi-Newton (L-BFGS) steps on the orbital rotations once the commutator is below soscf_start, one Fock build per
+  /// step. A step that raises the energy is halved once; a second rise, or a gradient not halved in 8 steps, hands the
+  /// orbitals to the second-order solver (DIIS under SecondOrder::Off). At most three entries per run.
+  bool soscf = false;
+  double soscf_start = 3.3e-3;
+  /// SecondOrder::Auto also hands over to the second-order solver once the commutator is below this (NoSpherA2 without
+  /// SOSCF: its soscf_start, 3.3e-3); 0: only when DIIS is stuck or lost, or SOSCF gives up.
+  double second_order_start = 0.0;
+  /// A cold start whose energy rises more than 1 Eh above its lowest is restarted from the orbitals of that lowest
+  /// point, at most this many times: DIIS cleared, level shift max(level_shift, 0.25) * 2^k and damping
+  /// 1 - (1 - damping) / 2^k for rescue k, held until the commutator is below level_shift_off / 10^k and
+  /// damping_off / 10^k (1e-2 and 1e-3 where those are 0). After the last rescue, second order takes over (Auto).
+  int rescues = 0;
+  /// The commutator below which level_shift, and a fixed `damping`, are switched off for the rest of the run; 0 keeps them on.
+  double level_shift_off = 0.0;
+  double damping_off = 0.0;
+  /// The alpha HOMO and LUMO of the guess of a UHF run with nalpha = nbeta rotated by this angle (degrees, ORCA's
+  /// GuessMix), so the run can leave the spin-symmetric solution; 0 = off. Not applied to a run started from orbitals.
+  double broken_symmetry = 0.0;
+  /// Finite-difference check of the Hessian-vector product at the first second-order step of a run, into
+  /// Result::hessian_check (three more Fock builds). Under SecondOrder::Auto the hand-over then happens as soon as the
+  /// commutator is below 1e-2, so a cold start has a step to check.
+  bool check_hessian = false;
+
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds
+  /// Also rebuild in full once the commutator has fallen by this factor since the last full build (NoSpherA2, occ: 10),
+  /// so the screening error of the difference builds cannot accumulate; 0 = off.
+  double full_rebuild_drop = 0.0;
   double integral_threshold = 1e-12;   ///< Schwarz/density screening threshold handed to bite
   double linear_dependence = 1e-7;     ///< overlap eigenvalues below this are projected out (canonical orthogonalisation)
 

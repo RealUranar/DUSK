@@ -38,6 +38,11 @@ class Perturbation {
   /// term at the start of each SCF::run(). evaluate() and response() return the unscaled E_p and its derivatives.
   virtual void strength_changed(double strength) { (void)strength; }
 
+  /// Called before every evaluate(). false: an iteration of DIIS or SOSCF, where a term may update E_p and F from its
+  /// last evaluation (NoSpherA2's incremental structure factors); true: the SCF needs E_p exactly at D (second-order
+  /// steps, rebuilds at trial orbitals, the confirmation iteration, the stability analysis, guesses).
+  virtual void exact_evaluation(bool exact) { (void)exact; }
+
   /// Internal state that depends on the density history (scale factors, ...) is saved before a trial step
   /// and restored if the step is rejected.
   virtual void save() {}

@@ -5,6 +5,16 @@ C++20 molecular SCF library (work in progress). Build chain only; no SCF code ye
 Needs: Visual Studio (C++ tools), CMake >= 3.25, and the bite toolchain env
 (`D:\Claude_Integration\.mambaenv`: clang-cl, lld, Ninja, static MKL, libiomp5md).
 
+Elsewhere (no `D:\` env): BITE's own bootstrap builds the same toolchain, and a git-ignored `CMakeUserPresets.json` points the
+presets at it (`tools\build.ps1` finds Visual Studio's CMake when there is no standalone one):
+
+    cd <BITE>; cmake -P cmake/Bootstrap.cmake          # clang-cl, lld, ninja, MKL, Intel OpenMP into <BITE>\.mambaenv
+    tools\build.ps1 -Preset win-clang-release -BuildDir build\dusk-install -CMakeArgs '-DBITE_BUILD_TESTS=OFF -DBITE_WITH_LIBCINT_REF=OFF'
+    cmake --install build\dusk-install --prefix <DUSK>\extern\bite
+    # <DUSK>\CMakeUserPresets.json: presets local-release / local-debug inheriting win-clang-*, with CMAKE_C/CXX_COMPILER,
+    # CMAKE_LINKER, CMAKE_AR, CMAKE_MAKE_PROGRAM, DUSK_ENV_PREFIX and PATH pointing into <BITE>\.mambaenv (llvm\Library\bin, env)
+    cd <DUSK>; tools\build.ps1 -Preset local-release -Test
+
     # 1. bite, installed into extern\bite (once, or after bite changes)
     cd D:\Claude_Integration; tools\build.ps1 -BuildDir build\scf-install -CMakeArgs '-DBITE_BUILD_TESTS=OFF -DBITE_WITH_LIBCINT_REF=OFF'
     cmake --install D:\Claude_Integration\build\scf-install --prefix D:\Claude_SCF\extern\bite

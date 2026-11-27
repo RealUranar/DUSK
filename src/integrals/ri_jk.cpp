@@ -10,6 +10,7 @@
 
 #include <bite/drivers.hpp>
 
+#include "core/omp_exceptions.hpp"
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 #include "integrals/jk_builders.hpp"
@@ -93,14 +94,15 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
                     std::vector<std::vector<double>>& work) {
   const std::ptrdiff_t n = (std::ptrdiff_t)rows.ptr.size() - 1;
   work.resize(std::max<std::size_t>(work.size(), nt));
+  OmpExceptions ex;  // bad_alloc of a work buffer ends the build with the exception, not the process
 #pragma omp parallel num_threads(nt)
   {
     const int old = mkl_set_num_threads_local(1);
     std::vector<double>& w = work[omp_get_thread_num()];
 #pragma omp for schedule(dynamic, 1)
-    for (std::ptrdiff_t t = 0; t < n; ++t) {
+    for (std::ptrdiff_t t = 0; t < n; ++t) ex.run([&] {
       const std::size_t j0 = rows.ptr[t], k = rows.ptr[t + 1] - j0;
-      if (k == 0) continue;
+      if (k == 0) return;
       const std::size_t qs = std::min(kQSub, nq);
       if (w.size() < k * (qs + rw)) w.resize(k * (qs + rw));
       double *Wt = w.data(), *Bt = Wt + k * rw;
@@ -115,9 +117,10 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
         cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (MKL_INT)rw, (MKL_INT)m, (MKL_INT)k, 1.0, Wt, (MKL_INT)rw, Bt,
                     (MKL_INT)m, 1.0, Z + t * rw * nq + qa, (MKL_INT)nq);
       }
-    }
+    });
     mkl_set_num_threads_local(old);
   }
+  ex.rethrow();
 }
 
 // gamma[q] = sum_row d[row] B[row][q]; then j[row] = sum_q B[row][q] gamma[q]

@@ -16,6 +16,7 @@
 
 #include <bite/grid.hpp>
 
+#include "core/omp_exceptions.hpp"
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 
@@ -307,6 +308,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
   std::vector<char> used(maxc);
   talloc.reset();
   std::optional<Timer> tblocks(std::in_place, "xc_blocks");  // the parallel region, from outside
+  OmpExceptions ex;  // bad_alloc of a block buffer, or a throwing body, ends the build with the exception, not the process
 #pragma omp parallel num_threads(nt)
   {
     const int tid = omp_get_thread_num(), nth = omp_get_num_threads();
@@ -316,8 +318,11 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
 #pragma omp for schedule(dynamic, 1)
       for (std::ptrdiff_t k = (std::ptrdiff_t)c0; k < (std::ptrdiff_t)c1; ++k) {
         std::vector<double>& b = buf[k - c0];
-        b.resize(ns * bfs[k].size() * bfs[k].size());
-        used[k - c0] = body(tid, (std::size_t)k, b.data());
+        used[k - c0] = 0;
+        ex.run([&] {
+          b.resize(ns * bfs[k].size() * bfs[k].size());
+          used[k - c0] = body(tid, (std::size_t)k, b.data());
+        });
       }
       // scatter: this thread owns the global rows r with r % nth == tid
       for (std::size_t k = c0; k < c1; ++k) {
@@ -337,6 +342,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
     }
     mkl_set_num_threads_local(saved);
   }
+  ex.rethrow();
   tblocks.reset();
   Timer treduce("xc_reduce");
   for (auto& M : V)

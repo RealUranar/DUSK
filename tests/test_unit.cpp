@@ -1,3 +1,6 @@
+#include <atomic>
+#include <stdexcept>
+#include <string>
 #include <filesystem>
 #include <fstream>
 
@@ -7,9 +10,32 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "core/omp_exceptions.hpp"
 #include "scf/diis.hpp"
 
 using namespace dusk;
+
+TEST_CASE("unit: an exception inside an OpenMP loop reaches the caller") {
+  // review-round2 item 9: before, a throwing iteration (bad_alloc of a buffer) terminated the process
+  auto loop = [](int bad) {
+    OmpExceptions ex;
+    std::atomic<int> done{0};
+#pragma omp parallel num_threads(4)
+    {
+#pragma omp for schedule(dynamic, 1)
+      for (int i = 0; i < 1000; ++i) ex.run([&] {
+        if (i == bad) throw std::runtime_error("iteration " + std::to_string(i));
+        ++done;
+      });
+#pragma omp barrier
+    }
+    ex.rethrow();
+    return done.load();
+  };
+  CHECK(loop(-1) == 1000);
+  CHECK_THROWS_WITH_AS(loop(537), "iteration 537", std::runtime_error);
+  CHECK_THROWS_AS(loop(0), std::runtime_error);
+}
 
 TEST_CASE("unit: orthogonaliser, full and near-dependent basis") {
   const auto mol = testing_dusk::water();

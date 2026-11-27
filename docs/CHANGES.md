@@ -5,6 +5,10 @@ covers it. Commits and branches in brackets.
 
 ## 2026-11-27
 
+- An exception inside the XC quadrature or the RI-K half transform (bad_alloc of a per-thread buffer, a throwing XC
+  body) reaches the caller of `SCF::run` instead of terminating the process (`src\core\omp_exceptions.hpp`; review-round2
+  item 9). The XC loop also clears its per-block flag before each block, so a failed block cannot be scattered from a
+  stale buffer. Test "unit: an exception inside an OpenMP loop reaches the caller".
 - SOSCF: the L-BFGS seed diag(h)^-1 is scaled every step by gamma = s.y / y.diag(h)^-1.y of the newest curvature pair
   (Nocedal & Wright 7.20); NoSpherA2's SOSCF does not scale it. Alanine zwitterion def2-SVP RI: PBE 23 -> 18 iterations,
   B3LYP 19 -> 16; hard HF cases: methyl/TZVP 15 -> 14, TiO 29 -> 27, stretched water 18 -> 19, O2 and F- unchanged.

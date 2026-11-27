@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 
 #include <mkl_lapacke.h>
 
 #include "core/linalg.hpp"
+#include "scf/rohf.hpp"
 
 namespace dusk {
 namespace {
@@ -54,10 +56,18 @@ double trust_update(double trust, double taken, double predicted, double actual,
 
 }  // namespace
 
-Trah::Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S)
-    : model_(model), nocc_(std::move(nocc)), fac_(nocc_.size() == 1 ? 4.0 : 2.0), gtol_(gradient_threshold), S_(S) {
+Trah::Trah(FockModel& model, std::vector<int> nocc, double gradient_threshold, const Matrix* S, bool rohf)
+    : model_(model), nocc_(std::move(nocc)), fac_(nocc_.size() == 1 ? 4.0 : 2.0), gtol_(gradient_threshold), rohf_(rohf), S_(S) {
+  if (rohf_ && nocc_.size() != 2) throw std::invalid_argument("TRAH: ROHF needs the occupations of both spins");
   reset();
 }
+
+void Trah::recall(Memory m) {
+  Q_ = std::move(m.Q), W_ = std::move(m.W), Cq_ = std::move(m.C);
+  if (m.trust > 0) trust_ = std::clamp(m.trust, kTrustMin, kTrustFirst);
+}
+
+double Trah::reference_gradient() const { return norm(g_); }
 
 void Trah::reset() {
   trust_ = kTrustFirst;
@@ -80,17 +90,27 @@ Vec Trah::gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F, V
         if (hdiag) hdiag->push_back(fac_ * std::max(M(a, a) - M(i, i), 0.02));
       }
   }
+  // ROHF (experimental, see rohf.hpp): P^T of the unrestricted gradient and of its diagonal
+  if (rohf_) {
+    if (hdiag) *hdiag = rohf::project(*hdiag, nocc_[0], nocc_[1], C[0].cols);
+    g = rohf::project(g, nocc_[0], nocc_[1], C[0].cols);
+  }
   return g;
 }
 
 std::vector<Matrix> Trah::rotate(const std::vector<Matrix>& C, const Vec& kappa) const {
   std::vector<Matrix> out(C.size());
   std::size_t at = 0;
+  // ROHF (experimental, see rohf.hpp): one K over c, o, v for both spin blocks
+  const Matrix Kr = rohf_ ? rohf::rotation(kappa, nocc_[0], nocc_[1], C[0].cols) : Matrix();
   for (std::size_t s = 0; s < nocc_.size(); ++s) {
     const std::size_t no = nocc_[s], n = C[s].cols;
     Matrix A(n, n), B(n, n);  // Cayley: U = (1 - K/2)^-1 (1 + K/2)
     for (std::size_t i = 0; i < n; ++i) A(i, i) = B(i, i) = 1.0;
-    for (std::size_t i = 0; i < no; ++i)
+    if (rohf_)
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) A(i, j) -= 0.5 * Kr(i, j), B(i, j) += 0.5 * Kr(i, j);
+    for (std::size_t i = 0; i < no && !rohf_; ++i)
       for (std::size_t a = no; a < n; ++a, ++at) {
         const double k = 0.5 * kappa[at];
         A(a, i) = -k, A(i, a) = k, B(a, i) = k, B(i, a) = -k;
@@ -106,6 +126,7 @@ std::vector<Matrix> Trah::rotate(const std::vector<Matrix>& C, const Vec& kappa)
 
 void Trah::set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F) {
   Cref_ = C, Dref_ = D;
+  if (rohf_) Fref_ = F;
   Foo_.resize(C.size()), Fvv_.resize(C.size());
   for (std::size_t s = 0; s < nocc_.size(); ++s) {
     const Matrix Co = columns(C[s], 0, nocc_[s]), Cv = columns(C[s], nocc_[s], C[s].cols);
@@ -116,7 +137,8 @@ void Trah::set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>
   model_terms_ = true;
   // the memory to these orbitals: V' = U_v V U_o^T with U = C^T S C_old per block (a projection where the occupied
   // spaces differ), then orthonormalised again
-  bool fits = S_ && Cq_.size() == C.size() && !Q_.empty() && Q_[0].size() == g_.size();
+  // ROHF: the memory is not carried (its parameters are not the occupied-virtual blocks moved here)
+  bool fits = !rohf_ && S_ && Cq_.size() == C.size() && !Q_.empty() && Q_[0].size() == g_.size();
   for (std::size_t s = 0; fits && s < C.size(); ++s) fits = Cq_[s].rows == C[s].rows && Cq_[s].cols == C[s].cols;
   std::vector<Vec> Q, W;
   if (fits) {
@@ -201,6 +223,7 @@ Vec Trah::model_product(const Vec& v, const Matrix& QW) {
 }
 
 Vec Trah::hessian_vector(const Vec& v, bool two_electron) {
+  if (rohf_) return rohf_hessian_vector(v, two_electron);
   const std::size_t ns = nocc_.size();
   std::vector<Matrix> V(ns), Co(ns), Cv(ns), dD(ns), dF;
   std::size_t at = 0;
@@ -230,6 +253,47 @@ Vec Trah::hessian_vector(const Vec& v, bool two_electron) {
       for (std::size_t a = 0; a < M.rows; ++a) Hv.push_back(fac_ * M(a, i));
   }
   return Hv;
+}
+
+Vec Trah::diagonal() const {
+  Vec diag;
+  for (std::size_t s = 0; s < nocc_.size(); ++s)
+    for (std::size_t i = 0; i < Foo_[s].rows; ++i)
+      for (std::size_t a = 0; a < Fvv_[s].rows; ++a) diag.push_back(fac_ * (Fvv_[s](a, a) - Foo_[s](i, i)));
+  return rohf_ ? rohf::project(diag, nocc_[0], nocc_[1], Cref_[0].cols) : diag;
+}
+
+// ROHF (experimental, see rohf.hpp; NoSpherA2's hessian_vector under rohf): dC = C K with the whole shared K. Its (o,c)
+// and (v,o) parts leave the density of one spin alone but enter the F terms, since F(v,c) of one spin alone does not
+// vanish at an ROHF solution. H v = P^T of the unrestricted products fac (dC_v^T F C_o + C_v^T dF C_o + C_v^T F dC_o)
+Vec Trah::rohf_hessian_vector(const Vec& v, bool two_electron) {
+  const std::size_t n = Cref_[0].cols;
+  const Matrix dC = la::gemm(Cref_[0], false, rohf::rotation(v, nocc_[0], nocc_[1], n), false);
+  std::vector<Matrix> dD(2), dF;
+  for (int s = 0; s < 2; ++s) {
+    const Matrix X = la::gemm(columns(dC, 0, nocc_[s]), false, columns(Cref_[s], 0, nocc_[s]), true);
+    dD[s] = X;
+    for (std::size_t i = 0; i < X.rows; ++i)
+      for (std::size_t j = 0; j < X.cols; ++j) dD[s](i, j) += X(j, i);
+  }
+  if (two_electron) model_.response(Dref_, dD, dF);
+  else {
+    dF.assign(2, Matrix(Dref_[0].rows, Dref_[0].cols));
+    model_terms_ = model_.term_response(Dref_, dD, dF);
+  }
+  Vec Hv;
+  for (int s = 0; s < 2; ++s) {
+    const std::size_t no = nocc_[s];
+    const Matrix Co = columns(Cref_[s], 0, no), Cv = columns(Cref_[s], no, n), dCo = columns(dC, 0, no), dCv = columns(dC, no, n);
+    const Matrix FCo = la::gemm(Fref_[s], false, Co, false);
+    Matrix M = la::gemm(dCv, true, FCo, false);
+    Matrix T = la::gemm(dF[s], false, Co, false);
+    la::axpy(T, 1.0, la::gemm(Fref_[s], false, dCo, false));
+    la::axpy(M, 1.0, la::gemm(Cv, true, T, false));
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t a = 0; a < n - no; ++a) Hv.push_back(fac_ * M(a, i));
+  }
+  return rohf::project(Hv, nocc_[0], nocc_[1], n);
 }
 
 // NoSpherA2's trah_precondition: the diagonal, refined by up to kPcg conjugate-gradient steps on the Hessian without
@@ -426,10 +490,7 @@ std::vector<Matrix> Trah::preview(const std::vector<Matrix>& C, const std::vecto
 double Trah::lowest_eigenvalue() {
   const std::size_t nrot = g_.size();
   if (nrot == 0) return std::numeric_limits<double>::quiet_NaN();
-  Vec diag;
-  for (std::size_t s = 0; s < nocc_.size(); ++s)
-    for (std::size_t i = 0; i < Foo_[s].rows; ++i)
-      for (std::size_t a = 0; a < Fvv_[s].rows; ++a) diag.push_back(fac_ * (Fvv_[s](a, a) - Foo_[s](i, i)));
+  const Vec diag = diagonal();
   std::vector<Vec> B, HB;
   std::mt19937 rng(7);
   std::normal_distribution<double> gauss;
@@ -466,6 +527,64 @@ double Trah::lowest_eigenvalue() {
     }
   }
   return theta;
+}
+
+Trah::Mode Trah::lowest_mode(int starts, double tol, int max_products, bool saddle_stop) {
+  Mode out;
+  const std::size_t nrot = g_.size();
+  if (nrot == 0) return out;
+  std::vector<Vec> B, HB;
+  auto add = [&](Vec b) {
+    for (int pass = 0; pass < 2; ++pass)
+      for (const Vec& Bk : B) {
+        const double c = dot(Bk, b);
+        for (std::size_t i = 0; i < nrot; ++i) b[i] -= c * Bk[i];
+      }
+    const double nb = norm(b);
+    if (nb < 1e-10) return false;
+    scale(b, 1.0 / nb);
+    HB.push_back(hessian_vector(b));
+    learn(b, HB.back());
+    B.push_back(std::move(b));
+    ++out.products;
+    return true;
+  };
+  // the starts at the smallest diagonal elements, unfloored: an orbital pair out of aufbau order comes first
+  const Vec diag = diagonal();
+  std::vector<std::size_t> order(nrot);
+  std::iota(order.begin(), order.end(), std::size_t(0));
+  const std::size_t k0 = std::min<std::size_t>(std::max(starts, 1), nrot);
+  std::partial_sort(order.begin(), order.begin() + k0, order.end(), [&](std::size_t a, std::size_t b) { return diag[a] < diag[b]; });
+  std::mt19937 rng(7);
+  std::normal_distribution<double> gauss;
+  for (std::size_t k = 0; k < k0; ++k) {
+    Vec b(nrot);
+    for (double& x : b) x = 1e-2 * gauss(rng) / std::sqrt(double(nrot));
+    b[order[k]] += 1.0;
+    add(std::move(b));
+  }
+  while (!B.empty()) {
+    const std::size_t m = B.size();
+    Matrix Hs(m, m);
+    for (std::size_t i = 0; i < m; ++i)
+      for (std::size_t j = 0; j <= i; ++j) Hs(i, j) = Hs(j, i) = 0.5 * (dot(B[i], HB[j]) + dot(B[j], HB[i]));
+    Vec w;
+    const Matrix U = la::eigh(Hs, w);
+    const double theta = w[0];
+    Vec x(nrot, 0.0), r(nrot, 0.0);
+    for (std::size_t j = 0; j < m; ++j)
+      for (std::size_t i = 0; i < nrot; ++i) x[i] += U(j, 0) * B[j][i], r[i] += U(j, 0) * (HB[j][i] - theta * B[j][i]);
+    out.value = theta, out.residual = norm(r), out.vector = std::move(x);
+    if (out.residual < tol || (saddle_stop && theta < -1e-4 && out.residual < -0.25 * theta) || out.products >= max_products) break;
+    // Jacobi on the diagonal: the refined preconditioner would not do here, every Davidson vector is learned into the
+    // J/K memory, so the model is exact on span B and (H_model - theta)^-1 r returns the Ritz vector itself
+    for (std::size_t i = 0; i < nrot; ++i) {
+      const double d = diag[i] - theta;
+      r[i] = -r[i] / (std::abs(d) > 1e-2 ? d : (d < 0 ? -1e-2 : 1e-2));
+    }
+    if (!add(std::move(r))) break;
+  }
+  return out;
 }
 
 }  // namespace dusk

@@ -1,5 +1,27 @@
 # molscf / DUSK status (resume point for the coordinating session)
 
+## NOSPHERA2 SOLVER FEATURES PORTED (2026-11-27, C:\Users\Johannes\source\DUSK, built and tested, not committed)
+
+Ported from NoSpherA2 `SCF_stability` (f4477090) `Src\core\xcw\SCF_solver.*` into `src\scf\scf.cpp`, `trah.*`, new
+`soscf.*`, `rohf.*`: stability analysis + instability following, confirmation iteration, SOSCF, rescue, shift/damping
+switch-off, TRAH stall give-up, natural-orbital hand-over start (also SOSCF -> TRAH), trust radius across runs, Hessian
+check, broken-symmetry guess, <S^2>, NoSpherA2 convergence measures (`Convergence::nosphera2()`), commutator-drop full
+rebuild, `Perturbation::exact_evaluation`, and ROHF/ROKS as `Reference::RestrictedOpen` (HIGHLY EXPERIMENTAL, NoSpherA2's
+warning carried in `src\scf\rohf.hpp`). Options, C API fields and the NoSpherA2 -> DUSK mapping: `docs\conventions.md`.
+Not ported: Hessian-only DF, GPU. Linkage to XCW_wrapper NOT started (the dusk-xcw prototype converter
+`dusk_occ::scf_options` maps only reference, thresholds, max_iterations, guess basis).
+Machine C:\Users\Johannes: toolchain from BITE's `cmake -P cmake/Bootstrap.cmake` (C:\Users\Johannes\source\BITE\.mambaenv),
+BITE 5914ed0 installed to `extern\bite`, git-ignored `CMakeUserPresets.json` presets local-release / local-debug.
+`tools\build.ps1 -Preset local-release -Test -Slow`: 13/13 (fast 12 incl. new `solver`, slow 333 s).
+Committed on branch `nosphera2-solver` (65e1d48). Then: a host-independent input interface (`include\dusk\input.hpp`,
+`src\io\input.cpp`: Input as plain data incl. model terms, make_scf; suite `input`; it replaced a first NoSpherA2-specific
+version at Johannes' request, NoSpherA2 maps its parsed XCW settings onto Options itself) and
+tests against ORCA 6.1.0 (`tools\orca_solver_refs.py`, `tests\ref\orca_solver.json`): ROHF methyl, UHF O2, stability
+following of stretched H2 / water agree < 1e-9 Eh. ROHF O2 triplet: ORCA's solution (-149.470329982) is a saddle
+point; DUSK agrees there and its stability analysis finds the ROHF minimum, -149.470593945 (Johannes: test passes on the
+saddle-point agreement, ORCA not finding the minimum is not a DUSK problem).
+NoSpherA2 side (filling dusk::Input and Options from its parsed settings, calling make_scf) not written.
+
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
 PUSHED (Lukas: "Push it", 2026-11-27): `main` at ca1dbdc is on github.com/RealUranar/DUSK (first push,

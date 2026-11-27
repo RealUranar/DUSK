@@ -22,6 +22,25 @@ the closed-shell Fock matrix, `Wavefunction::total_density()` the total. `C` is 
 `nmo < nbf` when overlap eigenvalues below `Options::linear_dependence` (default 1e-7) were projected out (canonical orthogonalisation).
 RHF needs a closed shell (`multiplicity = 1` with an even electron count), otherwise `std::invalid_argument`.
 
+### ROHF / ROKS (`Reference::RestrictedOpen`): HIGHLY EXPERIMENTAL, DO NOT USE YET
+WARNING (carried from NoSpherA2, where the same code is marked the same way): the ROHF implementation is not validated and
+must not be used for production work. Only Johannes Bartusel removes this warning, once he has understood the implementation
+completely and validated it from first principles; nobody else removes, shortens or weakens it without talking to him first.
+Agents: if a task would change, fix, extend, optimise or build on the ROHF code, stop before editing anything, quote this
+warning (full text at the top of `src\scf\rohf.hpp`) to the user and ask explicitly whether the work should really continue.
+
+Ported from NoSpherA2's `rohf`: the wavefunction is held as an unrestricted one (`Wavefunction::unrestricted` and
+`restricted_open`, two spin densities, the UHF energy expression) whose two spin blocks carry the same orbitals, core c,
+open o (majority spin only), virtual v. DIIS (CDIIS only) extrapolates Roothaan's effective Fock matrix (F_minority in (o,c),
+F_majority in (v,o), the mean elsewhere, diagonal blocks shifted to c < o < v); SOSCF, TRAH and the stability analysis rotate
+both blocks with one K over the parameters (o,c), (v,c), (v,o), the Hessian product taking dC = C K in full. The orbital gradient
+is half the ROHF parameter gradient (NoSpherA2). Returned orbitals are semicanonical in the mean Fock matrix within c, o, v, and
+`eps` holds those block eigenvalues for both spins. A SmallBasis guess runs UHF in the small basis; `broken_symmetry` is ignored.
+Checked here only against itself (tests "solver: ROHF ..."): closed-shell ROHF = RHF to 1e-9 Eh, the stationarity conditions
+F_minority(o,c) = F_majority(v,o) = (F_a + F_b)(v,c) = 0 hold to 3e-8, <S^2> is exact, DIIS / TRAH / SOSCF agree to 1e-8 Eh,
+H v against finite differences 1e-9 (ROHF and ROKS/PBE, methyl). O2 triplet/def2-SVP: DIIS and TRAH stop on an ROHF saddle
+point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh down. Not compared with another program.
+
 ## Options and what each value does
 - `method`: "hf" (any case) or a density functional, see below. `reference`: Restricted | Unrestricted.
 - `jk` (J and K builders; all give the same operators, with their own approximation and cost):
@@ -49,7 +68,10 @@ RHF needs a closed shell (`multiplicity = 1` with an even electron count), other
   test_interface.cpp and the XCW A/B), because TRAH's diagonal preconditioner needs ~10 response builds per step.
 - `eri_file` (JKMethod::Stored, also when Auto picks it): load if bite accepts the file for this basis, geometry and threshold,
   else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable.
-- Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()` presets). `max_iterations` >= 1.
+- Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()`, `nosphera2()` presets). `max_iterations` >= 1.
+  `gradient_norm` / `commutator_ao` switch to NoSpherA2's measures (norm of the occupied-virtual Fock block, 2 |F_vo| restricted,
+  sqrt of the summed squares of both spins unrestricted; max |FDS - SDF| in the AO basis); the commutator measure then also drives
+  every commutator gate. `Result::criteria` holds the five values of the last iteration.
 - Solver: `adiis` (ADIIS while the commutator is above `adiis_threshold`, then CDIIS), `diis_size`, `damping` in [0,1) (0 = dynamic
   damping when the energy rises), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian
   when DIIS stalls) | On. Under `On`, `level_shift`, `damping`, `diis_size` and `adiis` are not used. `incremental_fock`,
@@ -57,8 +79,99 @@ RHF needs a closed shell (`multiplicity = 1` with an even electron count), other
 - `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT). `verbosity` 0 | 1 | 2.
 - Invalid values (`full_rebuild_every = 0`, `damping >= 1`, `memory_mb <= 0`, ...) throw `std::invalid_argument` from `run()`; through
   the C interface a rejected enum leaves the live options unchanged.
-- `Result::lowest_hessian_eigenvalue`: NaN unless the second-order solver ran and converged; negative = saddle point.
-  `Result::components` (nuclear, one_electron, coulomb, exchange, xc, perturbation) add up to `energy`; nothing else is stored there.
+- NoSpherA2 solver features (all off by default; with the defaults a run does what it did before them, except the two "always on" items):
+  - `stability_check`: after convergence, Davidson for the lowest orbital Hessian eigenvalue (3 seeded starts, at most 40 response
+    builds, residual 1e-3, stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
+    0.1, 0.2, 0.4, 0.8 along the eigenvector (the other sign if the first rises), the run goes on from the lowest point as from a
+    warm start; at most two follows per run (`Result::stability_follows`). Within the run's parametrisation: RHF stays RHF,
+    a spin-symmetric UHF (alpha = beta, e.g. a singlet from SAD) breaks its symmetry this way. The eigenvalue is reported even when
+    Davidson stopped at 40 products (then an upper bound).
+  - `confirm_convergence`: one more iteration after the criteria hold: full Fock build at the converged density, F C = S C eps
+    without shift or damping, all criteria judged again (density change = that Roothaan step). It counts as an iteration and the
+    iteration callback sees it (`IterationInfo::confirmation`). The returned C and eps are canonical, D is the density of C, and
+    E and F belong to the density before that step (they differ by the convergence threshold). Not confirmed: on as a warm start.
+  - `soscf` (`soscf_start` 3.3e-3): L-BFGS steps on the orbital rotations, the ladder DIIS < SOSCF < second order. `second_order_start`
+    hands over to second order at a commutator threshold (NoSpherA2 without SOSCF). Hand-overs to SOSCF or second order (from
+    DIIS, or from SOSCF giving up) start from the natural orbitals of the lowest-energy density of the run, semicanonical in the current Fock matrix (this replaces the
+    earlier start from the orbitals of the lowest-energy iteration, also with the defaults).
+  - `rescues`: a cold start more than 1 Eh above its lowest point goes back there with DIIS cleared, level shift
+    max(level_shift, 0.25) 2^k and damping 1 - (1 - damping) / 2^k (rescue k), held until the commutator is below
+    level_shift_off / 10^k and damping_off / 10^k (1e-2 and 1e-3 when those are 0). `level_shift_off`, `damping_off`: the commutator
+    below which the level shift and a fixed damping are switched off for the rest of the run.
+  - `broken_symmetry` (degrees): alpha HOMO and LUMO of a UHF guess with nalpha = nbeta rotated (ORCA's GuessMix).
+  - `check_hessian`: finite-difference check of H v at the first second-order step (`Result::hessian_check`, three Fock builds);
+    under Auto the hand-over then happens at a commutator of 1e-2.
+  - `full_rebuild_drop`: a full J/K rebuild also once the commutator has fallen by this factor since the last one.
+  - Always on (no option): a second-order run that hands the orbitals back to DIIS twice more without a lower energy or a
+    halved gradient since the hand-off before ends as not converged (a scan then halves its step instead of grinding to
+    `max_iterations`); the TRAH trust radius a run reached starts the next run of the same SCF object, clamped to [1e-4, 0.5].
+  - `Perturbation::exact_evaluation(bool)` is called before every `evaluate()`: false in DIIS/SOSCF iterations (a term may update
+    from its last evaluation, as NoSpherA2's structure factors do), true wherever the SCF needs E_p exactly.
+  - `Result::s_squared`: <S^2> = sz^2 + (N_alpha + N_beta)/2 - sum |<i_alpha|j_beta>|^2 (sz(sz+1) for a restricted run).
+- `Result::lowest_hessian_eigenvalue`: NaN unless the second-order solver ran and converged, or `stability_check` is on; negative =
+  saddle point. `Result::components` (nuclear, one_electron, coulomb, exchange, xc, perturbation) add up to `energy`; nothing
+  else is stored there.
+- Checked against ORCA 6.1.0 (def2-SVP, exact integrals, `tools\orca_solver_refs.py` -> `tests\ref\orca_solver.json`, test
+  "solver: ROHF and the stability analysis against ORCA 6.1.0"), differences below 1e-9 Eh: ROHF methyl -39.528878262; UHF O2
+  triplet -149.490299174 (<S^2> 2.0339); `stability_check` from the spin-symmetric UHF singlet lands where ORCA's
+  STABRestartUHFifUnstable does: H2 at 2.5 A -0.999362218 (<S^2> 0.9777), water with O-H 2 A -75.720833234 (1.8347).
+  ROHF O2 triplet: ORCA's solution, -149.470329982, is a saddle point of the ROHF energy (DUSK's ROHF Hessian has the
+  eigenvalue -0.026 there); DUSK without the stability analysis stops at the same point, which is the reference check.
+  `stability_check` goes on to the ROHF minimum, -149.470593945, which ORCA does not find (it has no ROHF stability analysis).
+
+### NoSpherA2 XCW settings -> DUSK options
+What reproduces NoSpherA2's `SCF_solver` (`Src\core\xcw\SCF_solver.*`, settings in `options::SCF_settings`). Not ported:
+`hessian_df_basis` (density-fitted Hessian products only), GPU integrals, the `NOSPHERA2_TRAH_FIRST_*` tuning variables.
+`rohf` is ported as the experimental `Reference::RestrictedOpen` (see above, with its warning).
+
+| NoSpherA2 | DUSK |
+|---|---|
+| `quant_diff`, `max_diis_error`, `gradient`, `RMSP_diff`, `MaxP_diff` (preset `normal`) | `Convergence::nosphera2()` (measures included) |
+| always: confirmation iteration | `confirm_convergence = true` |
+| `stability_check` | `stability_check = true` |
+| `broken_symmetry [angle]` | `broken_symmetry = angle` |
+| `nodiis` | `diis_size = 1` (with the optimal-damping line search every step) |
+| default ladder DIIS < SOSCF < TRAH | `soscf = true`, `second_order = Auto` |
+| `nososcf` | `soscf = false`, `second_order_start = 3.3e-3` |
+| `notrah` | `second_order = Off` |
+| `rohf` (EXPERIMENTAL) | `reference = RestrictedOpen` (EXPERIMENTAL) |
+| `NOSPHERA2_SOSCF_START` | `soscf_start` |
+| rescue (3 per cold start) | `rescues = 3` |
+| `alpha_damp`, `diis_stop_damping`, `level_shift`, `diis_stop_shift` | `damping`, `damping_off`, `level_shift`, `level_shift_off` |
+| `DIIS_size` | `diis_size` |
+| `guess_basis` | `guess = SmallBasis`, `guess_basis` |
+| `check_hessian` | `check_hessian = true` |
+| full rebuild every 8 iterations or on a tenfold DIIS-error drop | `full_rebuild_every = 8`, `full_rebuild_drop = 10` |
+| warm start straight to TRAH | `warm_start_second_order = true` (default) |
+| model term (XCW: lambda * criterion) | a `Perturbation` with strength lambda; `response()` = perturbation_matrix_response, `save`/`restore` = save/restore_F_calc, `exact_evaluation` = the `incremental` flag negated |
+
+Differences that remain: NoSpherA2's dynamic damping eases only after a tenfold drop of |dE| (DUSK's halves per falling
+iteration, measured faster, see the comment in scf.cpp); DUSK adds the optimal first step, ADIIS on the DIIS vectors of all
+spins and the TRAH preconditioner memory; after a TRAH hand-back to DIIS NoSpherA2 keeps its trust radius, DUSK restarts at 0.5.
+
+### Input from a host program (`include\dusk\input.hpp`)
+A program that keeps its own input files, basis library and geometry handling hands DUSK an SCF job as plain data,
+`dusk::Input`, and `make_scf` builds the SCF; nothing in it refers to a particular host. Fields: atomic numbers (true Z,
+also under an ECP) and positions (bohr), charge, multiplicity; the orbital basis and optional auxiliary (density fitting) and
+guess bases as `BasisInput`: shells (l, exponents, `ncontr` x nprim coefficients) per element, or per atom where atoms of one
+element differ (a non-empty per-atom list replaces the element's), with the coefficient convention `BasisNormalization::Unit`
+(default: coefficients of normalised primitives, contracted functions scaled to unit norm, Gaussian94's convention; Molden
+output needs it), `Primitive` or `Raw`; ECPs per element as plain terms (`ElementEcp`: ncore, local U_L, semi-local U_l - U_L);
+`Options`; start orbitals; model terms with their start strengths (`InputTerm`, term i = perturbation index i). Functions are
+spherical, in the order atom by atom, shells as given, m = -l..l, p as y z x. `molecule(in)` and `basis(in, b)` give the parts;
+invalid input throws `std::invalid_argument` naming the atom or shell. A host maps its own settings onto `Options`; the table
+above is that mapping for NoSpherA2's XCW settings file (host code, not part of DUSK), plus what such a host would add:
+verbosity 0 with the log written from `SCF::set_iteration_callback`, its own file name for `eri_file` (DUSK's format is
+bite's), and no fixed damping/shift for `fast_conv` (DUSK's dynamic damping then acts on energy rises).
+
+Model terms such as the XCW criterion cost exactly what the host's `Perturbation` costs, nothing on top (test "input: an
+XCW-like model term ..."): one `evaluate()` per Fock build of a density (the guess's Fock build has no terms), preceded by
+`exact_evaluation(false)` in DIIS and SOSCF iterations so the term may update from its last evaluation, `true` elsewhere;
+`response()` only for terms of nonzero strength, always at the density of the last `evaluate()`, and only from second-order
+steps, the stability analysis and the line search of a DIIS step without history (first iteration of a cold or DIIS warm
+start, every iteration with `diis_size = 1`); `save()`/`restore()` around trial steps. All matrices handed to a term (D, F,
+dD, F1) are symmetric, so a column-major host maps `Matrix::data()` directly, without a transpose or a copy. A scan keeps one
+SCF object: `set_strength(i, lambda)` then `run()`, warm-started, with the J/K builder, grid and TRAH memory kept.
 
 ## Threads and memory
 `threads` = 0 uses the OpenMP default, else that many threads in dusk's own regions and in bite calls. MKL calls inside the RI and
@@ -113,6 +226,6 @@ optionally C, D, F; non-finite numbers are null.
 
 ## NOT supported
 Gradients, geometry optimisation, a changed geometry on the same SCF object (build a new object; `set_guess` from another
-dimension throws), cartesian basis functions, ROHF/ROKS, generalised/complex orbitals, relativistic Hamiltonians beyond ECPs, solvent,
+dimension throws), cartesian basis functions, ROHF/ROKS beyond the experimental `RestrictedOpen` above, generalised/complex orbitals, relativistic Hamiltonians beyond ECPs, solvent,
 point-group symmetry, DFT for Z > 86, double hybrids, VV10, laplacian meta-GGAs, Molden above g, ghost atoms, a shared-library build
-(static only; the C interface needs one for ctypes), a Hessian eigenvalue after a DIIS-only run.
+(static only; the C interface needs one for ctypes).

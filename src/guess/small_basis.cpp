@@ -17,6 +17,7 @@ std::vector<Matrix> small_basis_density(const Molecule& mol, const bite::Basis& 
   o.verbosity = 0;
   o.eri_file.clear();  // the file belongs to the large basis
   if (o.jk == JKMethod::RI) o.jk = JKMethod::Auto;  // the auxiliary basis belongs to the large basis
+  if (o.reference == Reference::RestrictedOpen) o.reference = Reference::Unrestricted;  // experimental ROHF: a UHF guess
   const bite::Basis small = given ? *given : load_basis(mol, opt.guess_basis);
   // shortcut: the perturbation terms are defined on the large basis and left out here; project them if a guess
   // for a strongly perturbed system needs them

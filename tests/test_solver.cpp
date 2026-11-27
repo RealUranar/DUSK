@@ -1,0 +1,481 @@
+// Solver features ported from NoSpherA2's SCF_solver: stability analysis and instability following, the confirmation
+// iteration, SOSCF, the rescue, the stabilisers' switch-off, the broken-symmetry guess, <S^2>, NoSpherA2's convergence
+// measures, the Hessian check, the commutator-drop full rebuild and the exact-evaluation hint for perturbations.
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+#include "doctest.h"
+
+#include "common.hpp"
+#include "core/linalg.hpp"
+#include "dusk/dusk.h"
+
+using namespace dusk;
+using namespace testing_dusk;
+
+namespace {
+
+Molecule stretched_h2() { return make_mol({{1, {0, 0, 0}}, {1, {0, 0, 2.5}}}); }
+
+Molecule stretched_water() {
+  const double r = 2.0, a = 104.5 / 2 * 3.14159265358979323846 / 180;
+  return make_mol({{8, {0, 0, 0}}, {1, {0, r * std::sin(a), -r * std::cos(a)}}, {1, {0, -r * std::sin(a), -r * std::cos(a)}}});
+}
+
+// records the exact_evaluation flag of every evaluate(); zero energy, so the run is the unperturbed one
+struct Exactness : Perturbation {
+  std::vector<bool> flags;
+  bool next = true;
+  void exact_evaluation(bool exact) override { next = exact; }
+  double evaluate(const Matrix&, Matrix&) override { return flags.push_back(next), 0.0; }
+};
+
+// largest off-diagonal element of C^T F C and largest |diagonal - eps|
+void canonical_error(const Wavefunction& w, int s, double& off, double& diag) {
+  const Matrix M = la::gemm(la::gemm(w.C[s], true, w.F[s], false), false, w.C[s], false);
+  off = diag = 0;
+  for (std::size_t i = 0; i < M.rows; ++i)
+    for (std::size_t j = 0; j < M.cols; ++j)
+      if (i == j) diag = std::max(diag, std::abs(M(i, i) - w.eps[s][i]));
+      else off = std::max(off, std::abs(M(i, j)));
+}
+
+std::string fmt(double x) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.3e", x);
+  return b;
+}
+
+}  // namespace
+
+TEST_CASE("solver: stability analysis on a minimum, also after a DIIS-only run") {
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto}) {
+    Options o = tight();
+    o.second_order = so;
+    const Result a = run(water(), "def2-svp", o);
+    o.stability_check = true;
+    const Result b = run(water(), "def2-svp", o);
+    REQUIRE(a.converged);
+    REQUIRE(b.converged);
+    CHECK(b.energy == doctest::Approx(a.energy).epsilon(1e-12));
+    REQUIRE(!std::isnan(b.lowest_hessian_eigenvalue));
+    CHECK(b.lowest_hessian_eigenvalue > 0);
+    CHECK(b.stability_follows == 0);
+    if (so == SecondOrder::Off) CHECK(b.response_builds > a.response_builds);  // Auto: run a may have had its own check
+    MESSAGE("water RHF, second order ", std::string(so == SecondOrder::Off ? "Off" : "Auto"), ": lowest Hessian eigenvalue ",
+            b.lowest_hessian_eigenvalue, ", ", b.response_builds - a.response_builds, " response builds");
+  }
+}
+
+TEST_CASE("solver: stability analysis follows the spin-symmetric UHF saddle of stretched H2 and water downhill") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+  };
+  for (const Case& c : {Case{"H2 at 2.5 A", stretched_h2()}, Case{"water at 2 A", stretched_water()}}) {
+    Options o = tight(true);
+    const Result sym = run(c.mol, "def2-svp", o);  // alpha = beta from the SAD guess: the spin-symmetric solution
+    o.stability_check = true;
+    const Result b = run(c.mol, "def2-svp", o);
+    CAPTURE(std::string(c.name));
+    MESSAGE(std::string(c.name), ": symmetric ", sym.energy, " <S^2> ", sym.s_squared, ", after the stability analysis ", b.energy,
+            " <S^2> ", b.s_squared, ", ", b.stability_follows, " follows, lowest eigenvalue ", b.lowest_hessian_eigenvalue);
+    REQUIRE(sym.converged);
+    REQUIRE(b.converged);
+    CHECK(std::abs(sym.s_squared) < 1e-8);
+    CHECK(b.stability_follows >= 1);
+    CHECK(b.energy < sym.energy - 1e-3);
+    CHECK(b.s_squared > 0.1);
+    if (b.stability_follows < 2) CHECK(b.lowest_hessian_eigenvalue > -1e-4);
+  }
+}
+
+TEST_CASE("solver: broken-symmetry guess reaches the solution the stability analysis finds") {
+  const Molecule h2 = stretched_h2();
+  Options o = tight(true);
+  o.broken_symmetry = 45;
+  const Result bs = run(h2, "def2-svp", o);
+  o.broken_symmetry = 0;
+  o.stability_check = true;
+  const Result st = run(h2, "def2-svp", o);
+  REQUIRE(bs.converged);
+  REQUIRE(st.converged);
+  MESSAGE("H2 at 2.5 A: broken symmetry ", bs.energy, " <S^2> ", bs.s_squared, ", stability ", st.energy);
+  CHECK(std::abs(bs.energy - st.energy) < 1e-7);
+  CHECK(bs.s_squared > 0.5);
+  // RHF ignores it (no spin blocks to break)
+  Options r = tight();
+  r.broken_symmetry = 45;
+  CHECK(run(h2, "def2-svp", r).s_squared == 0.0);
+}
+
+TEST_CASE("solver: confirmation iteration returns canonical orbitals and costs one iteration") {
+  for (bool uhf : {false, true}) {
+    for (SecondOrder so : {SecondOrder::Off, SecondOrder::On}) {
+      const Molecule mol = uhf ? methyl() : water();
+      Options o = tight(uhf);
+      o.second_order = so;
+      const Result a = run(mol, "def2-svp", o);
+      o.confirm_convergence = true;
+      const Result b = run(mol, "def2-svp", o);
+      CAPTURE(uhf);
+      CAPTURE(so == SecondOrder::On);
+      REQUIRE(a.converged);
+      REQUIRE(b.converged);
+      CHECK(std::abs(a.energy - b.energy) < 1e-9);
+      CHECK(b.iterations == a.iterations + 1);
+      for (int s = 0; s < (uhf ? 2 : 1); ++s) {
+        double off, diag;
+        canonical_error(b.wfn, s, off, diag);
+        CHECK(off < 1e-9);
+        CHECK(diag < 1e-9);
+      }
+      CHECK(b.criteria.energy < o.convergence.energy);
+      CHECK(b.criteria.density_max < o.convergence.density_max);
+    }
+  }
+}
+
+TEST_CASE("solver: SOSCF between DIIS and second order reaches the DIIS energy") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+    bool uhf;
+  };
+  const std::vector<Case> cases = {{"water RHF", water(), false},
+                                   {"methyl UHF", methyl(), true},
+                                   {"O2 triplet UHF", make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3), true},
+                                   {"stretched water RHF", stretched_water(), false}};
+  for (const auto& c : cases) {
+    Options o = tight(c.uhf);
+    const Result ref = run(c.mol, "def2-svp", o);
+    o.soscf = true;
+    for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto}) {
+      o.second_order = so;
+      const Result r = run(c.mol, "def2-svp", o);
+      CAPTURE(std::string(c.name));
+      CAPTURE(so == SecondOrder::Auto);
+      MESSAGE(std::string(c.name), std::string(so == SecondOrder::Auto ? " Auto" : " Off"), ": SOSCF ", r.iterations, " iterations (", r.fock_builds,
+              " Fock builds) against ", ref.iterations, " (", ref.fock_builds, ")");
+      REQUIRE(ref.converged);
+      CHECK(r.converged);
+      if (r.converged) CHECK(std::abs(r.energy - ref.energy) < 1e-7);
+    }
+  }
+}
+
+TEST_CASE("solver: level shift and damping switched off below their commutator thresholds") {
+  Options o;  // the default thresholds: a damping held at 0.5 converges only linearly
+  o.verbosity = 0;
+  o.max_iterations = 300;
+  o.second_order = SecondOrder::Off;
+  o.level_shift = 0.5;
+  o.damping = 0.5;
+  const Result held = run(water(), "def2-svp", o);
+  o.level_shift_off = 1e-2;
+  o.damping_off = 1e-2;
+  const Result off = run(water(), "def2-svp", o);
+  REQUIRE(held.converged);
+  REQUIRE(off.converged);
+  CHECK(std::abs(held.energy - off.energy) < 1e-6);
+  CHECK(off.iterations < held.iterations);
+  MESSAGE("water RHF, shift 0.5 and damping 0.5: held ", held.iterations, " iterations, off below 1e-2 ", off.iterations);
+}
+
+TEST_CASE("solver: NoSpherA2 convergence measures and preset, criteria and <S^2> in the result") {
+  Options o;
+  o.verbosity = 0;
+  o.convergence = Convergence::nosphera2();
+  const Result r = run(water(), "def2-svp", o);
+  REQUIRE(r.converged);
+  CHECK(o.convergence.gradient_norm);
+  CHECK(o.convergence.commutator_ao);
+  CHECK(r.criteria.energy < 1e-6);
+  CHECK(r.criteria.commutator < 1e-5);
+  CHECK(r.criteria.gradient < 7e-5);
+  CHECK(r.criteria.density_rms < 1e-6);
+  CHECK(r.criteria.density_max < 1e-5);
+  CHECK(std::abs(r.energy - run(water(), "def2-svp", tight()).energy) < 1e-6);
+  CHECK(r.s_squared == 0.0);
+  const Result m = run(methyl(), "def2-svp", tight(true));
+  REQUIRE(m.converged);
+  CHECK(m.s_squared > 0.75);
+  CHECK(m.s_squared < 0.80);
+  MESSAGE("methyl UHF/def2-SVP <S^2> = ", m.s_squared);
+}
+
+TEST_CASE("solver: Hessian check, full rebuild on a commutator drop, rescues on an easy run") {
+  Options o = tight();
+  o.check_hessian = true;
+  const Result h = run(water(), "def2-svp", o);
+  REQUIRE(h.converged);
+  REQUIRE(!std::isnan(h.hessian_check));
+  CHECK(h.hessian_check < 1e-5);
+  MESSAGE("water RHF Hessian check: ", h.hessian_check);
+
+  const Result ref = run(water(), "def2-svp", tight());
+  Options d = tight();
+  d.full_rebuild_drop = 10;
+  d.rescues = 3;
+  const Result r = run(water(), "def2-svp", d);
+  REQUIRE(r.converged);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-9);
+  CHECK(r.rescues == 0);
+}
+
+TEST_CASE("solver: perturbations are told when an evaluation must be exact") {
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::On}) {
+    Options o = tight();
+    o.second_order = so;
+    o.confirm_convergence = true;
+    SCF scf(water(), load_basis(water(), "def2-svp"), o);
+    auto p = std::make_shared<Exactness>();
+    scf.add_perturbation(p, 1.0);
+    REQUIRE(scf.run().converged);
+    REQUIRE(p->flags.size() >= 2);
+    CAPTURE(so == SecondOrder::On);
+    CHECK(p->flags.back());  // the confirmation iteration
+    for (std::size_t k = 0; k + 1 < p->flags.size(); ++k) CHECK(p->flags[k] == (so == SecondOrder::On));
+  }
+}
+
+TEST_CASE("solver: invalid options are rejected") {
+  auto bad = [](auto set) {
+    Options o = tight();
+    set(o);
+    SCF scf(water(), load_basis(water(), "sto-3g"), o);
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  };
+  bad([](Options& o) { o.soscf_start = 0; });
+  bad([](Options& o) { o.second_order_start = -1; });
+  bad([](Options& o) { o.rescues = -1; });
+  bad([](Options& o) { o.level_shift_off = -1; });
+  bad([](Options& o) { o.damping_off = -1; });
+  bad([](Options& o) { o.full_rebuild_drop = 0.5; });
+  bad([](Options& o) { o.broken_symmetry = std::nan(""); });
+}
+
+TEST_CASE("solver: C interface carries the new options and results") {
+  dusk_options d;
+  dusk_options_default(&d);
+  const Options ref;
+  CHECK(d.stability_check == (int)ref.stability_check);
+  CHECK(d.confirm_convergence == (int)ref.confirm_convergence);
+  CHECK(d.soscf_start == ref.soscf_start);
+  CHECK(d.rescues == ref.rescues);
+  CHECK(d.full_rebuild_drop == ref.full_rebuild_drop);
+  const Molecule mol = stretched_h2();
+  std::vector<int> Z;
+  std::vector<double> xyz;
+  for (const auto& a : mol.atoms) Z.push_back(a.Z), xyz.insert(xyz.end(), a.position.begin(), a.position.end());
+  dusk_scf* h = dusk_create(Z.size(), Z.data(), xyz.data(), 0, 1, "def2-svp", nullptr);
+  REQUIRE(h);
+  d.reference = DUSK_UNRESTRICTED;
+  d.verbosity = 0;
+  d.stability_check = 1;
+  d.confirm_convergence = 1;
+  REQUIRE(dusk_set_options(h, &d) == 0);
+  dusk_result r;
+  r.struct_size = sizeof r;
+  REQUIRE(dusk_run(h, &r) == 0);
+  CHECK(r.stability_follows >= 1);
+  CHECK(r.s_squared > 0.5);
+  CHECK(r.crit_energy < d.conv_energy);
+  CHECK(std::isnan(r.hessian_check));
+  dusk_destroy(h);
+}
+
+// ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET; read the warning at the top of src/scf/rohf.hpp. These cases only
+// check the implementation against itself and against the conditions an ROHF solution must meet; nothing here
+// validates it against another program.
+namespace {
+// the ROHF stationarity conditions in the returned orbitals: F_minority(o,c), F_majority(v,o) and (F_a + F_b)(v,c)
+double rohf_residual(const Result& r) {
+  const Wavefunction& w = r.wfn;
+  const Matrix Ma = la::gemm(la::gemm(w.C[0], true, w.F[0], false), false, w.C[0], false);
+  const Matrix Mb = la::gemm(la::gemm(w.C[0], true, w.F[1], false), false, w.C[0], false);
+  const std::size_t nc = w.nbeta, nM = w.nalpha, m = w.nmo;
+  double x = 0;
+  for (std::size_t i = 0; i < nM; ++i)
+    for (std::size_t a = i < nc ? nc : nM; a < m; ++a) {
+      const double v = i < nc && a < nM ? Mb(a, i) : i >= nc ? Ma(a, i) : Ma(a, i) + Mb(a, i);
+      x = std::max(x, std::abs(v));
+    }
+  return x;
+}
+}  // namespace
+
+TEST_CASE("solver: ROHF (experimental) is RHF for a closed shell, stationary and spin-pure for open shells") {
+  Options cs = tight();
+  const double e_rhf = run(water(), "def2-svp", cs).energy;
+  cs.reference = Reference::RestrictedOpen;
+  const Result w = run(water(), "def2-svp", cs);
+  REQUIRE(w.converged);
+  CHECK(std::abs(w.energy - e_rhf) < 1e-9);
+  struct Case {
+    const char* name;
+    Molecule mol;
+  };
+  for (const Case& c : {Case{"methyl", methyl()}, Case{"O2 triplet", make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3)}}) {
+    CAPTURE(std::string(c.name));
+    const Result u = run(c.mol, "def2-svp", tight(true));
+    Options o = tight(true);
+    o.reference = Reference::RestrictedOpen;
+    Result r[3];
+    const char* label[3] = {"DIIS", "second order", "SOSCF + stability + confirmation"};
+    for (int k = 0; k < 3; ++k) {
+      Options ok = o;
+      ok.second_order = k == 0 ? SecondOrder::Off : k == 1 ? SecondOrder::On : SecondOrder::Auto;
+      if (k == 2) ok.soscf = ok.stability_check = ok.confirm_convergence = true;
+      r[k] = run(c.mol, "def2-svp", ok);
+      CAPTURE(std::string(label[k]));
+      REQUIRE(r[k].converged);
+      CHECK(r[k].wfn.restricted_open);
+      double dc = 0;
+      for (std::size_t i = 0; i < r[k].wfn.C[0].a.size(); ++i) dc = std::max(dc, std::abs(r[k].wfn.C[0].a[i] - r[k].wfn.C[1].a[i]));
+      CHECK(dc == 0.0);
+      const double sz = 0.5 * (r[k].wfn.nalpha - r[k].wfn.nbeta);
+      CHECK(std::abs(r[k].s_squared - sz * (sz + 1)) < 1e-10);
+      CHECK(rohf_residual(r[k]) < 1e-5);
+      // the stability analysis may leave an ROHF saddle point (O2: DIIS and second order both stop on one)
+      if (k < 2) CHECK(std::abs(r[k].energy - r[0].energy) < 1e-8);
+      else CHECK(r[k].energy < r[0].energy + 1e-8);
+      char e[32];
+      std::snprintf(e, sizeof e, "%.10f", r[k].energy);
+      MESSAGE(std::string(c.name), " ROHF/def2-SVP, ", std::string(label[k]), ": ", std::string(e), " (", r[k].iterations,
+              " iterations), UHF ", u.energy, ", stationarity residual ", rohf_residual(r[k]), ", lowest eigenvalue ",
+              r[k].lowest_hessian_eigenvalue);
+    }
+    CHECK(r[0].energy > u.energy);
+    CHECK(r[0].energy - u.energy < 0.05);
+    if (!std::isnan(r[2].lowest_hessian_eigenvalue)) CHECK(r[2].lowest_hessian_eigenvalue > -1e-4);
+  }
+}
+
+TEST_CASE("solver: ROHF (experimental) Hessian-vector product against finite differences") {
+  for (const char* method : {"hf", "pbe"}) {
+    Options o = tight(true);
+    o.reference = Reference::RestrictedOpen;
+    o.method = method;
+    o.check_hessian = true;
+    const Result r = run(methyl(), "def2-svp", o);
+    CAPTURE(std::string(method));
+    REQUIRE(r.converged);
+    REQUIRE(!std::isnan(r.hessian_check));
+    CHECK(r.hessian_check < 1e-5);
+    MESSAGE("methyl RO", std::string(method), "/def2-SVP Hessian check: ", r.hessian_check);
+  }
+}
+
+// References: ORCA 6.1.0, def2-SVP, exact integrals, VeryTightSCF, the same coordinates in bohr (tools/orca_solver_refs.py
+// -> tests/ref/orca_solver.json). ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET (src/scf/rohf.hpp); agreeing with
+// ORCA here does not lift that warning.
+TEST_CASE("solver: ROHF and the stability analysis against ORCA 6.1.0") {
+  const Molecule o2 = make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3);
+  Options ro = tight(true);
+  ro.reference = Reference::RestrictedOpen;
+
+  // ROHF methyl: a minimum, ORCA's energy
+  Options so = ro;
+  so.stability_check = true;
+  const Result me = run(methyl(), "def2-svp", so);
+  REQUIRE(me.converged);
+  CHECK(std::abs(me.energy - -39.528878261728) < 1e-7);
+  CHECK(me.stability_follows == 0);
+  CHECK(me.lowest_hessian_eigenvalue > 0);
+
+  // ROHF O2: ORCA's solution is a saddle point of the ROHF energy (Hessian eigenvalue -0.0263 measured). The reference
+  // check is there: DIIS and second order without the stability analysis must stop at ORCA's point. The stability
+  // analysis then goes on downhill to the true ROHF minimum, which ORCA does not find (it has no ROHF stability analysis):
+  // that run is only checked for doing so, not against a reference
+  for (SecondOrder m : {SecondOrder::Off, SecondOrder::On}) {
+    Options o = ro;
+    o.second_order = m;
+    const Result r = run(o2, "def2-svp", o);
+    CAPTURE(m == SecondOrder::On);
+    REQUIRE(r.converged);
+    CHECK(std::abs(r.energy - -149.470329982438) < 1e-7);
+    if (m == SecondOrder::On) CHECK(r.lowest_hessian_eigenvalue == doctest::Approx(-0.0263).epsilon(0.02));
+  }
+  const Result os = run(o2, "def2-svp", so);
+  REQUIRE(os.converged);
+  CHECK(os.stability_follows >= 1);
+  CHECK(os.energy < -149.470329982438 - 1e-4);  // measured: -149.470593945, 2.64e-4 Eh below ORCA's saddle point
+  CHECK(os.lowest_hessian_eigenvalue > -1e-4);
+  CHECK(std::abs(os.s_squared - 2.0) < 1e-10);
+
+  // UHF O2: no instability, ORCA's energy and <S^2>
+  Options uo = tight(true);
+  uo.stability_check = true;
+  const Result ou = run(o2, "def2-svp", uo);
+  REQUIRE(ou.converged);
+  CHECK(std::abs(ou.energy - -149.490299174379) < 1e-7);
+  CHECK(std::abs(ou.s_squared - 2.03387) < 1e-5);
+  CHECK(ou.stability_follows == 0);
+
+  // UHF singlets from the spin-symmetric start: the stability analysis lands where ORCA's STABRestartUHFifUnstable does
+  struct Case {
+    const char* name;
+    Molecule mol;
+    double e_orca, s2_orca, e_symmetric;
+  };
+  const double r = 2.0, a = 104.5 / 2 * 3.14159265358979323846 / 180;
+  const std::vector<Case> cases = {
+      {"H2 at 2.5 A", make_mol({{1, {0, 0, 0}}, {1, {0, 0, 2.5}}}), -0.999362218364, 0.977701, -0.865262},
+      {"water at 2 A", make_mol({{8, {0, 0, 0}}, {1, {0, r * std::sin(a), -r * std::cos(a)}}, {1, {0, -r * std::sin(a), -r * std::cos(a)}}}),
+       -75.720833233913, 1.834666, -75.4994591425}};
+  for (const Case& c : cases) {
+    CAPTURE(std::string(c.name));
+    const Result sym = run(c.mol, "def2-svp", tight(true));
+    const Result st = run(c.mol, "def2-svp", uo);
+    REQUIRE(sym.converged);
+    REQUIRE(st.converged);
+    CHECK(std::abs(sym.energy - c.e_symmetric) < 1e-5);
+    CHECK(std::abs(st.energy - c.e_orca) < 1e-7);
+    CHECK(std::abs(st.s_squared - c.s2_orca) < 1e-5);
+    CHECK(st.stability_follows == 1);
+    CHECK(st.lowest_hessian_eigenvalue > 0);
+  }
+}
+
+TEST_CASE("slow-solver: hard cases with NoSpherA2's solver configuration against DUSK's default (report table)") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+    const char* basis;
+    bool uhf;
+  };
+  const std::vector<Case> cases = {
+      {"stretched water RHF", stretched_water(), "def2-svp", false},
+      {"stretched water UHF", stretched_water(), "def2-svp", true},
+      {"O2 triplet UHF", make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3), "def2-svp", true},
+      {"methyl UHF/TZVP", methyl(), "def2-tzvp", true},
+      {"F- RHF/TZVP", make_mol({{9, {0, 0, 0}}}, -1, 1), "def2-tzvp", false},
+      {"TiO triplet UHF", make_mol({{22, {0, 0, 0}}, {8, {0, 0, 1.620}}}, 0, 3), "def2-svp", true}};
+  std::ostringstream table;
+  table << "\n| case | solver | converged | iterations | Fock builds | response builds | energy | lowest eigenvalue | follows | rescues | <S^2> |\n";
+  for (const auto& c : cases) {
+    Options dusk_default = tight(c.uhf), nos = tight(c.uhf);
+    nos.confirm_convergence = nos.stability_check = nos.soscf = true;
+    nos.rescues = 3;
+    nos.full_rebuild_drop = 10;
+    nos.warm_start_second_order = true;
+    const Result a = run(c.mol, c.basis, dusk_default), b = run(c.mol, c.basis, nos);
+    for (const auto* x : {&a, &b}) {
+      char line[300];
+      std::snprintf(line, sizeof line, "| %s | %s | %s | %d | %d | %d | %.10f | %s | %d | %d | %.4f |\n", c.name,
+                    x == &a ? "DUSK default" : "NoSpherA2 features", x->converged ? "yes" : "no", x->iterations, x->fock_builds,
+                    x->response_builds, x->energy, std::isnan(x->lowest_hessian_eigenvalue) ? "-" : fmt(x->lowest_hessian_eigenvalue).c_str(),
+                    x->stability_follows, x->rescues, x->s_squared);
+      table << line;
+    }
+    CAPTURE(std::string(c.name));
+    CHECK(b.converged);
+    if (a.converged && b.converged) CHECK(b.energy - a.energy < 1e-6);  // the stability analysis may find a lower one
+  }
+  MESSAGE(table.str());
+}

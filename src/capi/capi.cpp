@@ -147,7 +147,10 @@ int dusk_options_default(dusk_options* out) {
                                d.max_iterations, d.diis_size, d.adiis, d.adiis_threshold, d.damping, d.level_shift,
                                DUSK_SECOND_ORDER_AUTO, d.incremental_fock, d.full_rebuild_every,
                                d.integral_threshold, d.linear_dependence, d.grid_level, d.memory_mb, d.threads,
-                               nullptr, d.warm_start_second_order};
+                               nullptr, d.warm_start_second_order, 0, d.stability_check, d.confirm_convergence, d.soscf,
+                               d.soscf_start, d.second_order_start, d.rescues, d.level_shift_off, d.damping_off,
+                               d.broken_symmetry, d.check_hessian, d.full_rebuild_drop, d.convergence.gradient_norm,
+                               d.convergence.commutator_ao};
     return 0;
   });
 }
@@ -166,11 +169,12 @@ int dusk_set_options(dusk_scf* scf, const dusk_options* opt) {
     auto& target = need(scf).scf->options();
     dusk::Options m;  // filled completely before it replaces the live options: a rejected enum leaves them untouched
     m.method = c.method ? c.method : "hf";
-    m.reference = static_cast<dusk::Reference>(in(c.reference, 1, "reference"));
+    m.reference = static_cast<dusk::Reference>(in(c.reference, 2, "reference"));
     m.jk = static_cast<dusk::JKMethod>(in(c.jk, 3, "jk"));
     m.guess = static_cast<dusk::Guess>(in(c.guess, 3, "guess"));
     m.guess_basis = c.guess_basis ? c.guess_basis : "sto-3g";
-    m.convergence = {c.conv_energy, c.conv_commutator, c.conv_gradient, c.conv_density_rms, c.conv_density_max};
+    m.convergence = {c.conv_energy, c.conv_commutator, c.conv_gradient, c.conv_density_rms, c.conv_density_max,
+                     c.conv_gradient_norm != 0, c.conv_commutator_ao != 0};
     m.max_iterations = c.max_iterations;
     m.diis_size = c.diis_size;
     m.adiis = c.adiis != 0;
@@ -188,6 +192,17 @@ int dusk_set_options(dusk_scf* scf, const dusk_options* opt) {
     m.verbosity = c.verbosity;
     m.eri_file = c.eri_file ? c.eri_file : "";
     m.warm_start_second_order = c.warm_start_second_order != 0;
+    m.stability_check = c.stability_check != 0;
+    m.confirm_convergence = c.confirm_convergence != 0;
+    m.soscf = c.soscf != 0;
+    m.soscf_start = c.soscf_start;
+    m.second_order_start = c.second_order_start;
+    m.rescues = c.rescues;
+    m.level_shift_off = c.level_shift_off;
+    m.damping_off = c.damping_off;
+    m.broken_symmetry = c.broken_symmetry;
+    m.check_hessian = c.check_hessian != 0;
+    m.full_rebuild_drop = c.full_rebuild_drop;
     target = std::move(m);
     return 0;
   });
@@ -218,6 +233,13 @@ int dusk_run(dusk_scf* scf, dusk_result* result) {
       r.lowest_hessian_eigenvalue = h.res.lowest_hessian_eigenvalue;
       r.fock_builds = h.res.fock_builds;
       r.response_builds = h.res.response_builds;
+      r.s_squared = h.res.s_squared;
+      r.stability_follows = h.res.stability_follows;
+      r.rescues = h.res.rescues;
+      r.hessian_check = h.res.hessian_check;
+      const dusk::Criteria& q = h.res.criteria;
+      r.crit_energy = q.energy, r.crit_commutator = q.commutator, r.crit_gradient = q.gradient;
+      r.crit_density_rms = q.density_rms, r.crit_density_max = q.density_max;
       std::memcpy(result, &r, std::min(result->struct_size, sizeof r));  // caller sets struct_size
     }
     return h.res.converged ? 0 : 1;

@@ -2,7 +2,47 @@
 
 ## OVERNIGHT TIMING RUN (Lukas, 2026-11-26: "extensive timing tests overnight, starting at 21:00" local, UTC+1)
 
-STATE AT 20:05 (2026-11-26): `extern\bite` re-installed at BITE eb8e903 (faster DensityFitter set-up, no
+STATE AT 02:30 (2026-11-27): OVERNIGHT TIMING RUN IS OVER. Convergence check passed at 02:16 (pass 1
+complete: 544 runs 22:36-01:49; pass 2 partial: 151 runs); benchmark stopped, lock marked RELEASED, BITE
+told the machine is free, all timing crons deleted (30-min check, 06:40 collection, hourly check-in).
+NO CRON IS ACTIVE NOW. Results copied to `bench\results\2026-11-26_overnight.*` and
+`2026-11-27_overnight2.*` (uncommitted until the write-up agent commits them).
+Headline (def2-SVP, def2-universal-jkfit, medians, n = 7, intervals about +-1 %): sucrose 8 threads SCF
+time occ / DUSK: HF 7.61 / 7.08 s, PBE 12.20 / 8.91 s, B3LYP 18.71 / 14.79 s; 24 threads r2SCAN 25.60 /
+21.55 s; alanine 8 threads HF 0.098 / 0.111 s, PBE 0.82 / 0.59 s, r2SCAN 1.73 / 1.16 s. 24 threads are not
+faster than 8 for either program on sucrose.
+RUNNING since 02:20: write-up agent (sonnet): `docs\performance.md`, `bench\analyse_overnight.py`, README
+paragraph, notes-vault note, commits these and the result files.
+NEXT (nothing blocked, no quiet window needed any more): report to Lukas; push question (remote `origin`
+set, nothing pushed); delete `build\wt-bench` worktree when the report is done; open items: review-round2
+"left" list, P1 energy jitter (+-2e-8) that costs XCW iterations, duplicate-centre non-convergence, UHF
+instability following, ECP timing, BITE share of the profile to the BITE session.
+
+STATE AT 23:10 (superseded where it differs): BITE ended its run at 22:26 (Lukas: variance low). DUSK run STARTED 22:36 via
+`build\overnight_chain.ps1` (hidden powershell, pid 63992): pass 1 = `--table overnight --tag overnight`,
+then pass 2 = same table, tag `overnight2`, both stop at 06:25. CSV/log in `build\wt-bench\bench\results\`.
+The lock file D:\bench_running.lock cannot be deleted from this session's shell (drive-root protection);
+convention with BITE: first word RELEASED = no lock.
+Lukas (23:05): "periodically check whether the timings are converging; if nothing more is to gain, stop the
+benchmark and both sessions continue with their further work."
+C. Convergence check (cron every 30 min): `python -I D:\Claude_SCF\build\conv_check.py
+   D:\Claude_SCF\build\wt-bench\bench\results` prints per group the bootstrap 95 % half-width of the
+   median run time per case and a VERDICT. Rule: converged = pass 1 finished AND >= 90 % of the cases with
+   n >= 3 have a half-width <= 3 % AND group a (occ comparison) median half-width <= 2 %.
+   - "pass 1 running" or "not yet": do nothing, one line.
+   - "converged" (or it is 06:25, or pass 2 has ended): STOP = kill the chain powershell (pid 63992), the
+     python process running run_bench.py and a dusk_bench.exe / NoSpherA2.exe child it started (only
+     those); overwrite the lock with `Set-Content D:\bench_running.lock "RELEASED by DUSK <time> - run
+     ended, stale file"`; delete the 30-min cron and the 06:40 cron; then do B2-B5 right away (summary
+     of both CSVs, copy to main bench\results, tell BITE the machine is free, write-up agent, commit,
+     report to Lukas) and continue with the morning list.
+
+STATE AT 20:10 (superseded where it differs): BITE started its run early at 20:03 (Lukas allowed it) and holds the lock
+until 01:00 at the latest. My driver was RE-ARMED: new pid 57364, start 01:05 + lock absent, stop 06:25;
+same log `build\wt-bench\bench\results\2026-11-26_overnight.log`. START NOTHING until 06:40 (no builds, no
+tests, no agents): BITE is timing right now. The 20:10 cron has nothing left to do.
+
+STATE AT 20:05 (superseded where it differs): `extern\bite` re-installed at BITE eb8e903 (faster DensityFitter set-up, no
 API change) and `build\wt-bench` relinked: TIMED BINARIES = DUSK e85d50d + BITE eb8e903, fast tests 11/11.
 Backup of the previous binary: `build\dusk_bench_backup_e85d50d_bite_eeed330.exe`. BITE session told; it
 is quiet since 20:02 and holds the lock 21:00-01:25. My side quiet from 20:05. A5 is done except a CPU

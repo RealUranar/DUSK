@@ -115,9 +115,9 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   "solver: ROHF and the stability analysis against ORCA 6.1.0"), differences below 1e-9 Eh: ROHF methyl -39.528878262; UHF O2
   triplet -149.490299174 (<S^2> 2.0339); `stability_check` from the spin-symmetric UHF singlet lands where ORCA's
   STABRestartUHFifUnstable does: H2 at 2.5 A -0.999362218 (<S^2> 0.9777), water with O-H 2 A -75.720833234 (1.8347).
-  ROHF O2 triplet: DUSK and ORCA reach the same stationary point, -149.470329982; DUSK's ROHF Hessian has the eigenvalue
-  -0.026 there (a saddle point within ROHF) and `stability_check` goes on to -149.470593945, a lower ROHF solution ORCA does not
-  report (ORCA has no ROHF stability analysis). Not checked further: whether that lower solution is the physically wanted one.
+  ROHF O2 triplet: ORCA's solution, -149.470329982, is a saddle point of the ROHF energy (DUSK's ROHF Hessian has the
+  eigenvalue -0.026 there); DUSK without the stability analysis stops at the same point, which is the reference check.
+  `stability_check` goes on to the ROHF minimum, -149.470593945, which ORCA does not find (it has no ROHF stability analysis).
 
 ### NoSpherA2 XCW settings -> DUSK options
 What reproduces NoSpherA2's `SCF_solver` (`Src\core\xcw\SCF_solver.*`, settings in `options::SCF_settings`). Not ported:

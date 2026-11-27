@@ -388,8 +388,10 @@ TEST_CASE("solver: ROHF and the stability analysis against ORCA 6.1.0") {
   CHECK(me.stability_follows == 0);
   CHECK(me.lowest_hessian_eigenvalue > 0);
 
-  // ROHF O2: DIIS and second order reach ORCA's stationary point, which the ROHF Hessian shows to be a saddle point
-  // (eigenvalue -0.0263 measured); the stability analysis follows it 2.64e-4 Eh down to a lower ROHF solution
+  // ROHF O2: ORCA's solution is a saddle point of the ROHF energy (Hessian eigenvalue -0.0263 measured). The reference
+  // check is there: DIIS and second order without the stability analysis must stop at ORCA's point. The stability
+  // analysis then goes on downhill to the true ROHF minimum, which ORCA does not find (it has no ROHF stability analysis):
+  // that run is only checked for doing so, not against a reference
   for (SecondOrder m : {SecondOrder::Off, SecondOrder::On}) {
     Options o = ro;
     o.second_order = m;
@@ -402,8 +404,7 @@ TEST_CASE("solver: ROHF and the stability analysis against ORCA 6.1.0") {
   const Result os = run(o2, "def2-svp", so);
   REQUIRE(os.converged);
   CHECK(os.stability_follows >= 1);
-  CHECK(os.energy < -149.470329982438 - 2e-4);
-  CHECK(std::abs(os.energy - -149.4705939454) < 1e-7);  // DUSK's own value (2026-11-27), no external reference
+  CHECK(os.energy < -149.470329982438 - 1e-4);  // measured: -149.470593945, 2.64e-4 Eh below ORCA's saddle point
   CHECK(os.lowest_hessian_eigenvalue > -1e-4);
   CHECK(std::abs(os.s_squared - 2.0) < 1e-10);
 

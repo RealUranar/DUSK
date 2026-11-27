@@ -64,3 +64,12 @@ scf.set_ecp(dusk::load_ecp(mol, "def2-svp"));   // include/dusk/ecp.hpp; C: dusk
 (`Molecule::ncore`, `Molecule::z_eff`); `Atom::Z` stays the true atomic number (grid radii, Molden `[Pseudo]` section, SAD). An all-electron
 basis name gives an empty list and changes nothing. The SAD guess uses the atom's ECP and the valence occupations. bite's ECP
 integrals are slow and `bite::ecp` throws for many geometries ("radial quadrature did not converge"), see `tests\ref\README.md`.
+
+## Performance
+
+Overnight benchmark (2026-11-26/27, i9-13900 with 8-11 % median background load, def2-SVP, def2-universal-jkfit, DUSK e85d50d against occ): SCF time DUSK / occ, median ratio [95 % interval], n = 7 pairs.
+Alanine HF is the one case where DUSK is slower (1.13 [1.09, 1.15] at 8 threads, n = 14). Details, caveats, thread scaling and profile: [`docs\performance.md`](docs/performance.md).
+
+| sucrose | HF (8 threads) | PBE (8) | B3LYP (8) | r2SCAN (24) |
+|---|---|---|---|---|
+| DUSK / occ | 0.93 [0.92, 0.94] | 0.72 [0.72, 0.77] | 0.79 [0.79, 0.80] | 0.84 [0.84, 0.86] |

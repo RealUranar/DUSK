@@ -1,0 +1,12 @@
+# 2026-11-27T01:59:53 start of a session
+commit e85d50d (read once)
+start_note started 600 s after the start time with the lock still present ('RELEASED by BITE 2026-11-26 22:26:52 - run ended, stale file, safe to delete or ')
+bench_exe D:\Claude_SCF\build\wt-bench\build\win-clang-release\dusk_bench.exe size 33895424 mtime 2026-11-26T20:01:37
+threads: OMP_NUM_THREADS = MKL_NUM_THREADS = thread argument (set by the driver per run; occ: both scrubbed, threads from its TOML)
+KMP_AFFINITY = unset (inherited, left at default)
+OMP_PROC_BIND = unset (inherited, left at default)
+OMP_PLACES = unset (inherited, left at default)
+KMP_BLOCKTIME = unset (inherited, left at default)
+priority normal, one process at a time, pause 5 s, BENCH_* of the calling shell removed
+power Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+stop 2026-11-27T06:25 end-by 2026-11-27T06:30 args {'suite': None, 'table': 'overnight', 'tag': 'overnight2', 'repeats': 5, 'only': '', 'list': False, 'dry': False, 'summary': None, 'no_warmup': False, 'hotspots': None, 'bench_exe': None, 'resume': False, 'start_at': 'now', 'stop_at': '06:25', 'end_by': '06:30', 'allow_early': False, 'budget_h': 4.75, 'max_reps': None, 'lock_file': 'D:\\bench_running.lock', 'grace_s': 600, 'poll_s': 30.0}

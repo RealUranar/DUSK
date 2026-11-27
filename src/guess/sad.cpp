@@ -157,7 +157,13 @@ Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options&
                    const std::vector<bite::EcpCenter>& ecp, std::vector<int>* fallback) {
   if (basis.angular() != bite::Angular::Spherical) throw std::invalid_argument("SAD needs a spherical basis");
   Matrix D(basis.nbf(), basis.nbf());
-  std::map<int, Matrix> cache;  // per element: one potential per element is assumed (EcpSet gives that)
+  // one atomic calculation per element, shell set and ECP: atoms of one element may carry different shells (a per-atom
+  // basis, dusk::BasisInput::atoms) and the density block of one would not fit the other
+  struct Atomic {
+    Matrix D;
+    bool failed;
+  };
+  std::map<std::vector<double>, Atomic> cache;
   for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
     std::vector<bite::Shell> shells;
     std::size_t first = 0, count = 0;
@@ -169,20 +175,32 @@ Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options&
       }
     if (shells.empty()) throw std::runtime_error("SAD: basis shells carry no atom index");
     const int Z = mol.atoms[a].Z;
-    auto it = cache.find(Z);
+    const bite::EcpCenter* mine = nullptr;
+    for (const auto& c : ecp)
+      if (c.atom == (int)a) mine = &c;
+    std::vector<double> key = {double(Z), double(shells.size())};
+    for (const bite::Shell& s : shells) {
+      key.insert(key.end(), {double(s.l), double(s.ncontr), double(s.exponents.size())});
+      key.insert(key.end(), s.exponents.begin(), s.exponents.end());
+      key.insert(key.end(), s.coefficients.begin(), s.coefficients.end());
+    }
+    if (mine) {
+      const bite::EcpPotential& p = mine->potential;
+      key.insert(key.end(), {double(p.ncore), double(p.lmax)});
+      for (const auto& t : p.local) key.insert(key.end(), {double(t.power), t.exponent, t.coefficient});
+      for (const auto& l : p.semilocal)
+        for (const auto& t : l) key.insert(key.end(), {double(t.power), t.exponent, t.coefficient});
+    }
+    auto it = cache.find(key);
     if (it == cache.end()) {
       const bite::Basis ab(shells, basis.angular(), basis.normalization());
-      const bite::EcpCenter* mine = nullptr;
-      for (const auto& c : ecp)
-        if (c.atom == (int)a) mine = &c;
       bool ok = true;
-      it = cache.emplace(Z, atomic_density(ab, {mol.z_eff(a), mol.atoms[a].position}, Z, mine, opt, &ok)).first;
-      if (!ok && mine && fallback)
-        for (std::size_t b = 0; b < mol.atoms.size(); ++b)
-          if (mol.atoms[b].Z == Z) fallback->push_back((int)b);
+      Matrix Da = atomic_density(ab, {mol.z_eff(a), mol.atoms[a].position}, Z, mine, opt, &ok);
+      it = cache.emplace(std::move(key), Atomic{std::move(Da), !ok && mine}).first;
     }
+    if (it->second.failed && fallback) fallback->push_back((int)a);
     for (std::size_t i = 0; i < count; ++i)
-      for (std::size_t j = 0; j < count; ++j) D(first + i, first + j) = it->second(i, j);
+      for (std::size_t j = 0; j < count; ++j) D(first + i, first + j) = it->second.D(i, j);
   }
   return D;
 }

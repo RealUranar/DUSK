@@ -16,6 +16,7 @@
 #include "core/linalg.hpp"
 #include "dusk/ecp.hpp"
 #include "dusk/input.hpp"
+#include "guess/sad.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -137,6 +138,39 @@ TEST_CASE("input: per-atom shells, coefficient conventions") {
     }
   raw.basis.normalization = BasisNormalization::Raw;
   CHECK(std::abs(make_scf(unc).run().energy - make_scf(raw).run().energy) < 1e-9);
+}
+
+TEST_CASE("input: atoms of one element with different shells get their own SAD density") {
+  // water with one hydrogen in sto-3g, the other in def2-SVP, in both orders: each hydrogen's block of the SAD density is
+  // the one of an all-sto-3g / all-def2-SVP water (the atomic calculation does not see the other atoms)
+  const Molecule mol = water();
+  const Options o = tight();
+  auto block = [](const Matrix& D, std::size_t f, std::size_t n) {
+    Matrix B(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) B(i, j) = D(f + i, f + j);
+    return B;
+  };
+  const Matrix Ds = sad_density(mol, load_basis(mol, "sto-3g"), o), Dl = sad_density(mol, load_basis(mol, "def2-svp"), o);
+  const std::size_t nOs = 5, nOl = 14, nHs = 1, nHl = 5;
+  for (int small_first = 0; small_first < 2; ++small_first) {
+    Input in = host_input(mol, "def2-svp", o);
+    in.basis.atoms.resize(3);
+    in.basis.atoms[small_first ? 1 : 2] = library("sto-3g", {1}).at(1);
+    const bite::Basis b = basis(in, in.basis);
+    const Matrix D = sad_density(mol, b, o);
+    const std::size_t h1 = nOl, h2 = nOl + (small_first ? nHs : nHl);
+    const Matrix A = block(D, h1, small_first ? nHs : nHl), B = block(D, h2, small_first ? nHl : nHs);
+    const Matrix As = block(small_first ? Ds : Dl, small_first ? nOs : nOl, small_first ? nHs : nHl);
+    const Matrix Bs = block(small_first ? Dl : Ds, small_first ? nOl + nHl : nOs + nHs, small_first ? nHl : nHs);
+    CAPTURE(small_first);
+    double da = 0, db = 0;
+    for (std::size_t k = 0; k < A.a.size(); ++k) da = std::max(da, std::abs(A.a[k] - As.a[k]));
+    for (std::size_t k = 0; k < B.a.size(); ++k) db = std::max(db, std::abs(B.a[k] - Bs.a[k]));
+    CHECK(da < 1e-12);
+    CHECK(db < 1e-12);
+    CHECK(make_scf(in).run().converged);
+  }
 }
 
 TEST_CASE("input: ECPs as plain data") {

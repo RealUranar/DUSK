@@ -26,7 +26,7 @@ for r in csv.DictReader(open(sys.argv[1], newline="")):
         failed += 1
 print(f"runs {len(rows)}, failed or unreadable {failed}, not converged {sum(r['converged'] != '1' for r in rows)}")
 
-print("\nA/B at 24 threads (B - A paired by round; a difference smaller than its interval is no difference)")
+print("\nA/B (B - A paired by round; a difference smaller than its interval is no difference)")
 print("molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|")
 ab = [r for r in rows if r["part"] == "ab"]
 for case in sorted({r["case"] for r in ab}):

@@ -3,15 +3,15 @@
 #SBATCH --partition=Active
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=96
+#SBATCH --cpus-per-task=92
 #SBATCH --exclusive
 #SBATCH --mem=160G
 #SBATCH --time=08:00:00
 #SBATCH --output=slurm-%j.out
-# Timing on one exclusive AKL node (2 x 24 cores, hyper-threading on): thread scaling of tree A and an interleaved
+# Timing on one exclusive AKL node (2 x 24 cores, hyper-threading on, 1 core per socket kept by the system): thread scaling of tree A and an interleaved
 # A/B of two source trees. Submit from the run directory:  sbatch cluster_time.sbatch <tree A> <tree B>
 # Output there: time-<job>.csv (one line per SCF), result-<job>.txt (the table of cluster_summary.py).
-# Threads are pinned to cores of one socket first (OMP_PROC_BIND=close), so 48 is the first count on two sockets.
+# Threads are pinned to cores of one socket first (OMP_PROC_BIND=close), so 46 is the first count on two sockets.
 source /etc/profile.d/modules.sh
 source /etc/profile.d/zz-akl.sh
 R=/home/lukas/source/dusk-linux
@@ -28,7 +28,7 @@ build() {
     C=$R/llvm/bin/x86_64-conda-linux-gnu
     [ -f "$1/build/linux/build.ninja" ] || cmake -S "$1" -B "$1/build/linux" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DCMAKE_C_COMPILER=$C-clang -DCMAKE_CXX_COMPILER=$C-clang++ -DCMAKE_AR=$C-ar -DCMAKE_RANLIB=$C-ranlib -DDUSK_ENV_PREFIX=$R/env -DDUSK_BITE_PREFIX=$R/bite-install
-    cmake --build "$1/build/linux" -j 48
+    cmake --build "$1/build/linux" -j 46
   ) > "build-$(basename "$1")-$J.log" 2>&1 || { echo "BUILD FAILED $1" > result-$J.txt; tail -20 "build-$(basename "$1")-$J.log" >> result-$J.txt; exit 1; }
 }
 build "$A"
@@ -41,20 +41,20 @@ run() {  # part arm round tree molecule method threads
   echo "$1,$2,$3,${line:-FAILED $5 $6 $7}" >> time-$J.csv
 }
 
-run warm A 0 "$A" alanine pbe 24
-run warm B 0 "$B" alanine pbe 24
+run warm A 0 "$A" alanine pbe 23
+run warm B 0 "$B" alanine pbe 23
 for round in 1 2 3 4 5 6; do   # A/B first: it decides a merge
   for mol in alanine sucrose; do
     for method in hf pbe b3lyp; do
-      if [ $((round % 2)) = 1 ]; then run ab A $round "$A" $mol $method 24; run ab B $round "$B" $mol $method 24
-      else run ab B $round "$B" $mol $method 24; run ab A $round "$A" $mol $method 24; fi
+      if [ $((round % 2)) = 1 ]; then run ab A $round "$A" $mol $method 23; run ab B $round "$B" $mol $method 23
+      else run ab B $round "$B" $mol $method 23; run ab A $round "$A" $mol $method 23; fi
     done
   done
 done
 for round in 1 2 3 4 5; do
   for mol in alanine sucrose; do
     for method in hf pbe; do
-      for t in 1 2 4 8 16 24 48; do run scale A $round "$A" $mol $method $t; done
+      for t in 1 2 4 8 16 23 46; do run scale A $round "$A" $mol $method $t; done
     done
   done
 done

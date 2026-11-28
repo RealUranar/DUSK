@@ -12,8 +12,11 @@ inline void set_num_threads(int n) { mkl_set_num_threads(n); }
 #else
 #include <cblas.h>
 #include <lapacke.h>
+#include <omp.h>
 namespace dusk::blas {
-inline int set_num_threads_local(int n) { return openblas_set_num_threads_local(n); }
+// OpenBLAS's setter is neither per-thread nor thread-safe (heap corruption when a team calls it at once), and inside
+// a parallel region its OpenMP build runs sequentially anyway: a no-op there, and for the 0 such a call returned.
+inline int set_num_threads_local(int n) { return (n <= 0 || omp_in_parallel()) ? 0 : openblas_set_num_threads_local(n); }
 inline void set_num_threads(int n) { openblas_set_num_threads(n); }
 }  // namespace dusk::blas
 #endif

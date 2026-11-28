@@ -24,19 +24,23 @@ is written and has never run. Its triggers are reduced to the manual one so that
 
 ## macOS with Accelerate (wish of Lukas, 2026-11-28; goes with the CI work, macOS is only tested there)
 
-Now: on macOS BITE is built with `BITE_BLAS=NONE` and DUSK links conda-forge's OpenBLAS (that configuration
-passes 14/14 on Linux; macOS itself was never built). Wanted: Apple's Accelerate instead.
+Prepared on 2026-11-28, macOS itself never built: the first macOS CI run is the test.
 
-- `tools/build.sh`: `-DBITE_BLAS=ACCELERATE` for macOS; drop `openblas` / `libopenblas` from
-  `tools/env/llvm-osx-arm64.yaml`. OpenMP stays the compiler's (`BITE_OPENMP=SYSTEM`, llvm-openmp).
-- `CMakeLists.txt`: accept `bite_BLAS` = `ACCELERATE` (bite::bite then carries the framework and
-  `ACCELERATE_NEW_LAPACK`) and define a macro for `src/core/blas.hpp`.
-- `src/core/blas.hpp`: third branch with `<Accelerate/Accelerate.h>`. cblas is there; LAPACKE is not. The four
-  LAPACKE calls need the Fortran interface (column-major): `dsyevd` and `dgelss` in `src/core/linalg.cpp`,
-  `dgesv` in `src/scf/trah.cpp`, `dsyev` in `tests/smoke.cpp`. The thread-count setters become no-ops.
-- The Fortran-interface path can be compiled and tested on Linux against OpenBLAS before the macOS job exists.
+- Done and tested on Linux and Windows: DUSK no longer uses LAPACKE (Accelerate has none). The three LAPACK
+  routines go through the Fortran symbols in `src/core/blas.hpp` (`syevd`, `gelss`, `gesv`, row-major in and
+  out), the same code for MKL, OpenBLAS and Accelerate.
+- Written, untested: `tools/build.sh` builds BITE with `-DBITE_BLAS=ACCELERATE` on macOS, `CMakeLists.txt`
+  accepts it (`DUSK_BLAS_ACCELERATE`, `ACCELERATE_NEW_LAPACK`, the framework), `blas.hpp` includes
+  `<Accelerate/Accelerate.h>`, OpenBLAS is out of `tools/env/llvm-osx-arm64.yaml`. OpenMP stays the compiler's.
+- Open: the two thread-count setters do nothing with Accelerate, so BLAS calls inside OpenMP regions may
+  oversubscribe. Look at it with the first macOS timing.
+- Fallback if Accelerate fails: BITE with `BITE_BLAS=NONE` plus conda-forge's OpenBLAS still works in
+  `CMakeLists.txt` (14/14 on Linux).
 
 ## Benchmarks on the cluster (allowed by Lukas, 2026-11-28: Slurm, exclusive node; not started)
+
+Do not delete or change `~/source/dusk-linux/llvm` and `~/source/dusk-linux/env` on AKL007: BITE's Linux build
+(`~/source/bite-linux`) uses them too.
 
 The bench programs build on Linux (`~/source/dusk-linux` on AKL007, see `docs/HANDOVER.md`), but the driver
 `bench/run_bench.py` is Windows-only (ctypes on kernel32, the path of the occ reference executable).

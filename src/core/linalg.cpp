@@ -17,9 +17,9 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
 }
 
 Matrix eigh(Matrix A, std::vector<double>& w) {
-  const lapack_int n = (lapack_int)A.rows;
+  const int n = (int)A.rows;
   w.assign(n, 0.0);
-  if (LAPACKE_dsyevd(LAPACK_ROW_MAJOR, 'V', 'U', n, A.data(), n, w.data()) != 0)
+  if (blas::syevd('V', n, A.data(), w.data()) != 0)
     throw std::runtime_error("dsyevd failed");
   return A;
 }
@@ -43,10 +43,9 @@ void solve_fock(const Matrix& F, const Matrix& X, std::vector<double>& eps, Matr
 }
 
 std::vector<double> lstsq(Matrix A, std::vector<double> b) {
-  const lapack_int m = (lapack_int)A.rows, n = (lapack_int)A.cols, rank = 0;
-  std::vector<double> s(std::min(m, n));
-  lapack_int r = rank;
-  if (LAPACKE_dgelss(LAPACK_ROW_MAJOR, m, n, 1, A.data(), n, b.data(), 1, s.data(), 1e-12, &r) != 0)
+  const int m = (int)A.rows, n = (int)A.cols;
+  b.resize(std::max(A.rows, A.cols));  // dgelss returns the n solution entries in the right-hand side
+  if (blas::gelss(m, n, A.data(), b.data(), 1e-12) != 0)
     throw std::runtime_error("dgelss failed");
   b.resize(n);
   return b;

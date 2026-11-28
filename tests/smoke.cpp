@@ -30,7 +30,7 @@ TEST_CASE("water STO-3G overlap and MKL dsyev") {
   }
 
   std::vector<double> w(n);
-  const lapack_int info = LAPACKE_dsyev(LAPACK_ROW_MAJOR, 'N', 'U', (lapack_int)n, S.data(), (lapack_int)n, w.data());
+  const int info = dusk::blas::syevd('N', (int)n, S.data(), w.data());
   REQUIRE(info == 0);
   for (double e : w) CHECK(e > 0.0);
 }

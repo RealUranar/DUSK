@@ -1,4 +1,4 @@
-// Internal: thin wrappers over MKL cblas/LAPACKE on dusk::Matrix (row-major).
+// Internal: thin wrappers over cblas and LAPACK (core/blas.hpp) on dusk::Matrix (row-major).
 #pragma once
 
 #include <algorithm>

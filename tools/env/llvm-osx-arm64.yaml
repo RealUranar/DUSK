@@ -1,5 +1,5 @@
 # macOS (Apple silicon) toolchain for DUSK and BITE: tools/build.sh toolchain <root> <BITE checkout>
-# There is no MKL for arm64: OpenBLAS (OpenMP build, the same libomp as the compiler's) provides cblas and LAPACKE.
+# There is no MKL for arm64: cblas and LAPACK come from Apple's Accelerate framework, nothing to install.
 name: dusk-llvm
 channels:
   - conda-forge
@@ -7,8 +7,6 @@ dependencies:
   - clang_osx-arm64=22
   - clangxx_osx-arm64=22
   - llvm-openmp=22
-  - libopenblas=*=*openmp*
-  - openblas
   - cmake
   - ninja
   - ccache

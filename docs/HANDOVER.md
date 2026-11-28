@@ -31,8 +31,15 @@ See README "Build". Things that are machine-specific and will bite:
   `DUSK_ENV_PREFIX`. One MKL (static, LP64, intel_thread) and one OpenMP runtime (libiomp5md) per process; LLVM's
   `libomp.dll` must never be on the run-time PATH. The test executables get `libiomp5md.dll` copied next to them.
 - The debug preset uses /MD (a /MDd build cannot link the release BITE). ASan preset: `win-clang-asan`.
-- Linux and macOS have never been built. Nothing in the code is known to be Windows-only except the build
-  scripts and presets; BITE has untested placeholders for those platforms too.
+- Linux and macOS (branch `portable-build`, 2026-11-28): `tools/build.sh toolchain|bite|dusk <root>` builds
+  everything from micromamba prefixes; `.github/workflows/ci.yml` runs it on Windows, Linux and macOS (fast
+  label) with the toolchain, BITE and object files cached. Linux x86-64 (clang 22, static MKL, Intel OpenMP) was
+  built on the AKL cluster in `~/source/dusk-linux` and passes 14/14 on a compute node (job script in
+  `/work/akkleemiss/lukas/agent-work/dusk/2026-11-28_linux-tests`). macOS has no MKL: BITE is built with
+  `BITE_BLAS=NONE` and DUSK links conda-forge's OpenBLAS; that configuration was compiled on Linux as a
+  stand-in, macOS itself only runs in CI. BITE's own `BITE_BLAS=OPENBLAS` fails to configure with conda-forge's
+  OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI needs the repository secret `BITE_DEPLOY_KEY`.
+  The bench driver `bench/run_bench.py` is still Windows-only; the bench binaries build everywhere.
 - No licence file yet: the licence of DUSK (and BITE) is undecided.
 
 ## Tests

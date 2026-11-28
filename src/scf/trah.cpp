@@ -7,8 +7,7 @@
 #include <random>
 #include <stdexcept>
 
-#include <mkl_lapacke.h>
-
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "scf/rohf.hpp"
 
@@ -115,9 +114,7 @@ std::vector<Matrix> Trah::rotate(const std::vector<Matrix>& C, const Vec& kappa)
         const double k = 0.5 * kappa[at];
         A(a, i) = -k, A(i, a) = k, B(a, i) = k, B(i, a) = -k;
       }
-    std::vector<lapack_int> piv(n);
-    if (n > 0 && LAPACKE_dgesv(LAPACK_ROW_MAJOR, (lapack_int)n, (lapack_int)n, A.data(), (lapack_int)n, piv.data(),
-                               B.data(), (lapack_int)n) != 0)
+    if (blas::gesv((int)n, A.data(), B.data()) != 0)
       throw std::runtime_error("TRAH: Cayley transform failed");
     out[s] = la::gemm(C[s], false, B, false);
   }

@@ -50,6 +50,14 @@ those paths: on another machine change them there (or in a `CMakeUserPresets.jso
     tools\build.ps1 -Preset win-clang-release -Test        # fast tests (~1 min); add -Slow for the long ones
                                                            # presets: win-clang-debug, win-clang-asan; -Clean wipes the build dir
 
+Linux (x86-64) and macOS (Apple silicon) are built with `tools/build.sh`, which also runs the three CI jobs
+(`.github/workflows/ci.yml`: Windows, Linux, macOS; fast tests). It needs bash, curl and a BITE checkout; clang 22,
+CMake, Ninja, static MKL and Intel OpenMP (macOS: OpenBLAS and LLVM OpenMP) come from micromamba into `<root>`:
+
+    tools/build.sh toolchain <root> <BITE checkout>   # once
+    tools/build.sh bite <root> <BITE checkout>        # BITE into extern/bite (again after BITE changes)
+    tools/build.sh dusk <root> -L fast                # configure, build, fast tests; no label = all tests
+
 Options: `DUSK_BUILD_TESTS` (ON), `DUSK_WITH_LIBXC` (ON, libxc 6.2.2 via FetchContent, needs network on the first
 configure; a parent project's `xc` target is reused), `DUSK_ENV_PREFIX`, `DUSK_BITE_PREFIX`. Extra configure
 args: `-CMakeArgs '-DDUSK_WITH_LIBXC=OFF'`. Basis files (Gaussian94, with def2 ECPs) in `data\basis`.

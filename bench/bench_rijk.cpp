@@ -7,10 +7,9 @@
 // orbitals time the same as SCF orbitals. setup_* = construction of the builder (metric + B tensor).
 // cpu_* = process CPU seconds (all threads); the checksums (sum K*D, sum K^2) compare two builds numerically.
 #define NOMINMAX
-#include <windows.h>
-#include <psapi.h>
+#include "core/blas.hpp"
+#include "proc.hpp"
 
-#include <mkl_service.h>
 #include <omp.h>
 
 #include <chrono>
@@ -27,17 +26,12 @@
 #include "dusk/scf.hpp"
 
 namespace {
-double cpu_now() {
-  FILETIME c, e, k, u;
-  GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
-  auto s = [](FILETIME f) { return (double(f.dwHighDateTime) * 4294967296.0 + f.dwLowDateTime) * 1e-7; };
-  return s(k) + s(u);
-}
+double cpu_now() { return proc_cpu_seconds(); }
 double wall_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 double peak_mb() {
-  PROCESS_MEMORY_COUNTERS pmc{};
-  GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc);
-  return pmc.PeakWorkingSetSize / 1048576.0;
+  double ws = 0, commit = 0;
+  proc_peak_mb(ws, commit);
+  return ws;
 }
 dusk::Matrix occupied(const dusk::Matrix& H, const dusk::Matrix& X, int nocc) {
   std::vector<double> eps;
@@ -63,7 +57,7 @@ int main(int argc, char** argv) {
     const std::string xyz = argv[1], bas = argv[2], auxn = argv[3], mode = argv[5];
     const int threads = std::atoi(argv[4]), reps = std::atoi(argv[6]);
     omp_set_num_threads(threads);
-    mkl_set_num_threads(threads);
+    dusk::blas::set_num_threads(threads);
     Options o;
     o.threads = threads;
     o.jk = JKMethod::RI;

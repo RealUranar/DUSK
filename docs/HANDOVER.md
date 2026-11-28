@@ -31,8 +31,16 @@ See README "Build". Things that are machine-specific and will bite:
   `DUSK_ENV_PREFIX`. One MKL (static, LP64, intel_thread) and one OpenMP runtime (libiomp5md) per process; LLVM's
   `libomp.dll` must never be on the run-time PATH. The test executables get `libiomp5md.dll` copied next to them.
 - The debug preset uses /MD (a /MDd build cannot link the release BITE). ASan preset: `win-clang-asan`.
-- Linux and macOS have never been built. Nothing in the code is known to be Windows-only except the build
-  scripts and presets; BITE has untested placeholders for those platforms too.
+- Linux and macOS (branch `portable-build`, 2026-11-28): `tools/build.sh toolchain|bite|dusk <root>` builds
+  everything from micromamba prefixes; `.github/workflows/ci.yml` runs it on Windows, Linux and macOS (fast
+  label) with the toolchain, BITE and object files cached. Linux x86-64 (clang 22, static MKL, Intel OpenMP) was
+  built on the AKL cluster in `~/source/dusk-linux` and passes 14/14 on a compute node (job script in
+  `/work/akkleemiss/lukas/agent-work/dusk/2026-11-28_linux-tests`). macOS has no MKL: BITE is built with
+  `BITE_BLAS=NONE` and DUSK links conda-forge's OpenBLAS; that configuration passes 14/14 on Linux as a
+  stand-in (OpenBLAS's thread-count setter is not thread-safe: `src/core/blas.hpp` skips it inside parallel
+  regions), macOS itself only runs in CI. BITE's own `BITE_BLAS=OPENBLAS` fails to configure with conda-forge's
+  OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI is manual-only and has never run (`docs/TODO.md`).
+  The bench driver `bench/run_bench.py` is still Windows-only; the bench binaries build everywhere.
 - No licence file yet: the licence of DUSK (and BITE) is undecided.
 
 ## Tests
@@ -85,6 +93,8 @@ House rules that were followed: every comparison with a 95 % interval and n, sam
 a difference inside the noise is "no difference".
 
 ## Open work, most useful first
+
+Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchmarks): `docs/TODO.md`.
 
 1. **XC build**: DUSK's own density and Vxc assembly loops are 61 % (PBE) to 83 % (r2SCAN) of a DFT run on
    sucrose (`src/dft/xc.cpp`). Next step written up in `docs/performance-xc.md`: incremental XC with a rigorous
@@ -139,6 +149,14 @@ implemented in BITE, never in DUSK. Requests go to BITE's maintainer with an exa
 `docs/STATUS.md` and `docs/optimization-backlog.md` track them. Delivered for DUSK so far: AO values on grids,
 non-symmetric K, the fitted three-index tensor (packed and per shell pair), ECP integrals and gradients, pnucp,
 point potentials for COSX, the four-centre J/K gradient, the stored-integral J/K object.
+
+**BITE keeps no backward compatibility** (owner's decision, 2026-11-28): no deprecated aliases, no transition
+headers; interfaces simply change. Every breaking change is recorded in BITE's `docs/breaking-changes.md` in
+the same commit, newest first, each with a "what to change on your side" part. Before moving the BITE install
+forward, read the entries above the commit DUSK was last built against (`eb8e903` on the first development
+machine, `5914ed0` on the second; nothing breaks between those two). Candidates named there that would touch
+DUSK when they come: atom indices as `size_t`, the `ShellPair` member type (used in `src/integrals/ri_jk.cpp`),
+the argument order of `fit_density`, one name for the three-centre overlap.
 
 ## Conventions used in this repository
 

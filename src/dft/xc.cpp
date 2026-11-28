@@ -9,9 +9,10 @@
 #include <optional>
 #include <stdexcept>
 
-#include <mkl.h>
 #include <omp.h>
 #include <xc.h>
+
+#include "core/blas.hpp"
 #undef XC  // libxc's name-mangling macro would hide our class
 
 #include <bite/grid.hpp>
@@ -198,8 +199,8 @@ double densities(const Block& B, const std::vector<Matrix>& M, double fac, bool 
       for (std::size_t j = 0; j < nb; ++j) Dl[i * nb + j] = fac * src[B.bf[j]];
     }
     // X_c = phi_c Dl for the value (and, for tau, the three gradient components) in one product
-    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (MKL_INT)rows, (MKL_INT)nb, (MKL_INT)nb, 1.0, B.ao, (MKL_INT)nb,
-                Dl.data(), (MKL_INT)nb, 0.0, X.data(), (MKL_INT)nb);
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)rows, (int)nb, (int)nb, 1.0, B.ao, (int)nb,
+                Dl.data(), (int)nb, 0.0, X.data(), (int)nb);
     for (std::size_t p = 0; p < np; ++p) {
       const double *x = &X[p * nb], *f0 = B.phi(0) + p * nb;
       double r = 0, g[3] = {0, 0, 0};
@@ -251,8 +252,8 @@ void potential(const Block& B, std::size_t ns, const double* vr, const double* g
         double* z = &Z[(c * np + p) * nb];
         for (std::size_t j = 0; j < nb; ++j) z[j] = t * fc[j];
       }
-    cblas_dsyr2k(CblasRowMajor, CblasUpper, CblasTrans, (MKL_INT)nb, (MKL_INT)rows, 1.0, B.ao, (MKL_INT)nb, Z.data(),
-                 (MKL_INT)nb, 0.0, Vb + s * nb * nb, (MKL_INT)nb);
+    cblas_dsyr2k(CblasRowMajor, CblasUpper, CblasTrans, (int)nb, (int)rows, 1.0, B.ao, (int)nb, Z.data(),
+                 (int)nb, 0.0, Vb + s * nb * nb, (int)nb);
   }
 }
 
@@ -312,7 +313,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
 #pragma omp parallel num_threads(nt)
   {
     const int tid = omp_get_thread_num(), nth = omp_get_num_threads();
-    const int saved = mkl_set_num_threads_local(1);  // sequential BLAS inside our own parallel region
+    const int saved = blas::set_num_threads_local(1);  // sequential BLAS inside our own parallel region
     std::size_t c0 = 0;
     for (const std::size_t c1 : chunk_end) {
 #pragma omp for schedule(dynamic, 1)
@@ -340,7 +341,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
 #pragma omp barrier
       c0 = c1;
     }
-    mkl_set_num_threads_local(saved);
+    blas::set_num_threads_local(saved);
   }
   ex.rethrow();
   tblocks.reset();

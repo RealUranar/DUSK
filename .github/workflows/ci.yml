@@ -1,0 +1,81 @@
+name: CI
+
+# Manual trigger only until the CI work is taken up (docs/TODO.md): the jobs have never run and need the
+# secret BITE_DEPLOY_KEY. Then add back:  push: { branches: [main] }  and  pull_request:
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The BITE commit DUSK is built against. BITE keeps no backward compatibility: read its
+  # docs/breaking-changes.md before moving this forward. A new value rebuilds the cached toolchain and BITE.
+  BITE_REF: eb8e903b463d43f494b1cfd9dc01fcdeaaa3ce2a
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-2025 }
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: macos, os: macos-15 }   # Apple silicon
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # compilers, MKL / OpenBLAS (.toolchain) and the installed BITE (extern/bite): rebuilt only when BITE_REF,
+      # the environment files or the build script change
+      - name: Cache toolchain and BITE
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            .toolchain
+            extern/bite
+          key: deps-${{ matrix.os }}-${{ env.BITE_REF }}-${{ hashFiles('tools/env/*.yaml', 'tools/build.sh') }}
+
+      # BITE is a private repository: BITE_DEPLOY_KEY is the private half of a read-only deploy key of RealUranar/BITE
+      - name: BITE source
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: RealUranar/BITE
+          ref: ${{ env.BITE_REF }}
+          ssh-key: ${{ secrets.BITE_DEPLOY_KEY }}
+          path: bite-src
+
+      - name: Visual Studio environment (MSVC STL and Windows SDK for clang-cl)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Toolchain and BITE
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          bash tools/build.sh toolchain .toolchain bite-src
+          bash tools/build.sh bite .toolchain bite-src
+
+      # object files of libxc and DUSK; a new entry per commit, restored from the latest one
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
+
+      - name: Build and test (fast label)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 500M
+        run: bash tools/build.sh dusk .toolchain -L fast

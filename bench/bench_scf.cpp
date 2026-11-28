@@ -10,10 +10,9 @@
 // memory_mb: Options::memory_mb (default 8000; the RI tensor and the stored integrals must fit in it)
 // conv: default | tight | occ:<E_elec>  (occ's rule: |dE| < 1e-6 |E_elec|, commutator < 1e-5; gradient and density criteria off)
 // threads caps OpenMP and MKL for the whole process (the dense linear algebra of the library ignores Options::threads).
-#include <windows.h>
-#include <psapi.h>
+#include "core/blas.hpp"
+#include "proc.hpp"
 
-#include <mkl_service.h>
 #include <omp.h>
 
 #include <chrono>
@@ -56,7 +55,7 @@ int main(int argc, char** argv) {
     const std::string xyz = argv[1], bas = argv[2], method = argv[3], jk = argv[4], aux = argv[5], conv = argc > 9 ? argv[9] : "default";
     const int threads = std::atoi(argv[6]), grid = std::atoi(argv[7]), reps = std::atoi(argv[8]);
     omp_set_num_threads(threads);
-    mkl_set_num_threads(threads);
+    dusk::blas::set_num_threads(threads);
     Options o;
     o.method = method;
     o.jk = jk == "direct" ? JKMethod::Direct : jk == "stored" ? JKMethod::Stored : JKMethod::RI;
@@ -108,8 +107,8 @@ int main(int argc, char** argv) {
       const auto t2 = std::chrono::steady_clock::now();
       const double total = std::chrono::duration<double>(t2 - t0).count(), run = std::chrono::duration<double>(t2 - t1).count();
       const TimerTable& T = scf_last_timers();
-      PROCESS_MEMORY_COUNTERS pmc{};
-      GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc);
+      double peak_ws = 0, peak_commit = 0;
+      proc_peak_mb(peak_ws, peak_commit);
       std::printf("%s,%s,%s,%s,%s,%d,%d,%d,%zu,%zu,%zu,%d,%d,%.17g,%.17g,%.4f,%.4f", xyz.c_str(), bas.c_str(), method.c_str(), jk.c_str(),
                   aux.c_str(), threads, grid, rep, basis.nbf(), auxb.empty() ? 0 : auxb[0].nbf(), npts, (int)r.converged, r.iterations,
                   r.energy, r.components.at("nuclear"), total, run);
@@ -117,7 +116,7 @@ int main(int argc, char** argv) {
       for (auto n : kWall) std::printf(",%.5f", T.wall(n)), timed += T.wall(n);
       for (auto n : kIncl) std::printf(",%.5f", T.incl(n));
       for (auto n : kCpu) std::printf(",%.5f", T.wall(n));
-      std::printf(",%.5f,%.1f,%.1f\n", total - timed, pmc.PeakWorkingSetSize / 1048576.0, pmc.PeakPagefileUsage / 1048576.0);
+      std::printf(",%.5f,%.1f,%.1f\n", total - timed, peak_ws, peak_commit);
       std::fflush(stdout);
     }
   } catch (const std::exception& e) {

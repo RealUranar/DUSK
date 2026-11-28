@@ -1,8 +1,6 @@
 #include "core/linalg.hpp"
 
-#include <mkl_cblas.h>
-#include <mkl_lapacke.h>
-#include <mkl_service.h>
+#include "core/blas.hpp"
 
 #include <cstdlib>
 #include <stdexcept>
@@ -25,10 +23,10 @@ struct Serial {
   int old = 0;
   bool on;
   explicit Serial(std::size_t dim) : on(dim <= serial_dim()) {
-    if (on) old = mkl_set_num_threads_local(1);
+    if (on) old = blas::set_num_threads_local(1);
   }
   ~Serial() {
-    if (on) mkl_set_num_threads_local(old);
+    if (on) blas::set_num_threads_local(old);
   }
 };
 
@@ -39,16 +37,16 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
   if (k != (tB ? B.cols : B.rows)) throw std::invalid_argument("gemm: shape mismatch");
   Matrix C(m, n);
   if (m == 0 || n == 0 || k == 0) return C;
-  cblas_dgemm(CblasRowMajor, tA ? CblasTrans : CblasNoTrans, tB ? CblasTrans : CblasNoTrans, (MKL_INT)m, (MKL_INT)n,
-              (MKL_INT)k, 1.0, A.data(), (MKL_INT)A.cols, B.data(), (MKL_INT)B.cols, 0.0, C.data(), (MKL_INT)n);
+  cblas_dgemm(CblasRowMajor, tA ? CblasTrans : CblasNoTrans, tB ? CblasTrans : CblasNoTrans, (int)m, (int)n,
+              (int)k, 1.0, A.data(), (int)A.cols, B.data(), (int)B.cols, 0.0, C.data(), (int)n);
   return C;
 }
 
 Matrix eigh(Matrix A, std::vector<double>& w) {
-  const lapack_int n = (lapack_int)A.rows;
+  const int n = (int)A.rows;
   w.assign(n, 0.0);
   const Serial serial((std::size_t)n);
-  if (LAPACKE_dsyevd(LAPACK_ROW_MAJOR, 'V', 'U', n, A.data(), n, w.data()) != 0)
+  if (blas::syevd('V', n, A.data(), w.data()) != 0)
     throw std::runtime_error("dsyevd failed");
   return A;
 }
@@ -72,11 +70,10 @@ void solve_fock(const Matrix& F, const Matrix& X, std::vector<double>& eps, Matr
 }
 
 std::vector<double> lstsq(Matrix A, std::vector<double> b) {
-  const lapack_int m = (lapack_int)A.rows, n = (lapack_int)A.cols, rank = 0;
-  std::vector<double> s(std::min(m, n));
-  lapack_int r = rank;
+  const int m = (int)A.rows, n = (int)A.cols;
+  b.resize(std::max(A.rows, A.cols));  // dgelss returns the n solution entries in the right-hand side
   const Serial serial((std::size_t)std::max(m, n));
-  if (LAPACKE_dgelss(LAPACK_ROW_MAJOR, m, n, 1, A.data(), n, b.data(), 1, s.data(), 1e-12, &r) != 0)
+  if (blas::gelss(m, n, A.data(), b.data(), 1e-12) != 0)
     throw std::runtime_error("dgelss failed");
   b.resize(n);
   return b;

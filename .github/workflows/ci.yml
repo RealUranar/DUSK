@@ -1,9 +1,8 @@
 name: CI
 
+# Manual trigger only until the CI work is taken up (docs/TODO.md): the jobs have never run and need the
+# secret BITE_DEPLOY_KEY. Then add back:  push: { branches: [main] }  and  pull_request:
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

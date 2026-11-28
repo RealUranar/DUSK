@@ -39,7 +39,7 @@ See README "Build". Things that are machine-specific and will bite:
   `BITE_BLAS=NONE` and DUSK links conda-forge's OpenBLAS; that configuration passes 14/14 on Linux as a
   stand-in (OpenBLAS's thread-count setter is not thread-safe: `src/core/blas.hpp` skips it inside parallel
   regions), macOS itself only runs in CI. BITE's own `BITE_BLAS=OPENBLAS` fails to configure with conda-forge's
-  OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI needs the repository secret `BITE_DEPLOY_KEY`.
+  OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI is manual-only and has never run (`docs/TODO.md`).
   The bench driver `bench/run_bench.py` is still Windows-only; the bench binaries build everywhere.
 - No licence file yet: the licence of DUSK (and BITE) is undecided.
 
@@ -93,6 +93,8 @@ House rules that were followed: every comparison with a 95 % interval and n, sam
 a difference inside the noise is "no difference".
 
 ## Open work, most useful first
+
+Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchmarks): `docs/TODO.md`.
 
 1. **XC build**: DUSK's own density and Vxc assembly loops are 61 % (PBE) to 83 % (r2SCAN) of a DFT run on
    sucrose (`src/dft/xc.cpp`). Next step written up in `docs/performance-xc.md`: incremental XC with a rigorous

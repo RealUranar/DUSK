@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <bite/bite.hpp>
-#include <mkl_lapacke.h>
+#include "core/blas.hpp"
 #include <omp.h>
 #ifdef DUSK_WITH_LIBXC
 #include <xc.h>

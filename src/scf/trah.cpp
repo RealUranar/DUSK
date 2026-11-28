@@ -7,8 +7,7 @@
 #include <random>
 #include <stdexcept>
 
-#include <mkl_lapacke.h>
-
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "scf/rohf.hpp"
 

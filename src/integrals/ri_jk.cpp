@@ -1,5 +1,4 @@
-#include <mkl_cblas.h>
-#include <mkl_service.h>
+#include "core/blas.hpp"
 #include <omp.h>
 
 #include <algorithm>
@@ -38,10 +37,10 @@ bite::DensityFitter make_fitter(const bite::Basis& aux, const Options& opt, doub
 struct MklThreads {
   int old = 0;
   bool set = false;
-  explicit MklThreads(int n) { if (n > 0) old = mkl_set_num_threads_local(n), set = true; }
+  explicit MklThreads(int n) { if (n > 0) old = dusk::blas::set_num_threads_local(n), set = true; }
   // old == 0 means "no local setting": 0 restores that. (Skipping it left the caller's thread at n for good, so the thread count of
   // every later dgemm, and with it the last bits of the energy, depended on whether an RI build had run before.)
-  ~MklThreads() { if (set) mkl_set_num_threads_local(old); }
+  ~MklThreads() { if (set) dusk::blas::set_num_threads_local(old); }
 };
 
 int team(int threads) { return threads > 0 ? threads : omp_get_max_threads(); }
@@ -95,7 +94,7 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
   work.resize(std::max<std::size_t>(work.size(), nt));
 #pragma omp parallel num_threads(nt)
   {
-    const int old = mkl_set_num_threads_local(1);
+    const int old = dusk::blas::set_num_threads_local(1);
     std::vector<double>& w = work[omp_get_thread_num()];
 #pragma omp for schedule(dynamic, 1)
     for (std::ptrdiff_t t = 0; t < n; ++t) {
@@ -112,18 +111,18 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
           double* dst = Bt + j * m;
           for (std::size_t q = 0; q < m; ++q) dst[q] = (double)src[q];
         }
-        cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (MKL_INT)rw, (MKL_INT)m, (MKL_INT)k, 1.0, Wt, (MKL_INT)rw, Bt,
-                    (MKL_INT)m, 1.0, Z + t * rw * nq + qa, (MKL_INT)nq);
+        cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)rw, (int)m, (int)k, 1.0, Wt, (int)rw, Bt,
+                    (int)m, 1.0, Z + t * rw * nq + qa, (int)nq);
       }
     }
-    mkl_set_num_threads_local(old);
+    dusk::blas::set_num_threads_local(old);
   }
 }
 
 // gamma[q] = sum_row d[row] B[row][q]; then j[row] = sum_q B[row][q] gamma[q]
 void coulomb_rows(const double* B, std::size_t nrow, std::size_t naux, const double* d, double* gamma, double* j, int) {
-  cblas_dgemv(CblasRowMajor, CblasTrans, (MKL_INT)nrow, (MKL_INT)naux, 1.0, B, (MKL_INT)naux, d, 1, 0.0, gamma, 1);
-  cblas_dgemv(CblasRowMajor, CblasNoTrans, (MKL_INT)nrow, (MKL_INT)naux, 1.0, B, (MKL_INT)naux, gamma, 1, 0.0, j, 1);
+  cblas_dgemv(CblasRowMajor, CblasTrans, (int)nrow, (int)naux, 1.0, B, (int)naux, d, 1, 0.0, gamma, 1);
+  cblas_dgemv(CblasRowMajor, CblasNoTrans, (int)nrow, (int)naux, 1.0, B, (int)naux, gamma, 1, 0.0, j, 1);
 }
 void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const double* d, double* gamma, double* j, int nt) {
   std::fill(gamma, gamma + naux, 0.0);
@@ -246,15 +245,15 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
     }
 #pragma omp parallel num_threads(nt)
     {
-      const int old = mkl_set_num_threads_local(1);
+      const int old = dusk::blas::set_num_threads_local(1);
       double* kp = kpriv_.data() + (std::size_t)omp_get_thread_num() * nd * n * n;
       // static: slice x always goes to thread x % nt, accumulated in slice order, so the private K (and the fixed-order fold
       // below) do not depend on thread timing: bit-reproducible for a fixed thread count. The slices have equal length.
 #pragma omp for schedule(static, 1)
       for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)sl.size(); ++x)
-        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (MKL_INT)n, (MKL_INT)((sl[x].e - sl[x].a) * nq), sl[x].g->sign,
-                    z_.data() + (sl[x].a - c0) * nq, (MKL_INT)(rw * nq), 1.0, kp + sl[x].g->spin * n * n, (MKL_INT)n);
-      mkl_set_num_threads_local(old);
+        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (int)n, (int)((sl[x].e - sl[x].a) * nq), sl[x].g->sign,
+                    z_.data() + (sl[x].a - c0) * nq, (int)(rw * nq), 1.0, kp + sl[x].g->spin * n * n, (int)n);
+      dusk::blas::set_num_threads_local(old);
     }
   };
   if (in_core()) {

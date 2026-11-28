@@ -1,5 +1,5 @@
 add_executable(dusk_smoke smoke.cpp)
-target_include_directories(dusk_smoke PRIVATE ${CMAKE_SOURCE_DIR}/third_party/doctest)
+target_include_directories(dusk_smoke PRIVATE ${CMAKE_SOURCE_DIR}/third_party/doctest ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(dusk_smoke PRIVATE dusk::dusk)
 target_compile_definitions(dusk_smoke PRIVATE DUSK_BASIS_DIR="${CMAKE_SOURCE_DIR}/data/basis")
 

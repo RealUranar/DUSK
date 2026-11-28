@@ -1,7 +1,6 @@
 #include "core/linalg.hpp"
 
-#include <mkl_cblas.h>
-#include <mkl_lapacke.h>
+#include "core/blas.hpp"
 
 #include <stdexcept>
 
@@ -12,8 +11,8 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
   if (k != (tB ? B.cols : B.rows)) throw std::invalid_argument("gemm: shape mismatch");
   Matrix C(m, n);
   if (m == 0 || n == 0 || k == 0) return C;
-  cblas_dgemm(CblasRowMajor, tA ? CblasTrans : CblasNoTrans, tB ? CblasTrans : CblasNoTrans, (MKL_INT)m, (MKL_INT)n,
-              (MKL_INT)k, 1.0, A.data(), (MKL_INT)A.cols, B.data(), (MKL_INT)B.cols, 0.0, C.data(), (MKL_INT)n);
+  cblas_dgemm(CblasRowMajor, tA ? CblasTrans : CblasNoTrans, tB ? CblasTrans : CblasNoTrans, (int)m, (int)n,
+              (int)k, 1.0, A.data(), (int)A.cols, B.data(), (int)B.cols, 0.0, C.data(), (int)n);
   return C;
 }
 

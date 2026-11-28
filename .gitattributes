@@ -1,0 +1,2 @@
+# shell scripts must stay LF: Windows CI runners check out with autocrlf
+*.sh text eol=lf

@@ -1,3 +1,6 @@
 build/
 extern/
 CMakeUserPresets.json
+.toolchain/
+bite-src/
+.ccache/

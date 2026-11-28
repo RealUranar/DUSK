@@ -1,0 +1,14 @@
+# Linux compiler environment for DUSK and BITE (clang as on Windows; omp.h comes with llvm-openmp):
+#   tools/build.sh toolchain <root> <BITE checkout>
+# MKL and Intel OpenMP go into a second prefix from BITE's environment.yaml (<root>/env), as on Windows:
+# llvm-openmp and intel-openmp both install a libiomp5.so and must not share a prefix.
+name: dusk-llvm
+channels:
+  - conda-forge
+dependencies:
+  - clang_linux-64=22
+  - clangxx_linux-64=22
+  - llvm-openmp=22
+  - cmake
+  - ninja
+  - ccache

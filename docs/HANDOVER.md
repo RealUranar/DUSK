@@ -140,6 +140,14 @@ implemented in BITE, never in DUSK. Requests go to BITE's maintainer with an exa
 non-symmetric K, the fitted three-index tensor (packed and per shell pair), ECP integrals and gradients, pnucp,
 point potentials for COSX, the four-centre J/K gradient, the stored-integral J/K object.
 
+**BITE keeps no backward compatibility** (owner's decision, 2026-11-28): no deprecated aliases, no transition
+headers; interfaces simply change. Every breaking change is recorded in BITE's `docs/breaking-changes.md` in
+the same commit, newest first, each with a "what to change on your side" part. Before moving the BITE install
+forward, read the entries above the commit DUSK was last built against (`eb8e903` on the first development
+machine, `5914ed0` on the second; nothing breaks between those two). Candidates named there that would touch
+DUSK when they come: atom indices as `size_t`, the `ShellPair` member type (used in `src/integrals/ri_jk.cpp`),
+the argument order of `fit_density`, one name for the three-centre overlap.
+
 ## Conventions used in this repository
 
 Commits: files staged by name, one logical change each; pushes only when the owner says so. Tests are never

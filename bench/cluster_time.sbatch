@@ -22,6 +22,8 @@ AUX=def2-universal-jkfit
 export OMP_PLACES=cores OMP_PROC_BIND=close
 echo "job $J on $(hostname): A=$A B=$B"
 
+# Compute nodes have no network: a tree that was never configured must be configured on the login node first
+# (libxc is downloaded at configure time), with the cmake line below.
 build() {
   (
     export PATH=$R/llvm/bin:$PATH

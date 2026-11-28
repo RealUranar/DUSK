@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
           if (k == "incremental") o.incremental_fock = v != "0";
           if (k == "guess") o.guess = v == "core" ? Guess::Core : v == "small" ? Guess::SmallBasis : Guess::SAD;
           if (k == "adiis") o.adiis = v != "0";
+          if (k == "soscf") o.soscf = v != "0";
           if (k == "uhf") o.reference = v != "0" ? Reference::Unrestricted : Reference::Restricted;
           if (k == "mult") mult = std::atoi(v.c_str());
           if (k == "maxit") o.max_iterations = std::atoi(v.c_str());

@@ -47,8 +47,10 @@ Lukas decides: merge with that default, or keep `soscf` off by default. The revi
 
 Still open: larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, the comparison with occ
 (no NoSpherA2 binary on the cluster), and the 1 to 2 % that `nosphera2-solver` with `soscf` off lost on sucrose
-on one node and not on the other. RI-K on BITE's `half_transform_pairs` and Q-range `b_tensor_pairs` (open work
-item 2 in `docs/HANDOVER.md`) was not started: those calls were not on GitHub on 2026-11-29 07:00.
+on one node and not on the other. RI-K on BITE's `half_transform_pairs` (open work item 2 in `docs/HANDOVER.md`) was tried on 2026-11-29 against
+BITE 808ff6a and needs 4.5 to 5.2 times the SCF time of the present direct path (`docs/performance-cluster.md`, section 4;
+local branch `rik-pairs`, not merged; BITE's session knows). The Q-range `b_tensor_pairs` saves memory only.
+The Windows install of BITE is still the old one; DUSK passes 14/14 against 808ff6a on Linux.
 
 Do not delete or change `~/source/dusk-linux/llvm` and `~/source/dusk-linux/env` on AKL007: BITE's Linux build
 (`~/source/bite-linux`) uses them too.

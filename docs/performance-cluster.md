@@ -109,6 +109,32 @@ Thread scaling of A repeated on the second node. Largest change of a speed-up ag
 | sucrose pbe 23 | 9.58 | 9.45 |
 | sucrose pbe 46 | 13.79 | 13.86 |
 
+## 4. Direct RI-K through BITE's `half_transform_pairs` (2026-11-29): slower, not kept
+
+Job 1947450, one exclusive node, both arms built against BITE 808ff6a. A = `portable-build`, B = local branch
+`rik-pairs` (d9615ed): in the direct RI-K path (B tensor does not fit `memory_mb`) one call of
+`DensityFitter::half_transform_pairs` replaces `b_tensor_pairs` per batch plus DUSK's gather and dgemm, and the
+batch's quarter of the memory budget goes to Z. Sucrose HF, def2-SVP, 23 threads, 6 interleaved rounds per memory
+limit, SCF time, 10 iterations in every run. Files and the job script: `bench/results/2026-11-29_cluster_rik/`.
+
+| memory_mb | A | B | B - A in % of A | K path of A | K path of B | max abs(E_B - E_A) in Eh |
+|---|---|---|---|---|---|---|
+| 600 | 41.62 ± 0.24 s | 119.93 ± 0.30 s | 188.1 ± 0.9 % | exact K | direct RI-K | 1.5e-03 |
+| 1000 | 24.97 ± 0.08 s | 113.24 ± 0.19 s | 353.6 ± 0.6 % | direct RI-K | direct RI-K | 2.6e-11 |
+| 1200 | 25.45 ± 0.10 s | 132.51 ± 0.19 s | 420.7 ± 0.4 % | direct RI-K | direct RI-K | 1.1e-10 |
+| 8000 | 5.70 ± 0.03 s | 5.71 ± 0.01 s | no difference | in core | in core | 0 |
+
+- At 1000 MB both arms run the same direct RI-K with the same energy. Integrals plus half transform take 14.6 s
+  (`b_tensor_pairs`) + 2.0 s (dgemm) per run in A and 105.2 s in B: BITE's call is about 6 times slower than
+  BITE's B tensor followed by DUSK's own half transform.
+- At 600 MB the larger Z share moves B from the exact K to the direct RI-K, which is slower here; the energies
+  differ by the RI-K fitting error, as they do between those two paths in A.
+- In core (8000 MB) the change does not touch anything.
+- The Q-range `b_tensor_pairs` was not tried: by BITE's documentation every Q slice pays the integrals again, so
+  it saves memory, not time.
+- Result: `rik-pairs` is not merged. Both trees pass 14/14 against BITE 808ff6a on Linux, so `portable-build`
+  works with that BITE unchanged.
+
 ## Not measured
 
 Larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, and the comparison

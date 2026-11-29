@@ -4,6 +4,17 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+State of the branches on 2026-11-29:
+
+- `portable-build` (PR #2, not merged into `main`): 14/14 on Windows and on Linux with MKL and with OpenBLAS.
+- `nosphera2-solver` (Johannes) is NOT merged. Reviewed without a serious finding, 14/14 on Windows and Linux, but
+  its new default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose (more
+  iterations; with `soscf` off the cost is gone, `docs/performance-cluster.md`). Direction given by Lukas on
+  2026-11-29: keep the branch, with the slower solver behind an optional keyword. The keyword exists
+  (`Options::soscf`), so what is left is to merge with `soscf = false` as the default and to adjust the tests that
+  pin the iteration counts of the new default. Not done yet. The branch merged with `portable-build` (2 conflicts
+  resolved) is the local branch `ns2-portable`, worktree `D:\Claude_SCF_wt\nosphera2-solver`, not pushed.
+
 ## What exists and where
 
 | Piece | Location | State |
@@ -35,9 +46,11 @@ See README "Build". Things that are machine-specific and will bite:
   everything from micromamba prefixes; `.github/workflows/ci.yml` runs it on Windows, Linux and macOS (fast
   label) with the toolchain, BITE and object files cached. Linux x86-64 (clang 22, static MKL, Intel OpenMP) was
   built on the AKL cluster in `~/source/dusk-linux` and passes 14/14 on a compute node (job script in
-  `/work/akkleemiss/lukas/agent-work/dusk/2026-11-28_linux-tests`). macOS has no MKL: BITE is built with
-  `BITE_BLAS=NONE` and DUSK links conda-forge's OpenBLAS; that configuration passes 14/14 on Linux as a
-  stand-in (OpenBLAS's thread-count setter is not thread-safe: `src/core/blas.hpp` skips it inside parallel
+  `/work/akkleemiss/lukas/agent-work/dusk/2026-11-28_linux-tests`). LAPACK goes through the Fortran symbols
+  (`src/core/blas.hpp`, no LAPACKE; the wrappers copy into 64-byte aligned memory because MKL is bit-identical
+  from run to run only then), one code path for MKL, OpenBLAS and Accelerate. macOS is set up for Accelerate
+  (`BITE_BLAS=ACCELERATE`) and has never been built. Without BLAS in BITE (`BITE_BLAS=NONE`) DUSK links
+  conda-forge's OpenBLAS; that configuration passes 14/14 on Linux (OpenBLAS's thread-count setter is not thread-safe: `src/core/blas.hpp` skips it inside parallel
   regions), macOS itself only runs in CI. BITE's own `BITE_BLAS=OPENBLAS` fails to configure with conda-forge's
   OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI is manual-only and has never run (`docs/TODO.md`).
   The bench driver `bench/run_bench.py` is still Windows-only; the bench binaries build everywhere.
@@ -84,6 +97,11 @@ Same basis, density fitting and thread count; SCF time DUSK / occ: sucrose (45 a
 Neither program gains beyond 8 threads on an i9-13900 (8 P + 16 E cores); DUSK is best at 12-16. Background
 load was 6-13 % during the run; DFT grids differ between the programs.
 
+On a cluster node with 2 x 24 equal cores (2026-11-28, `docs/performance-cluster.md`) DUSK does gain beyond 8
+threads: sucrose HF 5.3x at 8 threads, 7.1x at 23 (one socket), 8.3x at 46; PBE 6.1x, 9.6x, 13.8x. The JK build
+limits HF. Timing there: `sbatch bench/cluster_time.sbatch <tree A> <tree B>` from a run directory (a new tree is
+configured on the login node first, compute nodes have no network; `/usr/bin/llvm-ar` is missing on them too).
+
 How to time: `bench/README.md`. `python -I bench\run_bench.py --table overnight --dry` shows the plan,
 `--start-at`/`--stop-at`/`--resume` control a run, `--only` filters on the case id (last column of `--list`),
 `bench/conv_check.py <results dir>` says whether the intervals are tight enough to stop,
@@ -103,6 +121,10 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
 2. **RI-K**: dgemm/dsyrk are 69 % of density-fitted HF on sucrose (`src/integrals/ri_jk.cpp`). BITE has two
    requests in its `docs/optimization-backlog.md` (a half-transform over shell pairs; a Q range for the tensor).
    The second-order solver's response builds still use the density path, not occupied orbitals.
+   Both requests were delivered in BITE 808ff6a (2026-11-29). `half_transform_pairs` in the direct path was
+   about 6 times slower than the present code and is not used (`docs/performance-cluster.md`, section 4, local
+   branch `rik-pairs`); Lukas asked BITE on 2026-11-29 to delete that function, so the branch is dead. The Q
+   range saves memory only. The 69 % of the in-core path are untouched by either.
 3. **Thread scaling**: nothing gains beyond 8 threads; `ri_j` gains 1.4x from 1 to 8, Fock diagonalisation does
    not scale. Per-section, per-thread-count data: group c in `bench/results/2026-11-26_overnight.csv`.
 4. **Small-molecule HF** is slower than occ (fixed costs: guess, B-tensor set-up, diagonalisation).

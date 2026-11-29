@@ -1,0 +1,42 @@
+ctest of /home/lukas/source/dusk-linux/dusk against BITE 808ff6a:
+100% tests passed out of 14
+Total Test time (real) = 198.98 sec
+ctest of /home/lukas/source/dusk-linux/dusk-rik against BITE 808ff6a:
+100% tests passed out of 14
+Total Test time (real) = 196.50 sec
+
+== memory_mb 600
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 41.62 +- 0.24 s | 119.93 +- 0.30 s | 78.30 +- 0.36 s | 188.11 +- 0.86 % | 10 / 10 | 1.5e-03
+
+arm | n | wall_run | i_jk_build | t_ri_btensor | t_ri_btensor_direct | t_ri_k_dgemm | t_ri_k_dsyrk | t_exact_k | t_ri_fit_coulomb
+A | 6 | 41.62 | 41.15 | 0.03 | 0.00 | 0.00 | 0.00 | 39.33 | 1.79
+B | 6 | 119.93 | 119.43 | 0.02 | 111.91 | 0.00 | 0.56 | 4.05 | 1.79
+
+== memory_mb 1000
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 24.97 +- 0.08 s | 113.24 +- 0.19 s | 88.28 +- 0.14 s | 353.59 +- 0.57 % | 10 / 10 | 2.6e-11
+
+arm | n | wall_run | i_jk_build | t_ri_btensor | t_ri_btensor_direct | t_ri_k_dgemm | t_ri_k_dsyrk | t_exact_k | t_ri_fit_coulomb
+A | 6 | 24.97 | 24.48 | 0.03 | 14.56 | 2.01 | 0.56 | 4.08 | 1.78
+B | 6 | 113.24 | 112.75 | 0.02 | 105.16 | 0.00 | 0.55 | 4.08 | 1.79
+
+== memory_mb 1200
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 25.45 +- 0.10 s | 132.51 +- 0.19 s | 107.06 +- 0.10 s | 420.65 +- 0.40 % | 10 / 10 | 1.1e-10
+
+arm | n | wall_run | i_jk_build | t_ri_btensor | t_ri_btensor_direct | t_ri_k_dgemm | t_ri_k_dsyrk | t_exact_k | t_ri_fit_coulomb
+A | 6 | 25.45 | 24.97 | 0.02 | 14.99 | 1.85 | 0.56 | 4.05 | 1.79
+B | 6 | 132.51 | 132.03 | 0.02 | 127.30 | 0.00 | 0.57 | 0.73 | 1.79
+
+== memory_mb 8000
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 5.70 +- 0.03 s | 5.71 +- 0.01 s | 0.02 +- 0.03 s | 0.32 +- 0.46 % | 10 / 10 | 0.0e+00
+
+arm | n | wall_run | i_jk_build | t_ri_btensor | t_ri_btensor_direct | t_ri_k_dgemm | t_ri_k_dsyrk | t_exact_k | t_ri_fit_coulomb
+A | 6 | 5.70 | 4.19 | 1.05 | 0.00 | 3.02 | 0.72 | 0.00 | 0.00
+B | 6 | 5.71 | 4.20 | 1.05 | 0.00 | 3.02 | 0.72 | 0.00 | 0.00

@@ -37,7 +37,22 @@ Prepared on 2026-11-28, macOS itself never built: the first macOS CI run is the 
 - Fallback if Accelerate fails: BITE with `BITE_BLAS=NONE` plus conda-forge's OpenBLAS still works in
   `CMakeLists.txt` (14/14 on Linux).
 
-## Benchmarks on the cluster (allowed by Lukas, 2026-11-28: Slurm, exclusive node; not started)
+## Decision on `nosphera2-solver` (open since 2026-11-29)
+
+Not merged. Its default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP (`docs/performance-cluster.md`).
+Direction given by Lukas on 2026-11-29: keep it in, with the slower solver behind an optional keyword. To do:
+merge into `main` with `soscf = false` as the default (`Options::soscf` exists), adjust the tests that pin the
+iteration counts of the new default, 14/14 on the cluster and on Windows. The review is the local file
+`docs/review-nosphera2-solver.md` (not committed: it should not reach GitHub without Lukas's word).
+
+## Benchmarks on the cluster (first runs 2026-11-28 and 29: `docs/performance-cluster.md`)
+
+Still open: larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, the comparison with occ
+(no NoSpherA2 binary on the cluster), and the 1 to 2 % that `nosphera2-solver` with `soscf` off lost on sucrose
+on one node and not on the other. RI-K on BITE's `half_transform_pairs` (open work item 2 in `docs/HANDOVER.md`) was tried on 2026-11-29 against
+BITE 808ff6a and needs 4.5 to 5.2 times the SCF time of the present direct path (`docs/performance-cluster.md`, section 4;
+local branch `rik-pairs`, not merged). Lukas asked BITE on 2026-11-29 to delete that function: remove the branch. The Q-range `b_tensor_pairs` saves memory only.
+The Windows install of BITE is still the old one; DUSK passes 14/14 against 808ff6a on Linux.
 
 Do not delete or change `~/source/dusk-linux/llvm` and `~/source/dusk-linux/env` on AKL007: BITE's Linux build
 (`~/source/bite-linux`) uses them too.

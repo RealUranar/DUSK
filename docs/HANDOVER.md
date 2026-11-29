@@ -8,11 +8,12 @@ State of the branches on 2026-11-29:
 
 - `portable-build` (PR #2, not merged into `main`): 14/14 on Windows and on Linux with MKL and with OpenBLAS.
 - `nosphera2-solver` (Johannes, d552b4f) is merged into LOCAL `main` (2026-11-29, not pushed; GitHub `main` is
-  still ce54eb1): local `main` = `ns2-portable` at 96f5fb9 = his branch + `portable-build` + the commit that makes
+  still ce54eb1): local `main` = `ns2-portable` = his branch + `portable-build` + the commit that makes
   SOSCF opt-in (`Options::soscf = false`; it cost 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose,
   `docs/performance-cluster.md`; `damping_eases` stays on). Test "convergence: alanine ..." pins both paths.
-  14/14 on Windows and on Linux with MKL at 96f5fb9; OpenBLAS was not run for this tree (the cluster tree
-  `~/source/dusk-linux/dusk-ns2` has no `build/ob`). Local `main` therefore contains PR #2 before GitHub does:
+  With the tests of 2026-11-29 on top: 14/14 on Windows and on Linux with MKL at b8082ab (later commits are
+  documentation); OpenBLAS was not run for this tree (the cluster tree `~/source/dusk-linux/dusk-ns2` has no
+  `build/ob`). Local `main` therefore contains PR #2 before GitHub does:
   merge PR #2 with a merge commit, not a squash, or local `main` has to be rebuilt.
 - Work continues on `ns2-portable` (worktree `D:\Claude_SCF_wt\nosphera2-solver`). The dead branch `rik-pairs` is
   deleted; BITE removed `half_transform_pairs` in its local commit 796e26f (not pushed).
@@ -177,7 +178,10 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
    switched on only by the environment variable `DUSK_RI_SINGLE`, not by an option (1.4e-6 Eh on water PBE);
    `JKBuilder::build_occ`'s base version (`src/integrals/jk.hpp` 28-31), `scf.cpp` 296 and
    `Soscf::last_gradient` are never called; TiO triplet from a core guess with ADIIS off and no rescue converges
-   to -923.0223 Eh, 0.07 Eh above the ground state (-923.0940).
+   to -923.0223 Eh, 0.07 Eh above the ground state (-923.0940). Measured: N2 at 2.2 A, UHF with
+   `stability_check`, ends after its two follows on a third saddle on Windows (lowest eigenvalue -0.42) and in a
+   minimum on Linux (+0.013); the test "solver: stability analysis follows a saddle point at most twice ..." pins
+   only the two follows and the lower energy. Whether the two platforms end at the same energy was not compared.
 
 Deliberate limits in the code are marked `// shortcut: <limit>, <when to upgrade>`; `git grep "shortcut:"`
 lists them all.

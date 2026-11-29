@@ -9,8 +9,10 @@ State of the branches on 2026-11-29:
 - `portable-build` (PR #2, not merged into `main`): 14/14 on Windows and on Linux with MKL and with OpenBLAS.
 - `nosphera2-solver` (Johannes) is NOT merged. Reviewed without a serious finding, 14/14 on Windows and Linux, but
   its new default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose (more
-  iterations; with `soscf` off the cost is gone, `docs/performance-cluster.md`). Open decision for Lukas: merge
-  with that default, or keep `soscf` off by default. The branch merged with `portable-build` (2 conflicts
+  iterations; with `soscf` off the cost is gone, `docs/performance-cluster.md`). Direction given by Lukas on
+  2026-11-29: keep the branch, with the slower solver behind an optional keyword. The keyword exists
+  (`Options::soscf`), so what is left is to merge with `soscf = false` as the default and to adjust the tests that
+  pin the iteration counts of the new default. Not done yet. The branch merged with `portable-build` (2 conflicts
   resolved) is the local branch `ns2-portable`, worktree `D:\Claude_SCF_wt\nosphera2-solver`, not pushed.
 
 ## What exists and where
@@ -121,7 +123,8 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
    The second-order solver's response builds still use the density path, not occupied orbitals.
    Both requests were delivered in BITE 808ff6a (2026-11-29). `half_transform_pairs` in the direct path was
    about 6 times slower than the present code and is not used (`docs/performance-cluster.md`, section 4, local
-   branch `rik-pairs`); the Q range saves memory only. The 69 % of the in-core path are untouched by either.
+   branch `rik-pairs`); Lukas asked BITE on 2026-11-29 to delete that function, so the branch is dead. The Q
+   range saves memory only. The 69 % of the in-core path are untouched by either.
 3. **Thread scaling**: nothing gains beyond 8 threads; `ri_j` gains 1.4x from 1 to 8, Fock diagonalisation does
    not scale. Per-section, per-thread-count data: group c in `bench/results/2026-11-26_overnight.csv`.
 4. **Small-molecule HF** is slower than occ (fixed costs: guess, B-tensor set-up, diagonalisation).

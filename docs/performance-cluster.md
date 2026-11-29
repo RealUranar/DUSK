@@ -77,7 +77,39 @@ time (other sections are in the CSV).
 - Not corrected for turbo: a single thread runs at a higher clock, so the speed-ups understate the parallel
   efficiency.
 
+## 3. Control on 2026-11-29: B with `soscf` off, second node
+
+Same script, job 1943147 on AKL010, B run with `BENCH_OPTS=soscf=0` (switch added to `bench/bench_scf.cpp` on
+`ns2-portable`, ce6dfa8). Raw data `bench/results/2026-11-29_cluster_ab_soscf_off.csv`. runs 212, failed or unreadable 0, not converged 0.
+
+| molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max abs(E_B - E_A) in Eh |
+|---|---|---|---|---|---|---|---|
+| alanine b3lyp | 6 | 0.65 ± 0.01 s | 0.65 ± 0.00 s | 0.00 ± 0.01 s | 0.63 ± 1.51 % | 14 / 14 | 3.1e-12 |
+| alanine hf | 6 | 0.22 ± 0.00 s | 0.22 ± 0.00 s | -0.00 ± 0.00 s | -1.03 ± 1.02 % | 11 / 11 | 1.4e-12 |
+| alanine pbe | 6 | 0.53 ± 0.00 s | 0.53 ± 0.00 s | 0.00 ± 0.01 s | 0.13 ± 1.44 % | 16 / 16 | 1.0e-12 |
+| sucrose b3lyp | 6 | 12.03 ± 0.03 s | 12.14 ± 0.06 s | 0.10 ± 0.04 s | 0.87 ± 0.31 % | 11 / 11 | 5.6e-11 |
+| sucrose hf | 6 | 6.00 ± 0.06 s | 6.13 ± 0.05 s | 0.13 ± 0.03 s | 2.14 ± 0.43 % | 10 / 10 | 4.6e-11 |
+| sucrose pbe | 6 | 7.69 ± 0.03 s | 7.76 ± 0.03 s | 0.07 ± 0.01 s | 0.95 ± 0.15 % | 12 / 12 | 6.6e-12 |
+
+- With `soscf` off the iteration counts are those of A and the 17 to 31 % are gone: the default is the whole cause.
+- Alanine: no difference. Sucrose: B is 0.9 to 2.1 % slower, beyond the interval of this sitting. In section 1 sucrose
+  HF (same iteration count there too) showed no difference, so the two nodes disagree on this last 1 to 2 %. The
+  intervals cover the noise within a sitting, not what changes between two binaries or two nodes; this size cannot
+  be called real or not from these two runs.
+
+Thread scaling of A repeated on the second node. Largest change of a speed-up against section 2: 4 %
+(sucrose hf 23 threads). Sucrose, speed-up on AKL034 and on AKL010:
+
+| molecule method threads | AKL034 | AKL010 |
+|---|---|---|
+| sucrose hf 8 | 5.26 | 5.23 |
+| sucrose hf 23 | 7.14 | 6.88 |
+| sucrose hf 46 | 8.27 | 8.05 |
+| sucrose pbe 8 | 6.09 | 6.07 |
+| sucrose pbe 23 | 9.58 | 9.45 |
+| sucrose pbe 46 | 13.79 | 13.86 |
+
 ## Not measured
 
-Larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, a second node, and the comparison
+Larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, and the comparison
 with occ (no NoSpherA2 binary on the cluster).

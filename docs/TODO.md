@@ -37,7 +37,18 @@ Prepared on 2026-11-28, macOS itself never built: the first macOS CI run is the 
 - Fallback if Accelerate fails: BITE with `BITE_BLAS=NONE` plus conda-forge's OpenBLAS still works in
   `CMakeLists.txt` (14/14 on Linux).
 
-## Benchmarks on the cluster (allowed by Lukas, 2026-11-28: Slurm, exclusive node; not started)
+## Decision on `nosphera2-solver` (open since 2026-11-29)
+
+Not merged. Its default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP (`docs/performance-cluster.md`).
+Lukas decides: merge with that default, or keep `soscf` off by default. The review is the local file
+`docs/review-nosphera2-solver.md` (not committed: it should not reach GitHub without Lukas's word).
+
+## Benchmarks on the cluster (first runs 2026-11-28 and 29: `docs/performance-cluster.md`)
+
+Still open: larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, the comparison with occ
+(no NoSpherA2 binary on the cluster), and the 1 to 2 % that `nosphera2-solver` with `soscf` off lost on sucrose
+on one node and not on the other. RI-K on BITE's `half_transform_pairs` and Q-range `b_tensor_pairs` (open work
+item 2 in `docs/HANDOVER.md`) was not started: those calls were not on GitHub on 2026-11-29 07:00.
 
 Do not delete or change `~/source/dusk-linux/llvm` and `~/source/dusk-linux/env` on AKL007: BITE's Linux build
 (`~/source/bite-linux`) uses them too.

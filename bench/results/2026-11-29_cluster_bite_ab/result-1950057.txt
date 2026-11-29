@@ -1,0 +1,79 @@
+ctest of arm A:
+100% tests passed out of 14
+Total Test time (real) = 319.95 sec
+ctest of arm B:
+100% tests passed out of 14
+Total Test time (real) = 306.35 sec
+ctest of arm C:
+ 5/14 Test  #5: jk ...............................***Failed    8.84 sec
+93% tests passed, 1 tests failed out of 14
+Total Test time (real) = 323.54 sec
+
+== ri
+runs 72, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+alanine b3lyp | 6 | 0.64 +- 0.00 s | 0.63 +- 0.00 s | -0.01 +- 0.01 s | -1.52 +- 0.86 % | 14 / 14 | 2.5e-12
+alanine hf | 6 | 0.22 +- 0.00 s | 0.21 +- 0.00 s | -0.01 +- 0.00 s | -3.29 +- 1.75 % | 11 / 11 | 9.7e-13
+alanine pbe | 6 | 0.53 +- 0.00 s | 0.53 +- 0.00 s | -0.00 +- 0.01 s | -0.32 +- 1.20 % | 16 / 16 | 3.6e-12
+sucrose b3lyp | 6 | 11.69 +- 0.04 s | 11.33 +- 0.03 s | -0.36 +- 0.02 s | -3.12 +- 0.14 % | 11 / 11 | 8.2e-11
+sucrose hf | 6 | 5.99 +- 0.02 s | 5.85 +- 0.03 s | -0.14 +- 0.03 s | -2.30 +- 0.47 % | 10 / 10 | 1.1e-10
+sucrose pbe | 6 | 7.42 +- 0.02 s | 7.14 +- 0.02 s | -0.28 +- 0.02 s | -3.82 +- 0.31 % | 12 / 12 | 2.3e-11
+
+molecule method | section | A | B | B - A   (means in s; only sections that differ by more than 0.05 s)
+sucrose b3lyp | t_ri_btensor | 1.06 | 0.92 | -0.14
+sucrose b3lyp | t_xc_blocks | 4.73 | 4.55 | -0.18
+sucrose b3lyp | i_jk_setup | 1.12 | 0.98 | -0.14
+sucrose b3lyp | i_xc | 4.27 | 4.11 | -0.17
+sucrose hf | t_ri_btensor | 1.07 | 0.93 | -0.14
+sucrose hf | i_jk_setup | 1.13 | 0.99 | -0.14
+sucrose pbe | t_ri_btensor | 1.07 | 0.92 | -0.15
+sucrose pbe | t_xc_blocks | 4.99 | 4.85 | -0.14
+sucrose pbe | i_jk_setup | 1.13 | 0.98 | -0.14
+sucrose pbe | i_xc | 4.53 | 4.40 | -0.13
+
+== direct
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 25.93 +- 0.13 s | 22.82 +- 0.07 s | -3.12 +- 0.15 s | -12.02 +- 0.56 % | 10 / 10 | 5.5e-11
+
+molecule method | section | A | B | B - A   (means in s; only sections that differ by more than 0.05 s)
+sucrose hf | t_ri_k_dgemm | 2.06 | 2.31 | +0.26
+sucrose hf | t_ri_btensor_direct | 15.19 | 11.77 | -3.42
+sucrose hf | i_jk_build | 25.32 | 22.20 | -3.11
+sucrose hf | i_ri_k | 23.49 | 20.37 | -3.13
+
+== stored
+runs 12, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+sucrose hf | 6 | 11.35 +- 0.05 s | 10.82 +- 0.00 s | -0.53 +- 0.05 s | -4.66 +- 0.43 % | 10 / 10 | 0.0e+00
+
+molecule method | section | A | B | B - A   (means in s; only sections that differ by more than 0.05 s)
+sucrose hf | t_jk_build | 6.84 | 6.27 | -0.57
+sucrose hf | i_jk_build | 6.84 | 6.27 | -0.57
+
+== radii
+runs 48, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+alanine b3lyp | 6 | 0.64 +- 0.01 s | 0.65 +- 0.01 s | 0.01 +- 0.00 s | 2.09 +- 0.62 % | 14 / 14 | 1.6e-12
+alanine pbe | 6 | 0.53 +- 0.00 s | 0.54 +- 0.00 s | 0.01 +- 0.00 s | 2.04 +- 0.36 % | 16 / 16 | 5.7e-14
+sucrose b3lyp | 6 | 11.35 +- 0.02 s | 11.67 +- 0.01 s | 0.32 +- 0.02 s | 2.86 +- 0.19 % | 11 / 11 | 7.3e-12
+sucrose pbe | 6 | 7.14 +- 0.01 s | 7.48 +- 0.01 s | 0.34 +- 0.01 s | 4.77 +- 0.18 % | 12 / 12 | 4.4e-11
+
+molecule method | section | A | B | B - A   (means in s; only sections that differ by more than 0.05 s)
+sucrose b3lyp | t_xc_blocks | 4.56 | 4.88 | +0.32
+sucrose b3lyp | i_xc | 4.11 | 4.40 | +0.29
+sucrose pbe | t_xc_blocks | 4.85 | 5.19 | +0.34
+sucrose pbe | i_xc | 4.40 | 4.71 | +0.30
+
+== gly15
+runs 16, failed or unreadable 0, not converged 0
+molecule method | n | A | B | B - A | B - A in % of A | iterations A / B | max |E_B - E_A|
+gly15 hf | 4 | 97.48 +- 0.46 s | 93.70 +- 0.25 s | -3.78 +- 0.56 s | -3.88 +- 0.57 % | 12 / 12 | 1.7e-10
+gly15 pbe | 4 | 23.91 +- 0.08 s | 20.14 +- 0.03 s | -3.77 +- 0.09 s | -15.77 +- 0.40 % | 14 / 14 | 1.1e-10
+
+molecule method | section | A | B | B - A   (means in s; only sections that differ by more than 0.05 s)
+gly15 hf | t_ri_btensor | 11.35 | 7.56 | -3.79
+gly15 hf | t_ri_k_dsyrk | 31.89 | 31.82 | -0.07
+gly15 hf | i_jk_setup | 11.76 | 7.97 | -3.79
+gly15 pbe | t_ri_btensor | 11.33 | 7.58 | -3.75
+gly15 pbe | i_jk_setup | 11.74 | 7.99 | -3.75

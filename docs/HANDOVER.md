@@ -4,19 +4,26 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-State of the branches on 2026-11-29:
+State of the branches on 2026-11-30:
 
-- `portable-build` (PR #2, not merged into `main`): 14/14 on Windows and on Linux with MKL and with OpenBLAS.
-- `nosphera2-solver` (Johannes, d552b4f) is merged into LOCAL `main` (2026-11-29, not pushed; GitHub `main` is
-  still ce54eb1): local `main` = `ns2-portable` = his branch + `portable-build` + the commit that makes
+- `main` is the only branch of this project, locally and on GitHub (pushed 2026-11-30 on Lukas's word; before
+  that GitHub `main` was ce54eb1). `portable-build` (PR #2; 14/14 on Windows and on Linux with MKL and with
+  OpenBLAS before the merge) and the local integration branch `ns2-portable` are merged into it and deleted. Johannes's `nosphera2-solver` stays on GitHub (Lukas: keep it).
+- `main` = `nosphera2-solver` (Johannes, d552b4f) + `portable-build` + the commit that makes
   SOSCF opt-in (`Options::soscf = false`; it cost 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose,
   `docs/performance-cluster.md`; `damping_eases` stays on). Test "convergence: alanine ..." pins both paths.
   With the tests of 2026-11-29 on top: 14/14 on Windows and on Linux with MKL at b8082ab (later commits are
   documentation); OpenBLAS was not run for this tree (the cluster tree `~/source/dusk-linux/dusk-ns2` has no
-  `build/ob`). Local `main` therefore contains PR #2 before GitHub does:
-  merge PR #2 with a merge commit, not a squash, or local `main` has to be rebuilt.
-- Work continues on `ns2-portable` (worktree `D:\Claude_SCF_wt\nosphera2-solver`). The dead branch `rik-pairs` is
-  deleted; BITE removed `half_transform_pairs` in its local commit 796e26f (not pushed).
+  `build/ob`).
+- BITE: on Linux b8082ab passes 14/14 against BITE 808ff6a and against 38a2474 (BITE's state of 2026-11-29). The
+  newer BITE makes the SCF faster at 23 threads: sucrose 2 to 5 %, direct RI-K 12 %, gly15 4 % (HF) and 16 % (PBE)
+  (B tensor, stored contraction, XC; `docs/performance-cluster.md`, section 5). Passing the derivative order to `ao_shell_radii` cost 2 to 5 % and was not taken. The Windows
+  install of BITE is still the old commit.
+- The second checkout `D:\Claude_SCF_wt\nosphera2-solver` is detached at `main`; it holds the Windows builds of
+  2026-11-29 (among them the coverage build). The dead branch `rik-pairs` is deleted; BITE removed
+  `half_transform_pairs`.
+- "jk: Options::eri_file ..." writes the fixed name `dusk_test_eri.bin` in the temporary directory: two test runs
+  at the same time on one machine can fail each other (seen once, cluster job 1950057).
 
 ## What exists and where
 

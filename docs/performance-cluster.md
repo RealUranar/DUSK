@@ -135,7 +135,58 @@ limit, SCF time, 10 iterations in every run. Files and the job script: `bench/re
 - Result: `rik-pairs` is not merged. Both trees pass 14/14 against BITE 808ff6a on Linux, so `portable-build`
   works with that BITE unchanged.
 
+## 5. BITE 808ff6a (A) against BITE 38a2474 (B), same DUSK (2026-11-29)
+
+Job 1950057, one exclusive node (AKL043), DUSK b8082ab built twice: A against BITE 808ff6a (on GitHub), B against
+BITE 38a2474 (BITE's state of the evening of 2026-11-29, not on GitHub then). def2-SVP, 23 threads, grid 3, one SCF
+per process, interleaved rounds, SCF time, mean ± half-width of the 95 % t-interval. Files and the job script:
+`bench/results/2026-11-29_cluster_bite_ab/`. Both builds pass 14/14 (ctest in the same job).
+
+| mode | case | n | A | B | B - A in % of A | iterations A / B | max abs(E_B - E_A) in Eh |
+|---|---|---|---|---|---|---|---|
+| RI-JK in core | alanine HF | 6 | 0.22 ± 0.00 s | 0.21 ± 0.00 s | -3.3 ± 1.8 % | 11 / 11 | 9.7e-13 |
+| RI-JK in core | alanine PBE | 6 | 0.53 ± 0.00 s | 0.53 ± 0.00 s | no difference (-0.3 ± 1.2 %) | 16 / 16 | 3.6e-12 |
+| RI-JK in core | alanine B3LYP | 6 | 0.64 ± 0.00 s | 0.63 ± 0.00 s | -1.5 ± 0.9 % | 14 / 14 | 2.5e-12 |
+| RI-JK in core | sucrose HF | 6 | 5.99 ± 0.02 s | 5.85 ± 0.03 s | -2.3 ± 0.5 % | 10 / 10 | 1.1e-10 |
+| RI-JK in core | sucrose PBE | 6 | 7.42 ± 0.02 s | 7.14 ± 0.02 s | -3.8 ± 0.3 % | 12 / 12 | 2.3e-11 |
+| RI-JK in core | sucrose B3LYP | 6 | 11.69 ± 0.04 s | 11.33 ± 0.03 s | -3.1 ± 0.1 % | 11 / 11 | 8.2e-11 |
+| RI-JK in core (`memory_mb` 100000) | gly15 HF | 4 | 97.48 ± 0.46 s | 93.70 ± 0.25 s | -3.9 ± 0.6 % | 12 / 12 | 1.7e-10 |
+| RI-JK in core (`memory_mb` 100000) | gly15 PBE | 4 | 23.91 ± 0.08 s | 20.14 ± 0.03 s | -15.8 ± 0.4 % | 14 / 14 | 1.1e-10 |
+| direct RI-K (`memory_mb` 1000) | sucrose HF | 6 | 25.93 ± 0.13 s | 22.82 ± 0.07 s | -12.0 ± 0.6 % | 10 / 10 | 5.5e-11 |
+| stored integrals (`memory_mb` 100000) | sucrose HF | 6 | 11.35 ± 0.05 s | 10.82 ± 0.00 s | -4.7 ± 0.4 % | 10 / 10 | 0 |
+
+Where the time went (mean seconds per run, sections whose means differ by more than 0.05 s):
+
+- B tensor (`t_ri_btensor`): sucrose 1.07 -> 0.92 s, gly15 11.3 -> 7.6 s. On gly15 this is all of the gain
+  (3.8 s of 3.8 s), for HF and for PBE alike; the K contraction itself (`t_ri_k_dsyrk`, 31.9 s) is DUSK's and
+  did not move.
+- Direct RI-K: the batched B tensor (`t_ri_btensor_direct`) 15.19 -> 11.77 s; DUSK's dgemm 2.06 -> 2.31 s.
+- Stored integrals: the contraction (`t_jk_build`) 6.84 -> 6.27 s, energies identical to the last bit.
+- XC (`t_xc_blocks`, sucrose): PBE 4.99 -> 4.85 s, B3LYP 4.73 -> 4.55 s.
+- Alanine runs take 0.2 to 0.6 s; their differences are 0.01 s or less.
+
+### `ao_shell_radii` with the derivative order: slower, not taken
+
+Part `radii` of the same job: A = the B build above, B = the same with `bite::ao_shell_radii(basis, 1e-12, deriv)`
+in `src/dft/xc.cpp` (BITE's new third argument; the radius then bounds the gradients too, the threshold is unchanged).
+
+| case | n | without | with `deriv` | difference in % | iterations | max abs(dE) in Eh |
+|---|---|---|---|---|---|---|
+| alanine PBE | 6 | 0.53 ± 0.00 s | 0.54 ± 0.00 s | +2.0 ± 0.4 % | 16 / 16 | 5.7e-14 |
+| alanine B3LYP | 6 | 0.64 ± 0.01 s | 0.65 ± 0.01 s | +2.1 ± 0.6 % | 14 / 14 | 1.6e-12 |
+| sucrose PBE | 6 | 7.14 ± 0.01 s | 7.48 ± 0.01 s | +4.8 ± 0.2 % | 12 / 12 | 4.4e-11 |
+| sucrose B3LYP | 6 | 11.35 ± 0.02 s | 11.67 ± 0.01 s | +2.9 ± 0.2 % | 11 / 11 | 7.3e-12 |
+
+The longer shell lists cost 2 to 5 % and move the energy by 4e-11 Eh or less, so the threshold of 1e-12 without
+`deriv` already covers the gradients at this accuracy. The call is unchanged. Not tried: `deriv` together with a
+looser threshold, which is what BITE's note proposes.
+
+ctest of that build: 13/14. The failed check is `REQUIRE(std::filesystem::exists(file))` in "jk: Options::eri_file
+computes, saves, reuses, and rejects a stale or corrupt file" (`tests/test_interface.cpp:171`). The three test runs
+of the job ran at the same time and that test writes the fixed name `dusk_test_eri.bin` in the temporary directory,
+so one run can delete the file of another. This explanation was not confirmed by a run of that build alone.
+
 ## Not measured
 
-Larger molecules (gly15), the `stored` and `direct` modes, the OpenBLAS build, and the comparison
+The OpenBLAS build, thread counts other than 23 for section 5, and the comparison
 with occ (no NoSpherA2 binary on the cluster).

@@ -46,16 +46,29 @@
       "name": "win-clang-release",
       "inherits": "windows-base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "win-clang-cov",
+      "description": "Source-based coverage of the tests (llvm-cov); run tools\\coverage.ps1, report in docs\\coverage.md",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /GR /EHsc -fprofile-instr-generate -fcoverage-mapping",
+        "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS -fprofile-instr-generate -fcoverage-mapping",
+        "CMAKE_EXE_LINKER_FLAGS": "/libpath:D:/Claude_Integration/.mambaenv/llvm/Library/lib/clang/22/lib/windows clang_rt.profile-x86_64.lib"
+      }
     }
   ],
   "buildPresets": [
     { "name": "win-clang-debug", "configurePreset": "win-clang-debug" },
     { "name": "win-clang-asan", "configurePreset": "win-clang-asan" },
-    { "name": "win-clang-release", "configurePreset": "win-clang-release" }
+    { "name": "win-clang-release", "configurePreset": "win-clang-release" },
+    { "name": "win-clang-cov", "configurePreset": "win-clang-cov" }
   ],
   "testPresets": [
     { "name": "win-clang-debug", "configurePreset": "win-clang-debug", "output": { "outputOnFailure": true } },
     { "name": "win-clang-asan", "configurePreset": "win-clang-asan", "output": { "outputOnFailure": true } },
-    { "name": "win-clang-release", "configurePreset": "win-clang-release", "output": { "outputOnFailure": true } }
+    { "name": "win-clang-release", "configurePreset": "win-clang-release", "output": { "outputOnFailure": true } },
+    { "name": "win-clang-cov", "configurePreset": "win-clang-cov", "output": { "outputOnFailure": true } }
   ]
 }

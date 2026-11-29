@@ -7,13 +7,15 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 State of the branches on 2026-11-29:
 
 - `portable-build` (PR #2, not merged into `main`): 14/14 on Windows and on Linux with MKL and with OpenBLAS.
-- `nosphera2-solver` (Johannes) is NOT merged. Reviewed without a serious finding, 14/14 on Windows and Linux, but
-  its new default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose (more
-  iterations; with `soscf` off the cost is gone, `docs/performance-cluster.md`). Direction given by Lukas on
-  2026-11-29: keep the branch, with the slower solver behind an optional keyword. The keyword exists
-  (`Options::soscf`), so what is left is to merge with `soscf = false` as the default and to adjust the tests that
-  pin the iteration counts of the new default. Not done yet. The branch merged with `portable-build` (2 conflicts
-  resolved) is the local branch `ns2-portable`, worktree `D:\Claude_SCF_wt\nosphera2-solver`, not pushed.
+- `nosphera2-solver` (Johannes, d552b4f) is merged into LOCAL `main` (2026-11-29, not pushed; GitHub `main` is
+  still ce54eb1): local `main` = `ns2-portable` at 96f5fb9 = his branch + `portable-build` + the commit that makes
+  SOSCF opt-in (`Options::soscf = false`; it cost 17 to 31 % SCF time for PBE and B3LYP on alanine and sucrose,
+  `docs/performance-cluster.md`; `damping_eases` stays on). Test "convergence: alanine ..." pins both paths.
+  14/14 on Windows and on Linux with MKL at 96f5fb9; OpenBLAS was not run for this tree (the cluster tree
+  `~/source/dusk-linux/dusk-ns2` has no `build/ob`). Local `main` therefore contains PR #2 before GitHub does:
+  merge PR #2 with a merge commit, not a squash, or local `main` has to be rebuilt.
+- Work continues on `ns2-portable` (worktree `D:\Claude_SCF_wt\nosphera2-solver`). The dead branch `rik-pairs` is
+  deleted; BITE removed `half_transform_pairs` in its local commit 796e26f (not pushed).
 
 ## What exists and where
 

@@ -1,13 +1,21 @@
 // Reference energies from tests/ref/occ_hf.json (produced separately); skipped when the file is absent.
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
+#include <vector>
 
 #include "doctest.h"
 
+#include <bite/drivers.hpp>
+
 #include "common.hpp"
+#include "dusk/ecp.hpp"
+#include "dusk/perturbation.hpp"
 
 using namespace dusk;
 
@@ -61,3 +69,105 @@ void compare_exact_hf(bool large) {
   MESSAGE("reference entries compared: ", checked);
 }
 }  // namespace
+
+// DUSK against pyscf and ORCA: tests/ref/pyscf_orca.json from tools/gen_pyscf_orca_refs.py (skipped when absent). Per case
+// the total energy against both programs and, from pyscf, the nuclear, one-electron and Coulomb energies, the dipole,
+// the alpha HOMO and LUMO energies and <S^2>. Tolerances are what the method allows, set before the numbers were seen:
+// 1e-7 Eh without a grid; with one, 5e-6 Eh against pyscf's (150, 974) grid and 2e-5 Eh against ORCA's DefGrid3.
+namespace {
+double num(const std::string& obj, const std::string& key) {
+  const std::string s = field(obj, key);
+  return s.empty() || s[0] == 'n' ? std::numeric_limits<double>::quiet_NaN() : std::stod(s);
+}
+void compare_pyscf_orca(bool slow) {
+  const std::filesystem::path root = DUSK_TEST_DIR, json = root / "ref" / "pyscf_orca.json";
+  if (!std::filesystem::exists(json)) {
+    MESSAGE("tests/ref/pyscf_orca.json not present: comparison skipped");
+    return;
+  }
+  std::ifstream in(json);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  const std::string text = ss.str();
+  int n_pyscf = 0, n_orca = 0;
+  std::ostringstream table;
+  table << "\n| case | DUSK - pyscf | DUSK - ORCA | |dipole - pyscf| | iterations |\n|---|---|---|---|---|\n";
+  for (std::size_t b = text.find('{', text.find("\"cases\"")); b != std::string::npos; b = text.find('{', b + 1)) {
+    const std::string obj = text.substr(b, text.find('}', b) - b + 1);
+    if ((field(obj, "slow").rfind("true", 0) == 0) != slow) continue;
+    const std::string id = field(obj, "id"), method = field(obj, "method"), ref = field(obj, "reference");
+    const bool ri = field(obj, "jk") == "ri", ecp = field(obj, "ecp").rfind("true", 0) == 0, dft = method != "hf";
+    const Molecule mol = field(obj, "xyz") == "o2" ? testing_dusk::make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3)
+                                                   : read_xyz(root / "ref" / "geom" / (field(obj, "xyz") + ".xyz"),
+                                                              std::stoi(field(obj, "charge")), std::stoi(field(obj, "multiplicity")));
+    Options o = testing_dusk::tight(ref == "uhf");
+    if (ref == "rohf") o.reference = Reference::RestrictedOpen;
+    o.method = method;
+    o.grid_level = 5;
+    if (ri) o.jk = JKMethod::RI;
+    const auto basis = load_basis(mol, field(obj, "basis"));
+    SCF scf(mol, basis, o);
+    if (ri) scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    if (ecp) scf.set_ecp(load_ecp(mol, "def2-svp"));
+    const std::array<double, 3> F = {num(obj, "field_x"), num(obj, "field_y"), num(obj, "field_z")};
+    if (F[0] != 0 || F[1] != 0 || F[2] != 0) scf.add_perturbation(electric_field(scf, F), 1.0);
+    std::vector<bite::PointCharge> charges;
+    for (int k = 0; k < std::stoi(field(obj, "n_charges")); ++k) {
+      const std::string s = std::to_string(k);
+      charges.push_back({num(obj, "q" + s), {num(obj, "qx" + s), num(obj, "qy" + s), num(obj, "qz" + s)}});
+    }
+    if (!charges.empty()) scf.add_perturbation(point_charges(scf, charges), 1.0);
+    const Result r = scf.run();
+    CAPTURE(id);
+    CHECK(r.converged);
+    const double ep = num(obj, "pyscf_energy"), eo = num(obj, "orca_energy");
+    table << "| " << id << " | ";
+    if (!std::isnan(ep)) {
+      CHECK(std::abs(r.energy - ep) < (dft ? 5e-6 : 1e-7));
+      table << r.energy - ep;
+      ++n_pyscf;
+    }
+    table << " | ";
+    if (!std::isnan(eo)) {
+      CHECK(std::abs(r.energy - eo) < (dft ? 2e-5 : 1e-7));
+      table << r.energy - eo;
+      ++n_orca;
+    }
+    table << " | ";
+    if (const double en = num(obj, "pyscf_nuclear"); !std::isnan(en)) {
+      const double tol = dft ? 2e-5 : 2e-6;  // first order in the density error, unlike the energy
+      CHECK(std::abs(r.components.at("nuclear") - en) < 1e-9);
+      CHECK(std::abs(r.components.at("one_electron") - num(obj, "pyscf_one_electron")) < tol);
+      CHECK(std::abs(r.components.at("coulomb") - num(obj, "pyscf_coulomb")) < tol);
+    }
+    if (!ecp && !std::isnan(num(obj, "pyscf_dipole_x"))) {  // with an ECP the nuclear part needs the effective charges
+      const Matrix D = r.wfn.total_density();
+      const std::size_t n = basis.nbf();
+      const auto m1 = bite::multipole(basis, {0, 0, 0}, 1);  // x y z
+      double worst = 0;
+      for (int c = 0; c < 3; ++c) {
+        double mu = 0;
+        for (std::size_t k = 0; k < n * n; ++k) mu -= D.a[k] * m1[c * n * n + k];
+        for (const auto& a : mol.atoms) mu += a.Z * a.position[c];
+        const char* axis[3] = {"x", "y", "z"};
+        worst = std::max(worst, std::abs(mu - num(obj, std::string("pyscf_dipole_") + axis[c])));
+        if (const double mo = num(obj, std::string("orca_dipole_") + axis[c]); !std::isnan(mo)) CHECK(std::abs(mu - mo) < 1e-4);
+      }
+      CHECK(worst < (dft ? 1e-4 : 1e-5));
+      table << worst;
+    }
+    table << " | " << r.iterations << " |\n";
+    if (const double eh = num(obj, "pyscf_eps_homo"); !std::isnan(eh)) {
+      const double tol = dft ? 1e-5 : 1e-6;
+      CHECK(std::abs(r.wfn.eps[0][r.wfn.nalpha - 1] - eh) < tol);
+      CHECK(std::abs(r.wfn.eps[0][r.wfn.nalpha] - num(obj, "pyscf_eps_lumo")) < tol);
+    }
+    if (const double s2 = num(obj, "pyscf_s_squared"); !std::isnan(s2)) CHECK(std::abs(r.s_squared - s2) < 1e-5);
+  }
+  MESSAGE("compared with pyscf: ", n_pyscf, " cases, with ORCA: ", n_orca, table.str());
+  CHECK(n_pyscf > 0);
+}
+}  // namespace
+
+TEST_CASE("reference: pyscf and ORCA (pyscf_orca.json): HF and DFT, exact and RI, ECP, field, point charges") { compare_pyscf_orca(false); }
+TEST_CASE("slow-reference: pyscf and ORCA (pyscf_orca.json), alanine") { compare_pyscf_orca(true); }

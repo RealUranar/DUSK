@@ -70,8 +70,8 @@ struct Options {
   bool warm_start_eigenvalue_check = false;
 
   // Solver features of NoSpherA2's SCF_solver; docs/conventions.md lists the values that reproduce NoSpherA2. On by
-  // default: its ladder Roothaan < DIIS < SOSCF < TRAH (soscf, second_order = Auto, warm_start_second_order) and its
-  // dynamic damping (damping_eases). Taken over without an option: hand-overs start from natural orbitals, stalled
+  // default: second_order = Auto, warm_start_second_order and its dynamic damping (damping_eases); the SOSCF rung of
+  // its ladder Roothaan < DIIS < SOSCF < TRAH is opt-in (soscf). Taken over without an option: hand-overs start from natural orbitals, stalled
   // TRAH -> DIIS hand-offs end the run, the trust radius carries into the next run.
   /// After the run converged: the lowest eigenvalue of the orbital Hessian (Davidson, at most 40 response builds) into
   /// Result::lowest_hessian_eigenvalue, also after a DIIS-only run. A saddle point (eigenvalue < -1e-4) is followed:
@@ -83,11 +83,12 @@ struct Options {
   /// without shift or damping; every criterion is judged again, the orbitals returned are canonical. Not confirmed:
   /// the run goes on from those orbitals as from a warm start.
   bool confirm_convergence = false;
-  /// The SOSCF rung of NoSpherA2's ladder (default): quasi-Newton (L-BFGS) steps on the orbital rotations once the
+  /// The SOSCF rung of NoSpherA2's ladder (opt-in: it cost 17 to 31 % SCF time on PBE and B3LYP, alanine and sucrose,
+  /// docs/performance-cluster.md): quasi-Newton (L-BFGS) steps on the orbital rotations once the
   /// commutator of a cold start is below soscf_start, one Fock build per step. A step that raises the energy is halved
   /// once; a second rise, or a gradient not halved in 8 steps, hands the orbitals to the second-order solver (DIIS under
   /// SecondOrder::Off). At most three entries per run. false: DIIS until stuck or lost, then second order.
-  bool soscf = true;
+  bool soscf = false;
   double soscf_start = 3.3e-3;
   /// SecondOrder::Auto also hands over to the second-order solver once the commutator is below this (NoSpherA2 without
   /// SOSCF: its soscf_start, 3.3e-3); 0: only when DIIS is stuck or lost, or SOSCF gives up.

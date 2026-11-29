@@ -361,22 +361,23 @@ TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise 
       scf.set_aux_basis(aux);
       r[k] = scf.run();
     }
-    // the default ladder (SOSCF from a commutator of 3.3e-3) against DIIS alone
-    Options plain = opts(m, 100);
-    plain.soscf = false;
-    SCF ps(mol, basis, plain);
-    ps.set_aux_basis(aux);
-    const Result p = ps.run();
+    // DIIS alone (the default) against NoSpherA2's ladder (soscf: SOSCF from a commutator of 3.3e-3)
+    Options ladder = opts(m, 100);
+    ladder.soscf = true;
+    SCF ls(mol, basis, ladder);
+    ls.set_aux_basis(aux);
+    const Result l = ls.run();
     MESSAGE("alanine ", std::string(m), "/def2-SVP RI: E2 - E1 = ", r[1].energy - r[0].energy, ", ", r[2].iterations, " iterations, second order ",
-            std::string(std::isnan(r[2].lowest_hessian_eigenvalue) ? "not used" : "used"), "; DIIS alone ", p.iterations);
+            std::string(std::isnan(r[2].lowest_hessian_eigenvalue) ? "not used" : "used"), "; with SOSCF ", l.iterations);
     CAPTURE(m);
     CHECK(r[1].energy - r[0].energy < 1e-3);
     CHECK(r[2].converged);
-    CHECK(p.converged);
-    CHECK(p.iterations <= 20);
-    CHECK(r[2].iterations <= 24);  // the ladder: PBE 23, B3LYP 19 (NoSpherA2's SOSCF, unscaled diagonal seed)
-    CHECK(std::abs(r[2].energy - p.energy) < 1e-8);
+    CHECK(l.converged);
+    CHECK(r[2].iterations <= 20);
+    CHECK(l.iterations <= 24);  // the ladder: PBE 23, B3LYP 19 (NoSpherA2's SOSCF, unscaled diagonal seed)
+    CHECK(std::abs(r[2].energy - l.energy) < 1e-8);
     CHECK(std::isnan(r[2].lowest_hessian_eigenvalue));  // set only when TRAH ran
+    CHECK(std::isnan(l.lowest_hessian_eigenvalue));
   }
 }
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {

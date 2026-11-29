@@ -3,6 +3,13 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-11-29
+
+- DEFAULT CHANGE: `Options::soscf` is false again (also `dusk_options_default`). The SOSCF rung cost 17 to 31 % SCF time
+  for PBE and B3LYP on alanine and sucrose (more iterations; `docs/performance-cluster.md`), so it is an opt-in keyword:
+  `soscf = true` gives NoSpherA2's ladder Roothaan < DIIS < SOSCF < TRAH. `damping_eases` stays on. Test "convergence:
+  alanine ..." pins both paths.
+
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran

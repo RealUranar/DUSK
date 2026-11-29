@@ -9,7 +9,11 @@ What makes the three programs comparable:
   same name (def2 ECPs: the built-in ones of both programs);
 * functionals: pyscf gets the libxc names of src/dft/xc.cpp, ORCA the keyword in ORCA_XC (checked by the numbers,
   not by the manual: a keyword that turns out to be another functional shows as a difference in the test);
-* grids: pyscf (150, 974) unpruned on every atom, ORCA DefGrid3. The grid error of ORCA is the larger one.
+* grids: pyscf (150, 974) unpruned on every atom; ORCA DefGrid3 with AngularGrid 7 and IntAcc 8 (DefGrid3 alone
+  leaves 2.8e-5 Eh for r2SCAN on water);
+* PBE and PBE0 in ORCA get libxc's constants mu and beta: ORCA's own are rounded (0.21952, 0.066725) and move
+  water by 1.4e-5 Eh (measured 2026-11-29: with libxc's constants ORCA and pyscf agree to 6e-8 Eh);
+* a case with "pyscf_note" or "orca_note" is reported by the test, not asserted; the note says why.
 A program that fails or does not converge leaves no energy (an "<program>_error" text instead); nothing is filled
 in by hand. Every case is one flat JSON object so that the tests can read it without a JSON library."""
 import argparse
@@ -28,7 +32,7 @@ BOHR_PER_ANGSTROM = 1.8897261246257702  # bite::bohr_per_angstrom
 XC = {"lda": "lda_x,lda_c_vwn_3", "svwn5": "lda_x,lda_c_vwn", "pbe": "gga_x_pbe,gga_c_pbe", "blyp": "gga_x_b88,gga_c_lyp",
       "b3lyp": "hyb_gga_xc_b3lyp", "b3lyp5": "hyb_gga_xc_b3lyp5", "pbe0": "hyb_gga_xc_pbeh", "tpss": "mgga_x_tpss,mgga_c_tpss",
       "scan": "mgga_x_scan,mgga_c_scan", "r2scan": "mgga_x_r2scan,mgga_c_r2scan", "wb97x": "hyb_gga_xc_wb97x"}
-ORCA_XC = {"lda": "VWN3", "svwn5": "LDA", "pbe": "PBE", "blyp": "BLYP", "b3lyp": "B3LYP/G", "b3lyp5": "B3LYP", "pbe0": "PBE0",
+ORCA_XC = {"lda_x,lda_c_vwn_rpa": "VWN3", "svwn5": "LDA", "pbe": "PBE", "blyp": "BLYP", "b3lyp": "B3LYP/G", "b3lyp5": "B3LYP", "pbe0": "PBE0",
            "tpss": "TPSS", "scan": "SCANfunc", "r2scan": "r2SCAN", "wb97x": "wB97X"}
 HYBRID = {"hf", "b3lyp", "b3lyp5", "pbe0", "wb97x"}
 ORCA_BASIS = {"def2-svp": "def2-SVP", "def2-tzvp": "def2-TZVP", "cc-pvtz": "cc-pVTZ"}
@@ -36,9 +40,17 @@ GEOM = {"o2": [("O", (0, 0, 0)), ("O", (0, 0, 1.208))]}  # angstrom; everything 
 PYSCF_GRID = (150, 974)
 
 
-def C(id, xyz, basis, method="hf", ref="rhf", ri=False, charge=0, mult=1, slow=False, orca=True, field=None, charges=None):
+def C(id, xyz, basis, method="hf", ref="rhf", ri=False, charge=0, mult=1, slow=False, orca=True, field=None, charges=None,
+      grid=PYSCF_GRID, pyscf_note="", orca_note=""):
     return dict(id=id, xyz=xyz, basis=basis, method=method, reference=ref, ri=ri, charge=charge, multiplicity=mult,
-                slow=slow, orca=orca and field is None and charges is None, field=field, charges=charges)
+                slow=slow, orca=orca and field is None and charges is None, field=field, charges=charges, grid=grid,
+                pyscf_note=pyscf_note, orca_note=orca_note)
+
+
+# water, def2-SVP, SCAN (2026-11-29): pyscf -76.3273895 on (150, 974), -76.3273508 on (250, 1202), -76.3273498 on (400, 1454);
+# ORCA -76.3273610 with AngularGrid 7 / IntAcc 8; DUSK -76.3273734 and -76.3273727 on grid levels 4 and 5
+SCAN_NOTE = "SCAN: the three programs scatter over 2.3e-5 Eh on their finest grids, there is no reference at 5e-6 Eh"
+RSH_RI_NOTE = "ORCA's RIJK of a range-separated hybrid is 3.6e-5 Eh from DUSK and pyscf, which agree; cause not established"
 
 
 FIELD = (0.01, 0.0, 0.02)  # atomic units
@@ -56,7 +68,10 @@ CASES = [
     C("ch3_svp_uhf_ri", "ch3", "def2-svp", ref="uhf", mult=2, ri=True),
     C("alanine_svp_hf_ri", "alanine", "def2-svp", ri=True, slow=True),
     # DFT with exact J (and exact K for hybrids): every functional alias on water
-    *[C(f"water_svp_{m}", "water", "def2-svp", m) for m in XC],
+    # ("lda" = Slater + libxc's vwn_3 has no ORCA keyword: ORCA's "VWN3" is 0.195 Eh away, it is tried as vwn_rpa below)
+    *[C(f"water_svp_{m}", "water", "def2-svp", m, orca=m != "lda", grid=(400, 1454) if m == "scan" else PYSCF_GRID,
+        pyscf_note=SCAN_NOTE if m == "scan" else "", orca_note=SCAN_NOTE if m == "scan" else "") for m in XC],
+    C("water_svp_vwnrpa", "water", "def2-svp", "lda_x,lda_c_vwn_rpa"),
     C("ch3f_tzvp_pbe", "ch3f", "def2-tzvp", "pbe"),
     C("ch3_svp_pbe_uks", "ch3", "def2-svp", "pbe", ref="uhf", mult=2), C("ch3_svp_b3lyp_uks", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2),
     C("ch3_svp_r2scan_uks", "ch3", "def2-svp", "r2scan", ref="uhf", mult=2),
@@ -64,7 +79,7 @@ CASES = [
     C("o2_svp_pbe_uks", "o2", "def2-svp", "pbe", ref="uhf", mult=3),
     # DFT with density fitting: RI-J for pure functionals, RI-JK for hybrids
     C("water_svp_pbe_ri", "water", "def2-svp", "pbe", ri=True), C("water_svp_b3lyp_ri", "water", "def2-svp", "b3lyp", ri=True),
-    C("water_svp_wb97x_ri", "water", "def2-svp", "wb97x", ri=True), C("water_svp_r2scan_ri", "water", "def2-svp", "r2scan", ri=True),
+    C("water_svp_wb97x_ri", "water", "def2-svp", "wb97x", ri=True, orca_note=RSH_RI_NOTE), C("water_svp_r2scan_ri", "water", "def2-svp", "r2scan", ri=True),
     C("ch3_svp_b3lyp_uks_ri", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2, ri=True),
     C("ethane_svp_tpss_ri", "ethane", "def2-svp", "tpss", ri=True),
     C("alanine_svp_pbe_ri", "alanine", "def2-svp", "pbe", ri=True, slow=True),
@@ -113,8 +128,8 @@ def run_pyscf(c, atoms, threads):
         mf = {"rhf": scf.RHF, "uhf": scf.UHF, "rohf": scf.ROHF}[ref](mol)
     else:
         mf = {"rhf": dft.RKS, "uhf": dft.UKS}[ref](mol)
-        mf.xc = XC[c["method"]].upper()
-        mf.grids.atom_grid, mf.grids.prune, mf.small_rho_cutoff = PYSCF_GRID, None, 0
+        mf.xc = XC.get(c["method"], c["method"]).upper()
+        mf.grids.atom_grid, mf.grids.prune, mf.small_rho_cutoff = c["grid"], None, 0
     if c["ri"]:
         mf = mf.density_fit(auxbasis={s: gbs("def2-universal-jkfit", s) for s in syms})
     mf.conv_tol, mf.conv_tol_grad, mf.direct_scf_tol, mf.max_cycle = 1e-11, 1e-7, 1e-14, 200
@@ -159,17 +174,21 @@ def run_pyscf(c, atoms, threads):
 def orca_input(c, atoms, threads):
     hf, ref, m = c["method"] == "hf", c["reference"], c["method"]
     words = [{"rhf": "RHF" if hf else "RKS", "uhf": "UHF" if hf else "UKS", "rohf": "ROHF"}[ref]]
+    extra = ""
     if not hf:
         words += [ORCA_XC[m], "DefGrid3"]
+        meth = ["AngularGrid 7", "IntAcc 8.0"]
+        if m in ("pbe", "pbe0"):  # libxc's constants
+            meth += ["XMuePBE 0.2195149727645171", "CBetaPBE 0.06672455060314922"]
+        extra = "%method " + " ".join(meth) + " end\n"
     words += [ORCA_BASIS[c["basis"]], "VeryTightSCF", "Bohrs"]
-    extra = ""
     if not c["ri"]:
         words += ["NoRI", "NoCOSX"]
     elif m in HYBRID:
         words += ["RIJK", "def2/JK"]
     else:  # RI-J in the same fitting basis as DUSK
         words += ["RI"]
-        extra = '%basis AuxJ "def2/JK" end\n'
+        extra += '%basis AuxJ "def2/JK" end\n'
     s = "! " + " ".join(words) + f"\n%pal nprocs {threads} end\n%maxcore 1500\n" + extra
     s += f"* xyz {c['charge']} {c['multiplicity']}\n"
     s += "".join(f"{a} {p[0]:.15f} {p[1]:.15f} {p[2]:.15f}\n" for a, p in atoms)
@@ -204,16 +223,21 @@ def main():
     ap.add_argument("--no-orca", action="store_true")
     ap.add_argument("--threads", type=int, default=int(os.environ.get("SLURM_NTASKS", "8")))
     ap.add_argument("--out", default="pyscf_orca.json")
+    ap.add_argument("--merge", default="", help="an earlier result: its pyscf values are kept for cases whose pyscf grid is unchanged")
     a = ap.parse_args()
     import pyscf
     orca = None if a.no_orca else (os.environ.get("ORCA") or shutil.which("orca"))
     work = Path(os.environ.get("TMP_JOBDIR", ".")) / "orca_work"
     done = []
+    old = {r["id"]: r for r in json.loads(Path(a.merge).read_text())["cases"]} if a.merge else {}
     for c in CASES:
         if a.only not in c["id"]:
             continue
         atoms = atoms_bohr(c["xyz"])
-        r = {k: v for k, v in c.items() if k not in ("field", "charges", "orca", "ri")}
+        r = {k: v for k, v in c.items() if k not in ("field", "charges", "orca", "ri", "grid")}
+        r["pyscf_grid"] = f"{c['grid'][0]}x{c['grid'][1]}"
+        prev = old.get(c["id"], {})
+        kept = "pyscf_energy" in prev and prev.get("pyscf_grid", "150x974") == r["pyscf_grid"]
         r["jk"] = "ri" if c["ri"] else "exact"
         r["ecp"] = any(s in ("I", "Ag") for s, _ in atoms)
         fx, fy, fz = c["field"] or (0.0, 0.0, 0.0)
@@ -223,14 +247,17 @@ def main():
         for name, fn in (("pyscf", lambda: run_pyscf(c, atoms, a.threads)), ("orca", lambda: run_orca(c, atoms, a.threads, orca, work))):
             if name == "orca" and not (orca and c["orca"]):
                 continue
+            if name == "pyscf" and kept:
+                r.update({k: v for k, v in prev.items() if k.startswith("pyscf_") and k != "pyscf_note"})
+                continue
             try:
                 r.update(fn())
             except Exception as e:  # a failure is a result: recorded, never patched
                 r[f"{name}_error"] = f"{type(e).__name__}: {e}"[:300]
         done.append(r)
         print(c["id"], r.get("pyscf_energy", r.get("pyscf_error")), r.get("orca_energy", r.get("orca_error", "-")), flush=True)
-        head = {"pyscf": pyscf.__version__, "pyscf_grid": f"{PYSCF_GRID[0]} radial x {PYSCF_GRID[1]} angular, unpruned",
-                "orca_grid": "DefGrid3", "aux_basis": "def2-universal-jkfit", "bohr_per_angstrom": BOHR_PER_ANGSTROM}
+        head = {"pyscf": pyscf.__version__, "pyscf_grid_default": f"{PYSCF_GRID[0]} radial x {PYSCF_GRID[1]} angular, unpruned",
+                "orca_grid": "DefGrid3 with AngularGrid 7 (Lebedev-770) and IntAcc 8", "aux_basis": "def2-universal-jkfit", "bohr_per_angstrom": BOHR_PER_ANGSTROM}
         Path(a.out).write_text(json.dumps({**head, "cases": done}, indent=1) + "\n")
 
 

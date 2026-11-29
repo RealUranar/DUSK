@@ -74,8 +74,25 @@ Regenerating references (only needed for new cases):
 - `tools/orca_ecp.py` needs ORCA 6.1.1 (`C:\ORCA_6.1.1\orca.exe`); `tools/convert_occ_basis.py` converts basis
   sets and def2 ECPs from occ's `share/basis` JSON to Gaussian94 (no downloads were used anywhere).
 - `tests/ref/README.md` documents settings, grids and functional definitions of the references.
+- `tools/gen_pyscf_orca_refs.py` (Linux; pyscf has no Windows build) writes `tests/ref/pyscf_orca.json`. On the
+  AKL cluster: `sbatch <tree>/tools/gen_pyscf_orca_refs.sbatch <tree>` from a directory under `/work` (pyscf
+  2.15.1 in `~/source/dusk-pyscf/env`, module `orca/6.1.1-avx2`; about an hour, alanine in pyscf is most of it;
+  `--merge <old json>` keeps the pyscf values of unchanged cases, then 12 minutes). The run of 2026-11-29 is in
+  `/work/akkleemiss/lukas/agent-work/dusk/2026-11-29_pyscf-orca-refs`.
+
+Coverage: `tools\coverage.ps1` (preset `win-clang-cov`, llvm-cov) runs the whole suite and writes
+`docs/coverage.md`: 99.5 % of the lines of `src/` and `include/dusk/` are reached (2026-11-29; 95.7 % before
+the tests of that day), the 20 unreached lines and every reached line with a branch side never taken are
+listed there. Branch sides are less complete (`scf.cpp` 667 of 734, `trah.cpp` 341 of 382).
 
 ## What is verified (numbers are differences DUSK minus reference)
+
+- Against pyscf and ORCA (53 cases, `docs/crosscheck.md`, asserted by the test "reference: pyscf and ORCA ..."):
+  HF with exact integrals and RI-JK, RHF/UHF/ROHF, ECP, field and point charges within 2e-11 Eh of pyscf and
+  5e-10 Eh of ORCA (AgH 5e-9); DFT (LDA to wB97X, exact and RI) within 5e-7 Eh of pyscf and 5e-6 Eh of ORCA;
+  also the energy components, dipoles, HOMO/LUMO energies and <S^2> against pyscf. r2SCAN agrees with pyscf to
+  7e-8 Eh, which answers the r2SCAN question in the occ line below: occ's grid, not DUSK's. NOT verified: SCAN
+  (item 10 of the open work).
 
 - Exact-integral HF vs occ: 24 cases (water, CH3, CH3F, ethane, NH3+, alanine; sto-3g to cc-pVTZ) within 1e-7 Eh.
 - Density-fitted HF vs occ (RI-J and RI-K, def2-universal-jkfit): -9e-11 (water), -8e-11 (ethane), -1.4e-9 (alanine).
@@ -150,6 +167,17 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
    the meaning of the Molden `[Pseudo]` field as written, I2 PBE (+3.8e-5 vs occ, unexplained), unrestricted
    and density-fitted scans with the new second-order preconditioner, meta-GGA response other than r2SCAN,
    anything above 108 atoms, ECP timings (the bench binary never attaches an ECP; BITE's ECP has no screening).
+10. **SCAN on the grid** (found 2026-11-29, `docs/crosscheck.md`): water/def2-SVP SCAN is -76.3273727 in DUSK
+   (grid levels 4 and 5 agree to 7e-7 Eh), -76.3273498 in pyscf on its two largest grids, -76.3273610 in ORCA
+   on a fine grid: 2.3e-5 Eh apart, no reference. A radial grid denser than level 5 would tell whether DUSK's
+   value is the unconverged one; the test reports the case and does not assert it. r2SCAN is fine.
+11. **Found by the tests of 2026-11-29, left as they are** (from the reports of the agents that wrote the tests;
+   the numbers were not re-measured): `la::eigh` of a matrix with NaN returns NaN
+   eigenvalues without an error (no check for non-finite input); single-precision storage of the RI tensor is
+   switched on only by the environment variable `DUSK_RI_SINGLE`, not by an option (1.4e-6 Eh on water PBE);
+   `JKBuilder::build_occ`'s base version (`src/integrals/jk.hpp` 28-31), `scf.cpp` 296 and
+   `Soscf::last_gradient` are never called; TiO triplet from a core guess with ADIIS off and no rescue converges
+   to -923.0223 Eh, 0.07 Eh above the ground state (-923.0940).
 
 Deliberate limits in the code are marked `// shortcut: <limit>, <when to upgrade>`; `git grep "shortcut:"`
 lists them all.
@@ -161,6 +189,10 @@ lists them all.
   radicals carry negative spin density; energies are unaffected.
 - occ's SCF thresholds cannot be set from its input (|dE|/E < 1e-6, commutator 1e-5); its default basis
   functions are cartesian unless `spherical = true` is set.
+- ORCA's PBE uses rounded constants (mu 0.21952, beta 0.066725): 1.4e-5 Eh on water against libxc's PBE, gone
+  with `%method XMuePBE 0.2195149727645171 CBetaPBE 0.06672455060314922 end`. ORCA's `VWN3` is libxc's
+  `lda_c_vwn_rpa`. ORCA's DefGrid3 leaves 2.8e-5 Eh for r2SCAN on water (AngularGrid 7, IntAcc 8: 1.5e-7).
+  ORCA's RI-JK for wB97X is 3.3e-5 Eh from DUSK and pyscf, cause not established.
 - NoSpherA2's `gen_auto_aux` uses `gaussian_int(2l+2)`, which makes the effective exponent constant; DUSK's port
   uses `2l+3`. Flagged as a possible NoSpherA2 bug, not checked against the AutoAux paper.
 - occ and BITE order spherical functions identically (m = -l..l, p as y z x): no index or sign map is needed

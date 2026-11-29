@@ -1,0 +1,120 @@
+# DUSK against pyscf and ORCA (2026-11-29)
+
+53 cases, each run by DUSK (Windows, grid level 5, tight convergence), pyscf 2.15.1 and ORCA 6.1.1 (both on the AKL
+cluster). The reference values are in `tests/ref/pyscf_orca.json`, written by `tools/gen_pyscf_orca_refs.py`; the test
+"reference: pyscf and ORCA ..." (and "slow-reference: ...", alanine) in `tests/test_reference.cpp` asserts them on every
+run. One run per program and case: these are deterministic differences between programs, not measurements with a
+spread, so no interval is given.
+
+What makes the programs comparable: the same coordinates in bohr, DUSK's own basis files in pyscf (ORCA: its built-in
+sets of the same name), the libxc functional names of `src/dft/xc.cpp` in pyscf, the same fitting basis
+(def2-universal-jkfit) for RI. Besides the energy the test compares, against pyscf, the nuclear, one-electron and
+Coulomb energies, the dipole moment, the HOMO and LUMO energies and <S^2>.
+
+Tolerances were fixed before the numbers were seen: 1e-7 Eh without a grid, 5e-6 Eh against pyscf with a grid, 2e-5 Eh
+against ORCA with a grid.
+
+## Result
+
+| group | max abs(DUSK - pyscf) / Eh (cases) | max abs(DUSK - ORCA) / Eh (cases) | max dipole difference to pyscf / a.u. (cases) |
+|---|---|---|---|
+| HF, exact integrals (RHF, UHF, ROHF) | 6.5e-13 (11) | 4.0e-10 (11) | 1.1e-07 (11) |
+| HF, RI-JK | 1.8e-11 (4) | 4.3e-10 (4) | 1.1e-07 (4) |
+| DFT, exact J and K | 1.2e-07 (17) | 4.7e-06 (16) | 2.3e-06 (17) |
+| DFT, RI-J / RI-JK | 4.4e-07 (8) | 1.3e-06 (7) | 3.2e-07 (8) |
+| ECP (HI, AgH, CH3I), HF and DFT | 5.2e-08 (5) | 3.8e-07 (5) | - |
+| electric field, point charges | 1.1e-09 (7) | - | 1.6e-07 (6) |
+
+(SCAN and ORCA's RI-JK of wB97X are not in these maxima: see below.)
+
+- Hartree-Fock agrees with pyscf to 1e-12 Eh for small molecules and 2e-11 Eh for alanine with RI, with ORCA to
+  5e-10 Eh (ORCA prints 12 decimals; AgH with an ECP 5e-9). That holds for RHF, UHF, ROHF, exact integrals and RI-JK,
+  ECPs, a homogeneous field and point charges.
+- DFT agrees with pyscf to 5e-7 Eh or better in every asserted case (LDA, GGA and hybrids 1e-9 to 5e-8,
+  TPSS and r2SCAN 4e-9 to 7e-8, wB97X 1e-7 exact and 4e-7 with RI), with ORCA to 5e-6 Eh.
+
+## What the comparison found
+
+1. **SCAN is not converged with the grid in any of the three programs** (water, def2-SVP). pyscf: -76.3273895 on
+   (150, 974), -76.3273508 on (250, 1202), -76.3273498 on (400, 1454). ORCA with AngularGrid 7 and IntAcc 8:
+   -76.3273610. DUSK: -76.3273734 on grid level 4, -76.3273727 on level 5. DUSK's two finest grids agree to 7e-7 Eh
+   and so do pyscf's, but the two programs are 2.3e-5 Eh apart and ORCA lies between them. There is no reference at
+   5e-6 Eh, so the test reports the SCAN case and does not assert it. Which value is right is open; a DUSK run with a
+   denser radial grid than level 5 would tell (there is no option for that today). r2SCAN does not have the problem
+   (3e-8 Eh from pyscf, 1.5e-7 Eh from ORCA).
+2. **ORCA's PBE is not libxc's PBE**: ORCA uses mu = 0.21952 and beta = 0.066725 (its output prints them), libxc
+   0.2195149727645171 and 0.06672455060314922. On water that is 1.4e-5 Eh, on alanine 6.5e-5 Eh. With libxc's
+   constants set in ORCA (`%method XMuePBE ... CBetaPBE ... end`) ORCA agrees with pyscf to 2e-8 Eh and with DUSK to
+   2e-8 Eh. A finer grid in ORCA with its own constants moves the energy by 7e-8 Eh only: the grid is not the cause.
+   The reference file uses libxc's constants for PBE and PBE0.
+3. **ORCA's DefGrid3 is too coarse for r2SCAN**: 2.8e-5 Eh on water; with AngularGrid 7 and IntAcc 8 it is 1.5e-7 Eh.
+   All ORCA DFT references use that finer grid.
+4. **ORCA's keyword `VWN3` is libxc's `lda_c_vwn_rpa`**, not `lda_c_vwn_3`: with `lda_x,lda_c_vwn_rpa` DUSK and ORCA
+   agree to 2e-8 Eh; DUSK's alias `lda` (Slater + `lda_c_vwn_3`, as in occ) is 0.195 Eh away from it and has no ORCA
+   keyword. `lda` is compared with pyscf only.
+5. **ORCA's RI-JK for wB97X differs by 3.3e-5 Eh** (3.6e-5 with DefGrid3) from DUSK and from pyscf, which agree to 4e-7 Eh; without RI ORCA
+   agrees to 5e-6 Eh. The cause is not established (a different fit of the long-range exchange is the obvious
+   candidate). Reported by the test, not asserted.
+
+Not compared: forces and anything DUSK does not have; ECP dipoles (the test's dipole uses the full nuclear charges);
+ROHF orbital energies (they depend on the canonicalisation); lanthanides; molecules above 13 atoms.
+
+## All cases
+
+"(reported)": not asserted, see above. An empty ORCA cell: no ORCA run (field and point-charge cases, `lda`).
+
+| case | DUSK - pyscf / Eh | DUSK - ORCA / Eh | dipole difference to pyscf / a.u. | DUSK iterations |
+|---|---|---|---|---|
+| water_svp_hf | -8.52651e-14 | -9.0651e-11 | 8.56772e-09 | 11 |
+| water_tzvp_hf | 3.41061e-13 | -1.13573e-10 | 3.09166e-08 | 11 |
+| water_ccpvtz_hf | -2.98428e-13 | -1.08869e-10 | 2.31943e-09 | 12 |
+| ch3f_svp_hf | -6.53699e-13 | -1.88976e-10 | 3.79582e-09 | 11 |
+| ethane_svp_hf | -2.55795e-13 | -1.35017e-10 | 3.0087e-14 | 9 |
+| ch3_svp_uhf | -9.9476e-14 | -5.65592e-11 | 3.53953e-13 | 12 |
+| ch3_svp_rohf | 9.9476e-14 | -5.97495e-11 | 5.10786e-13 | 9 |
+| nh3cat_tzvp_uhf | 2.13163e-13 | -7.46141e-11 | 2.55842e-15 | 12 |
+| o2_svp_uhf | -1.7053e-13 | -1.68285e-10 | 4.9738e-14 | 11 |
+| o2_svp_rohf | -2.27374e-13 | -1.71184e-10 | 1.21503e-12 | 9 |
+| water_svp_hf_ri | 1.98952e-13 | -9.68754e-11 | 8.63439e-09 | 11 |
+| ethane_svp_hf_ri | -4.26326e-14 | -1.22327e-10 | 6.11511e-13 | 9 |
+| ch3_svp_uhf_ri | 3.55271e-13 | -5.80869e-11 | 3.78225e-13 | 12 |
+| water_svp_lda | 1.89604e-09 |  | 2.22309e-08 | 9 |
+| water_svp_svwn5 | 1.89591e-09 | -2.16804e-08 | 2.22341e-08 | 9 |
+| water_svp_pbe | 9.57215e-10 | 1.74521e-08 | 2.90202e-08 | 9 |
+| water_svp_blyp | -1.7023e-09 | 1.81227e-08 | 2.29615e-09 | 9 |
+| water_svp_b3lyp | -1.04906e-09 | 1.10246e-08 | 3.79356e-08 | 9 |
+| water_svp_b3lyp5 | -1.05554e-09 | 1.10336e-08 | 3.8292e-08 | 9 |
+| water_svp_pbe0 | 1.57782e-09 | 1.10394e-08 | 2.09489e-08 | 9 |
+| water_svp_tpss | 2.31242e-08 | -8.46556e-07 | 1.36041e-09 | 9 |
+| water_svp_scan | -2.29323e-05 (reported) | -1.17685e-05 (reported) |  | 9 |
+| water_svp_r2scan | -3.06644e-08 | -1.4798e-07 | 3.19069e-07 | 9 |
+| water_svp_wb97x | 1.23865e-07 | -4.6667e-06 | 3.7396e-07 | 10 |
+| water_svp_vwnrpa | 1.92541e-09 | -2.1731e-08 | 2.44901e-08 | 9 |
+| ch3f_tzvp_pbe | -6.41498e-09 | 2.2245e-08 | 1.73682e-07 | 10 |
+| ch3_svp_pbe_uks | 8.95511e-10 | -4.91622e-09 | 6.82974e-10 | 9 |
+| ch3_svp_b3lyp_uks | -9.55112e-11 | -3.16076e-09 | 1.81389e-10 | 9 |
+| ch3_svp_r2scan_uks | 6.74073e-08 | 5.79473e-07 | 2.2627e-06 | 10 |
+| nh3cat_svp_pbe0_uks | -1.29283e-09 | -1.13035e-08 | 1.78878e-09 | 9 |
+| o2_svp_pbe_uks | 2.27961e-08 | -2.20942e-08 | 9.23468e-10 | 9 |
+| water_svp_pbe_ri | 9.57115e-10 | 1.74438e-08 | 2.93005e-08 | 9 |
+| water_svp_b3lyp_ri | -1.04907e-09 | 1.1016e-08 | 3.78744e-08 | 9 |
+| water_svp_wb97x_ri | 4.40661e-07 | 3.25181e-05 (reported) | 1.44003e-07 | 10 |
+| water_svp_r2scan_ri | -3.06673e-08 | -1.47987e-07 | 3.18994e-07 | 9 |
+| ch3_svp_b3lyp_uks_ri | -9.53833e-11 | -3.1639e-09 | 1.81091e-10 | 9 |
+| ethane_svp_tpss_ri | -4.1e-09 | -1.32498e-06 | 6.63469e-13 | 9 |
+| hi_svp_hf | -9.09495e-13 | -5.08749e-11 |  | 10 |
+| hi_svp_pbe | -5.16689e-08 | -3.7732e-07 |  | 9 |
+| hi_svp_b3lyp_ri | -4.52558e-08 | -2.91732e-07 |  | 9 |
+| agh_svp_hf | -7.38964e-13 | 4.53099e-09 |  | 12 |
+| ch3i_svp_hf_ri | -2.50111e-12 | -3.19233e-10 |  | 12 |
+| water_svp_hf_field | -4.26326e-14 |  | 4.37233e-08 | 12 |
+| water_svp_pbe_field | 1.03937e-09 |  | 6.95114e-08 | 9 |
+| water_svp_hf_ri_field | 3.41061e-13 |  | 4.37718e-08 | 12 |
+| hi_svp_hf_field | -5.68434e-13 |  |  | 12 |
+| ch3_svp_uhf_field | 2.84217e-14 |  | 1.55215e-08 | 13 |
+| water_svp_hf_charges | 4.26326e-14 |  | 1.45359e-08 | 12 |
+| water_svp_b3lyp_charges | -1.05582e-09 |  | 1.62637e-07 | 9 |
+| alanine_svp_hf | -4.54747e-13 | -4.0211e-10 | 1.14529e-07 | 16 |
+| alanine_svp_hf_ri | 1.82467e-11 | -4.3002e-10 | 1.14612e-07 | 16 |
+| alanine_svp_pbe_ri | -6.24243e-09 | 3.80968e-07 | 2.82851e-07 | 19 |
+| alanine_svp_b3lyp_ri | -5.3247e-08 | 4.19876e-07 | 1.99004e-07 | 17 |

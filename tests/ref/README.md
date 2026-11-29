@@ -63,3 +63,10 @@ occ applies them in that SCF), plus PBE and B3LYP of HI on the "fine" grid (DF-J
   that excited state; the test checks that dusk's ground state lies more than 0.2 Eh below it.
 * `occ_ecp_narrow.json` (not all asserted): I atom UHF, AgI, HI + H2 (10 A), 2 x HI (10 A; bite::ecp throws there), I2 PBE, and the I2 curve at 2.3, 2.9, 3.2,
   3.6, 4.5 A (occ's RHF is in the excited state for r >= 2.666 A; bite throws at 2.9, 3.2 and 4.5 A; 2.3 A agrees to -5.8e-8).
+
+## pyscf and ORCA (`pyscf_orca.json`, 53 cases, 2026-11-29)
+Written by `tools/gen_pyscf_orca_refs.py` on Linux (its docstring says what makes the programs comparable); pyscf 2.15.1, ORCA 6.1.1.
+One flat JSON object per case; a program that failed leaves `<program>_error` and no energy; nothing is edited by hand.
+pyscf: DUSK's own `data/basis/*.gbs`, libxc names, grid (150, 974) unpruned ((400, 1454) for SCAN), conv_tol 1e-11.
+ORCA: VeryTightSCF, DefGrid3 with AngularGrid 7 and IntAcc 8, libxc's constants for PBE and PBE0 (ORCA's own are rounded).
+A case with `pyscf_note` or `orca_note` is reported by the test, not asserted (SCAN; ORCA's RI-JK of wB97X). Results: `docs/crosscheck.md`.

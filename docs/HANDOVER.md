@@ -119,6 +119,9 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
 2. **RI-K**: dgemm/dsyrk are 69 % of density-fitted HF on sucrose (`src/integrals/ri_jk.cpp`). BITE has two
    requests in its `docs/optimization-backlog.md` (a half-transform over shell pairs; a Q range for the tensor).
    The second-order solver's response builds still use the density path, not occupied orbitals.
+   Both requests were delivered in BITE 808ff6a (2026-11-29). `half_transform_pairs` in the direct path was
+   about 6 times slower than the present code and is not used (`docs/performance-cluster.md`, section 4, local
+   branch `rik-pairs`); the Q range saves memory only. The 69 % of the in-core path are untouched by either.
 3. **Thread scaling**: nothing gains beyond 8 threads; `ri_j` gains 1.4x from 1 to 8, Fock diagonalisation does
    not scale. Per-section, per-thread-count data: group c in `bench/results/2026-11-26_overnight.csv`.
 4. **Small-molecule HF** is slower than occ (fixed costs: guess, B-tensor set-up, diagonalisation).

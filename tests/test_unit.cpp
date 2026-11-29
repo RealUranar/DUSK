@@ -11,7 +11,9 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "core/blas.hpp"
 #include "core/omp_exceptions.hpp"
+#include "core/timer.hpp"
 #include "scf/diis.hpp"
 
 using namespace dusk;
@@ -136,4 +138,69 @@ TEST_CASE("unit: read_xyz errors") {
   } catch (const std::runtime_error& e) {
     CHECK(std::string(e.what()).find(":4:") != std::string::npos);
   }
+}
+
+TEST_CASE("unit: TimerTable inclusive and exclusive seconds, CPU entries, unknown name") {
+  TimerTable t;
+  CHECK(t.incl("none") == 0.0);
+  CHECK(t.wall("none") == 0.0);
+  t.add_cpu("a", 0.5);
+  t.add_cpu("a", 0.25);
+  CHECK(t.incl("a") == 0.75);
+  CHECK(t.wall("a") == 0.75);
+  CHECK(t.entry("a").calls == 2);
+  CHECK(t.entry("a").cpu);
+  {  // nested Timers: the outer inclusive time contains the inner one, the exclusive times add up to the outer inclusive
+    TimerScope scope(t);
+    Timer outer("outer");
+    {
+      Timer inner("inner");
+      volatile double x = 0;
+      for (int i = 0; i < 200000; ++i) x = x + std::sqrt((double)i);
+    }
+  }
+  CHECK(t.incl("inner") > 0.0);
+  CHECK(t.incl("outer") >= t.incl("inner"));
+  CHECK(std::abs(t.wall("outer") + t.wall("inner") - t.incl("outer")) < 1e-9);
+  t.clear();
+  CHECK(t.incl("a") == 0.0);
+  CHECK(t.entries().empty());
+}
+
+TEST_CASE("unit: blas::set_num_threads leaves the gemm result unchanged") {
+  const std::size_t n = 40;
+  Matrix A(n, n), B(n, n);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < n; ++j) A(i, j) = std::sin(0.3 * i + j), B(i, j) = std::cos(0.7 * i - 0.1 * j);
+  const Matrix ref = la::gemm(A, false, B, false);
+  for (int nt : {1, 2, 1}) {
+    blas::set_num_threads(nt);
+    const Matrix C = la::gemm(A, false, B, false);
+    double d = 0;
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) {
+        double s = 0;
+        for (std::size_t k = 0; k < n; ++k) s += A(i, k) * B(k, j);
+        d = std::max(d, std::abs(C(i, j) - s));
+        CHECK(std::abs(C(i, j) - ref(i, j)) < 1e-12);
+      }
+    CHECK(d < 1e-12);
+  }
+}
+
+TEST_CASE("unit: lstsq with a NaN in the matrix fails (MKL: dgelss rejects it) and a finite system solves") {
+  Matrix B(3, 2);
+  B(0, 0) = std::nan("");
+  B(1, 1) = 1;
+  B(2, 0) = 1;
+#if defined(DUSK_BLAS_MKL)
+  CHECK_THROWS_WITH_AS(la::lstsq(B, {1, 2, 3}), "dgelss failed", std::runtime_error);
+#else
+  const auto bad = la::lstsq(B, {1, 2, 3});  // other LAPACKs may return without an error: then the result is not finite
+  CHECK((!std::isfinite(bad[0]) || !std::isfinite(bad[1])));
+#endif
+  B(0, 0) = 1;  // finite: the exact least-squares solution of [1 0; 0 1; 1 0] x = (1, 2, 1) is (1, 2)
+  const auto x = la::lstsq(B, {1, 2, 1});
+  CHECK(std::abs(x[0] - 1) < 1e-12);
+  CHECK(std::abs(x[1] - 2) < 1e-12);
 }

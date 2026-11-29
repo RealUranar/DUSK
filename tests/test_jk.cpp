@@ -641,3 +641,229 @@ TEST_CASE("jk: RI-K is bit-reproducible run to run for a fixed thread count, 1 a
     CHECK(identical(first.J, again.J));
   }
 }
+
+// ---- single-precision B, skipped pairs, empty densities, exact K instead of a long direct RI-K ----
+
+namespace {
+
+double max_abs(const std::vector<Matrix>& A) {
+  double m = 0;
+  for (const auto& M : A)
+    for (double x : M.a) m = std::max(m, std::abs(x));
+  return m;
+}
+
+// DUSK_RI_SINGLE switches make_jk to the float B tensor; restored on scope exit
+struct SingleEnv {
+  SingleEnv() { set("1"); }
+  ~SingleEnv() { set(nullptr); }
+  static void set(const char* v) {
+#ifdef _WIN32
+    _putenv_s("DUSK_RI_SINGLE", v ? v : "");
+#else
+    if (v) setenv("DUSK_RI_SINGLE", v, 1);
+    else unsetenv("DUSK_RI_SINGLE");
+#endif
+  }
+};
+
+}  // namespace
+
+// Float storage rounds every B element once (relative error <= 2^-24 = 6e-8, checked element by element; elements below 1e-38 underflow); J and K
+// accumulate in double, so their errors are of the order of that rounding, not larger. Tolerance for J and K: 1e-6 of
+// the largest element (about 17 rounding errors, for the sum over the auxiliary index), fixed before measuring.
+TEST_CASE("jk: single-precision B against double, RI-J and RI-K, RHF water and UHF methyl, density and orbital paths") {
+  const double eps_f = std::ldexp(1.0, -24);
+  for (const bool uhf : {false, true}) {
+    const Molecule mol = uhf ? methyl() : water();
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const std::size_t n = basis.nbf(), na = aux.nbf();
+    SCF scf(mol, basis, with(JKMethod::Direct, uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha)};
+    if (uhf) C.push_back(occupied_block(r.wfn.C[1], r.wfn.nbeta));
+    std::vector<Matrix> D;
+    for (const auto& c : C) D.push_back(la::gemm(c, false, c, true));
+
+    const Options o = with(JKMethod::RI, uhf);
+    RIBuilder rd(basis, aux, o, 0.0), rf(basis, aux, o, 0.0, nullptr, true);
+    REQUIRE(rd.in_core());
+    REQUIRE(rf.in_core());
+
+    std::size_t differing = 0;
+    bool within_rounding = true;
+    for (std::size_t m = 0; m < n; ++m)
+      for (std::size_t v = 0; v <= m; ++v)
+        for (std::size_t q = 0; q < na; ++q) {
+          const double bd = rd.b(m, v, q), bf = rf.b(m, v, q);
+          within_rounding = within_rounding && std::abs(bf - bd) <= eps_f * std::abs(bd) + 1.2e-38;  // + float underflow (smallest normal)
+          differing += bf != bd;
+        }
+    CHECK(within_rounding);
+    CHECK(differing > 0);  // the float path is really in use
+
+    Built dd, df, od, of;
+    rd.build(D, &dd.J, &dd.K);
+    rf.build(D, &df.J, &df.K);
+    rd.build_occ(C, D, &od.J, &od.K);
+    rf.build_occ(C, D, &of.J, &of.K);
+    const double dJ = max_diff(df.J, dd.J), dK = max_diff(df.K, dd.K), oJ = max_diff(of.J, od.J), oK = max_diff(of.K, od.K);
+    MESSAGE((uhf ? "methyl UHF" : "water RHF"), ": float - double, density path: max|dJ| ", dJ, " (max|J| ", max_abs(dd.J), "), max|dK| ", dK,
+            " (max|K| ", max_abs(dd.K), "); orbital path: max|dJ| ", oJ, ", max|dK| ", oK);
+    CHECK(dJ > 0.0);
+    CHECK(dK > 0.0);
+    CHECK(dJ < 1e-6 * max_abs(dd.J));
+    CHECK(dK < 1e-6 * max_abs(dd.K));
+    CHECK(oJ < 1e-6 * max_abs(od.J));
+    CHECK(oK < 1e-6 * max_abs(od.K));
+    for (const auto& k : of.K) CHECK(exactly_symmetric(k));
+  }
+}
+
+// make_jk takes the float tensor from DUSK_RI_SINGLE. A converged energy has errors of the same size as the Fock
+// matrix, tolerance 5e-6 Eh = 2 * 6e-8 * a Coulomb energy of about 40 Eh, fixed before measuring.
+TEST_CASE("jk: DUSK_RI_SINGLE energies against double B: water RHF PBE (RI-J) and B3LYP, methyl UHF HF") {
+  struct Case {
+    const char* name;
+    Molecule mol;
+    const char* method;
+    bool uhf;
+  };
+  const Case cases[] = {{"water PBE", water(), "pbe", false}, {"water B3LYP", water(), "b3lyp", false},
+                        {"methyl UHF HF", methyl(), "hf", true}};
+  for (const auto& c : cases) {
+    const bite::Basis basis = load_basis(c.mol, "def2-svp"), aux = load_basis(c.mol, "def2-universal-jkfit");
+    Options o = with(JKMethod::RI, c.uhf);
+    o.method = c.method;
+    SCF sd(c.mol, basis, o);
+    sd.set_aux_basis(aux);
+    const Result rd = sd.run();
+    Result rf;
+    {
+      const SingleEnv env;
+      SCF sf(c.mol, basis, o);
+      sf.set_aux_basis(aux);
+      rf = sf.run();
+    }
+    REQUIRE(rd.converged);
+    REQUIRE(rf.converged);
+    MESSAGE(c.name, ": E(double B) ", rd.energy, ", E(float B) ", rf.energy, ", difference ", rf.energy - rd.energy, " Eh");
+    CHECK(rf.energy != rd.energy);
+    CHECK(std::abs(rf.energy - rd.energy) < 5e-6);
+  }
+}
+
+// Two waters 25 A apart: the cross shell pairs are screened out and are exact zero rows (RIBuilder::b returns 0).
+TEST_CASE("jk: RI with screened shell pairs: b = 0 for the far pair, kept pairs < all, float = double") {
+  const Molecule mol = make_mol({{8, {0, 0, 0.117790}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}},
+                                 {8, {25, 0, 0.117790}}, {1, {25, 0.755453, -0.471161}}, {1, {25, -0.755453, -0.471161}}});
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf();
+  const Options o = with(JKMethod::RI);
+  RIBuilder rd(basis, aux, o, 0.0), rf(basis, aux, o, 0.0, nullptr, true);
+  REQUIRE(rd.in_core());
+  REQUIRE(rf.in_core());
+  CHECK(rd.kept_pairs() < n * (n + 1) / 2);  // the cross pairs (n / 2)^2 are gone
+  CHECK(rd.kept_pairs() == rf.kept_pairs());
+  double near_pair = 0;
+  for (std::size_t q = 0; q < na; ++q) {
+    near_pair = std::max(near_pair, std::abs(rd.b(0, 1, q)));
+    CHECK(rd.b(0, n - 1, q) == 0.0);
+    CHECK(rf.b(0, n - 1, q) == 0.0);
+    CHECK(rf.b(n - 1, 0, q) == 0.0);
+  }
+  CHECK(near_pair > 1e-3);  // the same lookup finds a kept pair
+
+  const Matrix D = random_symmetric(n, 5);
+  const Built d = build(rd, {D}), f = build(rf, {D});
+  MESSAGE("far fragments: float - double max|dJ| ", max_diff(f.J, d.J), " (max|J| ", max_abs(d.J), "), max|dK| ", max_diff(f.K, d.K),
+          " (max|K| ", max_abs(d.K), ")");
+  CHECK(max_diff(f.J, d.J) < 1e-6 * max_abs(d.J));
+  CHECK(max_diff(f.K, d.K) < 1e-6 * max_abs(d.K));
+}
+
+TEST_CASE("jk: RI with an empty density: zero rank gives K = 0, a spin without orbitals gives K = 0") {
+  const Molecule mol = methyl();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf();
+  SCF scf(mol, basis, with(JKMethod::Direct, true));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  RIBuilder ri(basis, aux, with(JKMethod::RI, true), 0.0);
+  REQUIRE(ri.in_core());
+
+  // D = 0: no eigenvalue above the rank cut, nothing to contract
+  const Built zero = build(ri, {Matrix(n, n), Matrix(n, n)});
+  CHECK(max_abs(zero.K) == 0.0);
+  CHECK(max_abs(zero.J) == 0.0);
+  std::vector<Matrix> none = {Matrix(n, 0), Matrix(n, 0)}, Dz = {Matrix(n, n), Matrix(n, n)};
+  Built zo;
+  ri.build_occ(none, Dz, &zo.J, &zo.K);
+  CHECK(max_abs(zo.K) == 0.0);
+  CHECK(max_abs(zo.J) == 0.0);
+
+  // alpha electrons only (the beta block has no columns)
+  const std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha), Matrix(n, 0)};
+  const std::vector<Matrix> D = {la::gemm(C[0], false, C[0], true), Matrix(n, n)};
+  Built dens, orb;
+  ri.build(D, &dens.J, &dens.K);
+  ri.build_occ(C, D, &orb.J, &orb.K);
+  MESSAGE("alpha only: orbital vs density path K ", max_diff(orb.K, dens.K), ", J ", max_diff(orb.J, dens.J));
+  CHECK(max_abs({orb.K[1]}) == 0.0);
+  CHECK(max_abs({orb.K[0]}) > 0.1);
+  CHECK(max_diff(orb.K, dens.K) < 1e-10);
+  CHECK(max_diff(orb.J, dens.J) < 1e-10);
+}
+
+// With an exact builder given, a direct RI-K that would need more than two passes over the integrals is replaced by
+// the exact K (a different number, RI differs from it by about 1e-3); with at most two passes it stays RI-K.
+TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the exact K, one pass stays RI") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf();
+  SCF scf(mol, basis, with(JKMethod::Direct));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha)};
+  const std::vector<Matrix> D = {la::gemm(C[0], false, C[0], true)};
+  const Matrix Dfull = random_symmetric(n, 9);  // rank n
+
+  const Options o = with(JKMethod::RI);
+  RIBuilder core(basis, aux, o, 0.0);
+  REQUIRE(core.in_core());
+  const Built exact = build(*make_jk(basis, nullptr, with(JKMethod::Direct)), D);
+  const Built exact_full = build(*make_jk(basis, nullptr, with(JKMethod::Direct)), {Dfull});
+  const Built ri_occ = [&] {
+    Built b;
+    core.build_occ(C, D, &b.J, &b.K);
+    return b;
+  }();
+  const Built ri_full = build(core, {Dfull});
+
+  // budget of 0.01 MB: one column of Z does not fit, rank 5 (orbitals) and rank 24 need far more than two passes
+  Options osmall = o;
+  osmall.memory_mb = 0.01;
+  RIBuilder many(basis, aux, osmall, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
+  REQUIRE_FALSE(many.in_core());
+  Built b1, b2;
+  many.build_occ(C, D, &b1.J, &b1.K);
+  many.build({Dfull}, &b2.J, &b2.K);
+  MESSAGE("many passes: K - exact K ", max_diff(b1.K, exact.K), " (orbitals), ", max_diff(b2.K, exact_full.K),
+          " (rank n); RI - exact K ", max_diff(ri_occ.K, exact.K));
+  CHECK(max_diff(b1.K, exact.K) < 1e-10);
+  CHECK(max_diff(b2.K, exact_full.K) < 1e-10);
+  CHECK(max_diff(ri_occ.K, exact.K) > 1e-6);  // so the exact K really is a different number than RI-K
+  CHECK(max_diff(b1.J, ri_occ.J) < 1e-10);    // J is the fitter's RI-J in both
+
+  // budget of six columns of Z (z = 8 nbf naux bytes per column): B does not fit, rank 5 needs one pass
+  Options oone = o;
+  oone.memory_mb = 6.0 * 8.0 * n * na / 0.75 / 1048576.0;
+  RIBuilder one(basis, aux, oone, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
+  REQUIRE_FALSE(one.in_core());
+  Built b3;
+  one.build_occ(C, D, &b3.J, &b3.K);
+  MESSAGE("one pass: K - in-core RI K ", max_diff(b3.K, ri_occ.K), ", K - exact K ", max_diff(b3.K, exact.K));
+  CHECK(max_diff(b3.K, ri_occ.K) < 1e-10);
+  CHECK(max_diff(b3.K, exact.K) > 1e-6);
+}

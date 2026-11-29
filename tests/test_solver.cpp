@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -510,4 +511,290 @@ TEST_CASE("slow-solver: hard cases with NoSpherA2's solver configuration against
     if (a.converged && b.converged) CHECK(b.energy - a.energy < 1e-6);  // the stability analysis may find a lower one
   }
   MESSAGE(table.str());
+}
+
+TEST_CASE("solver: charge and multiplicity that do not fit the electron count are refused") {
+  const Molecule bad = make_mol({{8, {0, 0, 0.117790}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}}}, 0, 2);
+  CHECK_THROWS_AS(SCF(bad, load_basis(bad, "sto-3g"), tight()), std::invalid_argument);
+  const Molecule ion = make_mol({{8, {0, 0, 0.117790}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}}}, 3, 1);
+  CHECK_THROWS_AS(SCF(ion, load_basis(ion, "sto-3g"), tight()), std::invalid_argument);
+}
+
+TEST_CASE("solver: verbose run that stops at max_iterations reports non-convergence, a moved SCF runs") {
+  const Result ref = run(water(), "sto-3g", tight());
+  REQUIRE(ref.converged);
+  Options o = tight();
+  o.verbosity = 2;  // iteration lines, the not-converged table and the timer table go to stdout
+  o.max_iterations = 3;
+  SCF a(water(), load_basis(water(), "sto-3g"), o);
+  const Result cut = a.run();
+  CHECK(!cut.converged);
+  CHECK(cut.iterations == 3);
+  CHECK(cut.energy > ref.energy - 1e-8);  // an idempotent density cannot lie below the HF minimum
+
+  // move-assign into an SCF of another molecule, then run: the moved object is the one that counts
+  const Molecule h2 = stretched_h2();
+  SCF b(h2, load_basis(h2, "sto-3g"), tight());
+  Options full = tight();
+  SCF c(water(), load_basis(water(), "sto-3g"), full);
+  b = std::move(c);
+  const Result r = b.run();
+  REQUIRE(r.converged);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-9);
+}
+
+
+TEST_CASE("solver: rescue of a lost cold start (TiO triplet, core guess) ends in the energy of a run that needs none") {
+  const Molecule tio = make_mol({{22, {0, 0, 0}}, {8, {0, 0, 1.620}}}, 0, 3);
+  Options o = tight(true);
+  o.guess = Guess::Core;
+  o.second_order = SecondOrder::Off;
+  const Result ref = run(tio, "def2-svp", o);  // no rescue allowed: converges slowly, 0 rescues
+  REQUIRE(ref.converged);
+  CHECK(ref.rescues == 0);
+
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto}) {
+    o.rescues = 3;
+    o.second_order = so;
+    o.verbosity = so == SecondOrder::Auto;  // the second pass also exercises the rescue and hand-over messages
+    const Result r = run(tio, "def2-svp", o);
+    CAPTURE(so == SecondOrder::Auto);
+    CHECK(r.rescues >= 1);  // measured: 2 (energy 7.5 Eh and 1.1 Eh above its lowest)
+    CHECK(r.rescues <= 3);
+    REQUIRE(r.converged);
+    CHECK(std::abs(r.energy - ref.energy) < 1e-7);
+    CHECK(r.criteria.commutator < o.convergence.commutator);
+  }
+}
+
+TEST_CASE("solver: SOSCF that gives up hands the orbitals to DIIS or to second order and the run still converges") {
+  // O2 triplet from the core Hamiltonian, SOSCF from the first iteration (soscf_start huge): its steps are rejected
+  const Molecule o2 = make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3);
+  const Result ref = run(o2, "def2-svp", tight(true));
+  REQUIRE(ref.converged);
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto}) {
+    Options o = tight(true);
+    o.guess = Guess::Core;
+    o.soscf = true;
+    o.soscf_start = 1e3;
+    o.second_order = so;
+    o.verbosity = so == SecondOrder::Auto;
+    SCF scf(o2, load_basis(o2, "def2-svp"), o);
+    int qn = 0, left = 0, after_second = 0;
+    bool prev_qn = false;
+    scf.set_iteration_callback([&](const IterationInfo& i) {
+      if (i.soscf) ++qn;
+      else if (prev_qn) {  // the first iteration after a quasi-Newton one that did not converge: SOSCF gave up
+        ++left;
+        if (i.second_order) ++after_second;
+      }
+      prev_qn = i.soscf;
+    });
+    const Result r = scf.run();
+    CAPTURE(so == SecondOrder::Auto);
+    CHECK(qn > 0);
+    CHECK(left >= 1);
+    CHECK((so == SecondOrder::Auto ? after_second >= 1 : after_second == 0));
+    REQUIRE(r.converged);
+    CHECK(std::abs(r.energy - ref.energy) < 1e-7);
+  }
+}
+
+TEST_CASE("solver: stability analysis follows a saddle point at most twice per run (N2 at 2.2 A, UHF)") {
+  const Molecule n2 = make_mol({{7, {0, 0, 0}}, {7, {0, 0, 2.2}}});
+  Options o = tight(true);
+  o.second_order = SecondOrder::Off;
+  o.max_iterations = 300;
+  const Result plain = run(n2, "def2-svp", o);
+  REQUIRE(plain.converged);
+  o.stability_check = true;
+  const Result r = run(n2, "def2-svp", o);
+  REQUIRE(r.converged);
+  CHECK(r.stability_follows == 2);                         // kStabilityFollows
+  CHECK(r.lowest_hessian_eigenvalue < -1e-4);              // a third saddle is reported, not followed
+  CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.1 Eh)
+}
+
+TEST_CASE("solver: stability analysis with a perturbation whose energy rises along the eigenvector ends without a follow") {
+  // stretched H2, UHF from the closed-shell guess: a saddle of the unperturbed energy (follows == 1 below). The
+  // perturbation adds -K Tr(DSDS) with no Fock contribution; the trace falls when the spin symmetry breaks, so every
+  // step along the eigenvector rises. DIIS iteration: exact_terms is false when the analysis starts, so the baseline
+  // is rebuilt exactly.
+  const Molecule h2 = stretched_h2();
+  Options o = tight(true);
+  o.second_order = SecondOrder::Off;
+  o.stability_check = true;
+  const Result free_run = run(h2, "def2-svp", o);
+  REQUIRE(free_run.converged);
+  REQUIRE(free_run.stability_follows == 1);
+
+  SCF scf(h2, load_basis(h2, "def2-svp"), o);
+  const Matrix S = scf.overlap();
+  int evaluations = 0;
+  scf.add_perturbation(callback_perturbation([&](const Matrix& D, Matrix&) {
+    ++evaluations;
+    return -50.0 * la::dot(la::gemm(D, false, S, false), la::gemm(S, false, D, false));  // -K Tr(D S D S)
+  }), 1.0);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  CHECK(evaluations > 0);
+  CHECK(r.stability_follows == 0);
+  CHECK(r.lowest_hessian_eigenvalue < -1e-4);
+}
+TEST_CASE("solver: repeated stalled hand-offs between second order and DIIS end the run without convergence") {
+  // a perturbation whose energy and Fock contribution are fresh random numbers at every evaluation (1e-3): no step can
+  // lower the energy beyond that noise and the orbital gradient never falls, so second order gives up at its smallest
+  // trust radius and DIIS hands back, over and over, until the stall counter ends the run
+  const Result clean = run(water(), "sto-3g", tight());
+  REQUIRE(clean.converged);
+  for (SecondOrder so : {SecondOrder::On, SecondOrder::Auto}) {
+    Options o = tight();
+    o.second_order = so;
+    o.max_iterations = 150;
+    o.verbosity = so == SecondOrder::Auto;
+    SCF scf(water(), load_basis(water(), "sto-3g"), o);
+    std::mt19937 rng(5);
+    constexpr double amp = 1e-3;
+    scf.add_perturbation(callback_perturbation([&](const Matrix&, Matrix& F) {
+      std::uniform_real_distribution<double> u(-1, 1);
+      for (std::size_t i = 0; i < F.rows; ++i)
+        for (std::size_t j = 0; j <= i; ++j) F(i, j) = F(j, i) = amp * u(rng);
+      return amp * u(rng);
+    }), 1.0);
+    const Result r = scf.run();
+    CAPTURE(so == SecondOrder::Auto);
+    CHECK(!r.converged);
+    CHECK(r.iterations < o.max_iterations);  // measured: 35 (the run ended itself, it did not run out of iterations)
+    CHECK(std::abs(r.energy - clean.energy) < 20 * amp);
+    CHECK(std::isfinite(r.energy));
+  }
+}
+
+TEST_CASE("solver: a saddle followed on the last allowed iteration ends the run unconverged at the lower energy") {
+  const Molecule h2 = stretched_h2();
+  Options o = tight(true);
+  o.second_order = SecondOrder::Off;
+  o.stability_check = true;
+  const Result full = run(h2, "def2-svp", o);
+  REQUIRE(full.converged);
+  REQUIRE(full.stability_follows == 1);
+  Options p = o;
+  p.stability_check = false;
+  const Result plain = run(h2, "def2-svp", p);
+  REQUIRE(plain.converged);
+  p.stability_check = true;
+  p.max_iterations = plain.iterations;  // the analysis runs in the last iteration the budget allows
+  p.verbosity = 1;
+  const Result r = run(h2, "def2-svp", p);
+  CHECK(!r.converged);
+  CHECK(r.stability_follows == 1);
+  CHECK(r.energy < plain.energy - 1e-4);
+  CHECK(r.energy > full.energy - 1e-8);
+  CHECK(r.iterations == p.max_iterations);
+}
+
+TEST_CASE("solver: a failed confirmation iteration on the last allowed iteration ends the run unconverged") {
+  // the convergence test sees no commutator or gradient, only the densities, which a strong level shift and damping
+  // hold still: the criteria hold, the unshifted confirmation iteration moves the density and fails
+  Options o = tight();
+  o.convergence = {1e-6, 1e6, 1e6, 1e-5, 1e-4};
+  o.level_shift = 5.0;
+  o.damping = 0.5;
+  o.damping_eases = false;
+  o.second_order = SecondOrder::Off;
+  o.confirm_convergence = true;
+  o.max_iterations = 100;
+  auto first_confirmation = [&](const Options& opt, bool& more_after) {
+    SCF scf(water(), load_basis(water(), "sto-3g"), opt);
+    int k = 0, last = 0;
+    scf.set_iteration_callback([&](const IterationInfo& i) {
+      if (i.confirmation && k == 0) k = i.iteration;
+      last = i.iteration;
+    });
+    const Result r = scf.run();
+    more_after = last > k;
+    return std::make_pair(k, r);
+  };
+  bool more = false;
+  const auto [k, full] = first_confirmation(o, more);
+  REQUIRE(k > 0);
+  REQUIRE(more);  // the first confirmation failed and the run went on from the canonical orbitals
+  REQUIRE(full.converged);
+
+  o.max_iterations = k;
+  o.verbosity = 1;
+  const auto [k2, cut] = first_confirmation(o, more);
+  CHECK(k2 == k);
+  CHECK(!cut.converged);
+  CHECK(cut.iterations == k);
+  CHECK(std::abs(cut.energy - full.energy) < 1e-3);
+}
+
+TEST_CASE("solver: ROHF (experimental) with a level shift and DIIS only reaches the unshifted energy") {
+  const Molecule m = methyl();
+  Options o = tight(true);
+  o.reference = Reference::RestrictedOpen;
+  o.second_order = SecondOrder::Off;
+  const Result ref = run(m, "def2-svp", o);
+  REQUIRE(ref.converged);
+  o.level_shift = 0.5;
+  const Result r = run(m, "def2-svp", o);
+  REQUIRE(r.converged);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-8);
+}
+
+TEST_CASE("solver: SOSCF steps that raise the energy are halved once, then SOSCF gives up (noisy perturbation)") {
+  // a perturbation of fresh random numbers (energy and Fock matrix, 1e-3) at every evaluation: a quasi-Newton step
+  // cannot be told from noise, its energy rises about half the time
+  const Result clean = run(water(), "sto-3g", tight());
+  REQUIRE(clean.converged);
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto}) {
+    Options o = tight();
+    o.soscf = true;
+    o.soscf_start = 1e3;
+    o.second_order = so;
+    o.max_iterations = 60;
+    SCF scf(water(), load_basis(water(), "sto-3g"), o);
+    std::mt19937 rng(11);
+    constexpr double amp = 1e-3;
+    scf.add_perturbation(callback_perturbation([&](const Matrix&, Matrix& F) {
+      std::uniform_real_distribution<double> u(-1, 1);
+      for (std::size_t i = 0; i < F.rows; ++i)
+        for (std::size_t j = 0; j <= i; ++j) F(i, j) = F(j, i) = amp * u(rng);
+      return amp * u(rng);
+    }), 1.0);
+    int qn = 0, left = 0;
+    bool prev_qn = false;
+    scf.set_iteration_callback([&](const IterationInfo& i) {
+      qn += i.soscf;
+      left += prev_qn && !i.soscf;
+      prev_qn = i.soscf;
+    });
+    const Result r = scf.run();
+    CAPTURE(so == SecondOrder::Auto);
+    MESSAGE("quasi-Newton iterations ", qn, ", exits from SOSCF ", left, ", iterations ", r.iterations);
+    CHECK(qn > 0);
+    CHECK(left >= 1);
+    CHECK(std::isfinite(r.energy));
+    CHECK(std::abs(r.energy - clean.energy) < 20 * amp);
+  }
+}
+TEST_CASE("solver: SOSCF from the first iteration with a level shift on the core guess reaches the DIIS energy") {
+  // the hand-over to SOSCF comes at the level-shifted first iteration: the quasi-Newton step is scaled into its radius
+  const Molecule m = make_mol({{9, {0, 0, 0}}, {1, {0, 0, 0.917}}});
+  const Result ref = run(m, "def2-tzvp", tight());
+  REQUIRE(ref.converged);
+  Options o = tight();
+  o.guess = Guess::Core;
+  o.soscf = true;
+  o.soscf_start = 1e3;
+  o.level_shift = 1.0;
+  o.second_order = SecondOrder::Off;
+  SCF scf(m, load_basis(m, "def2-tzvp"), o);
+  int qn = 0;
+  scf.set_iteration_callback([&](const IterationInfo& i) { qn += i.soscf; });
+  const Result r = scf.run();
+  CHECK(qn > 0);
+  REQUIRE(r.converged);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-7);
 }

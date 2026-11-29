@@ -338,3 +338,48 @@ TEST_CASE("dft: occ reference energies, RI-J, water def2-SVP, lda/pbe/blyp/tpss"
 TEST_CASE("slow-dft: reference energies against occ_dft.json, RI-J (all 40 fine-grid entries)") {
   CHECK(compare_occ(false) == 40);
 }
+
+TEST_CASE("dft: lebedev refuses a point count without a rule, with the count in the message") {
+  for (int n : {0, 1, 51, 111, 1455, -50}) {
+    CAPTURE(n);
+    CHECK_THROWS_WITH_AS(dft::lebedev(n), ("lebedev: no rule with " + std::to_string(n) + " points").c_str(), std::invalid_argument);
+  }
+  CHECK(dft::lebedev(110).size() == 440);  // a valid one right after the failures
+}
+
+TEST_CASE("dft: XC response to a zero density change is exactly zero (meta-GGA shortcut) and bad spin counts are refused") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::size_t n = r.wfn.D[0].rows;
+  for (const char* method : {"r2scan", "tpss", "pbe"})  // the first two take the central-difference branch
+    for (int ns : {1, 2}) {
+      CAPTURE(method);
+      CAPTURE(ns);
+      std::vector<Matrix> D(ns, r.wfn.D[0]), dD(ns, Matrix(n, n)), dV(5, Matrix(2, 2));
+      dft::XC xc(mol, basis, method, 2, 1, 0);
+      std::vector<Matrix> V;
+      xc.evaluate(D, V);
+      const double nel = xc.electrons();
+      xc.response(D, dD, dV);
+      REQUIRE(dV.size() == (std::size_t)ns);  // the stale 5 matrices of the caller are replaced
+      for (const Matrix& m : dV) {
+        REQUIRE(m.rows == n);
+        REQUIRE(m.cols == n);
+        CHECK(la::maxabs(m) == 0.0);
+      }
+      CHECK(xc.electrons() == nel);
+      // a nonzero change gives a nonzero response of the same shape
+      dD[0](0, 0) = 1e-3;
+      xc.response(D, dD, dV);
+      REQUIRE(dV.size() == (std::size_t)ns);
+      CHECK(la::maxabs(dV[0]) > 0.0);
+    }
+  dft::XC xc(mol, basis, "r2scan", 2, 1, 0);
+  std::vector<Matrix> V, dV, D3(3, r.wfn.D[0]), D1(1, r.wfn.D[0]), D2(2, Matrix(n, n));
+  xc.evaluate(D1, V);
+  CHECK_THROWS_AS(xc.response(D3, D3, dV), std::invalid_argument);
+  CHECK_THROWS_AS(xc.response(D1, D2, dV), std::invalid_argument);  // dD and D differ in spin count
+}

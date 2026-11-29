@@ -348,3 +348,327 @@ TEST_CASE("capi: iteration callback, eri_file, build counts") {
   CHECK(log.calls == calls);  // removed: not called by the second run
   std::filesystem::remove(file);
 }
+
+// ---- coverage of the argument checks, response callbacks and one-electron perturbations ---------------------------
+
+namespace {
+
+struct RespCtx {
+  double c = 0.3;
+  int e_calls = 0, r_calls = 0, dirty = 0, ret = 1;
+  std::size_t nbf = 0;
+};
+double resp_e(void* user, std::size_t, const double* D, double* F) {
+  auto& x = *static_cast<RespCtx*>(user);
+  ++x.e_calls;
+  F[0] = x.c * D[0];
+  return 0.5 * x.c * D[0] * D[0];
+}
+int resp_f(void* user, std::size_t nbf, const double*, const double* dD, double* F1) {
+  auto& x = *static_cast<RespCtx*>(user);
+  ++x.r_calls;
+  x.nbf = nbf;
+  for (std::size_t i = 0; i < nbf * nbf; ++i) x.dirty += F1[i] != 0.0;  // the library hands over a zeroed matrix
+  F1[0] = x.c * dD[0];
+  return x.ret;
+}
+double throw_std(void*, std::size_t, const double*, double*) { throw std::runtime_error("boom from callback"); }
+double throw_int(void*, std::size_t, const double*, double*) { throw 42; }
+
+std::string last() { return dusk_last_error(); }
+bool has(const char* frag) { return last().find(frag) != std::string::npos; }
+
+dusk_scf* finished_water(const char* basis = "sto-3g") {
+  dusk_scf* h = create(water(), basis);
+  REQUIRE(h);
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h, &o) == 0);
+  REQUIRE(dusk_run(h, nullptr) == 0);
+  return h;
+}
+
+}  // namespace
+
+TEST_CASE("capi: response callback is called with a zeroed F1; its energy equals the run without a response") {
+  const auto mol = water();
+  double e[3];
+  RespCtx ctx[3];
+  for (int k = 0; k < 3; ++k) {  // 0: no response, 1: response, 2: response that answers "not available"
+    ctx[k].ret = k == 2 ? 0 : 1;
+    Handle h{create(mol, "sto-3g")};
+    REQUIRE(h.p);
+    dusk_options o = tight_c(false);
+    o.second_order = DUSK_SECOND_ORDER_ON;
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    const ptrdiff_t idx = k == 0 ? dusk_add_callback(h.p, resp_e, &ctx[k], 1.0)
+                                 : dusk_add_callback_response(h.p, resp_e, resp_f, &ctx[k], 1.0);
+    CHECK(idx == 0);
+    dusk_result r;
+    r.struct_size = sizeof r;
+    REQUIRE(dusk_run(h.p, &r) == 0);
+    e[k] = r.energy;
+    CAPTURE(k);
+    CHECK(ctx[k].e_calls > 0);
+    if (k > 0) CHECK(ctx[k].r_calls > 0);
+    if (k == 0) CHECK(ctx[k].r_calls == 0);
+    CHECK(ctx[k].dirty == 0);
+    if (k > 0) CHECK(ctx[k].nbf == 7);
+  }
+  CHECK(std::abs(e[1] - e[0]) < 1e-9);
+  CHECK(std::abs(e[2] - e[0]) < 1e-9);
+  // NULL function pointers
+  Handle h{create(mol, "sto-3g")};
+  CHECK(dusk_add_callback(h.p, nullptr, nullptr, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("null callback"));
+  CHECK(dusk_add_callback_response(h.p, nullptr, resp_f, nullptr, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_add_callback_response(nullptr, resp_e, resp_f, nullptr, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("null pointer"));
+}
+
+TEST_CASE("capi: one-electron perturbation V = S shifts the energy by strength * N and keeps the orbitals") {
+  const auto mol = water();
+  Handle h0{finished_water()};
+  dusk_result r0;
+  r0.struct_size = sizeof r0;
+  REQUIRE(dusk_run(h0.p, &r0) == 0);
+  const std::vector<double> S = get(h0.p, DUSK_Q_OVERLAP, 0, 49), C0 = get(h0.p, DUSK_Q_C, 0, 49);
+
+  Handle h{create(mol, "sto-3g")};
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  CHECK(dusk_add_one_electron(h.p, S.data(), S.size(), 0.3) == 0);
+  dusk_result r;
+  r.struct_size = sizeof r;
+  REQUIRE(dusk_run(h.p, &r) == 0);
+  CHECK(std::abs(r.energy - (r0.energy + 0.3 * 10)) < 1e-9);  // Tr(D S) = 10 electrons
+  const std::vector<double> C = get(h.p, DUSK_Q_C, 0, 49);
+  double dc = 0;  // same orbitals up to a sign per MO
+  for (int j = 0; j < 7; ++j) {
+    double plus = 0, minus = 0;
+    for (int i = 0; i < 7; ++i)
+      plus = std::max(plus, std::abs(C[i * 7 + j] - C0[i * 7 + j])), minus = std::max(minus, std::abs(C[i * 7 + j] + C0[i * 7 + j]));
+    dc = std::max(dc, std::min(plus, minus));
+  }
+  CHECK(dc < 1e-6);
+  // second perturbation gets index 1; bad lengths and NULL are refused and add nothing
+  CHECK(dusk_add_one_electron(h.p, S.data(), S.size(), 0.0) == 1);
+  CHECK(dusk_add_one_electron(h.p, S.data(), S.size() - 1, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("nbf*nbf"));
+  CHECK(dusk_add_one_electron(h.p, nullptr, 49, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_add_one_electron(nullptr, S.data(), 49, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_set_strength(h.p, 2, 1.0) == DUSK_ERR_INVALID_ARGUMENT);  // still only two perturbations
+}
+
+TEST_CASE("capi: electric field about an origin equals the C++ API; NULL field and bad point charges are refused") {
+  const Molecule mol = make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.97}}}, -1, 1);  // charged: the origin matters
+  const double field[3] = {0, 0.3, 1}, origin[3] = {0.1, 0.2, 0.3};
+  double e[2];
+  for (int k = 0; k < 2; ++k) {
+    Handle h{create(mol, "sto-3g")};
+    REQUIRE(h.p);
+    const dusk_options o = tight_c(false);
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    REQUIRE(dusk_add_electric_field(h.p, field, k ? origin : nullptr, 0.05) == 0);
+    dusk_result r;
+    r.struct_size = sizeof r;
+    REQUIRE(dusk_run(h.p, &r) == 0);
+    e[k] = r.energy;
+  }
+  SCF scf(mol, load_basis(mol, "sto-3g"), tight());
+  scf.add_perturbation(electric_field(scf, {0, 0.3, 1}, {0.1, 0.2, 0.3}), 0.05);
+  CHECK(std::abs(e[1] - scf.run().energy) < 1e-10);
+  CHECK(std::abs(e[1] - e[0]) > 1e-4);
+
+  Handle h{create(mol, "sto-3g")};
+  CHECK(dusk_add_electric_field(h.p, nullptr, origin, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("field is NULL"));
+  const double q = 1.0, xyz[3] = {0, 0, 5};
+  CHECK(dusk_add_point_charges(h.p, 0, &q, xyz, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("ncharge must be > 0"));
+  CHECK(dusk_add_point_charges(h.p, 1, nullptr, xyz, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_add_point_charges(h.p, 1, &q, nullptr, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_add_point_charges(nullptr, 1, &q, xyz, 1.0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_add_point_charges(h.p, 1, &q, xyz, 1.0) == 0);  // none of the refused calls left a perturbation behind
+}
+
+TEST_CASE("capi: dusk_create and dusk_create_shells refuse NULL arguments and empty shells, each with its message") {
+  const int Z[3] = {8, 1, 1};
+  const double xyz[9] = {0, 0, 0.2, 0, 1.4, -0.9, 0, -1.4, -0.9};
+  CHECK(dusk_create(0, Z, xyz, 0, 1, "sto-3g", nullptr) == nullptr);
+  CHECK(has("natom must be > 0"));
+  CHECK(dusk_create(3, nullptr, xyz, 0, 1, "sto-3g", nullptr) == nullptr);
+  CHECK(dusk_create(3, Z, nullptr, 0, 1, "sto-3g", nullptr) == nullptr);
+  CHECK(dusk_create(3, Z, xyz, 0, 1, nullptr, nullptr) == nullptr);
+  CHECK(dusk_create(3, Z, xyz, 0, 1, "sto-3g", "no-such-aux") == nullptr);
+  CHECK(std::strlen(dusk_last_error()) > 0);
+
+  const FlatShells orb = flat(water(), "sto-3g");
+  const dusk_shells ok = orb.view();
+  CHECK(dusk_create_shells(0, Z, xyz, 0, 1, &ok, nullptr) == nullptr);
+  CHECK(has("natom must be > 0"));
+  CHECK(dusk_create_shells(3, nullptr, xyz, 0, 1, &ok, nullptr) == nullptr);
+  CHECK(dusk_create_shells(3, Z, nullptr, 0, 1, &ok, nullptr) == nullptr);
+  CHECK(dusk_create_shells(3, Z, xyz, 0, 1, nullptr, nullptr) == nullptr);
+  // every field of dusk_shells in turn, for the orbital basis and for the auxiliary one
+  for (int which = 0; which < 6; ++which)
+    for (int aux = 0; aux < 2; ++aux) {
+      dusk_shells s = ok;
+      switch (which) {
+        case 0: s.nshell = 0; break;
+        case 1: s.atom = nullptr; break;
+        case 2: s.l = nullptr; break;
+        case 3: s.nprim = nullptr; break;
+        case 4: s.exponents = nullptr; break;
+        case 5: s.coefficients = nullptr; break;
+      }
+      CAPTURE(which);
+      CAPTURE(aux);
+      dusk_scf* h = dusk_create_shells(3, Z, xyz, 0, 1, aux ? &ok : &s, aux ? &s : nullptr);
+      CHECK(h == nullptr);
+      CHECK(has("dusk_shells: nshell must be > 0 and no array may be NULL"));
+      dusk_destroy(h);
+    }
+  FlatShells neg = orb;
+  neg.atom[0] = -1;
+  dusk_shells nv = neg.view();
+  CHECK(dusk_create_shells(3, Z, xyz, 0, 1, &nv, nullptr) == nullptr);
+  CHECK(has("on atom -1"));
+  FlatShells np0 = orb;
+  np0.nprim[1] = 0;
+  nv = np0.view();
+  CHECK(dusk_create_shells(3, Z, xyz, 0, 1, &nv, nullptr) == nullptr);
+  CHECK(has("shell 1 has no primitive"));
+}
+
+TEST_CASE("capi: dusk_set_ecp, dusk_set_options and dusk_get_dims argument checks") {
+  Handle h{create(water(), "sto-3g")};
+  REQUIRE(h.p);
+  CHECK(dusk_set_ecp(h.p, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(has("null ECP name"));
+  CHECK(dusk_set_ecp(nullptr, "def2-svp") == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_set_ecp(h.p, "def2-svp") == 0);  // no atom of water has an ECP: 0 atoms changed
+  CHECK(dusk_set_ecp(h.p, "no-such-ecp") == DUSK_ERR_FAILED);
+  CHECK(std::strlen(dusk_last_error()) > 0);
+
+  // a rejected enum leaves the live options untouched: max_iterations = 1 from the first call still holds
+  dusk_options one = tight_c(false);
+  one.max_iterations = 1;
+  REQUIRE(dusk_set_options(h.p, &one) == 0);
+  struct Bad {
+    int dusk_options::*field;
+    int value;
+    const char* what;
+  };
+  const Bad bad[] = {{&dusk_options::reference, 3, "reference"}, {&dusk_options::reference, -1, "reference"},
+                     {&dusk_options::jk, 4, "jk"},               {&dusk_options::guess, 4, "guess"},
+                     {&dusk_options::second_order, 3, "second_order"}};
+  for (const Bad& b : bad) {
+    dusk_options o = tight_c(false);
+    o.*(b.field) = b.value;
+    CAPTURE(b.what);
+    CHECK(dusk_set_options(h.p, &o) == DUSK_ERR_INVALID_ARGUMENT);
+    CHECK(last() == std::string("invalid ") + b.what);
+  }
+  CHECK(dusk_set_options(h.p, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_options_default(nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  dusk_result r;
+  r.struct_size = sizeof r;
+  CHECK(dusk_run(h.p, &r) == DUSK_NOT_CONVERGED);  // the documented return 1; result still filled
+  CHECK(r.converged == 0);
+  CHECK(r.iterations == 1);
+  CHECK(std::isfinite(r.energy));
+
+  // get_dims: nbf needs no run, the others do; every output pointer is optional
+  Handle g{create(water(), "sto-3g")};
+  std::size_t nbf = 0, nmo = 0;
+  int na = -1, nb = -1;
+  CHECK(dusk_get_dims(g.p, &nbf, nullptr, nullptr, nullptr) == 0);
+  CHECK(nbf == 7);
+  CHECK(dusk_get_dims(g.p, nullptr, nullptr, nullptr, nullptr) == 0);
+  CHECK(dusk_get_dims(g.p, &nbf, &nmo, &na, &nb) == DUSK_ERR_NO_RESULT);
+  CHECK(has("no finished run"));
+  CHECK(dusk_get_dims(g.p, nullptr, nullptr, &na, nullptr) == DUSK_ERR_NO_RESULT);
+  CHECK(nmo == 0);
+  CHECK(na == -1);
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(g.p, &o) == 0);
+  REQUIRE(dusk_run(g.p, nullptr) == 0);
+  nmo = 99, na = 99, nb = 99;
+  CHECK(dusk_get_dims(g.p, nullptr, &nmo, nullptr, nullptr) == 0);
+  CHECK(nmo == 7);
+  CHECK(dusk_get_dims(g.p, nullptr, nullptr, &na, nullptr) == 0);
+  CHECK(na == 5);
+  CHECK(dusk_get_dims(g.p, nullptr, nullptr, nullptr, &nb) == 0);
+  CHECK(nb == 5);
+}
+
+TEST_CASE("capi: dusk_get_matrix argument checks write nothing") {
+  Handle g{create(water(), "sto-3g")};
+  std::vector<double> buf(49, -777.0);
+  // before a run: the overlap is available, quantities of the wavefunction are not (also an unknown quantity: result first)
+  CHECK(dusk_get_matrix(g.p, DUSK_Q_OVERLAP, 0, buf.data(), 49) == 0);
+  CHECK(buf[0] != -777.0);
+  std::fill(buf.begin(), buf.end(), -777.0);
+  CHECK(dusk_get_matrix(g.p, DUSK_Q_C, 0, buf.data(), 49) == DUSK_ERR_NO_RESULT);
+  CHECK(dusk_get_matrix(g.p, (dusk_quantity)99, 0, buf.data(), 49) == DUSK_ERR_NO_RESULT);
+  const dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(g.p, &o) == 0);
+  REQUIRE(dusk_run(g.p, nullptr) == 0);
+  for (int spin : {-1, 2}) {
+    CHECK(dusk_get_matrix(g.p, DUSK_Q_D, spin, buf.data(), 49) == DUSK_ERR_INVALID_ARGUMENT);
+    CHECK(has("spin must be 0 or 1"));
+  }
+  CHECK(dusk_get_matrix(g.p, (dusk_quantity)99, 0, buf.data(), 49) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(last() == "unknown quantity");
+  CHECK(dusk_get_matrix(g.p, (dusk_quantity)-1, 0, buf.data(), 49) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(dusk_get_matrix(g.p, DUSK_Q_OVERLAP, 0, nullptr, 49) == DUSK_ERR_BUFFER_TOO_SMALL);  // NULL out
+  CHECK(has("need 49 doubles"));
+  CHECK(dusk_get_matrix(g.p, DUSK_Q_EPS, 0, buf.data(), 6) == DUSK_ERR_BUFFER_TOO_SMALL);
+  CHECK(has("need 7 doubles"));
+  for (double x : buf) CHECK(x == -777.0);
+  // a restricted wavefunction: spin 1 returns the alpha quantities
+  const auto a = get(g.p, DUSK_Q_C, 0, 49), b = get(g.p, DUSK_Q_C, 1, 49);
+  CHECK(a == b);
+  // exactly the needed capacity works
+  CHECK(dusk_get_matrix(g.p, DUSK_Q_EPS, 0, buf.data(), 7) == 0);
+  CHECK(buf[8] == -777.0);
+}
+
+TEST_CASE("capi: exceptions of every type in a callback come back as DUSK_ERR_FAILED") {
+  for (int k = 0; k < 2; ++k) {
+    Handle h{create(water(), "sto-3g")};
+    REQUIRE(h.p);
+    const dusk_options o = tight_c(false);
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    REQUIRE(dusk_add_callback(h.p, k ? throw_int : throw_std, nullptr, 1.0) == 0);
+    CAPTURE(k);
+    CHECK(dusk_run(h.p, nullptr) == DUSK_ERR_FAILED);
+    CHECK(last() == (k ? "unknown exception" : "boom from callback"));
+    std::size_t nmo;
+    CHECK(dusk_get_dims(h.p, nullptr, &nmo, nullptr, nullptr) == DUSK_ERR_NO_RESULT);  // the failed run left no result
+  }
+}
+
+TEST_CASE("capi: output files and guess from: NULL path, no result, unwritable path, unfinished other") {
+  const auto dir = std::filesystem::temp_directory_path();
+  const std::string ok = (dir / "dusk_capi_args.molden").string();
+  const std::string nodir = (dir / "dusk_no_such_dir" / "x.molden").string();
+  Handle g{create(water(), "sto-3g")};
+  CHECK(dusk_write_molden(g.p, ok.c_str()) == DUSK_ERR_NO_RESULT);
+  CHECK(dusk_write_json(g.p, ok.c_str(), 0) == DUSK_ERR_NO_RESULT);
+  CHECK(dusk_set_guess_from(g.p, g.p) == DUSK_ERR_NO_RESULT);  // other has not run
+  CHECK(has("no finished run"));
+  CHECK(dusk_set_guess_from(g.p, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  Handle h{finished_water()};
+  CHECK(dusk_write_molden(h.p, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(last() == "path is NULL");
+  CHECK(dusk_write_json(h.p, nullptr, 0) == DUSK_ERR_INVALID_ARGUMENT);
+  CHECK(last() == "path is NULL");
+  CHECK(dusk_write_molden(h.p, nodir.c_str()) == DUSK_ERR_FAILED);
+  CHECK(has("cannot write"));
+  CHECK(dusk_write_json(h.p, nodir.c_str(), 1) == DUSK_ERR_FAILED);
+  CHECK(!std::filesystem::exists(nodir));
+  CHECK(dusk_set_iteration_callback(nullptr, iter_c, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
+  // a handle that has run is a valid guess source for a run in the same basis
+  CHECK(dusk_set_guess_from(g.p, h.p) == 0);
+}

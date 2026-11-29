@@ -472,3 +472,45 @@ TEST_CASE("perturbation: JSON output") {
   } else
     MESSAGE("python not on PATH: JSON checked structurally only");
 }
+
+TEST_CASE("perturbation: write_molden refuses a non-spherical or non-unit-normalised basis and shells out of atom order") {
+  bite::Shell s;
+  s.l = 0, s.exponents = {1.0}, s.coefficients = {1.0}, s.atom = 0;
+  Molecule mol;
+  mol.atoms.push_back({1, {0, 0, 0}});
+  mol.atoms.push_back({1, {0, 0, 1.4}});
+  Wavefunction w;
+  w.nbf = w.nmo = 2;
+  w.C[0] = Matrix(2, 2);
+  w.eps[0].assign(2, 0.0);
+
+  // basis kinds the file format cannot hold: refused before the file is opened
+  struct Kind {
+    bite::Angular a;
+    bite::Normalization n;
+  };
+  for (const Kind k : {Kind{bite::Angular::Cartesian, bite::Normalization::Unit}, Kind{bite::Angular::Spherical, bite::Normalization::Primitive},
+                       Kind{bite::Angular::Spherical, bite::Normalization::Raw}}) {
+    const auto file = tmp("dusk_kind.molden");
+    std::filesystem::remove(file);
+    bite::Shell s1 = s;
+    s1.atom = 1;
+    const bite::Basis b({s, s1}, k.a, k.n);
+    CHECK_THROWS_WITH_AS(write_molden(file, mol, b, w), "write_molden: needs a spherical basis with Normalization::Unit", std::invalid_argument);
+    CHECK(!std::filesystem::exists(file));
+  }
+
+  // shells not in atom order, and a shell on an atom the molecule does not have
+  bite::Shell s1 = s, s2 = s;
+  s1.atom = 1, s2.atom = 0;
+  const bite::Basis back({s1, s2}, bite::Angular::Spherical);
+  CHECK_THROWS_WITH_AS(write_molden(tmp("dusk_back.molden"), mol, back, w), "write_molden: shells must be ordered by atom", std::invalid_argument);
+  bite::Shell s3 = s;
+  s3.atom = 2;
+  const bite::Basis outside({s, s3}, bite::Angular::Spherical);
+  CHECK_THROWS_WITH_AS(write_molden(tmp("dusk_out.molden"), mol, outside, w), "write_molden: shells must be ordered by atom", std::invalid_argument);
+  // the same shells in atom order are written
+  const bite::Basis fine({s, s1}, bite::Angular::Spherical);
+  write_molden(tmp("dusk_fine.molden"), mol, fine, w);
+  CHECK(std::filesystem::file_size(tmp("dusk_fine.molden")) > 0);
+}

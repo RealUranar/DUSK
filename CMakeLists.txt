@@ -5,24 +5,33 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(DUSK_BUILD_TESTS "Build tests" ON)
+# As a subproject (add_subdirectory from NoSpherA2) only the library is built by default.
+option(DUSK_BUILD_TESTS "Build tests" ${PROJECT_IS_TOP_LEVEL})
+option(DUSK_BUILD_PROGRAMS "Build the example and benchmark programs" ${PROJECT_IS_TOP_LEVEL})
 option(DUSK_WITH_LIBXC "Build libxc (FetchContent) and link it" ON)
-set(DUSK_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromamba env prefix (MKL, Intel OpenMP)")
+# for a parent that ships an executable without this source tree: install this directory, then set_basis_directory()
+set(DUSK_BASIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data/basis" CACHE INTERNAL "DUSK's basis set directory")
 
-# bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
-# through bite::bite; point it at our env instead of the path it was built with.
-if(WIN32)
-  set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+if(TARGET bite::bite)
+  # the parent added BITE's source tree before this one: MKL, OpenMP and the C runtime are the parent's choice
+  set(bite_BLAS "${BITE_BLAS}")
 else()
-  set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+  set(DUSK_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromamba env prefix (MKL, Intel OpenMP)")
+  # bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
+  # through bite::bite; point it at our env instead of the path it was built with.
+  if(WIN32)
+    set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+  else()
+    set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+  endif()
+  set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
+  if(NOT EXISTS "${DUSK_BITE_PREFIX}")
+    # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
+    # remove when bite has a proper shared install location
+    set(DUSK_BITE_PREFIX "D:/Claude_SCF/extern/bite" CACHE PATH "bite install prefix" FORCE)
+  endif()
+  find_package(bite CONFIG REQUIRED PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
 endif()
-set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
-if(NOT EXISTS "${DUSK_BITE_PREFIX}")
-  # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
-  # remove when bite has a proper shared install location
-  set(DUSK_BITE_PREFIX "D:/Claude_SCF/extern/bite" CACHE PATH "bite install prefix" FORCE)
-endif()
-find_package(bite CONFIG REQUIRED PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
 
 # glob: several agents add files at the same time; a list here would be a merge point
 file(GLOB_RECURSE DUSK_SOURCES CONFIGURE_DEPENDS src/*.cpp)
@@ -79,6 +88,7 @@ elseif(DUSK_WITH_LIBXC)
   target_compile_definitions(dusk PUBLIC DUSK_WITH_LIBXC=1)
 endif()
 
+if(DUSK_BUILD_PROGRAMS)
 add_executable(run_scf examples/run_scf.cpp)
 target_link_libraries(run_scf PRIVATE dusk::dusk)
 add_executable(field_scan examples/field_scan.cpp)
@@ -108,6 +118,7 @@ if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
   add_custom_command(TARGET c_api_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:c_api_demo>")
 endif()
+endif()  # DUSK_BUILD_PROGRAMS
 
 if(DUSK_BUILD_TESTS)
   enable_testing()

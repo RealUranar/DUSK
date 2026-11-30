@@ -49,7 +49,12 @@ molecules, tested, no tuning:
    next items use. DONE 2026-11-30 (`include/dusk/mp2.hpp`, `src/post/`, tests "mp2: ..."): total energies of water,
    CH3 and OH (def2-SVP, with and without a frozen core) equal pyscf's to all 10 printed decimals; the dipole of
    the relaxed density equals dE/dF to 1e-9 a.u. Everything in memory with plain loops (`shortcut:` comments).
-2. CCSD energy and unrelaxed density, then (T); MP3, MP4(SDQ), MP4 densities. After 1.
+2. CCSD energy, (T) energy and the unrelaxed CCSD density (Lambda): DONE 2026-11-30 (`include/dusk/cc.hpp`,
+   `src/post/cc.cpp`, `src/post/tape.hpp`, tests "cc: ..."): water and OH in def2-SVP against pyscf, energies
+   within 4e-11 Eh, dipoles of the density within 3e-9 a.u. The Lambda equations and the density come from
+   reverse-mode differentiation of the CCSD Lagrangian (`tape.hpp`), not from separately typed equations.
+   STILL OPEN here: a (T) density, MP3 / MP4(SDQ) / MP4 densities (reference: ORCA AutoCI, pyscf has none), a
+   frozen-core density check, relaxed CC densities (not asked for).
 3. The SCF settings of the XCW input: mostly covered already (NoSpherA2 session, 2026-11-30). Its backend maps
    damp, shift, diis_damping and diis_shift to `Options::damping`, `level_shift`, `damping_off` and
    `level_shift_off`; the presets slow/normal/fast_conv only set those. Missing in DUSK: `hessian_df_basis`

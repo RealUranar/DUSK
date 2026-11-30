@@ -107,6 +107,19 @@ Coverage: `tools\coverage.ps1` (preset `win-clang-cov`, llvm-cov) runs the whole
 the tests of that day), the 20 unreached lines and every reached line with a branch side never taken are
 listed there. Branch sides are less complete (`scf.cpp` 667 of 734, `trah.cpp` 341 of 382).
 
+## Correlated methods (`src/post/`, since 2026-11-30)
+
+Basic versions for NoSpherA2 (list and order: `docs/TODO.md`, first section): everything in memory, plain loops
+or one gemm, small molecules only; RHF and UHF references with exact integrals (DFT, RI and ROHF are refused).
+- `dusk::mp2` (`include/dusk/mp2.hpp`): energy, unrelaxed and relaxed (Z-vector) density, frozen core.
+- `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. One spin-orbital code path; the
+  Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
+- `src/post/mo_integrals.*`: AO to MO transformation of BITE's `coulomb_4c`, all nmo^4 in memory.
+- Verified against pyscf 2.15.1 (water, CH3, OH, def2-SVP): MP2 totals to 10 decimals, CCSD and (T) within
+  4e-11 Eh, dipole of the CCSD density within 3e-9 a.u.; relaxed MP2 density and (for HeH+) the CCSD density
+  against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
+  15/15 (run by the agent that wrote the code); macOS not run with these.
+
 ## What is verified (numbers are differences DUSK minus reference)
 
 - Against pyscf and ORCA (53 cases, `docs/crosscheck.md`, asserted by the test "reference: pyscf and ORCA ..."):

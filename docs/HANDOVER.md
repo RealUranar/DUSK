@@ -19,8 +19,11 @@ State of the branches on 2026-11-30:
   newer BITE makes the SCF faster at 23 threads: sucrose 2 to 5 %, direct RI-K 12 %, gly15 4 % (HF) and 16 % (PBE)
   (B tensor, stored contraction, XC; `docs/performance-cluster.md`, section 5). Passing the derivative order to `ao_shell_radii` cost 2 to 5 % and was not taken. The Windows
   install of BITE is still the old commit.
-- The second checkout `D:\Claude_SCF_wt\nosphera2-solver` is detached at `main`; it holds the Windows builds of
-  2026-11-29 (among them the coverage build). The dead branch `rik-pairs` is deleted; BITE removed
+- BITE on GitHub is 0265d29 since 2026-11-30 (38a2474 minus old internal paths). The same DUSK code passes 14/14
+  against it on Linux with MKL (cluster head node, 16 threads, 2026-11-30; `~/source/dusk-linux/bite-install-0265d29`,
+  build directory `dusk-ns2/build/b0265`). Not tested on Windows, with OpenBLAS or on macOS.
+- The second checkout `D:\Claude_SCF_wt\nosphera2-solver` was removed on 2026-11-30 (with it the coverage build:
+  `tools\coverage.ps1` builds it again). The dead branch `rik-pairs` is deleted; BITE removed
   `half_transform_pairs`.
 - "jk: Options::eri_file ..." writes the fixed name `dusk_test_eri.bin` in the temporary directory: two test runs
   at the same time on one machine can fail each other (seen once, cluster job 1950057).

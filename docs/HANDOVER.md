@@ -61,12 +61,23 @@ See README "Build". Things that are machine-specific and will bite:
   built on the AKL cluster in `~/source/dusk-linux` and passes 14/14 on a compute node (job script in
   `/work/akkleemiss/lukas/agent-work/dusk/2026-11-28_linux-tests`). LAPACK goes through the Fortran symbols
   (`src/core/blas.hpp`, no LAPACKE; the wrappers copy into 64-byte aligned memory because MKL is bit-identical
-  from run to run only then), one code path for MKL, OpenBLAS and Accelerate. macOS is set up for Accelerate
-  (`BITE_BLAS=ACCELERATE`) and has never been built. Without BLAS in BITE (`BITE_BLAS=NONE`) DUSK links
+  from run to run only then), one code path for MKL, OpenBLAS and Accelerate. macOS with Accelerate
+  (`BITE_BLAS=ACCELERATE`) was built for the first time on 2026-11-30 on the AKL Mac (Apple M2, macOS 27.2,
+  Apple clang 21, Homebrew cmake and libomp, BITE 0265d29, DUSK 3f91dd2): 0 warnings, 14/14 at 4 threads, ctest
+  585 s, nothing had to be changed. It lives in `~/agent-work/dusk` there (`ssh AKL_MAC`, Florian's account: stay
+  in that folder, `nice`, at most 4 threads; `bash mac_run.sh [ctest arguments]` builds and tests, summary in
+  `result.txt`). That run used the system toolchain with `-DOpenMP_ROOT=/opt/homebrew/opt/libomp`, not the
+  micromamba one of `tools/build.sh`, whose macOS branch is still untested. Without BLAS in BITE (`BITE_BLAS=NONE`) DUSK links
   conda-forge's OpenBLAS; that configuration passes 14/14 on Linux (OpenBLAS's thread-count setter is not thread-safe: `src/core/blas.hpp` skips it inside parallel
   regions), macOS itself only runs in CI. BITE's own `BITE_BLAS=OPENBLAS` fails to configure with conda-forge's
   OpenBLAS (no `OpenBLAS::OpenBLAS` target). The CI is manual-only and has never run (`docs/TODO.md`).
   The bench driver `bench/run_bench.py` is still Windows-only; the bench binaries build everywhere.
+- As a subproject (2026-11-30, for NoSpherA2, which plans DUSK and BITE as git submodules): after the parent's
+  `add_subdirectory(bite)`, `add_subdirectory(dusk)` uses that `bite::bite` and BITE's `BITE_BLAS`, builds only
+  the library (`DUSK_BUILD_TESTS` and `DUSK_BUILD_PROGRAMS` default to off there), reuses a parent's `xc` target
+  and exports `DUSK_BASIS_DIR`. Tested on Linux with a two-line parent project (run files in
+  `/home/lukas/agent-work/dusk/2026-11-30_subproject` on AKL007); not tested on Windows, on macOS, with /MT or
+  with a parent that brings its own MKL and libxc.
 - No licence file yet: the licence of DUSK (and BITE) is undecided.
 
 ## Tests

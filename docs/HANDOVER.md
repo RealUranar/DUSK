@@ -46,11 +46,13 @@ About 9-10k lines of C++.
 
 ## Building on a fresh machine
 
-See README "Build". Things that are machine-specific and will bite:
+See `docs/building.md` (the user-facing build guide; `README.md` and `docs/user-guide.md` are written for
+outside users since 2026-11-30, `examples/tour.cpp` compiles the guide's main examples). Things that are
+machine-specific and will bite:
 - `CMakePresets.json` hard-codes `D:/Claude_Integration/.mambaenv/...` (compiler, linker, Ninja, PATH).
 - `CMakeLists.txt` falls back to `D:/Claude_SCF/extern/bite` when `extern/bite` is missing (marked `shortcut:`; it
   exists so that git worktrees of the repository can build). `extern/` is git-ignored: BITE must be installed
-  there by hand (README step 1). After a BITE update: re-install, then rebuild DUSK (everything recompiles).
+  there by hand (`docs/building.md`). After a BITE update: re-install, then rebuild DUSK (everything recompiles).
 - BITE's installed package config points MKL at the environment it was built with; DUSK overrides `MKL_DIR` from
   `DUSK_ENV_PREFIX`. One MKL (static, LP64, intel_thread) and one OpenMP runtime (libiomp5md) per process; LLVM's
   `libomp.dll` must never be on the run-time PATH. The test executables get `libiomp5md.dll` copied next to them.
@@ -196,8 +198,8 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
 8. **Not implemented**, with what BITE already offers for it: nuclear gradients (`coulomb_4c_gradient`,
    3-centre and ECP gradients), X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
    functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
-   part), a shared-library build (the Python ctypes sketch in the README is untested), Fortran bindings,
-   Linux/macOS.
+   part), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
+   (`find_package(dusk)`).
 9. **Not verified**: def2-TZVP ECP numerics (only the data conversion was checked), a full SCF on a lanthanide,
    the meaning of the Molden `[Pseudo]` field as written, I2 PBE (+3.8e-5 vs occ, unexplained), unrestricted
    and density-fitted scans with the new second-order preconditioner, meta-GGA response other than r2SCAN,

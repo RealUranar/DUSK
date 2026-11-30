@@ -1,0 +1,160 @@
+# Building DUSK
+
+DUSK is a static C++20 library. It builds in two steps: first the integral library BITE, installed into
+`extern/bite` inside the DUSK checkout, then DUSK itself. libxc (the functionals) is downloaded and built by
+DUSK's CMake on the first configure, unless a parent project already provides it.
+
+## Requirements
+
+| | Linux x86-64 | macOS (Apple silicon) | Windows x64 |
+|---|---|---|---|
+| Compiler | clang (tested: clang 22) | Apple clang (tested: 21) | clang-cl (tested: 22) with the Visual Studio C++ tools (MSVC STL, Windows SDK) |
+| Build tools | CMake >= 3.25, Ninja | CMake >= 3.25, Ninja (Homebrew) | CMake >= 3.25, Ninja |
+| BLAS / LAPACK | Intel MKL, static LP64; or OpenBLAS | Accelerate (part of macOS) | Intel MKL, static LP64 |
+| OpenMP | Intel OpenMP (`libiomp5`) | Homebrew `libomp` | Intel OpenMP (`libiomp5md`) |
+| Other | BITE checkout; network on the first configure (libxc 6.2.2) | same | same |
+
+The tested platforms pass the whole test suite. Other compilers (gcc, MSVC's own `cl`) have not been tried.
+
+Only one OpenMP runtime and one BLAS may end up in a process. BITE's CMake package carries both (MKL, OpenMP flags
+and the runtime) to everything that links `bite::bite`, so DUSK and your program automatically use BITE's choice.
+On Windows, LLVM's `libomp.dll` must not be on the `PATH` at run time.
+
+## Linux and macOS: the script route
+
+`tools/build.sh` sets up a self-contained toolchain with micromamba (nothing is installed system-wide) and builds
+BITE and DUSK with it. It needs bash, curl and a BITE checkout.
+
+```bash
+git clone https://github.com/RealUranar/DUSK.git dusk
+git clone https://github.com/RealUranar/BITE.git bite        # private for now: needs access
+cd dusk
+tools/build.sh toolchain ~/dusk-tools ../bite   # once: clang, CMake, Ninja, MKL + Intel OpenMP into ~/dusk-tools
+tools/build.sh bite      ~/dusk-tools ../bite   # BITE into extern/bite (again after every BITE update)
+tools/build.sh dusk      ~/dusk-tools -L fast   # configure, build into build/release, run the fast tests
+```
+
+`JOBS=8` limits parallel compile jobs, `BUILD_DIR` changes the build directory, `CMAKE_ARGS` passes extra configure
+arguments. The macOS branch of the script (micromamba toolchain with Accelerate) has not been run yet; the manual
+route below is the tested one there.
+
+## Linux and macOS: by hand
+
+With a compiler, CMake, Ninja and a BLAS on the system:
+
+```bash
+# 1. BITE, installed into DUSK's extern/bite
+cmake -S bite -B bite/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DBITE_BLAS=MKL -DBITE_OPENMP=IOMP -DBITE_ENV_PREFIX=/path/to/mkl-prefix \
+      -DBITE_BUILD_TESTS=OFF -DBITE_BUILD_BENCH=OFF -DBITE_WITH_LIBCINT_REF=OFF
+cmake --build bite/build
+cmake --install bite/build --prefix dusk/extern/bite
+
+# 2. DUSK
+cmake -S dusk -B dusk/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDUSK_ENV_PREFIX=/path/to/mkl-prefix
+cmake --build dusk/build
+ctest --test-dir dusk/build -L fast
+```
+
+`/path/to/mkl-prefix` is a prefix with `lib/cmake/mkl` in it (a conda environment with `mkl-devel` and
+`intel-openmp`, or an oneAPI installation). On macOS, replace the BLAS and OpenMP arguments:
+
+```bash
+# BITE
+-DBITE_BLAS=ACCELERATE -DBITE_OPENMP=SYSTEM -DOpenMP_ROOT=/opt/homebrew/opt/libomp
+# DUSK
+-DOpenMP_ROOT=/opt/homebrew/opt/libomp
+```
+
+Without MKL on Linux: build BITE with `-DBITE_BLAS=NONE` and give DUSK an OpenBLAS that ships a CMake config
+(conda-forge's `openblas`), for example with `-DCMAKE_PREFIX_PATH=/path/to/openblas-prefix`.
+
+## Windows
+
+The development machine uses `tools\build.ps1` with the presets of `CMakePresets.json`. The presets name the
+paths of one particular toolchain installation (`D:/Claude_Integration/.mambaenv`); on any other machine put
+your own paths into a git-ignored `CMakeUserPresets.json`.
+
+1. Toolchain. BITE's bootstrap installs clang-cl, lld, Ninja, MKL and Intel OpenMP into `<BITE>\.mambaenv`:
+
+   ```powershell
+   cd <BITE>; cmake -P cmake/Bootstrap.cmake
+   ```
+
+2. BITE, installed into DUSK's `extern\bite`:
+
+   ```powershell
+   cd <BITE>; tools\build.ps1 -Preset win-clang-release -BuildDir build\dusk-install -CMakeArgs '-DBITE_BUILD_TESTS=OFF -DBITE_WITH_LIBCINT_REF=OFF'
+   ```
+
+   ```powershell
+   cmake --install <BITE>\build\dusk-install --prefix <DUSK>\extern\bite
+   ```
+
+3. A `CMakeUserPresets.json` in the DUSK checkout with presets that inherit `win-clang-release` (and
+   `win-clang-debug`) and set `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`, `CMAKE_LINKER`, `CMAKE_AR`,
+   `CMAKE_MAKE_PROGRAM`, `DUSK_ENV_PREFIX` and `PATH` to the matching files under `<BITE>\.mambaenv`
+   (`llvm\Library\bin` and `env`).
+
+4. DUSK (`tools\build.ps1` enters the Visual Studio environment itself):
+
+   ```powershell
+   cd <DUSK>; tools\build.ps1 -Preset local-release -Test
+   ```
+
+`-Test` runs the fast tests (about a minute), `-Slow` adds the long ones, `-Clean` wipes the build directory,
+`-CMakeArgs '...'` passes configure arguments. Presets: release, debug (uses `/MD`, because a `/MDd` build cannot
+link a release BITE), `asan`, `cov` (coverage, `tools\coverage.ps1`). The test executables get `libiomp5md.dll`
+copied next to them; your own programs need it next to the `.exe` or on the `PATH`.
+
+## CMake options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `DUSK_BUILD_TESTS` | ON at top level, OFF as a subproject | the doctest suite and its ctest entries |
+| `DUSK_BUILD_PROGRAMS` | ON at top level, OFF as a subproject | example and benchmark programs |
+| `DUSK_WITH_LIBXC` | ON | libxc 6.2.2 via FetchContent. Keep it ON: the DFT sources include libxc unconditionally, a build without it is not supported |
+| `DUSK_BITE_PREFIX` | `extern/bite` | where BITE was installed |
+| `DUSK_ENV_PREFIX` | (development machine path) | prefix holding MKL's CMake package (`lib/cmake/mkl`, Windows `Library/lib/cmake/mkl`) |
+
+Without network access, point FetchContent at an unpacked libxc 6.2.2 source:
+`-DFETCHCONTENT_SOURCE_DIR_LIBXC=/path/to/libxc-6.2.2`.
+
+## Using DUSK in your own CMake project
+
+As source trees next to each other (git submodules, for example): add BITE first, then DUSK, and link `dusk::dusk`.
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(myapp LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+
+set(BITE_BUILD_TESTS OFF CACHE BOOL "")
+set(BITE_WITH_LIBCINT_REF OFF CACHE BOOL "")
+add_subdirectory(external/bite EXCLUDE_FROM_ALL)   # BITE_BLAS / BITE_OPENMP chosen here apply to DUSK too
+add_subdirectory(external/dusk EXCLUDE_FROM_ALL)   # only the library; no tests, no programs
+
+add_executable(myapp main.cpp)
+target_link_libraries(myapp PRIVATE dusk::dusk)
+```
+
+In this mode DUSK reuses the parent's `bite::bite` target and BLAS choice and a parent's `xc` target if one exists.
+The variable `DUSK_BASIS_DIR` holds DUSK's basis set directory; a program that is shipped without the source tree
+installs that directory and calls `dusk::set_basis_directory()` (or sets the `DUSK_BASIS_DIR` environment
+variable) before loading a basis. Tested on Linux; not yet on Windows and macOS.
+
+Against an installed BITE instead: build DUSK as above with `-DDUSK_BITE_PREFIX=<install>` and
+`add_subdirectory(dusk)`. DUSK has no install rules of its own yet (no `find_package(dusk)`).
+
+## Tests
+
+```bash
+ctest --test-dir build -L fast          # about a minute on 16 threads
+ctest --test-dir build                  # everything, several minutes
+build/dusk_tests -tc="mp2*"             # one group of doctest cases directly
+```
+
+One ctest entry per test group (`unit`, `physics`, `reference`, `jk`, `dft`, `perturbation`, `convergence`, `capi`,
+`ecp`, `hard`, `mp2`, `cc`, ...). Do not run two ctest processes in the same build tree at the same time: one test
+writes a fixed temporary file. Reference values come from occ, ORCA and pyscf and are stored in `tests/ref/`;
+running the tests does not need those programs.

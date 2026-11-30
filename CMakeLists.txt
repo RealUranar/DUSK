@@ -93,6 +93,8 @@ add_executable(run_scf examples/run_scf.cpp)
 target_link_libraries(run_scf PRIVATE dusk::dusk)
 add_executable(field_scan examples/field_scan.cpp)
 target_link_libraries(field_scan PRIVATE dusk::dusk)
+add_executable(tour examples/tour.cpp)
+target_link_libraries(tour PRIVATE dusk::dusk)
 add_executable(dusk_bench bench/bench_scf.cpp)
 target_include_directories(dusk_bench PRIVATE src)
 target_link_libraries(dusk_bench PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
@@ -115,6 +117,8 @@ target_link_libraries(dft_vs_occ PRIVATE dusk::dusk)
 if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
   add_custom_command(TARGET run_scf POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:run_scf>")
+  add_custom_command(TARGET tour POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:tour>")
   add_custom_command(TARGET c_api_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:c_api_demo>")
 endif()

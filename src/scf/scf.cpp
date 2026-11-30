@@ -239,11 +239,10 @@ Result SCF::Impl::run() {
     Timer tm("fock_diag");
     Matrix Fl = Fs;
     if (shift != 0.0) {
-      // raise the virtual space: S - S P S, P = C_occ C_occ^T of the orbitals of the last diagonalisation (NoSpherA2:
-      // S C_v C_v^T S). The density D can be a damped mix, not idempotent; S - S D S then also shifts part of the occupied
-      // space and slows the convergence
-      const bool own = C[s].rows == n && C[s].cols >= (std::size_t)nocc[s] && nocc[s] > 0;
-      const Matrix SD = la::gemm(S, false, own ? occupied_density(C[s], nocc[s]) : D[s], false);
+      // raise the virtual space of the orbitals of the last diagonalisation: S - S P S, P = C_occ C_occ^T (NoSpherA2:
+      // S C_v C_v^T S). Never from the density: a damped D is a mix, not idempotent, and S - S D S would shift part of the
+      // occupied space as well. C exists from the guess on (its diagonalisation runs unshifted)
+      const Matrix SD = la::gemm(S, false, occupied_density(C[s], nocc[s]), false);
       la::axpy(Fl, shift, S);
       la::axpy(Fl, -shift, la::gemm(SD, false, S, false));
     }
@@ -256,7 +255,8 @@ Result SCF::Impl::run() {
     Timer tm("fock_diag");
     Matrix Fl = Fe;
     for (int s = 0; s < 2 && shift != 0.0; ++s) {
-      const Matrix SD = la::gemm(S, false, D[s], false);
+      // the virtual space of each spin in the shared orbitals of the last diagonalisation, not of the (damped) density
+      const Matrix SD = la::gemm(S, false, occupied_density(C[0], nocc[s]), false);
       la::axpy(Fl, 0.5 * shift, S);
       la::axpy(Fl, -0.5 * shift, la::gemm(SD, false, S, false));
     }

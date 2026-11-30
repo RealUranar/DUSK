@@ -18,7 +18,7 @@ double dot(const Vec& a, const Vec& b) {
 }  // namespace
 
 void Soscf::reset() {
-  s_.clear(), y_.clear(), g_.clear(), kappa_.clear(), C_.clear();
+  s_.clear(), y_.clear(), g_.clear(), h_.clear(), kappa_.clear(), C_.clear();
   E_ = gnorm_ = patience_g_ = 0;
   patience_it_ = rises_ = 0;
 }
@@ -26,19 +26,11 @@ void Soscf::reset() {
 Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::vector<Matrix>& F) {
   const bool stepped = !kappa_.empty();
   const double noise = std::max(kNoise, 1e-10 * std::abs(E));
-  if (stepped && E > E_ + noise) {
-    if (rises_++ == 0) {  // halved once from the orbitals the step left
-      for (double& k : kappa_) k *= 0.5;
-      C = trah_.rotate(C_, kappa_);
-      return Outcome::Halved;
-    }
-    C = C_;
-    return Outcome::GiveUp;
-  }
   Vec h;
-  const Vec g = trah_.gradient(C, F, &h);
-  gnorm_ = std::sqrt(dot(g, g));
-  if (stepped) {  // the curvature pair of the step just taken, if it has positive curvature
+  Vec g = trah_.gradient(C, F, &h);
+  // the curvature pair of the step just taken, whether the energy rose or not: the gradient at a rejected point measures
+  // the curvature the diagonal seed misses along that step (the two-electron part, large for a small gap)
+  if (stepped) {
     Vec y = g;
     for (std::size_t i = 0; i < y.size(); ++i) y[i] -= g_[i];
     const double sy = dot(kappa_, y);
@@ -47,9 +39,19 @@ Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::
       if (s_.size() > kMemory) s_.pop_front(), y_.pop_front();
     }
   }
+  if (stepped && E > E_ + noise) {
+    // rejected: back to the orbitals the step left and a new step from there with the pair just learned (NoSpherA2 halved
+    // the same step instead and dropped what the rejected point measured). A second rise in a row gives up
+    if (rises_++ > 0) {
+      C = C_;
+      return Outcome::GiveUp;
+    }
+    C = C_, g = g_, h = h_;
+  } else
+    rises_ = 0;
+  gnorm_ = std::sqrt(dot(g, g));
   if (!stepped || gnorm_ < 0.5 * patience_g_) patience_g_ = gnorm_, patience_it_ = it;
   else if (it - patience_it_ >= kPatience) return Outcome::GiveUp;  // C: the current, accepted orbitals
-  rises_ = 0;
   // L-BFGS two-loop recursion, B_0 = diag(h)
   const std::size_t np = s_.size();
   Vec a(np), rho(np), q = g;
@@ -72,9 +74,11 @@ Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::
   const double kn = std::sqrt(dot(kappa, kappa));
   if (kn > kTrustFirst)
     for (double& k : kappa) k *= kTrustFirst / kn;
-  C_ = C, g_ = g, E_ = E, kappa_ = std::move(kappa);
+  const bool retry = rises_ > 0;
+  if (!retry) C_ = C, g_ = g, h_ = h, E_ = E;  // a retry keeps the accepted point it starts from
+  kappa_ = std::move(kappa);
   C = trah_.rotate(C_, kappa_);
-  return Outcome::Stepped;
+  return retry ? Outcome::Halved : Outcome::Stepped;
 }
 
 }  // namespace dusk

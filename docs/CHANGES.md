@@ -3,6 +3,21 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-11-30
+
+- SOSCF keeps the curvature pair of a step that raised the energy (the gradient at the rejected point is taken from the
+  Fock matrix already built) and retries from the accepted orbitals with it; NoSpherA2 halved the same step and dropped
+  what it had measured. Alanine zwitterion PBE/def2-SVP RI with `soscf`: 23 -> 20 iterations (DIIS alone 16); HF 12
+  (DIIS alone 11). Still slower than DIIS on these: the diagonal seed 4(e_a - e_i) lacks the two-electron curvature.
+- Every level shift is built from the orbitals of the last diagonalisation, ROHF included (its shift used the damped
+  density, as RHF/UHF did before 165bd16; changed with Johannes' go-ahead under the ROHF warning). The unreachable
+  density fallback of the RHF/UHF shift is gone.
+- Test "solver: stability analysis follows a saddle point at most twice per run (N2 at 2.2 A, UHF)" checks 1..2 follows:
+  on Windows with BITE 0265d29 the first follow reaches the minimum (eigenvalue +0.587), as Lukas' note on the
+  direction in the degenerate pi space allows.
+- DUSK rebuilt against BITE 0265d29 (externite). `examples
+un_scf` reads DUSK_SOSCF_START.
+
 ## 2026-11-29
 
 - DEFAULT CHANGE: `Options::soscf` is false again (also `dusk_options_default`). The SOSCF rung cost 17 to 31 % SCF time
@@ -13,7 +28,8 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
+un_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

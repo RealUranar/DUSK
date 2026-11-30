@@ -610,7 +610,9 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   o.stability_check = true;
   const Result r = run(n2, "def2-svp", o);
   REQUIRE(r.converged);
-  CHECK(r.stability_follows == 2);                         // kStabilityFollows
+  // at most kStabilityFollows (2); Windows with BITE 0265d29 reaches the minimum after one follow (eigenvalue +0.587)
+  CHECK(r.stability_follows >= 1);
+  CHECK(r.stability_follows <= 2);
   // What is left after the two follows depends on the direction taken in the degenerate pi space: a third saddle that is
   // reported and not followed (Windows, MKL) or a minimum (Linux, MKL: eigenvalue +0.013). Either way it is reported.
   CHECK(std::isfinite(r.lowest_hessian_eigenvalue));

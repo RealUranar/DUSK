@@ -169,6 +169,7 @@ a difference inside the noise is "no difference".
 ## Open work, most useful first
 
 Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchmarks): `docs/TODO.md`.
+Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, created 2026-11-30).
 
 1. **XC build**: DUSK's own density and Vxc assembly loops are 61 % (PBE) to 83 % (r2SCAN) of a DFT run on
    sucrose (`src/dft/xc.cpp`). Next step written up in `docs/performance-xc.md`: incremental XC with a rigorous

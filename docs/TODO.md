@@ -1,6 +1,8 @@
 # TODO
 
 Postponed work with a date and an owner. Longer-term open work is the list in `docs/HANDOVER.md`.
+Since 2026-11-30 every open item of this file and of that list is also a GitHub issue (RealUranar/DUSK #3 to #35;
+NoSpherA2's features are #3 to #11): close the issue when an item is done.
 
 ## CI on GitHub (postponed by Lukas on 2026-11-28, planned for Monday 2026-11-30)
 

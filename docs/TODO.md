@@ -37,6 +37,19 @@ Prepared on 2026-11-28, macOS itself never built: the first macOS CI run is the 
 - Fallback if Accelerate fails: BITE with `BITE_BLAS=NONE` plus conda-forge's OpenBLAS still works in
   `CMakeLists.txt` (14/14 on Linux).
 
+## DFT grid for heavy elements (from NoSpherA2 PR 256, noted 2026-11-30; nothing measured in DUSK)
+
+Details and source: open work item 12 in `docs/HANDOVER.md`.
+
+1. Measure: energy of grid level 3 against level 5 for an all-electron Fe, Rh or Hg case next to a light
+   molecule. `make_grid` (`src/dft/grid.cpp` 236) treats every element from Na on alike. Only if the heavy case
+   is clearly worse: try Florian's per-row increments of radial shells and Lebedev orders.
+2. Weight cutoff `wt[k] < 1e-15` (`grid.cpp` 291): estimated to drop about 4e-6 Eh of core density for Hg at
+   level 5 (4e-7 Rh, 4e-8 Fe; below 1e-9 at level 3). Check the electron count of a heavy atom at level 5 with
+   the cutoff on and off; if it shows, divide the cutoff by max(1, Z^3).
+3. `dusk-xcw`: NoSpherA2 moves to the static CRT (/MT) on Windows with that PR; a separately built /MD DUSK or
+   BITE will not link into it.
+
 ## Decision on `nosphera2-solver` (open since 2026-11-29)
 
 Not merged. Its default `soscf = true` costs 17 to 31 % SCF time for PBE and B3LYP (`docs/performance-cluster.md`).

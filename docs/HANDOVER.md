@@ -189,6 +189,18 @@ Postponed items with a date (CI on GitHub, macOS with Accelerate, cluster benchm
    `stability_check`, ends after its two follows on a third saddle on Windows (lowest eigenvalue -0.42) and in a
    minimum on Linux (+0.013); the test "solver: stability analysis follows a saddle point at most twice ..." pins
    only the two follows and the lower energy. Whether the two platforms end at the same energy was not compared.
+12. **Grid for heavy elements** (from the BITE session's reading of NoSpherA2 PR 256, FlorianKleemiss/NoSpherA2,
+   head bda024a3, 2026-11-30; nothing measured in DUSK): (a) `make_grid` (`src/dft/grid.cpp` 236) has three
+   element classes only (Z <= 2, <= 10, heavier), so Na and Hg get the same radial count, Lebedev ladder and
+   pruning bounds. Florian found Fe, Hg and I about 10 times worse than C, N, O at one setting (his metric is
+   form factors, harder than an XC energy) and added shells and Lebedev orders per row. The check: energy of
+   level 3 against level 5 for an all-electron Fe, Rh or Hg case next to a light molecule. (b) The weight cutoff
+   `wt[k] < 1e-15` (line 291) drops core points next to a heavy nucleus, where rho is about Z^3. Estimate by the
+   BITE session from a hydrogenic 1s^2 density, not a DUSK run: below 1e-9 Eh at level 3, at level 5 about 4e-8
+   (Fe), 4e-7 (Rh), 4e-6 Eh (Hg), constant per atom. Fix if wanted: divide the cutoff by max(1, Z^3), checked by
+   the electron count of a heavy atom at level 5 with the cutoff on and off. Build fact for `dusk-xcw`: that PR
+   makes NoSpherA2 on Windows use the static CRT (/MT) in every target; DUSK and BITE inherit it inside
+   NoSpherA2's CMake tree, a separately built /MD copy would not link.
 
 Deliberate limits in the code are marked `// shortcut: <limit>, <when to upgrade>`; `git grep "shortcut:"`
 lists them all.

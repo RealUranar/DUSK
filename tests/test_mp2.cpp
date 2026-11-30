@@ -1,0 +1,228 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "doctest.h"
+
+#include <bite/drivers.hpp>
+
+#include "common.hpp"
+#include "core/linalg.hpp"
+#include "dusk/mp2.hpp"
+
+using namespace dusk;
+using namespace testing_dusk;
+
+namespace {
+
+// tolerances, fixed before any number was seen
+constexpr double kDipoleTol = 5e-6;     // relaxed-density dipole vs Richardson-extrapolated finite difference of E(F)
+constexpr double kSymmTol = 1e-12;      // density symmetry
+constexpr double kTraceTol = 1e-10;     // electron count of the unrelaxed density
+constexpr double kOccTol = 1e-10;       // natural occupations outside [0, 1] per spin
+constexpr double kPathTol = 1e-8;       // RHF vs UHF path: energies 1e-9, densities this
+constexpr double kEnergyTol = 1e-9;
+constexpr double kHeTol = 1e-8;         // two He atoms 50 A apart vs twice one atom
+constexpr double kCoreTol = 1e-12;      // frozen-core occupation exactly 1
+
+Options conv(bool uhf) {
+  Options o = tight(uhf);
+  o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+  return o;
+}
+
+Molecule oh() { return make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2); }
+Molecule from_file(const char* name, int mult = 1) {
+  return read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/" + name, 0, mult);
+}
+
+Matrix dipole_z_matrix(const bite::Basis& b) {
+  const std::size_t n = b.nbf();
+  const auto m = bite::multipole(b, {0, 0, 0}, 1);
+  Matrix M(n, n);
+  std::copy(m.begin() + 2 * n * n, m.begin() + 3 * n * n, M.a.begin());
+  return M;
+}
+
+double dipole_z(const Molecule& mol, const bite::Basis& b, const std::array<Matrix, 2>& D) {
+  double mu = 0;
+  const Matrix Z = dipole_z_matrix(b);
+  for (int s = 0; s < 2; ++s) mu -= la::dot(D[s], Z);
+  for (const auto& a : mol.atoms) mu += a.Z * a.position[2];
+  return mu;
+}
+
+// C^T S D S C: the density in the (orthonormal) MO basis of spin s
+Matrix mo_density(const SCF& scf, const Result& r, const Matrix& D, int s) {
+  const Matrix& C = r.wfn.C[r.wfn.unrestricted ? s : 0];
+  const Matrix SDS = la::gemm(la::gemm(scf.overlap(), false, D, false), false, scf.overlap(), false);
+  return la::gemm(la::gemm(C, true, SDS, false), false, C, false);
+}
+
+double max_diff(const Matrix& A, const Matrix& B) {
+  double m = 0;
+  for (std::size_t i = 0; i < A.size(); ++i) m = std::max(m, std::abs(A.a[i] - B.a[i]));
+  return m;
+}
+
+double mp2_total(SCF& scf, std::size_t p, double f, int nfc) {
+  scf.set_strength(p, f);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  return mp2(scf, r, {.frozen_core = nfc, .relaxed = false}).e_total;
+}
+
+struct Dipoles {
+  double relaxed, unrelaxed, fd;
+};
+
+Dipoles dipole_check(const Molecule& mol, const char* basis_name, bool uhf, int nfc) {
+  const auto basis = load_basis(mol, basis_name);
+  SCF scf(mol, basis, conv(uhf));
+  const std::size_t p = scf.add_perturbation(electric_field(scf, {0, 0, 1}), 0.0);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const MP2Result m = mp2(scf, r, {.frozen_core = nfc});
+  Dipoles d;
+  d.relaxed = dipole_z(mol, basis, m.D_relaxed);
+  d.unrelaxed = dipole_z(mol, basis, m.D_unrelaxed);
+  auto central = [&](double h) { return -(mp2_total(scf, p, h, nfc) - mp2_total(scf, p, -h, nfc)) / (2 * h); };
+  const double d1 = central(1e-3), d2 = central(5e-4);
+  d.fd = (4 * d2 - d1) / 3;
+  std::printf("mp2 dipole check %s nfc=%d %s: relaxed %.8f unrelaxed %.8f FD(h=1e-3) %.8f FD(5e-4) %.8f Richardson %.8f\n",
+              basis_name, nfc, uhf ? "UHF" : "RHF", d.relaxed, d.unrelaxed, d1, d2, d.fd);
+  return d;
+}
+
+void check_dipole(const Dipoles& d) {
+  CHECK(std::abs(d.relaxed - d.fd) < kDipoleTol);
+  // relaxation must matter, else the test would not test the Z-vector
+  CHECK(std::abs(d.unrelaxed - d.fd) > 1e-4);
+}
+
+}  // namespace
+
+TEST_CASE("mp2: relaxed density dipole is dE/dF, water RHF") { check_dipole(dipole_check(from_file("water.xyz"), "def2-svp", false, 0)); }
+TEST_CASE("mp2: relaxed density dipole is dE/dF, water RHF frozen core") {
+  check_dipole(dipole_check(from_file("water.xyz"), "def2-svp", false, 1));
+}
+TEST_CASE("mp2: relaxed density dipole is dE/dF, OH UHF") { check_dipole(dipole_check(oh(), "def2-svp", true, 0)); }
+TEST_CASE("mp2: relaxed density dipole is dE/dF, OH UHF frozen core") { check_dipole(dipole_check(oh(), "def2-svp", true, 1)); }
+
+TEST_CASE("mp2: unrelaxed density is symmetric, conserves electrons, occupations in [0,1]") {
+  struct Case { Molecule mol; bool uhf; };
+  for (const auto& c : {Case{from_file("water.xyz"), false}, Case{oh(), true}}) {
+    const auto basis = load_basis(c.mol, "def2-svp");
+    SCF scf(c.mol, basis, conv(c.uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    const MP2Result m = mp2(scf, r, {.relaxed = false});
+    CHECK(m.e_corr < 0);
+    CHECK(m.e_corr == doctest::Approx(m.e_same_spin + m.e_opposite_spin).epsilon(1e-14));
+    double most_fractional = 0;
+    for (int s = 0; s < 2; ++s) {
+      const Matrix& D = m.D_unrelaxed[s];
+      double asym = 0;
+      for (std::size_t i = 0; i < D.rows; ++i)
+        for (std::size_t j = 0; j < i; ++j) asym = std::max(asym, std::abs(D(i, j) - D(j, i)));
+      CHECK(asym < kSymmTol);
+      double tr = 0;
+      for (std::size_t i = 0; i < D.rows; ++i)
+        for (std::size_t j = 0; j < D.cols; ++j) tr += D(i, j) * scf.overlap()(i, j);
+      CHECK(std::abs(tr - (s == 0 ? r.wfn.nalpha : r.wfn.nbeta)) < kTraceTol);
+      std::vector<double> occ;
+      la::eigh(mo_density(scf, r, D, s), occ);
+      for (double o : occ) {
+        CHECK(o > -kOccTol);
+        CHECK(o < 1 + kOccTol);
+        most_fractional = std::max(most_fractional, std::min(o, 1 - o));
+      }
+    }
+    CHECK(most_fractional > 1e-4);  // the correlation part is not trivially zero
+  }
+}
+
+TEST_CASE("mp2: RHF and UHF code paths agree for a closed shell") {
+  const Molecule mol = from_file("water.xyz");
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF rhf(mol, basis, conv(false)), uhf(mol, basis, conv(true));
+  const Result rr = rhf.run(), ru = uhf.run();
+  REQUIRE(rr.converged);
+  REQUIRE(ru.converged);
+  const MP2Result a = mp2(rhf, rr), b = mp2(uhf, ru);
+  CHECK(std::abs(a.e_corr - b.e_corr) < kEnergyTol);
+  CHECK(std::abs(a.e_same_spin - b.e_same_spin) < kEnergyTol);
+  CHECK(std::abs(a.e_opposite_spin - b.e_opposite_spin) < kEnergyTol);
+  for (int s = 0; s < 2; ++s) {
+    CHECK(max_diff(a.D_unrelaxed[s], b.D_unrelaxed[s]) < kPathTol);
+    CHECK(max_diff(a.D_relaxed[s], b.D_relaxed[s]) < kPathTol);
+  }
+  CHECK(max_diff(a.D_relaxed[0], a.D_relaxed[1]) < 1e-14);
+  std::printf("mp2 RHF vs UHF water: dE %.2e, dD_unrel %.2e, dD_rel %.2e\n", std::abs(a.e_corr - b.e_corr),
+              max_diff(a.D_unrelaxed[0], b.D_unrelaxed[0]), max_diff(a.D_relaxed[0], b.D_relaxed[0]));
+}
+
+TEST_CASE("mp2: two helium atoms 50 A apart give twice the atom") {
+  const Molecule one = make_mol({{2, {0, 0, 0}}}), two = make_mol({{2, {0, 0, 0}}, {2, {0, 0, 50}}});
+  double e[2];
+  int k = 0;
+  for (const Molecule* m : {&one, &two}) {
+    SCF scf(*m, load_basis(*m, "def2-svp"), conv(false));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    e[k++] = mp2(scf, r, {.relaxed = false}).e_corr;
+  }
+  CHECK(e[0] < 0);
+  CHECK(std::abs(e[1] - 2 * e[0]) < kHeTol);
+  std::printf("mp2 He: %.10f, He2 at 50 A: %.10f, difference to twice the atom %.2e\n", e[0], e[1], e[1] - 2 * e[0]);
+}
+
+TEST_CASE("mp2: frozen core raises the energy and leaves the core occupation at 1") {
+  struct Case { Molecule mol; bool uhf; };
+  for (const auto& c : {Case{from_file("water.xyz"), false}, Case{oh(), true}}) {
+    const auto basis = load_basis(c.mol, "def2-svp");
+    SCF scf(c.mol, basis, conv(c.uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    const MP2Result all = mp2(scf, r, {.relaxed = false}), fc = mp2(scf, r, {.frozen_core = 1, .relaxed = true});
+    CHECK(fc.e_corr > all.e_corr + 1e-4);  // less correlation energy, and by more than noise
+    CHECK(fc.e_corr < 0);
+    for (const auto* D : {&fc.D_unrelaxed, &fc.D_relaxed}) {
+      for (int s = 0; s < 2; ++s) {
+        const Matrix M = mo_density(scf, r, (*D)[s], s);
+        if (D == &fc.D_unrelaxed) {
+          CHECK(std::abs(M(0, 0) - 1.0) < kCoreTol);
+          for (std::size_t j = 1; j < M.cols; ++j) {
+            CHECK(std::abs(M(0, j)) < kCoreTol);
+            CHECK(std::abs(M(j, 0)) < kCoreTol);
+          }
+        }
+      }
+    }
+    std::printf("mp2 frozen core (%s): E_corr all %.10f, 1 frozen %.10f\n", c.uhf ? "OH UHF" : "water RHF", all.e_corr, fc.e_corr);
+  }
+}
+
+// pyscf 2.15.1 (mp.MP2 / UMP2 on RHF / UHF, exact integrals, conv_tol 1e-13), total energies without and with one
+// frozen core orbital; run of 2026-11-30 on AKL007. The tolerance of 1e-8 Eh was set before the comparison.
+TEST_CASE("mp2: total energies against pyscf") {
+  struct Case { const char* label; Molecule mol; bool uhf; double pyscf[2]; };
+  const Case cases[] = {
+      {"tests/ref/geom/water.xyz (charge 0, singlet), RHF", from_file("water.xyz"), false, {-76.1646134815, -76.1621537164}},
+      {"tests/ref/geom/ch3.xyz (charge 0, doublet), UHF", from_file("ch3.xyz", 2), true, {-39.6623023745, -39.6593031437}},
+      {"OH, O at origin, H at (0,0,0.9697) A (charge 0, doublet), UHF", oh(), true, {-75.4757137461, -75.4736144598}}};
+  for (const auto& c : cases) {
+    const auto basis = load_basis(c.mol, "def2-svp");
+    SCF scf(c.mol, basis, conv(c.uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    for (int nfc : {0, 1}) {
+      const MP2Result m = mp2(scf, r, {.frozen_core = nfc, .relaxed = false});
+      std::printf("mp2 PRINT %s, def2-svp, exact 4-centre integrals (threshold 1e-14), convergence 1e-13/1e-10, frozen core %d: "
+                  "E_HF %.10f E_corr %.10f (SS %.10f OS %.10f) E_total %.10f\n",
+                  c.label, nfc, m.e_hf, m.e_corr, m.e_same_spin, m.e_opposite_spin, m.e_total);
+      INFO(c.label << ", frozen core " << nfc << ": DUSK - pyscf = " << m.e_total - c.pyscf[nfc]);
+      CHECK(std::abs(m.e_total - c.pyscf[nfc]) < 1e-8);
+    }
+  }
+}

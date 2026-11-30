@@ -46,16 +46,34 @@ NoSpherA2 (branch `dusk-bite`) takes DUSK and BITE as git submodules and removes
 molecules, tested, no tuning:
 
 1. MP2 on a DUSK RHF/UHF: energy, unrelaxed and relaxed one-particle density. Brings the MO integral layer the
-   next items use. In work since 2026-11-30.
+   next items use. DONE 2026-11-30 (`include/dusk/mp2.hpp`, `src/post/`, tests "mp2: ..."): total energies of water,
+   CH3 and OH (def2-SVP, with and without a frozen core) equal pyscf's to all 10 printed decimals; the dipole of
+   the relaxed density equals dE/dF to 1e-9 a.u. Everything in memory with plain loops (`shortcut:` comments).
 2. CCSD energy and unrelaxed density, then (T); MP3, MP4(SDQ), MP4 densities. After 1.
-3. The SCF settings of the XCW input without a DUSK equivalent (damp, shift, diis_damping, diis_shift,
-   slow_conv, fast_conv, hessian_df_basis). Needs the meaning of each from the NoSpherA2 side.
-4. EEQ charges, CE-model polarisation energy, D4 dispersion. Waits for Lukas: these need parameter tables (EEQ:
-   four numbers per element; D4: the reference C6 data). occ is GPL-3, dftd4 LGPL-3, DUSK has no licence yet:
-   where the tables may be taken from is his decision. No code is copied from occ; it is the numerical reference.
+3. The SCF settings of the XCW input: mostly covered already (NoSpherA2 session, 2026-11-30). Its backend maps
+   damp, shift, diis_damping and diis_shift to `Options::damping`, `level_shift`, `damping_off` and
+   `level_shift_off`; the presets slow/normal/fast_conv only set those. Missing in DUSK: `hessian_df_basis`
+   (density fitting only in the second-order solver's Hessian-vector products, Fock builds exact). No NoSpherA2
+   test sets it: low priority.
+3b. An external J/K builder for `dusk::SCF` (asked by the NoSpherA2 session, 2026-11-30; after MP2/CC): with occ
+   gone NoSpherA2's GPU Fock build (`gpu_eri` in the XCW settings) has no way in. Wanted: something like
+   `set_jk_builder(std::function<void(const Matrix* D, int nd, Matrix& J, Matrix* K)>)`, used instead of DUSK's own
+   J/K when set (nd = 1 restricted, 2 unrestricted; also for the response products), screening left to the host.
+   `src/integrals/jk.hpp` already has the `JKBuilder` base class this would wrap. Tell that session the commit.
+4. EEQ charges, CE-model polarisation energy, D4 dispersion. These need parameter tables (EEQ: four numbers per
+   element; D4: the reference C6 data). Lukas, 2026-11-30: take them from the source with the most permissive
+   licence. Known: occ is GPL-3, dftd4 LGPL-3. Candidates to check FIRST, licences from memory and not verified:
+   grimme-lab's `multicharge` (EEQ) and `tad-dftd4` / `tad-multicharge`, thought to be Apache-2.0. Record source,
+   commit and licence next to the tables. No code is copied from occ; it is the numerical reference.
 5. Local (cluster-in-molecule) CCSD: not in the basic round.
 6. Optional, later: a reader for occ-style .toml input; exceptions inside OpenMP regions; `set_basis_directory`
    racing with `load_basis` (open work item 7 in the handover).
+
+Integrals for these, checked by the BITE session against its headers on 2026-11-30: the shell-quartet block
+`Engine::coulomb(a, b, c, d, omega)` for the MO transformation (no whole-tensor `mo_eri` driver exists);
+`bite::nuclear_charge_deriv(basis, charges, D, out)` gives the density-contracted derivative of the point
+potential with respect to the point, i.e. the electric field for the CE polarisation (check the sign once against
+a finite difference). Not in BITE: Fourier integrals, field gradients, the shell-pair envelope per grid block.
 
 References for 1 and 2: pyscf on the cluster (`~/source/dusk-pyscf/env`; MP2, CCSD and CCSD(T) densities) and
 finite differences of the energy in an electric field for the relaxed density. Tolerances are set before the

@@ -93,6 +93,12 @@ struct LocalCorrelationOptions {
   /// only. Zero thresholds then give the canonical density-fitted energies of dusk::df_correlation. nullptr: exact
   /// four-index integrals.
   const bite::Basis* aux_basis = nullptr;
+  /// Unrelaxed one-particle densities (stage 5a; closed shell only, exact integrals only, std::invalid_argument
+  /// otherwise): LocalCorrelationResult::D_mp2 and, with ccsd, D_ccsd. Each cluster contributes the dL/df of its
+  /// MP2 / CCSD Lagrangian with the first occupied index of the Lagrange multipliers projected on its central
+  /// localised orbital (docs/HANDOVER.md, "Local correlation", stage 5); without truncation the sum is the canonical
+  /// unrelaxed density of dusk::mp2 / dusk::cc.
+  bool density = false;
   double conv_residual = 1e-10; ///< largest residual element of the cluster CCSD
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations
   int max_iter = 200;
@@ -119,6 +125,9 @@ struct LocalCorrelationResult {
   Matrix pair_energies;                       ///< e_ij of the full local MP2 (nact x nact; E_i = sum_j e_ij)
   int nvir = 0;
   LocalizedOrbitals orbitals;
+  /// Only with LocalCorrelationOptions::density: AO spin densities (index 0 alpha, 1 beta, equal here) of HF plus the
+  /// summed cluster shares of the unrelaxed MP2 / CCSD correlation density; D_ccsd empty without ccsd.
+  std::array<Matrix, 2> D_mp2, D_ccsd;
 };
 
 /// Closed-shell local MP2 (and CCSD) as described at the top of this file. `hf` must be a converged restricted

@@ -184,6 +184,7 @@ struct ClusterBasis {
   Matrix foo, fvv;   // Fock blocks over Co and Cv
   int natoms = 0;
   std::vector<bool> atoms_in;  // domain atoms (empty: no domain, all atoms)
+  Idx funcs;                   // the basis functions of `basis` in the full basis (empty: no domain, all of them)
 };
 
 // The shells of `basis` on the atoms marked in `in` (shell_atom: atom of each shell), in their original order.
@@ -218,7 +219,7 @@ ClusterBasis project_to_domain(const SCF& scf, const Matrix& Fao, const std::vec
     }
   }
   std::vector<bool> in(natom);
-  ClusterBasis cb{full, {}, {}, {}, {}, 0, {}};
+  ClusterBasis cb{full, {}, {}, {}, {}, 0, {}, {}};
   for (std::size_t A = 0; A < natom; ++A)
     if ((in[A] = qmax[A] >= threshold)) ++cb.natoms;
   Idx d;
@@ -229,6 +230,7 @@ ClusterBasis project_to_domain(const SCF& scf, const Matrix& Fao, const std::vec
     }
   cb.basis = subset_basis(full, shell_atom, in);
   cb.atoms_in = in;
+  cb.funcs = d;
   if (cb.basis.nbf() != d.size()) throw std::logic_error("local_correlation: domain basis size mismatch");
   Idx all(nbf);
   for (std::size_t m = 0; m < nbf; ++m) all[m] = m;
@@ -270,6 +272,63 @@ double central_energy(const Vec& K, const Vec& tau, const Matrix& V, std::size_t
   return e;
 }
 
+// Central-orbital share of the spin-summed unrelaxed MP2 correlation density of a semicanonical cluster (stage 5a),
+// (no + nv) x (no + nv), symmetric. MP2 Lagrangian L = sum K_kjab (2 t_kjab - t_kjba) + sum Lam_kjab Omega_kjab with
+// Omega = K + [f, t]; its multipliers are Lam = X = 2 t - t^T (for each kj, t^T: a and b swapped) and dL/df is
+//   gamma_vv = sum_kj (Lam_kj t_kj^T + Lam_kj^T t_kj),   gamma_oo(p, q) = -sum_j (Lam_qj . t_pj + Lam_jq . t_jp)
+// (. = sum over ab). The share of the central orbital c (row I of V) projects the first occupied index of Lam:
+// Lam_kj -> V_Ik Lr_j, Lr_j = sum_k V_Ik X_kj, so with tr_j = sum_k V_Ik t_kj
+//   gamma_vv = sum_j (Lr_j tr_j^T + Lr_j^T tr_j),   gamma_oo(p, q) = -V_Iq sum_j Lr_j . t_pj - Lr_q . tr_p.
+// Summed over the rows of an orthogonal V this is the whole MP2 density (the Lam projections add up to Lam).
+Matrix mp2_central_density(const Vec& t, const Matrix& V, std::size_t I, std::size_t no, std::size_t nv) {
+  const std::size_t vv = nv * nv, n = no + nv;
+  Vec Lr(no * vv, 0.0), tr(no * vv, 0.0);  // [j][a][b]
+  for (std::size_t k = 0; k < no; ++k) {
+    const double f = V(I, k);
+    if (f == 0.0) continue;
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b) {
+          const double tab = t[((k * no + j) * nv + a) * nv + b], tba = t[((k * no + j) * nv + b) * nv + a];
+          Lr[(j * nv + a) * nv + b] += f * (2 * tab - tba);
+          tr[(j * nv + a) * nv + b] += f * tab;
+        }
+  }
+  Matrix G(n, n);
+  Matrix Lj(nv, nv), Tj(nv, nv);
+  for (std::size_t j = 0; j < no; ++j) {
+    std::copy(&Lr[j * vv], &Lr[j * vv] + vv, Lj.a.begin());
+    std::copy(&tr[j * vv], &tr[j * vv] + vv, Tj.a.begin());
+    const Matrix A = la::gemm(Lj, false, Tj, true), B = la::gemm(Lj, true, Tj, false);
+    for (std::size_t a = 0; a < nv; ++a)
+      for (std::size_t b = 0; b < nv; ++b) G(no + a, no + b) += A(a, b) + B(a, b);
+  }
+  for (std::size_t p = 0; p < no; ++p) {
+    double s = 0;  // sum_j Lr_j . t_pj
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t ab = 0; ab < vv; ++ab) s += Lr[j * vv + ab] * t[(p * no + j) * vv + ab];
+    for (std::size_t q = 0; q < no; ++q) {
+      double x = 0;  // Lr_q . tr_p
+      for (std::size_t ab = 0; ab < vv; ++ab) x += Lr[q * vv + ab] * tr[p * vv + ab];
+      G(p, q) -= V(I, q) * s + x;
+    }
+  }
+  for (std::size_t p = 0; p < n; ++p)
+    for (std::size_t q = 0; q < p; ++q) G(p, q) = G(q, p) = 0.5 * (G(p, q) + G(q, p));
+  return G;
+}
+
+// D (nbf x nbf) += Cc gam Cc^T, Cc in the basis functions `funcs` of the full basis (empty: all of them).
+void add_share(Matrix& D, const Matrix& Cc, const Matrix& gam, const Idx& funcs) {
+  const Matrix X = la::gemm(Cc, false, la::gemm(gam, false, Cc, true), false);
+  if (funcs.empty()) {
+    la::axpy(D, 1.0, X);
+    return;
+  }
+  for (std::size_t r = 0; r < funcs.size(); ++r)
+    for (std::size_t c = 0; c < funcs.size(); ++c) D(funcs[r], funcs[c]) += X(r, c);
+}
+
 // MP2 amplitudes [k][j][a][b] in a semicanonical basis from K [k][a][j][b].
 Vec mp2_amplitudes(const Vec& K, const Vec& eo, const Vec& ev) {
   const std::size_t no = eo.size(), nv = ev.size();
@@ -297,6 +356,8 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
   const std::size_t nfc = static_cast<std::size_t>(opt.frozen_core), o = nocc - nfc, v = nmo - nocc;
   if (v == 0) throw std::invalid_argument("local_correlation: no virtual orbitals");
   if (opt.triples && !opt.ccsd) throw std::invalid_argument("local_correlation: triples needs ccsd");
+  if (opt.density && opt.aux_basis)
+    throw std::invalid_argument("local_correlation: density with aux_basis is not implemented (no canonical density-fitted density to anchor it)");
 
   LocalCorrelationResult res;
   res.e_hf = hf.energy;
@@ -340,6 +401,12 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
   res.n_aux.assign(o, 0);
   if (opt.ccsd) res.e_ccsd_lmo.assign(o, 0.0);
   if (opt.triples) res.e_triples_lmo.assign(o, 0.0);
+  // stage 5a: the summed cluster shares of the spin-summed correlation densities (AO)
+  Matrix Dmp2, Dccsd;
+  if (opt.density) {
+    Dmp2 = Matrix(nbf, nbf);
+    if (opt.ccsd) Dccsd = Matrix(nbf, nbf);
+  }
   for (std::size_t i = 0; i < o; ++i) {
     Timer tm("local_cluster");
     Idx S;  // the cluster's localised occupied orbitals, ascending
@@ -367,10 +434,20 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     Matrix V;
     Vec eo, el, Kc, g;
     std::size_t nc = 0;
+    Matrix Cc;   // semicanonical cluster orbitals (occupied, then LNOs) in the cluster basis; for the density
+    Idx cfuncs;  // the functions of the cluster basis in the full basis (empty: all)
     if (!cluster_integrals) {
       // MP2 only, no domain: (ka|jb) from the full-molecule integrals
       V = la::eigh(sub_matrix(Focc, S, S), eo);
       Q = la::gemm(Q, false, la::eigh(Fq, el), false);
+      if (opt.density) {
+        const Matrix Cso = la::gemm(pick_columns(CL, S), false, V, false), Csv = la::gemm(CV, false, Q, false);
+        Cc = Matrix(nbf, no + m);
+        for (std::size_t r = 0; r < nbf; ++r) {
+          for (std::size_t k = 0; k < no; ++k) Cc(r, k) = Cso(r, k);
+          for (std::size_t a = 0; a < m; ++a) Cc(r, no + a) = Csv(r, a);
+        }
+      }
       Vec K1(no * m * no * m);  // [k][a][j][b], occupied still localised
       Matrix B(v, v);
       for (std::size_t k = 0; k < no; ++k)
@@ -400,7 +477,7 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     } else {
       const Matrix Co = pick_columns(CL, S), Cv = la::gemm(CV, false, Q, false);
       ClusterBasis cb = domains ? project_to_domain(scf, w.F[0], shell_atom, Co, Cv, opt.domain_threshold)
-                                : ClusterBasis{scf.basis(), Co, Cv, sub_matrix(Focc, S, S), Fq, static_cast<int>(scf.molecule().atoms.size()), {}};
+                                : ClusterBasis{scf.basis(), Co, Cv, sub_matrix(Focc, S, S), Fq, static_cast<int>(scf.molecule().atoms.size()), {}, {}};
       m = cb.Cv.cols;  // the domain projection may drop near-dependent virtual directions
       res.n_lno[i] = static_cast<int>(m);
       if (m == 0) continue;
@@ -410,7 +487,8 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
       const std::size_t nb = cb.basis.nbf();
       res.n_bf[i] = static_cast<int>(nb), res.n_atoms[i] = cb.natoms;
       nc = no + m;
-      Matrix Cc(nb, nc);
+      cfuncs = cb.funcs;
+      Cc = Matrix(nb, nc);
       for (std::size_t r = 0; r < nb; ++r) {
         for (std::size_t k = 0; k < no; ++k) Cc(r, k) = Cso(r, k);
         for (std::size_t a = 0; a < m; ++a) Cc(r, no + a) = Csv(r, a);
@@ -430,7 +508,11 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
           for (std::size_t j = 0; j < no; ++j)
             for (std::size_t b = 0; b < m; ++b) Kc[((k * m + a) * no + j) * m + b] = g[((k * nc + no + a) * nc + j) * nc + no + b];
     }
-    res.e_mp2_lmo[i] = central_energy(Kc, mp2_amplitudes(Kc, eo, el), V, I, no, m);
+    {
+      const Vec t = mp2_amplitudes(Kc, eo, el);
+      res.e_mp2_lmo[i] = central_energy(Kc, t, V, I, no, m);
+      if (opt.density) add_share(Dmp2, Cc, mp2_central_density(t, V, I, no, m), cfuncs);
+    }
     res.e_mp2 += res.e_mp2_lmo[i];
 
     if (!opt.ccsd) continue;
@@ -442,7 +524,8 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     co.triples = opt.triples;
     Vec central(no);
     for (std::size_t k = 0; k < no; ++k) central[k] = V(I, k);
-    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co, &central);
+    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co, &central, opt.density);
+    if (opt.density) add_share(Dccsd, Cc, cs.gamma, cfuncs);
     if (opt.triples) {
       res.e_triples_lmo[i] = cs.e_triples_central;
       res.e_triples += cs.e_triples_central;
@@ -456,6 +539,18 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     res.e_ccsd += res.e_ccsd_lmo[i];
   }
   if (opt.ccsd) res.e_ccsd_corrected = res.e_ccsd + (res.e_mp2_full - res.e_mp2);
+  if (opt.density) {
+    // HF alpha density (frozen core included) plus half of the spin-summed correlation shares, per spin
+    auto spin_density = [&](const Matrix& Dcorr) {
+      Matrix D = w.D[0];
+      la::axpy(D, 0.5, Dcorr);
+      for (std::size_t r = 0; r < nbf; ++r)
+        for (std::size_t c = 0; c < r; ++c) D(r, c) = D(c, r) = 0.5 * (D(r, c) + D(c, r));
+      return std::array<Matrix, 2>{D, D};
+    };
+    res.D_mp2 = spin_density(Dmp2);
+    if (opt.ccsd) res.D_ccsd = spin_density(Dccsd);
+  }
   return res;
 }
 

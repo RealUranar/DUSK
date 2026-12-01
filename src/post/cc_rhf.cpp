@@ -346,14 +346,85 @@ Amplitudes solve_amplitudes(Tape& T, const Consts& c, std::size_t base, const Ve
   return r;
 }
 
+struct Lambda {
+  Tensor l1, l2;
+  int vl1 = 0, vl2 = 0;  // tape variables of lam
+  int Llam = 0;          // tape node lam . Omega
+  int L = 0;             // tape node E + lam . Omega
+  int iterations = 0;
+};
+
+// Lambda: stationarity of L = E + lam . Omega in t, Jacobi + DIIS on lam = lam + sym(dL/dt) / D. Afterwards T.g holds
+// dL/d(everything) at the converged lam (the last backward pass).
+Lambda solve_lambda(Tape& T, const Amplitudes& amp, const Vec& D1, const Vec& D2, std::size_t no, std::size_t nv, const CCOptions& opt) {
+  const Tensor &t1 = amp.t1, &t2 = amp.t2;
+  auto swap_pairs = [&](const Tensor& A, std::size_t i, std::size_t j, std::size_t a, std::size_t b) {
+    return A.d[((j * no + i) * nv + b) * nv + a];
+  };
+  Lambda r;
+  Tensor &l1 = r.l1, &l2 = r.l2;
+  l1 = t1, l2 = t2;  // start: the first-order values 2 t1 and 2 t_ijab - t_ijba
+  for (double& x : l1.d) x *= 2;
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b)
+          l2.d[((i * no + j) * nv + a) * nv + b] = 2 * t2.d[((i * no + j) * nv + a) * nv + b] - t2.d[((i * no + j) * nv + b) * nv + a];
+  r.vl1 = T.leaf(l1, false), r.vl2 = T.leaf(l2, false);
+  r.Llam = T.add({{T.ein("ia,ia->", r.vl1, amp.out.Om1), 1}, {T.ein("ijab,ijab->", r.vl2, amp.out.Om2), 1}});
+  r.L = T.add({{amp.out.E, 1}, {r.Llam, 1}});
+  Timer tm("cc_lambda");
+  ccdetail::Diis diis;
+  bool ok = false;
+  for (int it = 1; it <= opt.max_iter; ++it) {
+    T.v[r.vl1] = l1, T.v[r.vl2] = l2;
+    T.backward(r.L);
+    const Tensor &g1 = T.g[amp.a1], &g2 = T.g[amp.a2];
+    Tensor r1 = g1, r2 = tn::make(t2.dim);  // r2: the part of g2 with the symmetry of t2
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t j = 0; j < no; ++j)
+        for (std::size_t a = 0; a < nv; ++a)
+          for (std::size_t b = 0; b < nv; ++b)
+            r2.d[((i * no + j) * nv + a) * nv + b] = 0.5 * (g2.d[((i * no + j) * nv + a) * nv + b] + swap_pairs(g2, i, j, a, b));
+    r.iterations = it;
+    if (std::max(max_abs(r1), max_abs(r2)) < opt.conv_residual) {
+      ok = true;
+      break;
+    }
+    Vec x = flat(l1, l2), err(x.size());
+    for (std::size_t m = 0; m < r1.d.size(); ++m) err[m] = r1.d[m] / D1[m];
+    for (std::size_t m = 0; m < r2.d.size(); ++m) err[r1.d.size() + m] = r2.d[m] / D2[m];
+    for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
+    unflat(diis.next(x, err), l1, l2);
+  }
+  if (!ok) throw std::runtime_error("cc: the CCSD Lambda equations did not converge");
+  return r;
+}
+
+// Spin-summed correlation density gamma_pq = sym(dL/df_pq) over the no + nv orbitals from the gradients of the last
+// backward pass (T.g). An empty gradient (no path from the node to that block) counts as zero.
+Matrix density_from_gradients(const Tape& T, const Consts& c, std::size_t no, std::size_t nv) {
+  const std::size_t n = no + nv;
+  auto at = [&](int var, std::size_t k) { return T.g[var].d.empty() ? 0.0 : T.g[var].d[k]; };
+  Matrix M(n, n);
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t j = 0; j < no; ++j) M(i, j) = 0.5 * (at(c.foo, i * no + j) + at(c.foo, j * no + i));
+  for (std::size_t a = 0; a < nv; ++a)
+    for (std::size_t b = 0; b < nv; ++b) M(no + a, no + b) = 0.5 * (at(c.fvv, a * nv + b) + at(c.fvv, b * nv + a));
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t a = 0; a < nv; ++a) M(i, no + a) = M(no + a, i) = 0.5 * (at(c.fov, i * nv + a) + at(c.f1, i * nv + a));
+  return M;
+}
+
 }  // namespace
 
 namespace ccdetail {
 
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
                                                    const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
-                                                   const std::vector<double>* central) {
+                                                   const std::vector<double>* central, bool want_density) {
   if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  if (central && central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
   const std::size_t n = no + nv;
   if (g.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
     throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
@@ -383,6 +454,33 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
   } else if (want_t) {
     Timer tm("cc_triples");
     r.e_triples = triples(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, 0);
+  }
+  if (want_density) {
+    Lambda lam = solve_lambda(T, a, D1, D2, no, nv, opt);
+    r.iterations_lambda = lam.iterations;
+    // projector on the central orbital acting on the first occupied index (identity without `central`)
+    Tensor pt1 = a.t1;
+    if (central) {
+      const Vec& cv = *central;
+      auto project = [&](Tensor& X) {
+        const std::size_t rest = X.d.size() / no;
+        Vec s(rest, 0.0);
+        for (std::size_t k = 0; k < no; ++k)
+          for (std::size_t m = 0; m < rest; ++m) s[m] += cv[k] * X.d[k * rest + m];
+        for (std::size_t k = 0; k < no; ++k)
+          for (std::size_t m = 0; m < rest; ++m) X.d[k * rest + m] = cv[k] * s[m];
+      };
+      project(lam.l1), project(lam.l2), project(pt1);
+    }
+    T.v[lam.vl1] = lam.l1, T.v[lam.vl2] = lam.l2;
+    T.backward(lam.Llam);
+    r.gamma = density_from_gradients(T, c, no, nv);
+    // E = 2 f_ia t_ia + ...: its f_ov derivative 2 t1 (projected) contributes t1 to the spin-summed ov and vo blocks
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t b = 0; b < nv; ++b) {
+        r.gamma(i, no + b) += pt1.d[i * nv + b];
+        r.gamma(no + b, i) += pt1.d[i * nv + b];
+      }
   }
   r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
   r.e = a.e;
@@ -424,8 +522,6 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   // ---- amplitudes ----
   Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
   Tensor &t1 = amp.t1, &t2 = amp.t2;
-  const int a1 = amp.a1, a2 = amp.a2;
-  const Res out = amp.out;
   res.iterations = amp.iterations;
   res.e_ccsd_corr = amp.e;
   res.e_ccsd = res.e_hf + res.e_ccsd_corr;
@@ -439,58 +535,16 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   }
   if (!opt.density) return res;
 
-  // ---- Lambda: stationarity of L in t, Jacobi + DIIS on lam = lam + sym(dL/dt) / D ----
-  auto swap_pairs = [&](const Tensor& A, std::size_t i, std::size_t j, std::size_t a, std::size_t b) {
-    return A.d[((j * no + i) * nv + b) * nv + a];
-  };
-  Tensor l1 = t1, l2 = t2;  // start: the first-order values 2 t1 and 2 t_ijab - t_ijba
-  for (double& x : l1.d) x *= 2;
-  for (std::size_t i = 0; i < no; ++i)
-    for (std::size_t j = 0; j < no; ++j)
-      for (std::size_t a = 0; a < nv; ++a)
-        for (std::size_t b = 0; b < nv; ++b)
-          l2.d[((i * no + j) * nv + a) * nv + b] = 2 * t2.d[((i * no + j) * nv + a) * nv + b] - t2.d[((i * no + j) * nv + b) * nv + a];
-  const int vl1 = T.leaf(l1, false), vl2 = T.leaf(l2, false);
-  const int L = T.add({{out.E, 1}, {T.ein("ia,ia->", vl1, out.Om1), 1}, {T.ein("ijab,ijab->", vl2, out.Om2), 1}});
-  {
-    Timer tm("cc_lambda");
-    ccdetail::Diis diis;
-    bool ok = false;
-    for (int it = 1; it <= opt.max_iter; ++it) {
-      T.v[vl1] = l1, T.v[vl2] = l2;
-      T.backward(L);
-      const Tensor &g1 = T.g[a1], &g2 = T.g[a2];
-      Tensor r1 = g1, r2 = tn::make(t2.dim);  // r2: the part of g2 with the symmetry of t2
-      for (std::size_t i = 0; i < no; ++i)
-        for (std::size_t j = 0; j < no; ++j)
-          for (std::size_t a = 0; a < nv; ++a)
-            for (std::size_t b = 0; b < nv; ++b)
-              r2.d[((i * no + j) * nv + a) * nv + b] = 0.5 * (g2.d[((i * no + j) * nv + a) * nv + b] + swap_pairs(g2, i, j, a, b));
-      res.iterations_lambda = it;
-      if (std::max(max_abs(r1), max_abs(r2)) < opt.conv_residual) {
-        ok = true;
-        break;
-      }
-      Vec x = flat(l1, l2), err(x.size());
-      for (std::size_t m = 0; m < r1.d.size(); ++m) err[m] = r1.d[m] / D1[m];
-      for (std::size_t m = 0; m < r2.d.size(); ++m) err[r1.d.size() + m] = r2.d[m] / D2[m];
-      for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
-      unflat(diis.next(x, err), l1, l2);
-    }
-    if (!ok) throw std::runtime_error("cc: the CCSD Lambda equations did not converge");
-  }
+  // ---- Lambda: stationarity of L in t ----
+  const Lambda lam = solve_lambda(T, amp, D1, D2, no, nv, opt);
+  res.iterations_lambda = lam.iterations;
 
   // ---- density: dL/df_pq at the converged t and lam is the spin-summed gamma_pq (T.g holds it from the last pass) ----
   Matrix M(n, n);
   {
-    const Tensor &goo = T.g[c.foo], &gvv = T.g[c.fvv], &gov = T.g[c.fov], &gvo = T.g[c.f1];
-    for (std::size_t i = 0; i < no; ++i)
-      for (std::size_t j = 0; j < no; ++j) M(nfc + i, nfc + j) = 0.25 * (goo.d[i * no + j] + goo.d[j * no + i]);
-    for (std::size_t a = 0; a < nv; ++a)
-      for (std::size_t b = 0; b < nv; ++b) M(nocc + a, nocc + b) = 0.25 * (gvv.d[a * nv + b] + gvv.d[b * nv + a]);
-    for (std::size_t i = 0; i < no; ++i)
-      for (std::size_t a = 0; a < nv; ++a)
-        M(nfc + i, nocc + a) = M(nocc + a, nfc + i) = 0.25 * (gov.d[i * nv + a] + gvo.d[i * nv + a]);
+    const Matrix gam = density_from_gradients(T, c, no, nv);  // spin-summed, active orbitals; M is the alpha density
+    for (std::size_t p = 0; p < no + nv; ++p)
+      for (std::size_t q = 0; q < no + nv; ++q) M(nfc + p, nfc + q) = 0.5 * gam(p, q);
   }
   for (std::size_t p = 0; p < nocc; ++p) M(p, p) += 1.0;  // HF occupations, frozen core included
   res.D[0] = la::gemm(la::gemm(w.C[0], false, M, false), false, w.C[0], true);

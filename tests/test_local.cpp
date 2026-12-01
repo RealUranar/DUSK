@@ -3,13 +3,17 @@
 // pyscf 2.15.1 (tools/gen_local_refs.py; the orbitals themselves are not compared); without truncation
 // (lno_threshold = 0) the local energies equal the canonical MP2 and CCSD ones.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 #include "doctest.h"
 
+#include <bite/drivers.hpp>
+
 #include "common.hpp"
+#include "core/linalg.hpp"
 #include "dusk/cc.hpp"
 #include "dusk/df_corr.hpp"
 #include "dusk/local.hpp"
@@ -319,6 +323,137 @@ TEST_CASE("local: unsupported references are refused") {
   REQUIRE(k.converged);
   CHECK_NOTHROW(localize_occupied(dft, k));  // localisation works for any closed-shell determinant
   CHECK_THROWS_AS(local_correlation(dft, k), std::invalid_argument);
+}
+
+// Stage 5a: unrelaxed one-particle densities. Without truncation the summed cluster shares equal the canonical
+// unrelaxed MP2 density of dusk::mp2 and the CCSD density of dusk::cc, elementwise; electron count and dipole.
+namespace {
+constexpr double kDensityTol = 1e-9;  // largest AO density element, local minus canonical (fixed before the run)
+constexpr double kDipoleTol = 1e-8;   // au, dipole of those densities
+constexpr double kCountTol = 1e-10;   // electrons, tr(D S) minus N
+
+std::array<double, 3> dipole_of(const Molecule& mol, const bite::Basis& b, const std::array<Matrix, 2>& D) {
+  const std::size_t n = b.nbf();
+  const auto mm = bite::multipole(b, {0, 0, 0}, 1);
+  std::array<double, 3> mu{};
+  for (int x = 0; x < 3; ++x) {
+    Matrix M(n, n);
+    std::copy(mm.begin() + x * n * n, mm.begin() + (x + 1) * n * n, M.a.begin());
+    for (int s = 0; s < 2; ++s) mu[x] -= la::dot(D[s], M);
+    for (const auto& a : mol.atoms) mu[x] += a.Z * a.position[x];
+  }
+  return mu;
+}
+double max_dev(const std::array<Matrix, 2>& A, const std::array<Matrix, 2>& B) {
+  double m = 0;
+  for (int s = 0; s < 2; ++s)
+    for (std::size_t k = 0; k < A[s].a.size(); ++k) m = std::max(m, std::abs(A[s].a[k] - B[s].a[k]));
+  return m;
+}
+double dipole_dev(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+  return std::max({std::abs(a[0] - b[0]), std::abs(a[1] - b[1]), std::abs(a[2] - b[2])});
+}
+double electrons(const std::array<Matrix, 2>& D, const Matrix& S) { return la::dot(D[0], S) + la::dot(D[1], S); }
+// largest |difference| of the alpha densities in the canonical MO basis (C^T S dD S C), per block: occupied-occupied,
+// occupied-virtual, virtual-virtual
+std::array<double, 3> mo_block_dev(const Matrix& A, const Matrix& B, const Matrix& S, const Matrix& C, std::size_t nocc) {
+  Matrix d = A;
+  la::axpy(d, -1.0, B);
+  const Matrix SC = la::gemm(S, false, C, false);
+  const Matrix g = la::gemm(SC, true, la::gemm(d, false, SC, false), false);
+  std::array<double, 3> m{};
+  for (std::size_t p = 0; p < g.rows; ++p)
+    for (std::size_t q = 0; q < g.cols; ++q) {
+      const int blk = (p < nocc) + (q < nocc);  // 2 oo, 1 ov, 0 vv
+      double& x = m[blk == 2 ? 0 : blk == 1 ? 1 : 2];
+      x = std::max(x, std::abs(g(p, q)));
+    }
+  return m;
+}
+}  // namespace
+
+TEST_CASE("local: unrelaxed local MP2 and CCSD densities without truncation equal the canonical ones, water") {
+  const Molecule mol = from_file("water.xyz");
+  const bite::Basis basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const MP2Result m = mp2(scf, hf, {.frozen_core = 1, .relaxed = false});
+  const CCResult c = cc(scf, hf, {.frozen_core = 1, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = false, .density = true});
+  const auto mu_mp2 = dipole_of(mol, basis, m.D_unrelaxed), mu_cc = dipole_of(mol, basis, c.D);
+  const Matrix& S = scf.overlap();
+  for (double dom : {0.0, 1e-30}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 1, .lno_threshold = 0, .domain_threshold = dom, .ccsd = true, .density = true, .conv_residual = 1e-11,
+                  .conv_energy = 1e-13});
+    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D);
+    const double mum = dipole_dev(dipole_of(mol, basis, r.D_mp2), mu_mp2), muc = dipole_dev(dipole_of(mol, basis, r.D_ccsd), mu_cc);
+    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10;
+    std::printf("local PRINT density anchor water domain %.0e: MP2 max element %.2e, dipole %.2e, electrons %.2e; CCSD max element %.2e, "
+                "dipole %.2e, electrons %.2e (canonical dipole z MP2 %.8f, CCSD %.8f)\n",
+                dom, dm, mum, nm, dc, muc, nc, mu_mp2[2], mu_cc[2]);
+    CHECK(dm < kDensityTol);
+    CHECK(dc < kDensityTol);
+    CHECK(mum < kDipoleTol);
+    CHECK(muc < kDipoleTol);
+    CHECK(std::abs(nm) < kCountTol);
+    CHECK(std::abs(nc) < kCountTol);
+  }
+  // truncated (printed; the electron count is exact by construction: every cluster share is traceless)
+  for (double lno : {1e-4, 1e-5}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 1, .lno_threshold = lno, .ccsd = true, .density = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
+    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10;
+    std::printf("local PRINT density water lno %.0e: MP2 max element %.2e, dipole z err %.2e; CCSD max element %.2e, dipole z err %.2e; "
+                "electrons %.1e / %.1e\n",
+                lno, max_dev(r.D_mp2, m.D_unrelaxed), dipole_of(mol, basis, r.D_mp2)[2] - mu_mp2[2], max_dev(r.D_ccsd, c.D),
+                dipole_of(mol, basis, r.D_ccsd)[2] - mu_cc[2], nm, nc);
+    CHECK(std::abs(nm) < kCountTol);
+    CHECK(std::abs(nc) < kCountTol);
+  }
+  const bite::Basis aux = load_basis(mol, "def2-svp-rifit");
+  CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1, .aux_basis = &aux, .density = true}), std::invalid_argument);
+}
+
+// Stage 5a on the water dimer: anchor through both cluster paths (asserted), then truncated settings (printed; fixed
+// before the first run).
+TEST_CASE("slow-local: unrelaxed local densities, water dimer") {
+  const Molecule mol = from_file("water_dimer.xyz");
+  const bite::Basis basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const MP2Result m = mp2(scf, hf, {.frozen_core = 2, .relaxed = false});
+  const CCResult c = cc(scf, hf, {.frozen_core = 2, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = false, .density = true});
+  const auto mu_mp2 = dipole_of(mol, basis, m.D_unrelaxed), mu_cc = dipole_of(mol, basis, c.D);
+  const Matrix& S = scf.overlap();
+  struct Setting {
+    double lno, pair, domain;
+  };
+  for (const Setting s : {Setting{0, 0, 0}, Setting{0, 1e-30, 1e-30}, Setting{1e-6, 0, 0}, Setting{1e-6, 1e-5, 0}, Setting{1e-6, 1e-5, 1e-3},
+                          Setting{1e-5, 1e-4, 1e-2}}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 2, .lno_threshold = s.lno, .pair_threshold = s.pair, .domain_threshold = s.domain, .ccsd = true,
+                  .density = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
+    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D);
+    const auto mm = dipole_of(mol, basis, r.D_mp2), mc = dipole_of(mol, basis, r.D_ccsd);
+    const double nm = electrons(r.D_mp2, S) - 20, nc = electrons(r.D_ccsd, S) - 20;
+    std::printf("local PRINT density water dimer lno %.0e pair %.0e domain %.0e: MP2 max element %.2e, dipole max err %.2e; CCSD max element "
+                "%.2e, dipole max err %.2e (canonical CCSD dipole %.6f %.6f %.6f); electrons %.1e / %.1e\n",
+                s.lno, s.pair, s.domain, dm, dipole_dev(mm, mu_mp2), dc, dipole_dev(mc, mu_cc), mu_cc[0], mu_cc[1], mu_cc[2], nm, nc);
+    const auto bm = mo_block_dev(r.D_mp2[0], m.D_unrelaxed[0], S, hf.wfn.C[0], 10);
+    const auto bc = mo_block_dev(r.D_ccsd[0], c.D[0], S, hf.wfn.C[0], 10);
+    std::printf("local PRINT   alpha density error in canonical MOs (oo / ov / vv): MP2 %.2e %.2e %.2e; CCSD %.2e %.2e %.2e\n", bm[0], bm[1],
+                bm[2], bc[0], bc[1], bc[2]);
+    CHECK(std::abs(nm) < kCountTol);
+    CHECK(std::abs(nc) < kCountTol);
+    if (s.lno == 0) {
+      CHECK(dm < kDensityTol);
+      CHECK(dc < kDensityTol);
+      CHECK(dipole_dev(mm, mu_mp2) < kDipoleTol);
+      CHECK(dipole_dev(mc, mu_cc) < kDipoleTol);
+    }
+  }
 }
 
 TEST_CASE("slow-local: localisation of ethane matches pyscf") {

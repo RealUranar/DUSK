@@ -25,6 +25,11 @@ struct ClosedShellAmplitudes {
   /// opt.triples and a `central` vector were given
   double e_triples_central = 0;
   double e_triples = 0;  ///< canonical (T) of these orbitals; only when opt.triples and no `central` vector
+  /// Only with want_density: the spin-summed correlation part of the unrelaxed CCSD one-particle density over the
+  /// no + nv orbitals (symmetric; the HF occupations are not included). With `central` it is the central-orbital share
+  /// (see ccsd_closed_shell_amplitudes), without it the whole density.
+  Matrix gamma;
+  int iterations_lambda = 0;
 };
 
 /// Closed-shell CCSD amplitudes in any orthonormal orbital set (used by the local correlation code, issue #10):
@@ -34,9 +39,13 @@ struct ClosedShellAmplitudes {
 /// conv_energy, conv_residual and max_iter of `opt`; throws like cc(). With opt.triples also (T): with `central` (no
 /// coefficients) the partitioned e_triples_central, without it the canonical e_triples; foo and fvv must then be
 /// diagonal (canonical or semicanonical orbitals), std::invalid_argument otherwise.
+/// want_density (opt.density is ignored here): also the Lambda equations and `gamma` = dL/df of the Lagrangian
+/// L = E + lam . Omega with the first occupied index of lam (and of t1 in the f_ov term of E) projected on the central
+/// orbital c = sum_i central[i] |i>: lam_i... -> c_i sum_k c_k lam_k.... L is linear in lam, so for the rows of an
+/// orthogonal matrix these shares add up to the whole density.
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
                                                    const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
-                                                   const std::vector<double>* central = nullptr);
+                                                   const std::vector<double>* central = nullptr, bool want_density = false);
 
 // Pulay DIIS on flat vectors; the error vector is the Jacobi step.
 struct Diis {

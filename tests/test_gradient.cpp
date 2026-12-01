@@ -282,12 +282,12 @@ TEST_CASE("slow-gradient: RI-JK against pyscf and finite differences (TZVP, H2S,
     double tol;
   };
   const std::vector<C> cases = {
-      {"water RI-JK RHF/def2-TZVP", "water_tzvp_hf", {water_d(), "def2-tzvp", gopt(), false, kAux}, false, 5e-8},
-      {"H2S RI-JK RHF/def2-SVP", "h2s_svp_hf", {h2s_d(), "def2-svp", gopt(), false, kAux}, false, 5e-8},
-      {"CH3 RI-JK UHF/def2-SVP", "ch3_svp_uhf", {ch3_d(), "def2-svp", gopt("hf", true), false, kAux}, false, 5e-8},
-      {"HI RI-JK RHF/def2-SVP with ECP", "hi_svp_hf", {hi_d(), "def2-svp", gopt(), true, kAux}, false, 1e-7},
-      {"water RI-JK B3LYP/def2-SVP, grid 3", "water_svp_b3lyp", {water_d(), "def2-svp", gopt("b3lyp", false, 3), false, kAux}, true, 3e-7},
-      {"CH3 RI-JK UKS B3LYP/def2-SVP, grid 3", "ch3_svp_b3lyp_uks", {ch3_d(), "def2-svp", gopt("b3lyp", true, 3), false, kAux}, true, 3e-7},
+      {"water RI-JK RHF/def2-TZVP", "water_tzvp_hf", {water_d(), "def2-tzvp", gopt(), false, kAux}, false, 2e-8},
+      {"H2S RI-JK RHF/def2-SVP", "h2s_svp_hf", {h2s_d(), "def2-svp", gopt(), false, kAux}, false, 2e-8},
+      {"CH3 RI-JK UHF/def2-SVP", "ch3_svp_uhf", {ch3_d(), "def2-svp", gopt("hf", true), false, kAux}, false, 2e-8},
+      {"HI RI-JK RHF/def2-SVP with ECP", "hi_svp_hf", {hi_d(), "def2-svp", gopt(), true, kAux}, false, 2e-8},
+      {"water RI-JK B3LYP/def2-SVP, grid 3", "water_svp_b3lyp", {water_d(), "def2-svp", gopt("b3lyp", false, 3), false, kAux}, true, 2e-8},
+      {"CH3 RI-JK UKS B3LYP/def2-SVP, grid 3", "ch3_svp_b3lyp_uks", {ch3_d(), "def2-svp", gopt("b3lyp", true, 3), false, kAux}, true, 2e-8},
   };
   for (const C& c : cases) {
     const RIDev d = check_ri(c.what, c.id, c.j, c.correction);
@@ -300,6 +300,26 @@ TEST_CASE("slow-gradient: RI-JK against pyscf and finite differences (TZVP, H2S,
   const double cov = covariance_error(w, gradient(w));
   MESSAGE("water RI-JK RHF/def2-SVP: max |g(QR + t) - Q g(R)| = ", cov);
   CHECK(cov < 1e-8);
+}
+
+TEST_CASE("slow-gradient: range-separated RI-K (HSE06, wB97X) against pyscf and finite differences") {
+  // HSE06 has short-range exchange only: pyscf fits it with erfc(omega r)/r in integrals and metric, as DUSK does
+  for (bool uks : {false, true}) {
+    const Job j{uks ? ch3_d() : water_d(), "def2-svp", gopt("hyb_gga_xc_hse06", uks, 3), false, kAux};
+    const RIDev d = check_ri(uks ? "CH3 RI-JK UKS HSE06/def2-SVP, grid 3" : "water RI-JK HSE06/def2-SVP, grid 3",
+                             uks ? "ch3_svp_hse06_uks" : "water_svp_hse06", j);
+    CHECK(d.fd < 3e-7);
+    CHECK(d.pyscf < 3e-7);
+    CHECK(d.sum < 1e-8);
+    CHECK(d.exact < 1e-3);
+  }
+  // wB97X has full-range and short-range exchange. DUSK fits K(1/r) and K(erfc), pyscf K(1/r) and K(erf): two different
+  // approximations of the same exchange, so the programs differ by a fitting error; the finite difference decides
+  const RIDev d = check_ri("water RI-JK wB97X/def2-SVP, grid 3", "water_svp_wb97x", {water_d(), "def2-svp", gopt("wb97x", false, 3), false, kAux});
+  CHECK(d.fd < 3e-7);
+  CHECK(d.pyscf < 1e-3);
+  CHECK(d.sum < 1e-8);
+  CHECK(d.exact < 1e-3);
 }
 
 TEST_CASE("gradient: RHF against pyscf (water, H2S with d functions, water def2-TZVP with f)") {

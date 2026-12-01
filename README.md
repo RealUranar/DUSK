@@ -18,7 +18,7 @@ come from the integral library [BITE](https://github.com/RealUranar/BITE), funct
 - **External terms**: electric fields, point charges, one-electron operators, or any user-defined functional of
   the density, with a continuation scan in their strength (for example X-ray constrained wavefunction fitting).
 - **Correlated methods** on RHF/UHF: MP2 energy with unrelaxed and relaxed density; CCSD, CCSD(T) and the
-  unrelaxed CCSD density. Plain in-memory implementations for small molecules.
+  unrelaxed CCSD and CCSD(T) densities. Plain in-memory implementations for small molecules.
 - **Output**: Molden and JSON files. **C interface** for C, Fortran and others.
 
 Energies are checked against pyscf, ORCA and occ (`docs/crosscheck.md`).

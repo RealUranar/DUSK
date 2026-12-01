@@ -116,6 +116,15 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
 - `dusk::mp2` (`include/dusk/mp2.hpp`): energy, unrelaxed and relaxed (Z-vector) density, frozen core.
 - `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. One spin-orbital code path; the
   Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
+- Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #3, 2026-12-01): dE_(T)/dt as a constant source in
+  the Lambda equations, dE_(T)/df (denominator diagonal, f_ia) added to the density; both typed by hand in
+  `triples_energy` (`src/post/cc.cpp`), not on the tape. Definition of pyscf's `make_rdm1` (no off-diagonal
+  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core.
+  Against pyscf 2.15.1 (`tests/ref/cc_t_density.inc`; water def2-SVP/SVPD, OH, CH3): energies within 8e-12 Eh, MO
+  density elements 6e-11, natural occupations 2e-11, dipole 2.3e-10 a.u. Against central differences of the CCSD(T)
+  energy for an operator added after the SCF at fixed orbitals (`CCOptions::frozen_orbital_perturbation`): 3e-9
+  a.u. (water, OH). NOT compared with a field through the SCF: that derivative contains orbital response, which
+  this density does not have. Linux only (WSL, MKL); tests "cc: ccsdt-density ..." and "slow-cc: ccsdt-density ...".
 - `src/post/mo_integrals.*`: AO to MO transformation of BITE's `coulomb_4c`, all nmo^4 in memory.
 - Verified against pyscf 2.15.1 (water, CH3, OH, def2-SVP): MP2 totals to 10 decimals, CCSD and (T) within
   4e-11 Eh, dipole of the CCSD density within 3e-9 a.u.; relaxed MP2 density and (for HeH+) the CCSD density

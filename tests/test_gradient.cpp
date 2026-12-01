@@ -340,9 +340,10 @@ TEST_CASE("slow-gradient: DFT translational residual and rotation, with and with
   }
 }
 
-TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a converged pyscf grid") {
-  // the (150, 974) pyscf grid of the other rows is not converged for these two functionals (docs/user-guide.md,
-  // section 11): the references here are pyscf on (400, 5810) points per atom
+TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a matched and on a converged pyscf grid") {
+  // the deviations from pyscf on its (150, 974) grid (1e-6 wB97X, 4e-7 TPSS) are grid errors (docs/user-guide.md,
+  // section 11): on pyscf's (200, 1454) grid, the size of DUSK's level 5, the two programs agree to 6e-10 Eh/bohr;
+  // against pyscf on (400, 5810) points per atom both carry the error of that grid (3e-7 wB97X, 8e-8 TPSS)
   for (const char* m : {"wb97x", "tpss"})
     for (int level = 3; level <= 5; ++level) {
       const Job j{water_d(), "def2-svp", gopt(m, false, level)};
@@ -359,7 +360,12 @@ TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a converged pyscf grid
         const double dev = max_diff(g, pyscf(id + std::to_string(gr)));
         MESSAGE(std::string(m), " grid ", level, " grid_response ", gr, ": E = ", std::string(buf), ", max |DUSK - pyscf| = ", dev,
                 ", g =", row);
-        if (level == 5) CHECK(dev < 1e-7);
+        if (level == 5) {
+          const double same = max_diff(g, pyscf(std::string("water_svp_") + m + "_g200x1454_gr" + std::to_string(gr)));
+          MESSAGE(std::string(m), " grid 5 grid_response ", gr, ": max |DUSK - pyscf (200, 1454)| = ", same);
+          CHECK(same < 5e-9);
+          CHECK(dev < 5e-7);
+        }
       }
     }
 }

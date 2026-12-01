@@ -253,3 +253,19 @@ the atoms. With `false`, weights and points are held fixed (the default of pyscf
 most programs): cheaper, but the gradient carries a grid-dependent error and the forces do not sum to zero. The
 Lebedev spheres keep their orientation in space, so a DFT energy and gradient are invariant under rotation of the
 molecule only to the accuracy of the grid, with either setting.
+
+**Grid error of the gradient.** Measured on water/def2-SVP (distorted geometry of `tests/test_gradient.cpp`),
+largest component in hartree/bohr against pyscf 2.15.1 on an unpruned (400, 5810) grid per atom (converged to
+1e-9: its two `grid_response` settings agree to that), with the grid response on both sides:
+
+| `grid_level` | wB97X | TPSS |
+|---|---|---|
+| 3 | 1.2e-5 | 5.4e-6 |
+| 4 | 4.1e-6 | 9.3e-7 |
+| 5 | 3.0e-7 | 8.3e-8 |
+
+Level 5 is as large as pyscf's unpruned (200, 1454) grid, and there the two programs agree to 6e-10 hartree/bohr
+(energies to 3e-10 hartree) for both functionals and both `grid_response` settings, so what the table shows is the
+quadrature, not the formulas; pyscf on (200, 1454) is off its own (400, 5810) result by the same 3.0e-7 and 8.3e-8.
+PBE, B3LYP and LDA are an order of magnitude less sensitive (6e-8 or better at level 5 against pyscf on (150, 974)).
+There is no grid finer than level 5.

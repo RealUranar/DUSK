@@ -297,7 +297,9 @@ local MP2 pair energy |e_ij + e_ji| above it (the weak pairs enter `e_ccsd_corre
 has a Mulliken population above it and computes the cluster integrals in that smaller basis. `r.n_occ`, `r.n_bf`,
 `r.n_atoms` report the cluster sizes. At the sizes this code can reach (n-alkanes up to C6, def2-SVP, exact four-index
 integrals) it is NOT faster than `dusk::cc` (tables in `docs/HANDOVER.md`, "Local correlation"). Closed-shell RHF
-with exact integrals only; open shell, DFT and RI references throw `std::invalid_argument`. No (T), no densities.
+with exact integrals only; open shell, DFT and RI references throw `std::invalid_argument`. `triples = true` (with
+`ccsd`) adds a (T) per cluster, `r.e_triples` (not MP2-corrected); without truncation it equals the canonical (T). No
+densities.
 
 ### Atomic charges without an SCF (EEQ)
 

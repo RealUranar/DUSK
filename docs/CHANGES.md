@@ -5,6 +5,10 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Local correlation, stage 3 (issue #10): per-cluster (T) for `dusk::local_correlation`
+  (`LocalCorrelationOptions::triples`, result `e_triples`), partitioned to the central localised orbital; without
+  truncation equal to the canonical (T) within 8e-16 Eh. `dusk::cc`'s closed-shell (T) now builds W through a shared
+  function (same operations, same numbers; cc tests pass by name).
 - Local correlation, stage 2 (issue #10): cluster construction for `dusk::local_correlation` with strong-pair
   selection (`LocalCorrelationOptions::pair_threshold`) and atomic domains for the cluster integrals
   (`domain_threshold`), both off by default; cluster sizes in the result (`n_occ`, `n_bf`, `n_atoms`,

@@ -1,7 +1,7 @@
 // dusk_local <xyz> <basis> <frozen_core> <canon|local> [lno_threshold pair_threshold domain_threshold [flags]]
 // One correlation calculation on a tightly converged RHF reference; one line of output (issue #10 size series).
 //   canon   dusk::mp2 + dusk::cc (CCSD; with flag t also (T))
-//   local   dusk::local_correlation with Pipek-Mezey orbitals and CCSD (flag t: (T) when the build has it)
+//   local   dusk::local_correlation with Pipek-Mezey orbitals and CCSD (flag t: also the per-cluster (T))
 //   flags   t = (T);  m = MP2 only (local) / MP2 only (canon);  - = none
 //   wall    seconds of the correlation call(s), SCF excluded;  t_<name>  exclusive seconds of the timed sections
 //   peak_mb peak resident memory of the process
@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
       lo.frozen_core = nfc, lo.lno_threshold = lno, lo.pair_threshold = pair, lo.domain_threshold = dom;
       lo.ccsd = !has('m');
       lo.conv_residual = 1e-8, lo.conv_energy = 1e-10;
-      if (has('t')) throw std::runtime_error("(T) is not in this build");
+      lo.triples = has('t');
       LocalCorrelationResult r;
       {
         TimerScope scope(tab);
@@ -69,8 +69,8 @@ int main(int argc, char** argv) {
         for (int n : x) av += n;
         std::printf(" %s=%.1f(%d-%d)", name, av / x.size(), *std::min_element(x.begin(), x.end()), *std::max_element(x.begin(), x.end()));
       };
-      std::printf(" lno=%.0e pair=%.0e dom=%.0e e_mp2_full=%.12f e_mp2=%.12f e_ccsd=%.12f e_ccsd_corr=%.12f nvir=%d", lno, pair, dom,
-                  r.e_mp2_full, r.e_mp2, r.e_ccsd, r.e_ccsd_corrected, r.nvir);
+      std::printf(" lno=%.0e pair=%.0e dom=%.0e e_mp2_full=%.12f e_mp2=%.12f e_ccsd=%.12f e_ccsd_corr=%.12f e_t=%.12f nvir=%d", lno, pair,
+                  dom, r.e_mp2_full, r.e_mp2, r.e_ccsd, r.e_ccsd_corrected, r.e_triples, r.nvir);
       stats(r.n_occ, "occ");
       stats(r.n_lno, "lno");
       stats(r.n_bf, "bf");

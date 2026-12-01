@@ -21,15 +21,21 @@ struct ClosedShellAmplitudes {
   std::vector<double> t2;  ///< [i][j][a][b] (alpha-beta amplitudes)
   double e = 0;            ///< CCSD correlation energy
   int iterations = 0;
+  /// (T) with the first occupied index turned to sum_i central[i] |i> (see triples_central in cc_rhf.cpp); only when
+  /// opt.triples and a `central` vector were given
+  double e_triples_central = 0;
 };
 
 /// Closed-shell CCSD amplitudes in any orthonormal orbital set (used by the local correlation code, issue #10):
 /// orbitals 0..no-1 active occupied, no..no+nv-1 virtual, g = all (pq|rs) over them (row-major (no+nv)^4), foo and fvv
 /// the Fock blocks (need not be diagonal; their diagonals give the Jacobi denominators), f_ov = 0 (HF orbitals rotated
 /// within the occupied and within the virtual space). Same equations and solver as cc_closed_shell. Uses
-/// conv_energy, conv_residual and max_iter of `opt`; throws like cc().
+/// conv_energy, conv_residual and max_iter of `opt`; throws like cc(). With opt.triples and `central` (no
+/// coefficients) also the partitioned (T) energy e_triples_central; foo and fvv must then be diagonal (canonical
+/// or semicanonical orbitals), std::invalid_argument otherwise.
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
-                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt);
+                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
+                                                   const std::vector<double>* central = nullptr);
 
 // Pulay DIIS on flat vectors; the error vector is the Jacobi step.
 struct Diis {

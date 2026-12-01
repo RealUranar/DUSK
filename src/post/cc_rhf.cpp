@@ -109,11 +109,98 @@ void unflat(const Vec& v, Tensor& a, Tensor& b) {
   std::copy(v.begin() + a.d.size(), v.end(), b.d.begin());
 }
 
-// (T), see the top of the file. One (i <= j <= k) triple per task: six pairs of dgemm (v^2 x v x v and v x v^2 x o)
-// straight from slices of the stored tensors, then the v^3 sum.
+// W_abc of the occupied triple (i, j, k) into W (v^3; A, B scratch of v^3): six pairs of dgemm (v^2 x v x v and
+// v x v^2 x o) straight from slices of the stored tensors. ooov [i][j][a][m] = (ia|jm).
+void triples_w(std::size_t i, std::size_t j, std::size_t k, const Tensor& t2, const Tensor& ovvv, const Tensor& ooov, std::size_t o,
+               std::size_t v, Vec& A, Vec& B, Vec& W) {
+  const std::size_t vv = v * v, vvv = vv * v;
+  const std::size_t ijk[3] = {i, j, k};
+  std::fill(W.begin(), W.end(), 0.0);
+  static const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  for (const auto& p : perm) {
+    // (x, y, z) and (p, q, r) are the same permutation of (i, j, k) and (a, b, c)
+    const std::size_t x = ijk[p[0]], y = ijk[p[1]], z = ijk[p[2]];
+    // A[p][q][r] = sum_f (xp|qf) t2[y][z][f][r]
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)vv, (int)v, (int)v, 1.0, &ovvv.d[x * vvv], (int)v,
+                &t2.d[(y * o + z) * vv], (int)v, 0.0, A.data(), (int)v);
+    // B[p][r][q] = sum_m (xp|ym) t2[z][m][r][q]
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)v, (int)vv, (int)o, 1.0, &ooov.d[(x * o + y) * v * o],
+                (int)o, &t2.d[z * o * vv], (int)vv, 0.0, B.data(), (int)vv);
+    std::size_t sa[3], sb[3];  // strides of a, b, c in A and in B
+    sa[p[0]] = vv, sa[p[1]] = v, sa[p[2]] = 1;
+    sb[p[0]] = vv, sb[p[2]] = v, sb[p[1]] = 1;
+    for (std::size_t a = 0; a < v; ++a)
+      for (std::size_t b = 0; b < v; ++b) {
+        const double* pa = &A[a * sa[0] + b * sa[1]];
+        const double* pb = &B[a * sb[0] + b * sb[1]];
+        double* w = &W[(a * v + b) * v];
+        for (std::size_t c = 0; c < v; ++c) w[c] += pa[c * sa[2]] - pb[c * sb[2]];
+      }
+  }
+}
+
+// (T) with the first occupied index turned to the orbital sum_i c_i |i> (issue #10, local correlation):
+//   E_c = 1/3 sum_jk sum_abc (sum_i c_i R_ijk^abc) (sum_i c_i Y_ijk^abc),
+//   R = 4 W_abc + W_bca + W_cab - 2 W_acb - 2 W_cba - 2 W_bac,  Y = (W_abc + V_abc) / D_ijk^abc,
+// the same summand as triples() below (which sums it over all ordered (i, j, k), using its symmetry). For the rows c
+// of an orthogonal matrix the E_c add up to the canonical (T) energy. R and Y are unchanged under the simultaneous swap
+// (j b)(k c), so the (k, j) term equals the (j, k) one: j <= k only, j < k counted twice; o^3 / 2 W evaluations.
+double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Tensor& ovoo, const Tensor& ovov,
+                       const Vec& eo, const Vec& ev, const Vec& coef, int threads) {
+  const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
+  const Tensor ooov = tn::permute(ovoo, "iajm", "ijam");
+  std::vector<std::pair<std::size_t, std::size_t>> jk;
+  for (std::size_t j = 0; j < o; ++j)
+    for (std::size_t k = j; k < o; ++k) jk.emplace_back(j, k);
+  Vec ejk(jk.size(), 0.0);
+  OmpExceptions ex;
+  const int nt = threads > 0 ? threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+  {
+    const int saved = blas::set_num_threads_local(1);
+    Vec A, B, W, Rt, Yt;
+    ex.run([&] { A.resize(vvv), B.resize(vvv), W.resize(vvv), Rt.resize(vvv), Yt.resize(vvv); });
+#pragma omp for schedule(dynamic, 1)
+    for (std::ptrdiff_t n = 0; n < (std::ptrdiff_t)jk.size(); ++n)
+      ex.run([&] {
+        const std::size_t j = jk[n].first, k = jk[n].second;
+        std::fill(Rt.begin(), Rt.end(), 0.0);
+        std::fill(Yt.begin(), Yt.end(), 0.0);
+        auto g = [&](std::size_t p, std::size_t a, std::size_t q, std::size_t b) { return ovov.d[((p * v + a) * o + q) * v + b]; };
+        for (std::size_t i = 0; i < o; ++i) {
+          const double ci = coef[i];
+          if (ci == 0.0) continue;
+          triples_w(i, j, k, t2, ovvv, ooov, o, v, A, B, W);
+          const double dijk = eo[i] + eo[j] + eo[k];
+          for (std::size_t a = 0; a < v; ++a)
+            for (std::size_t b = 0; b < v; ++b) {
+              const double gab = g(i, a, j, b), tjb = t1.d[j * v + b], tia = t1.d[i * v + a];
+              for (std::size_t c = 0; c < v; ++c) {
+                const double wabc = W[(a * v + b) * v + c];
+                const double V = wabc + gab * t1.d[k * v + c] + g(i, a, k, c) * tjb + g(j, b, k, c) * tia;
+                const double R = 4 * wabc + W[(b * v + c) * v + a] + W[(c * v + a) * v + b] -
+                                 2 * (W[(a * v + c) * v + b] + W[(c * v + b) * v + a] + W[(b * v + a) * v + c]);
+                Rt[(a * v + b) * v + c] += ci * R;
+                Yt[(a * v + b) * v + c] += ci * V / (dijk - ev[a] - ev[b] - ev[c]);
+              }
+            }
+        }
+        double e = 0;
+        for (std::size_t m = 0; m < vvv; ++m) e += Rt[m] * Yt[m];
+        ejk[n] = (j == k ? 1.0 : 2.0) * e;
+      });
+    blas::set_num_threads_local(saved);
+  }
+  ex.rethrow();
+  double e = 0;
+  for (double x : ejk) e += x;
+  return e / 3.0;
+}
+
+// (T), see the top of the file. One (i <= j <= k) triple per task: W from triples_w, then the v^3 sum.
 double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Tensor& ovoo, const Tensor& ovov,
                const Vec& eo, const Vec& ev, int threads) {
-  const std::size_t o = eo.size(), v = ev.size(), vv = v * v, vvv = vv * v;
+  const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
   const Tensor ooov = tn::permute(ovoo, "iajm", "ijam");  // [i][j][a][m] = (ia|jm)
   struct Triple {
     std::size_t i, j, k;
@@ -133,30 +220,8 @@ double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Ten
 #pragma omp for schedule(dynamic, 1)
     for (std::ptrdiff_t n = 0; n < (std::ptrdiff_t)tr.size(); ++n)
       ex.run([&] {
-        const std::size_t ijk[3] = {tr[n].i, tr[n].j, tr[n].k};
-        const std::size_t i = ijk[0], j = ijk[1], k = ijk[2];
-        std::fill(W.begin(), W.end(), 0.0);
-        static const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
-        for (const auto& p : perm) {
-          // (x, y, z) and (p, q, r) are the same permutation of (i, j, k) and (a, b, c)
-          const std::size_t x = ijk[p[0]], y = ijk[p[1]], z = ijk[p[2]];
-          // A[p][q][r] = sum_f (xp|qf) t2[y][z][f][r]
-          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)vv, (int)v, (int)v, 1.0, &ovvv.d[x * vvv], (int)v,
-                      &t2.d[(y * o + z) * vv], (int)v, 0.0, A.data(), (int)v);
-          // B[p][r][q] = sum_m (xp|ym) t2[z][m][r][q]
-          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)v, (int)vv, (int)o, 1.0, &ooov.d[(x * o + y) * v * o],
-                      (int)o, &t2.d[z * o * vv], (int)vv, 0.0, B.data(), (int)vv);
-          std::size_t sa[3], sb[3];  // strides of a, b, c in A and in B
-          sa[p[0]] = vv, sa[p[1]] = v, sa[p[2]] = 1;
-          sb[p[0]] = vv, sb[p[2]] = v, sb[p[1]] = 1;
-          for (std::size_t a = 0; a < v; ++a)
-            for (std::size_t b = 0; b < v; ++b) {
-              const double* pa = &A[a * sa[0] + b * sa[1]];
-              const double* pb = &B[a * sb[0] + b * sb[1]];
-              double* w = &W[(a * v + b) * v];
-              for (std::size_t c = 0; c < v; ++c) w[c] += pa[c * sa[2]] - pb[c * sb[2]];
-            }
-        }
+        const std::size_t i = tr[n].i, j = tr[n].j, k = tr[n].k;
+        triples_w(i, j, k, t2, ovvv, ooov, o, v, A, B, W);
         const double dijk = eo[i] + eo[j] + eo[k];
         auto g = [&](std::size_t p, std::size_t a, std::size_t q, std::size_t b) { return ovov.d[((p * v + a) * o + q) * v + b]; };
         double e = 0;
@@ -286,11 +351,20 @@ Amplitudes solve_amplitudes(Tape& T, const Consts& c, std::size_t base, const Ve
 namespace ccdetail {
 
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
-                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt) {
+                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
+                                                   const std::vector<double>* central) {
   if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
   const std::size_t n = no + nv;
   if (g.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
     throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
+  const bool want_t = opt.triples && central != nullptr;
+  if (want_t) {
+    if (central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
+    for (const Matrix* F : {&foo, &fvv})
+      for (std::size_t p = 0; p < F->rows; ++p)
+        for (std::size_t q = 0; q < F->cols; ++q)
+          if (p != q && (*F)(p, q) != 0.0) throw std::invalid_argument("cc: partitioned (T) needs diagonal Fock blocks");
+  }
   Tensor to = tn::make({no, no}), tv = tn::make({nv, nv});
   to.d = foo.a, tv.d = fvv.a;
   Vec eo(no), ev(nv);
@@ -303,6 +377,10 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
   denominators(eo, ev, D1, D2);
   Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
   ClosedShellAmplitudes r;
+  if (want_t) {
+    Timer tm("cc_triples_central");
+    r.e_triples_central = triples_central(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, *central, 0);
+  }
   r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
   r.e = a.e;
   r.iterations = a.iterations;

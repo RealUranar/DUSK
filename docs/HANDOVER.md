@@ -184,7 +184,7 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
   15/15 (run by the agent that wrote the code); macOS not run with these.
 
-## Local correlation (issue #10, branch `issue-10-local-cc`, stages 1-2 of 6)
+## Local correlation (issue #10, branch `issue-10-local-cc`, stages 1-3 of 6)
 
 Scheme: the issue asks for "local (cluster-in-molecule) CCSD", so the route is cluster-in-molecule (CIM) with local
 natural orbitals (LNO), not DLPNO: Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002); Li, Piecuch, Gour, Li, J. Chem.
@@ -273,6 +273,38 @@ Stage 2 (done, 2026-12-01 night; options `pair_threshold`, `domain_threshold`, b
 - Open: PAO-based prescreening of the full local MP2 (it is canonical MP2 cost and needs the nbf^4 AO tensor),
   domains for the LNO construction, a better domain criterion than Mulliken populations (IAO/Boughton-Pulay), and
   sizes where the clusters saturate (needs stage 4's density fitting to get past ~150 functions).
+
+Stage 3 (done; option `triples`, default off, needs `ccsd`; result `e_triples`, `e_triples_lmo`):
+- (T) of each cluster in its semicanonical orbitals with the first occupied index turned to the central localised
+  orbital: E_i = 1/3 sum_jk sum_abc (sum_k' V_ik' R_k'jk^abc)(sum_k' V_ik' Y_k'jk^abc), R and Y the two factors of
+  the closed-shell (T) summand of `triples()` (Rendell, Lee, Komornicki 1991), V the occupied semicanonical rotation
+  (`triples_central` in `src/post/cc_rhf.cpp`; the W construction is now one function shared with `triples()`). For
+  an orthogonal V the E_i add up to the canonical (T); the summand's symmetry under (j b)(k c) halves the work (j <= k).
+  The same partitioning as the CCSD energy; no claim that it is the partitioning of Kallay's LNO-CCSD(T).
+- Anchors (asserted): water (fc 1) 4.3e-19 Eh without domain, 7.9e-16 with the all-atom projection path; water dimer
+  (fc 2) 1.6e-17 Eh from `dusk::cc` (T). Tests "local: per-cluster (T) without truncation reproduces canonical (T),
+  water" (also refuses triples without ccsd) and "slow-local: per-cluster (T), water dimer". Water dimer with pair 1e-5:
+  lno 1e-5 / 1e-6 / 1e-7 -> (T) 95.22 / 99.06 / 99.91 %, CCSD(T) with MP2 correction 99.951 / 99.991 / 100.000 %.
+- Alkanes (same set-up as the stage-2 table, flag t; canonical = `dusk::cc` with (T); settings fixed before the run;
+  "corr. err" = e_ccsd_corrected + e_triples minus canonical CCSD(T) correlation; (T) not MP2-corrected):
+
+  | alkane | lno / pair / domain | (T) % | (T) err (mEh) | CCSD(T) corr. err (mEh) | local (s) | of it (T) | canonical (s) | of it (T) | peak MB local |
+  |---|---|---|---|---|---|---|---|---|---|
+  | C2 | 1e-6 / 1e-5 / 1e-3 | 99.29 | 0.059 | 0.033 | 3.7 | 0.8 | 0.9 | 0.07 | 293 |
+  | C2 | 1e-5 / 1e-4 / 1e-2 | 94.51 | 0.456 | 0.069 | 1.8 | 0.3 | 0.9 | 0.07 | 263 |
+  | C3 | 1e-6 / 1e-5 / 1e-3 | 98.94 | 0.140 | 0.075 | 25.0 | 8.5 | 4.8 | 0.8 | 957 |
+  | C3 | 1e-5 / 1e-4 / 1e-2 | 93.36 | 0.874 | 0.143 | 9.5 | 1.9 | 4.8 | 0.8 | 832 |
+  | C4 | 1e-6 / 1e-5 / 1e-3 | 98.69 | 0.237 | 0.114 | 98.7 | 43.6 | 19.2 | 4.9 | 2428 |
+  | C4 | 1e-5 / 1e-4 / 1e-2 | 92.11 | 1.424 | 0.151 | 26.0 | 6.5 | 19.2 | 4.9 | 2069 |
+  | C5 | 1e-6 / 1e-5 / 1e-3 | 98.43 | 0.360 | 0.151 | 277.3 | 134.2 | 62.6 | 21.0 | 5217 |
+  | C5 | 1e-5 / 1e-4 / 1e-2 | 91.57 | 1.934 | 0.187 | 56.3 | 15.0 | 62.6 | 21.0 | 4246 |
+
+  Canonical E_(T): C2 -0.008298, C3 -0.013157, C4 -0.018044, C5 -0.022952 Eh. The first run of this table (before
+  the j <= k symmetry) had the same energies and (T) times about twice as long (C5: 393 / 70 s total).
+- Plainly: the only case faster than canonical is C5 at the loose setting, 56 vs 63 s (1.1x), where the cluster (T)
+  recovers only 91.6 % of the (T) energy (-1.9 mEh) and the total is close (0.19 mEh) because that error and the
+  overshooting MP2 correction of CCSD cancel. At the tight setting (98.4 % of (T)) it is 4.4 times slower. The (T)
+  error grows with chain length at fixed settings; no MP2-like correction exists for it.
 
 Next stages (each with its anchor; "BITE main" = e74ca0e):
 2. Cluster construction (occupied domains, pair prescreening): per orbital i the strong pairs j (MP2 pair energies

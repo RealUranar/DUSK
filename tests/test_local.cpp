@@ -204,6 +204,50 @@ TEST_CASE("local: cluster construction with all atoms and pairs reproduces canon
   CHECK(std::abs(s - ref.mp2) < kAnchorTol);
 }
 
+// Stage 3: (T) per cluster. Zero thresholds: the cluster (T) energies add up to the canonical (T) of dusk::cc.
+TEST_CASE("local: per-cluster (T) without truncation reproduces canonical (T), water") {
+  const Molecule mol = from_file("water.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCResult ref = cc(scf, hf, {.frozen_core = 1, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = true, .density = false});
+  for (double dom : {0.0, 1e-30}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 1, .lno_threshold = 0, .domain_threshold = dom, .ccsd = true, .triples = true, .conv_residual = 1e-11,
+                  .conv_energy = 1e-13});
+    std::printf("local PRINT (T) anchor water domain %.0e: canonical (T) %.12f, local %.2e; CCSD %.2e\n", dom, ref.e_triples,
+                r.e_triples - ref.e_triples, r.e_ccsd - ref.e_ccsd_corr);
+    CHECK(std::abs(r.e_triples - ref.e_triples) < kAnchorTol);
+    CHECK(std::abs(r.e_ccsd - ref.e_ccsd_corr) < kAnchorTol);
+  }
+  CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1, .ccsd = false, .triples = true}), std::invalid_argument);
+}
+
+// (T) on the water dimer: zero-threshold anchor (asserted), then the truncation of stage 2 with (T) (printed; the
+// settings were fixed before the first run).
+TEST_CASE("slow-local: per-cluster (T), water dimer") {
+  const Molecule mol = from_file("water_dimer.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCResult ref = cc(scf, hf, {.frozen_core = 2, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = true, .density = false});
+  {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 2, .lno_threshold = 0, .ccsd = true, .triples = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
+    std::printf("local PRINT (T) anchor water dimer: canonical (T) %.12f, local %.2e\n", ref.e_triples, r.e_triples - ref.e_triples);
+    CHECK(std::abs(r.e_triples - ref.e_triples) < kAnchorTol);
+  }
+  for (double lno : {1e-5, 1e-6, 1e-7}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 2, .lno_threshold = lno, .pair_threshold = 1e-5, .ccsd = true, .triples = true, .conv_residual = 1e-11,
+                  .conv_energy = 1e-13});
+    std::printf("local PRINT (T) water dimer lno %.0e pair 1e-5: (T) %.4f %% (err %.2e); CCSD(T) corrected %.4f %% (err %.2e)\n", lno,
+                100 * r.e_triples / ref.e_triples, r.e_triples - ref.e_triples,
+                100 * (r.e_ccsd_corrected + r.e_triples) / (ref.e_ccsd_corr + ref.e_triples),
+                r.e_ccsd_corrected + r.e_triples - ref.e_ccsd_corr - ref.e_triples);
+  }
+}
+
 TEST_CASE("local: unsupported references are refused") {
   SCF scf(methyl(), load_basis(methyl(), "sto-3g"), tight(true));  // UHF doublet
   const Result r = scf.run();

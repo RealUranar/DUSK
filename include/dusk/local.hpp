@@ -16,6 +16,8 @@
 // local MP2 of the whole molecule (which selects the pairs and builds the LNOs) is still done for all pairs in the
 // full canonical virtual space with the full four-index AO integrals: its cost is that of a canonical MP2 (no PAOs,
 // no distant-pair prescreening). Not a production method yet.
+// Stage 3: (T) per cluster (`triples`), partitioned to the central orbital like the CCSD energy (src/post/cc_rhf.cpp,
+// triples_central).
 // References: Foster, Boys, Rev. Mod. Phys. 32, 300 (1960); Pipek, Mezey, J. Chem. Phys. 90, 4916 (1989);
 // Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986) (local MP2 equations in non-canonical occupied orbitals);
 // Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002) and Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009)
@@ -79,6 +81,10 @@ struct LocalCorrelationOptions {
   /// <= 0: no projection (cluster integrals in the full basis).
   double domain_threshold = 0;
   bool ccsd = false;            ///< also CCSD for each localised orbital (else MP2 only)
+  /// (T) per cluster (stage 3; needs ccsd, std::invalid_argument otherwise): the closed-shell (T) of the cluster's
+  /// semicanonical orbitals with its first occupied index turned back to the localised orbital i, so that the cluster
+  /// energies add up to the canonical (T) when no cluster is truncated.
+  bool triples = false;
   double conv_residual = 1e-10; ///< largest residual element (local MP2 and CCSD)
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations
   int max_iter = 200;
@@ -93,7 +99,8 @@ struct LocalCorrelationResult {
   double e_ccsd = 0;            ///< sum_i E_i(CCSD) in the cluster spaces (0 unless LocalCorrelationOptions::ccsd)
   /// e_ccsd + (e_mp2_full - e_mp2): the usual MP2 correction for the truncated spaces (LNOs, weak pairs, domains)
   double e_ccsd_corrected = 0;
-  std::vector<double> e_mp2_lmo, e_ccsd_lmo;  ///< E_i per localised orbital
+  double e_triples = 0;         ///< sum_i E_i((T)) (0 unless LocalCorrelationOptions::triples); not MP2-corrected
+  std::vector<double> e_mp2_lmo, e_ccsd_lmo, e_triples_lmo;  ///< E_i per localised orbital
   std::vector<int> n_lno;                     ///< LNOs kept per localised orbital (of nvir)
   std::vector<int> n_occ;                     ///< occupied orbitals of the cluster of each localised orbital (of nact)
   /// Basis functions and atoms of each cluster's integrals: the full basis without a domain, 0 for a cluster whose

@@ -284,6 +284,7 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     throw std::invalid_argument("local_correlation: bad number of frozen core orbitals");
   const std::size_t nfc = static_cast<std::size_t>(opt.frozen_core), o = nocc - nfc, v = nmo - nocc;
   if (v == 0) throw std::invalid_argument("local_correlation: no virtual orbitals");
+  if (opt.triples && !opt.ccsd) throw std::invalid_argument("local_correlation: triples needs ccsd");
 
   LocalCorrelationResult res;
   res.e_hf = hf.energy;
@@ -312,6 +313,7 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
 
   res.e_mp2_lmo.assign(o, 0.0), res.n_lno.assign(o, 0), res.n_occ.assign(o, 0), res.n_bf.assign(o, 0), res.n_atoms.assign(o, 0);
   if (opt.ccsd) res.e_ccsd_lmo.assign(o, 0.0);
+  if (opt.triples) res.e_triples_lmo.assign(o, 0.0);
   for (std::size_t i = 0; i < o; ++i) {
     Timer tm("local_cluster");
     Idx S;  // the cluster's localised occupied orbitals, ascending
@@ -403,7 +405,14 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     for (std::size_t a = 0; a < m; ++a) fvv(a, a) = el[a];
     CCOptions co;
     co.conv_energy = opt.conv_energy, co.conv_residual = opt.conv_residual, co.max_iter = opt.max_iter;
-    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co);
+    co.triples = opt.triples;
+    Vec central(no);
+    for (std::size_t k = 0; k < no; ++k) central[k] = V(I, k);
+    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co, &central);
+    if (opt.triples) {
+      res.e_triples_lmo[i] = cs.e_triples_central;
+      res.e_triples += cs.e_triples_central;
+    }
     Vec tau = cs.t2;
     for (std::size_t k = 0; k < no; ++k)
       for (std::size_t j = 0; j < no; ++j)

@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file
+  `src/post/cc_uhf.cpp`; `CCOptions::spin_adapted`, default true, now selects it; false gives the spin-orbital path as
+  before). Same CCSD and (T) energies and density (within 9e-14 Eh, 2e-15 Eh and 6e-13 against the spin-orbital path),
+  CH3 def2-TZVP CCSD(T) + density 9.75 s -> 1.55 s and 1.5 GB -> 0.3 GB. Tests "cc: spin-blocked equations ..."
+  (also "slow-cc: ..."); the test "cc: spin_adapted has no effect on an unrestricted reference" is gone
+  [issue #12, branch issue-12-uhf-blocks].
 - `dusk::cc` on a restricted reference runs closed-shell spin-adapted equations (new option `CCOptions::spin_adapted`,
   default true; false gives the spin-orbital equations as before). Same energies and density (within 3e-13 Eh and
   9e-13 against the spin-orbital path), water def2-TZVP CCSD(T) + density 40 s -> 0.24 s and 3.4 GB -> 0.1 GB. The

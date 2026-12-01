@@ -40,7 +40,7 @@ CASES = [
 ]
 
 
-def run(case, threads):
+def run(case, threads, grid=(150, 974)):
     from pyscf import dft, gto, lib, scf
     lib.num_threads(threads)
     cid, geom, basis, method, uhf, mult = case
@@ -53,7 +53,9 @@ def run(case, threads):
     else:
         mf = (dft.UKS if uhf else dft.RKS)(mol)
         mf.xc = XC[method].upper()
-        mf.grids.atom_grid, mf.grids.prune, mf.small_rho_cutoff = (150, 974), None, 0
+        mf.grids.atom_grid, mf.grids.prune, mf.small_rho_cutoff = grid, None, 0
+        if grid != (150, 974):
+            cid += "_g%dx%d" % grid
     mf.conv_tol, mf.conv_tol_grad, mf.direct_scf_tol, mf.max_cycle = 1e-12, 1e-9, 1e-14, 200
     mf.kernel()
     if not mf.converged:
@@ -64,14 +66,15 @@ def run(case, threads):
             g.grid_response = gr
         de = g.kernel()
         name = cid if gr is None else f"{cid}_gr{int(gr)}"
-        print('    {"%s", {%s}},  // E = %.10f' % (name, ", ".join("%.10f" % x for x in de.ravel()), mf.e_tot), flush=True)
+        print('    {"%s", {%s}},  // E = %.10f' % (name, ", ".join("%.12f" % x for x in de.ravel()), mf.e_tot), flush=True)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--grid", default="150,974", help="radial,angular points per atom (grid convergence study)")
     a = ap.parse_args()
     for c in CASES:
         if a.only in c[0]:
-            run(c, a.threads)
+            run(c, a.threads, tuple(int(x) for x in a.grid.split(",")))

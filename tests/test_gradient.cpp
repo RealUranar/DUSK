@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -337,6 +338,30 @@ TEST_CASE("slow-gradient: DFT translational residual and rotation, with and with
     // the Lebedev spheres do not turn with the molecule: the energy is rotationally invariant to the grid error only
     CHECK(cov < (level >= 3 ? 2e-5 : 5e-4));
   }
+}
+
+TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a converged pyscf grid") {
+  // the (150, 974) pyscf grid of the other rows is not converged for these two functionals (docs/user-guide.md,
+  // section 11): the references here are pyscf on (400, 5810) points per atom
+  for (const char* m : {"wb97x", "tpss"})
+    for (int level = 3; level <= 5; ++level) {
+      const Job j{water_d(), "def2-svp", gopt(m, false, level)};
+      SCF scf = make(j);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      const std::string id = std::string("water_svp_") + m + "_g400x5810_gr";
+      for (int gr = 1; gr >= 0; --gr) {
+        const Matrix g = scf.gradient(r, gr == 1);
+        char buf[64];
+        std::string row;
+        for (double x : g.a) std::snprintf(buf, sizeof buf, " %.12f", x), row += buf;
+        std::snprintf(buf, sizeof buf, "%.10f", r.energy);
+        const double dev = max_diff(g, pyscf(id + std::to_string(gr)));
+        MESSAGE(std::string(m), " grid ", level, " grid_response ", gr, ": E = ", std::string(buf), ", max |DUSK - pyscf| = ", dev,
+                ", g =", row);
+        if (level == 5) CHECK(dev < 1e-7);
+      }
+    }
 }
 
 TEST_CASE("slow-gradient: UHF and RHF finite differences, more directions and molecules") {

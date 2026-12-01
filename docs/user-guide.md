@@ -78,6 +78,7 @@ Frequently used fields:
 | `guess` | `SAD` | `Core`, `SAD`, `SmallBasis` (a `guess_basis` calculation projected up), `Read` |
 | `convergence` | energy 1e-7, commutator 1e-6, ... | all five criteria must hold |
 | `second_order` | `Auto` | trust-region second-order solver when DIIS stalls; `On`, `Off` |
+| `hessian_df` | false | NoSpherA2's `hessian_df_basis`: exact Fock builds, density fitting (auxiliary basis from `SCF::set_hessian_aux_basis`) only in the second-order solver's Hessian products |
 | `damping`, `level_shift` | 0 | for difficult cases |
 | `stability_check` | false | lowest orbital-Hessian eigenvalue after convergence; follows saddle points downhill |
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |

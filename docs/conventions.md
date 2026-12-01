@@ -89,6 +89,14 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
 - NoSpherA2 solver features. On by default: `second_order = Auto`, `warm_start_second_order` and NoSpherA2's dynamic damping
   (`damping_eases`); the others are off by default, also `soscf` (on from 2026-11-27 to 2026-11-29; with it the ladder is
   NoSpherA2's Roothaan < DIIS < SOSCF < TRAH):
+  - `hessian_df` (NoSpherA2's `hessian_df_basis <aux name>`; `SCF::set_hessian_aux_basis` or `Input::hessian_aux_basis`, which also switches it on): exact
+    Fock builds and energies; RI-J/RI-K (and RI short-range K of a range-separated hybrid) only for the J/K part of the response
+    products: second-order micro-iterations, the preconditioner, the stability analysis and the `check_hessian` comparison (which then
+    shows the fitting error). The first-step line search stays exact. The solution is defined by the exact gradient, so the converged energy
+    does not move beyond the convergence threshold; only the path changes. `Result::response_builds_df` counts the fitted products
+    (exact J/K builds = `fock_builds + response_builds - response_builds_df`). Pure DFT: RI-J only. Redundant and ignored when the Fock builds
+    are RI already; no effect with `second_order = Off` unless `stability_check` is on; `hessian_df` without the basis throws at `run()`.
+    The stability eigenvalue is that of the fitted Hessian. The option is part of the model key (the C API has no setter yet).
   - `stability_check`: after convergence, Davidson for the lowest orbital Hessian eigenvalue (3 seeded starts, at most 40 response
     builds, residual 1e-3, stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
     0.1, 0.2, 0.4, 0.8 along the eigenvector (the other sign if the first rises), the run goes on from the lowest point as from a

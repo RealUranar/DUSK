@@ -206,7 +206,10 @@ TEST_CASE("d4: published parameters, case-insensitive names, errors") {
   CHECK(b3.a2 == 4.53807137);
   CHECK(d4_parameters("hf").s6 == 1.0);
   CHECK(d4_parameters("pbe0").s8 == 1.20065498);
-  for (const char* f : {"tpss", "r2scan", "wb97x", "blyp"}) CHECK(d4_parameters(f).a1 > 0.0);
+  CHECK(d4_parameters("wb97x").s8 == -0.07519516);
+  CHECK(d4_parameters("wb97x").a1 == 0.45094893);
+  CHECK(d4_parameters("wb97x").a2 == 6.78425255);
+  for (const char* f : {"tpss", "r2scan", "blyp"}) CHECK(d4_parameters(f).a1 > 0.0);
   CHECK_THROWS_AS(d4_parameters("no-such-functional"), std::invalid_argument);
 
   Molecule h2;

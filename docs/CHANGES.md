@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Warning for a nearly singular overlap matrix (issue #18, no numerical change): when the smallest overlap eigenvalue kept by
+  `Options::linear_dependence` is below 1e-6, `Result::near_linear_dependence` is set (value in
+  `Result::smallest_overlap_eigenvalue`), one line is printed at `verbosity` >= 1 and, if the SCF then does not converge, a
+  second one; both advise `linear_dependence = 1e-5`. Test "hard: near_linear_dependence is set for the two-centre s-g basis,
+  not for water/def2-SVP".
+
 - Fixes from the review of #34, #35, #12 when merging them: `SCF::gradient` throws after `set_jk_builder` (it would
   differentiate DUSK's exact integrals, not the host's J/K) and for VV10 and laplacian functionals (their terms are not
   in `XC::gradient`); `dusk::cc` on an RHF reference with `triples_density` or `frozen_orbital_perturbation` runs the

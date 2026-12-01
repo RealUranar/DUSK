@@ -59,13 +59,14 @@ Matrix eigh(Matrix A, std::vector<double>& w) {
   return A;
 }
 
-Matrix orthogonalizer(const Matrix& S, double threshold) {
+Matrix orthogonalizer(const Matrix& S, double threshold, double* smallest_kept) {
   std::vector<double> w;
   const Matrix U = eigh(S, w);
   const std::size_t n = S.rows;
   std::size_t first = 0;
   while (first < n && w[first] < threshold) ++first;
   if (first == n) throw std::runtime_error("orthogonalizer: no overlap eigenvalue above the threshold");
+  if (smallest_kept) *smallest_kept = w[first];
   Matrix X(n, n - first);
   for (std::size_t i = 0; i < n; ++i)
     for (std::size_t j = first; j < n; ++j) X(i, j - first) = U(i, j) / std::sqrt(w[j]);

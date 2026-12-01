@@ -321,6 +321,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
         std::vector<double>& b = buf[k - c0];
         used[k - c0] = 0;
         ex.run([&] {
+          omp_fault_point(2);
           b.resize(ns * bfs[k].size() * bfs[k].size());
           used[k - c0] = body(tid, (std::size_t)k, b.data());
         });

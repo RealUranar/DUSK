@@ -65,6 +65,14 @@ class RIBuilder final : public JKBuilder {
   double b(std::size_t mu, std::size_t nu, std::size_t q) const;
   /// Function pairs mu >= nu kept (of nbf (nbf + 1) / 2).
   std::size_t kept_pairs() const { return kept_; }
+  /// Upper bound of the per-thread buffers of RI-K and RI-J, bytes: nthreads x (nd nbf^2 private K, nbf (min(512, naux) + nd nbf)
+  /// gather buffer, naux for float J). nd = 1 restricted, 2 otherwise. Taken off 3/4 of Options::memory_mb before B or the
+  /// batches are sized. threads <= 0: omp_get_max_threads().
+  static std::size_t thread_buffer_bytes(std::size_t nbf, std::size_t naux, std::size_t nd, int threads);
+  std::size_t thread_bytes() const { return thread_bytes_; }
+  /// Bytes the builder holds at most during a build: B (in core) or the largest batch plus half the budget for Z (direct),
+  /// Z in core, and thread_bytes(). Within Options::memory_mb unless even the smallest batch and one column of Z do not fit.
+  std::size_t estimated_bytes() const;
 
   /// For every target function mu, the B rows (mu nu) of a batch of shell pairs and their nu (both triangles).
   struct Rows {
@@ -89,7 +97,8 @@ class RIBuilder final : public JKBuilder {
 
   const bite::Basis& basis_;
   int threads_;
-  double budget_;  ///< bytes for B (in core) or for the batches and Z (direct)
+  std::size_t thread_bytes_;
+  double budget_;  ///< bytes for B (in core) or for the batches and Z (direct): 3/4 of memory_mb less thread_bytes_
   std::size_t temp_bytes_, kept_ = 0;
   bite::DensityFitter fitter_;
   std::unique_ptr<JKBuilder> exact_;

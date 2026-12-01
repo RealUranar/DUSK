@@ -858,7 +858,7 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
 
   // budget of six columns of Z (z = 8 nbf naux bytes per column): B does not fit, rank 5 needs one pass
   Options oone = o;
-  oone.memory_mb = 6.0 * 8.0 * n * na / 0.75 / 1048576.0;
+  oone.memory_mb = (6.0 * 8.0 * n * na + RIBuilder::thread_buffer_bytes(n, na, 1, oone.threads)) / 0.75 / 1048576.0;  // plus the thread buffers
   RIBuilder one(basis, aux, oone, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
   REQUIRE_FALSE(one.in_core());
   Built b3;
@@ -866,4 +866,39 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
   MESSAGE("one pass: K - in-core RI K ", max_diff(b3.K, ri_occ.K), ", K - exact K ", max_diff(b3.K, exact.K));
   CHECK(max_diff(b3.K, ri_occ.K) < 1e-10);
   CHECK(max_diff(b3.K, exact.K) > 1e-6);
+}
+
+// The per-thread buffers of RI-K (private K, gather buffers) are part of Options::memory_mb: a limit that holds B but not B
+// plus the buffers sends B to the direct path, and the energy does not change.
+TEST_CASE("jk: RI memory_mb counts the per-thread buffers, same energy, estimate within the limit, 1 and 2 threads") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  for (const int threads : {1, 2}) {
+    Options big = with(JKMethod::RI);
+    big.threads = threads;
+    RIBuilder full(basis, aux, big, 0.0);
+    REQUIRE(full.in_core());
+    const std::size_t R = full.thread_bytes();
+    CHECK(R == RIBuilder::thread_buffer_bytes(basis.nbf(), aux.nbf(), 1, threads));
+    const double b_bytes = double(full.estimated_bytes() - R) - double(std::min(big.memory_mb / 4, 256.0) * 1048576.0);
+    CHECK(full.estimated_bytes() <= big.memory_mb * 1048576.0);
+    // B alone fits 3/4 of the limit (the old rule: in core), B plus half the thread buffers does not
+    Options small = big;
+    small.memory_mb = (b_bytes + 0.5 * R) / 0.75 / 1048576.0;
+    RIBuilder lim(basis, aux, small, 0.0);
+    CHECK_FALSE(lim.in_core());
+    MESSAGE(threads, " thread(s): B ", b_bytes, " bytes, thread buffers ", R, " bytes, limit ", small.memory_mb * 1048576.0,
+            " bytes, estimate ", lim.estimated_bytes());
+    CHECK(lim.estimated_bytes() <= small.memory_mb * 1048576.0);
+    auto energy = [&](const Options& o) {
+      SCF scf(mol, basis, o);
+      scf.set_aux_basis(aux);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      return r.energy;
+    };
+    const double e0 = energy(big), e1 = energy(small);
+    MESSAGE("E(unlimited) - E(limited) = ", e0 - e1);
+    CHECK(std::abs(e0 - e1) < 1e-10);
+  }
 }

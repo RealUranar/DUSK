@@ -31,7 +31,8 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
       Timer tm("xc_setup");  // grid_build is timed inside
       // shortcut: the AO cache gets a fixed quarter of memory_mb (RI-JK keeps B within the other three quarters, stored
       // integrals do not leave room for it); a budget shared with the J/K builder once both compete for memory
-      xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads, opt.memory_mb / 4);
+      xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads, opt.memory_mb / 4,
+                                         opt.grid_radial_points);
     }
     const dft::Functional& f = xc_->functional();
     ax_ = f.alpha, bx_ = f.beta;

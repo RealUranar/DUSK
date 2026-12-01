@@ -26,7 +26,7 @@ class XC {
   /// cache_mb: AO values and gradients on the grid are kept across evaluate/response calls when they need at most
   /// this many MB (0: recomputed in every call). Results do not depend on it, nor on the thread count.
   XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-     double cache_mb = 0);
+     double cache_mb = 0, int radial_points = 0);
   ~XC();
   const Functional& functional() const;
   const Grid& grid() const;

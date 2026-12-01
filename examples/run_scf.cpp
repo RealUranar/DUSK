@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
   if (const char* v = std::getenv("DUSK_THREADS")) opt.threads = std::atoi(v);
   if (const char* v = std::getenv("DUSK_METHOD")) opt.method = v;
   if (const char* v = std::getenv("DUSK_GRID")) opt.grid_level = std::atoi(v);
+  if (const char* v = std::getenv("DUSK_RADIAL")) opt.grid_radial_points = std::atoi(v);  // radial points per atom
   if (const char* v = std::getenv("DUSK_SOSCF")) opt.soscf = std::atoi(v) != 0;
   const char* aux = std::getenv("DUSK_AUX");  // auxiliary basis name: RI-JK
   const int charge = i < argc ? std::atoi(argv[i++]) : 0;

@@ -216,7 +216,9 @@ b3lyp5, pbe0/pbeh, tpss, scan, r2scan, wb97x, or comma-separated libxc names ("g
 `std::invalid_argument`: laplacian-dependent, VV10, Yukawa-type range separation, unknown names. Exact exchange: alpha K(1/r) +
 beta K(erfc(omega r)/r) in libxc's convention. libxc 6.2.2 has no double hybrids. Meta-GGA response by finite differences.
 Grid: Becke partition with Treutler-Ahlrichs size adjustment, Mura-Knowles radial points, Lebedev angular rules, NWChem-style pruning
-below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws.
+below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws. `grid_radial_points` > 0 replaces the radial
+count of every atom (angular rules and pruning stay those of the level; it is part of the key that rebuilds the grid). Points whose weight
+is below 1e-15 are dropped, below 1e-15 / Z^3 for Z > 18 (a flat cut lost 3e-7 Eh of Kr at level 5).
 
 | level | radial points H-He / Li-Ne / Na+ | largest Lebedev rule | water points (measured) |
 |---|---|---|---|

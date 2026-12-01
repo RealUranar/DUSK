@@ -79,8 +79,11 @@ Frequently used fields:
 | `stability_check` | false | lowest orbital-Hessian eigenvalue after convergence; follows saddle points downhill |
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
+| `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 200 to 300 where level 5 has 150 |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
+
+For SCAN, set `grid_radial_points` to 200 to 300: level 5's 150 radial points leave 2.3e-5 Eh on water (r2SCAN and the GGAs do not need it).
 
 The full list with every value's effect: `include/dusk/options.hpp` and [conventions.md](conventions.md).
 

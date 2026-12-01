@@ -4,6 +4,43 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## NEXT (2026-12-01 evening): merge #35, #34, #12 with three fixes
+
+State: `main` = `origin/main` = 8647299. On it since b7ad75b: 18 issue branches from another machine (#33, #20, #5,
+#23, #19, #13, #24, #21, #16/#15, #27, #6, #8, #9, #18, #11, #3, #17), a fix commit (occ input BOM, C example),
+Windows fast label 17/17 (`tools\build.ps1 -Preset local-release -Test`; `CMakeUserPresets.json` is the copied
+`.example`). Not run on the merged tree: the slow label, Linux. The Windows BITE install (`extern/bite`) is older than
+e74ca0e, the commit the branches were tested against on Linux. Commits are authored as Daniel Bruex (left as is).
+
+To do, from the newest `Downloads\dusk-branches-2026-12-01.zip` (its SUMMARY.md has the branch texts), fetched into
+`refs/bundle3/*` of this checkout (`git fetch <zip>/dusk-branches.bundle 'refs/heads/*:refs/bundle3/*'` if gone):
+`issue-35-vv10` (132b6d2), `issue-34-gradients` (3e642c2), `issue-12-cc-speed` (7cb8c2b), merge in that order.
+Conflicts against main: #35 in 9 files (xc.cpp/hpp, scf.cpp, fock.cpp, options.hpp, scf.hpp, docs; the model key
+gains `nl_grid_level` next to `grid_radial_points`, `ri_single_precision`, `hessian_df`), #34 in user-guide.md and
+tests/CMakeLists.txt plus a manual merge of `make_grid` (main has `radial_points`, the Z^3 cutoff), #12 in
+CMakeLists.txt and docs. Held, do not merge: `issue-7-ce-polarisation` (polarisabilities B, N, O typed from memory).
+
+Review of 2026-12-01 (read-only, sonnet agents; no formula error found in any of the three). Fixes to add, each with a test:
+1. `SCF::gradient` (#34) must throw when `set_jk_builder` was used (it differentiates BITE's exact integrals instead).
+2. `XC::gradient` (#34) must throw for VV10 (`vv10_b != 0`) and laplacian functionals (#35): it would drop those terms.
+3. `cc()` (#12): `if (!w.unrestricted && opt.spin_adapted) return cc_closed_shell(...)` (src/post/cc.cpp, about line
+   191 after the merge) runs before the checks of `triples_density` and `frozen_orbital_perturbation` (#3), which the
+   closed-shell path ignores: route such RHF jobs to the spin-orbital path. Also: the third case of
+   tests/test_cc_closed_shell.cpp compares a path with itself.
+Notes, not fixes: a `Result` has no run stamp (gradient accepts a result of another geometry or method); the 170x
+CC timing is like for like (whole `cc()` timed, same flags; "before" also disables the new kernels; 93 MB fits 43
+functions) - the per-stage re-timing of `Downloads\CHECK_issue-12_timing.md` was not done; VV10 open shell untested.
+
+After merging: build, fast label, push (Lukas allows pushes of reviewed, tested work to main), then issues: close
+#35 (SCAN-L/r2SCAN-L have no SCF reference) and #34 (RI/ROHF gradients and C entry open: new issue or keep open -
+ask); #12 stays open (UHF spin blocking; `mo_eri` waits for BITE PR #32). Tell the BITE session (`libgtoint`)
+before builds on this machine.
+
+Open owner decisions (in the issue comments): #17 widened 150-atom tolerance, #18 near-linear-dependence safeguard,
+#20 two saddle follows per run, #7 table values, #3 close or keep for the relaxed density. SUMMARY.md also asks for
+ORCA MP3/MP4 reference values on the cluster for #4 (not started). Cleanup when done: local branches
+`integration-2026-12-01`, `integration-2026-12-01b`, refs `refs/bundle*`.
+
 State of the branches on 2026-11-30:
 
 - `main` is the only branch of this project, locally and on GitHub (pushed 2026-11-30 on Lukas's word; before

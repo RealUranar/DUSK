@@ -3,13 +3,18 @@
 #include <bite/drivers.hpp>
 
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
 
 namespace dusk {
 
-std::vector<double> ao_eri(const bite::Basis& basis) { return bite::coulomb_4c(basis); }
+std::vector<double> ao_eri(const bite::Basis& basis) {
+  Timer tm("post_ao_eri");
+  return bite::coulomb_4c(basis);
+}
 
 std::vector<double> transform_eri(const std::vector<double>& ao, std::size_t nbf, const Matrix& C1, const Matrix& C2,
                                   const Matrix& C3, const Matrix& C4) {
+  Timer tm("post_transform");
   // each step contracts the first index and moves the new one to the back: [mu nu la si] -> ... -> [p q r s]
   Matrix X(nbf, nbf * nbf * nbf);
   X.a = ao;

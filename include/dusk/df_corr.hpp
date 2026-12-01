@@ -1,4 +1,5 @@
-// dusk - density-fitted (RI) closed-shell MP2, CCSD and CCSD(T) energies on a converged RHF wavefunction (issue #10).
+// dusk - density-fitted (RI) MP2, CCSD and CCSD(T) energies on a converged RHF (or, with open_shell, UHF)
+// wavefunction (issue #10).
 //
 //   bite::Basis aux = dusk::load_basis(mol, "def2-svp-rifit");
 //   dusk::DFCorrelationResult r = dusk::df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1, .ccsd = true});
@@ -23,19 +24,23 @@ struct DFCorrelationOptions {
   double conv_energy = 1e-11;
   double conv_residual = 1e-10;
   int max_iter = 100;
+  /// Accept an unrestricted (UHF) reference (issue #10 stage 5c, the anchor of the fitted open-shell local
+  /// correlation): fitted UMP2, and CCSD / (T) with the spin-orbital equations of dusk::cc fed with the fitted
+  /// integrals (all <pq||rs> over the active spin orbitals: (2n)^4 memory). false (default): a UHF reference throws.
+  bool open_shell = false;
 };
 
 struct DFCorrelationResult {
   double e_hf = 0;
   double e_mp2 = 0;              ///< MP2 correlation energy = e_mp2_os + e_mp2_ss
-  double e_mp2_os = 0, e_mp2_ss = 0;
+  double e_mp2_os = 0, e_mp2_ss = 0;  ///< opposite spin (alpha-beta) and same spin (alpha-alpha + beta-beta)
   double e_ccsd = 0;             ///< CCSD correlation energy (0 unless ccsd)
   double e_triples = 0;          ///< (T) (0 unless triples)
   int naux = 0;
   int iterations = 0;
 };
 
-/// `hf`: converged restricted closed-shell Hartree-Fock with exact integrals (as for dusk::mp2 / dusk::cc);
+/// `hf`: converged restricted closed-shell (or, with open_shell, unrestricted) Hartree-Fock with exact integrals;
 /// std::invalid_argument otherwise, or without aux_basis, or triples without ccsd, or an aux basis of another angular
 /// type. std::runtime_error if the CCSD equations do not converge or the fitting metric is singular.
 DFCorrelationResult df_correlation(SCF& scf, const Result& hf, const DFCorrelationOptions& options);

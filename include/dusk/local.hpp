@@ -21,6 +21,8 @@
 // Stage 4: density fitting (`aux_basis`) of the full-molecule (ia|jb) and of every cluster, with local fitting domains;
 // the full-molecule MP2 is now the canonical MP2 turned to the localised orbitals (no iterations, no nbf^4 tensor
 // with aux_basis).
+// Stage 5: (a) unrelaxed MP2 / CCSD one-particle densities, closed shell (`density`); (b) UHF references
+// (`open_shell`): spin-orbital clusters, MP2 / CCSD / (T); (c) density fitting (`aux_basis`) for (b).
 // References: Foster, Boys, Rev. Mod. Phys. 32, 300 (1960); Pipek, Mezey, J. Chem. Phys. 90, 4916 (1989);
 // Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986) (local MP2 equations in non-canonical occupied orbitals);
 // Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002) and Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009)
@@ -104,7 +106,10 @@ struct LocalCorrelationOptions {
   bool density = false;
   /// Accept an unrestricted (UHF) reference (stage 5b): alpha and beta occupied orbitals localised separately, one
   /// cluster per localised spin orbital, spin-orbital MP2 / CCSD / (T) in it. false (default): a UHF reference throws as
-  /// before. Not with domain_threshold > 0 or density (std::invalid_argument).
+  /// before. With aux_basis every integral is fitted (no local fitting domains: open shell has no domains); zero
+  /// thresholds then give df_correlation's fitted UHF energies (DFCorrelationOptions::open_shell). Not with
+  /// domain_threshold > 0 or density (std::invalid_argument). The spin-orbital LNO occupations are smaller than the
+  /// closed-shell spin-summed ones, so the same lno_threshold keeps fewer LNOs (thresholds are not comparable).
   bool open_shell = false;
   double conv_residual = 1e-10; ///< largest residual element of the cluster CCSD
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations

@@ -52,14 +52,15 @@ struct SpinOrbitalAmplitudes {
   std::vector<double> t2;  ///< [i][j][a][b], antisymmetric
   double e = 0;            ///< CCSD correlation energy
   int iterations = 0;
-  double e_triples_central = 0;  ///< only with opt.triples: (T) with the first occupied index turned to `central`
+  double e_triples_central = 0;  ///< only with opt.triples and `central`: (T) with the first occupied index turned to it
+  double e_triples = 0;          ///< only with opt.triples and no `central`: the (T) of these orbitals
 };
 
 /// Spin-orbital CCSD (the equations of cc() for an unrestricted reference) in any orthonormal spin-orbital set (issue
 /// #10, open-shell local correlation): spin orbitals 0..no-1 active occupied, no..no+nv-1 virtual, G = <pq||rs> over
-/// them (row-major (no+nv)^4), foo and fvv the Fock blocks, f_ov = 0. With opt.triples also the partitioned (T) of
-/// the spin orbital sum_i central[i] |i> (needs `central` and diagonal Fock blocks; std::invalid_argument otherwise).
-/// No Lambda, no density.
+/// them (row-major (no+nv)^4), foo and fvv the Fock blocks, f_ov = 0. With opt.triples also (T): with `central` the
+/// partitioned (T) of the spin orbital sum_i central[i] |i>, without it the whole (T); diagonal Fock blocks needed
+/// (std::invalid_argument otherwise). No Lambda, no density.
 SpinOrbitalAmplitudes ccsd_spin_orbital_amplitudes(const std::vector<double>& G, std::size_t no, std::size_t nv, const Matrix& foo,
                                                    const Matrix& fvv, const CCOptions& opt, const std::vector<double>* central);
 

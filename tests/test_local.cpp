@@ -417,7 +417,7 @@ TEST_CASE("local: unrelaxed local MP2 and CCSD densities without truncation equa
 
 // Stage 5b: open shell (UHF). Per-spin localisation leaves each spin density unchanged; without truncation the local
 // spin-orbital MP2 / CCSD / (T) energies equal the canonical UHF ones of dusk::mp2 / dusk::cc (OH, def2-SVP, one
-// frozen core orbital per spin); then one truncated setting (printed) and the refused combinations.
+// frozen core orbital per spin); and the refused combinations (truncation: the slow CH3 case).
 namespace {
 Molecule hydroxyl() { return make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2); }
 
@@ -488,7 +488,6 @@ TEST_CASE("local: open-shell local MP2 / CCSD / (T) without truncation reproduce
     CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
     CHECK(std::abs(r.e_triples - ref.t) < kAnchorTol);
   }
-  print_uhf("OH PM lno 1e-5", local_correlation(scf, hf, uhf_options(1, 1e-5)), ref);
   // refused: UHF without open_shell (as before), open shell with domains or density, per-spin localisation of RHF
   CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1}), std::invalid_argument);
   LocalCorrelationOptions o = uhf_options(1, 0.0);
@@ -504,6 +503,66 @@ TEST_CASE("local: open-shell local MP2 / CCSD / (T) without truncation reproduce
   REQUIRE(rr.converged);
   CHECK_THROWS_AS(localize_occupied(rhf, rr, {.spin = 0}), std::invalid_argument);
 }
+
+// Stage 5c: density fitting for the open-shell path. The canonical fitted UHF energies of df_correlation against pyscf
+// 2.15.1 with the same auxiliary basis file (tools/gen_df_uhf_refs.py -> tests/ref/df_uhf_pyscf.txt), then the local ones
+// against them at zero thresholds (asserted) and, for CH3 (slow), one truncated setting (printed).
+namespace {
+// pyscf 2.15.1 (tools/gen_df_uhf_refs.py, 2026-12-01): naux, E_HF, DF-UMP2, DF-UCCSD, DF-(T), exact UMP2 (correlation
+// energies; def2-SVP UHF doublets, one frozen core orbital per spin, aux data/basis/def2-svp-rifit.gbs)
+constexpr PyscfDF kDFOH{62, -75.325108417978, -0.148428251266, -0.163329169243, -0.001755068748, -0.148506041791, -0.163282986299};
+constexpr PyscfDF kDFCH3{90, -39.532955446929, -0.126267066139, -0.148409486530, -0.002632590871, -0.126347696796, -0.148391631226};
+
+void check_df_uhf(const Molecule& mol, const PyscfDF& ref, const char* label, bool truncated) {
+  SCF scf(mol, load_basis(mol, "def2-svp"), [] {
+    Options o = scf_options();
+    o.reference = Reference::Unrestricted;
+    return o;
+  }());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const bite::Basis aux = load_basis(mol, "def2-svp-rifit");
+  const DFCorrelationResult d = df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1, .ccsd = true, .triples = true,
+                                                         .conv_energy = 1e-13, .conv_residual = 1e-11, .open_shell = true});
+  std::printf("local PRINT df uhf %s: naux %d (pyscf %d); E_HF %.2e; DF-UMP2 %.14f (pyscf %.2e, minus exact UMP2 %.2e); DF-UCCSD %.2e; "
+              "DF-(T) %.2e (DUSK - pyscf)\n",
+              label, d.naux, ref.naux, hf.energy - ref.e_hf, d.e_mp2, d.e_mp2 - ref.dfmp2, d.e_mp2 - ref.mp2, d.e_ccsd - ref.dfccsd,
+              d.e_triples - ref.dft);
+  CHECK(d.naux == ref.naux);
+  CHECK(std::abs(d.e_mp2 - ref.dfmp2) < kPyscfDFTol);
+  CHECK(std::abs(d.e_ccsd - ref.dfccsd) < kPyscfDFTol);
+  CHECK(std::abs(d.e_triples - ref.dft) < kPyscfDFTol);
+  CHECK_THROWS_AS(df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1}), std::invalid_argument);  // UHF needs open_shell
+  for (double lno : {0.0, 1e-5}) {
+    if (lno > 0 && !truncated) continue;
+    LocalCorrelationOptions o = uhf_options(1, lno);
+    o.aux_basis = &aux;
+    const LocalCorrelationResult r = local_correlation(scf, hf, o);
+    std::printf("local PRINT df uhf %s lno %.0e: LNOs %.1f of %d; MP2 full %.2e, MP2 %.2e, CCSD %.2e, CCSD+MP2corr %.2e, (T) %.2e, "
+                "CCSD(T)+MP2corr %.2e Eh (local - canonical fitted)\n",
+                label, lno, [&] {
+                  double s = 0;
+                  for (int x : r.n_lno) s += x;
+                  return s / r.n_lno.size();
+                }(),
+                r.nvir, r.e_mp2_full - d.e_mp2, r.e_mp2 - d.e_mp2, r.e_ccsd - d.e_ccsd, r.e_ccsd_corrected - d.e_ccsd, r.e_triples - d.e_triples,
+                r.e_ccsd_corrected + r.e_triples - d.e_ccsd - d.e_triples);
+    for (int x : r.n_aux) CHECK(x == d.naux);
+    CHECK(std::abs(r.e_mp2_full - d.e_mp2) < kAnchorTol);
+    if (lno == 0) {
+      CHECK(std::abs(r.e_mp2 - d.e_mp2) < kAnchorTol);
+      CHECK(std::abs(r.e_ccsd - d.e_ccsd) < kAnchorTol);
+      CHECK(std::abs(r.e_triples - d.e_triples) < kAnchorTol);
+    }
+  }
+}
+}  // namespace
+
+TEST_CASE("local: density-fitted open-shell correlation matches pyscf and the local one reproduces it, OH") {
+  check_df_uhf(hydroxyl(), kDFOH, "OH", false);
+}
+
+TEST_CASE("slow-local: density-fitted open-shell correlation, CH3") { check_df_uhf(methyl(), kDFCH3, "CH3", true); }
 
 // Stage 5b, truncation: CH3 (UHF doublet, def2-SVP, one frozen core orbital per spin), LNO thresholds fixed before the
 // first run; errors against canonical UHF MP2 / CCSD / (T) printed, the zero-threshold anchor asserted.

@@ -547,7 +547,7 @@ SpinOrbitalAmplitudes ccsd_spin_orbital_amplitudes(const std::vector<double>& G,
   if (G.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
     throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
   if (opt.triples) {
-    if (!central || central->size() != no) throw std::invalid_argument("cc: spin-orbital (T) here needs the central-orbital coefficients");
+    if (central && central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
     for (const Matrix* F : {&foo, &fvv})
       for (std::size_t p = 0; p < F->rows; ++p)
         for (std::size_t q = 0; q < F->cols; ++q)
@@ -570,8 +570,10 @@ SpinOrbitalAmplitudes ccsd_spin_orbital_amplitudes(const std::vector<double>& G,
     }
   Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
   SpinOrbitalAmplitudes r;
-  if (opt.triples)
+  if (opt.triples && central)
     r.e_triples_central = triples_central(a.t1, a.t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, *central);
+  else if (opt.triples)
+    r.e_triples = triples_energy(a.t1, a.t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev);
   r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
   r.e = a.e;
   r.iterations = a.iterations;

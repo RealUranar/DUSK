@@ -39,6 +39,7 @@
 #include "dusk/local.hpp"
 #include "post/cc_internal.hpp"
 #include "post/df_ints.hpp"
+#include "post/spin_ints.hpp"
 #include "post/mo_integrals.hpp"
 
 namespace dusk {
@@ -353,27 +354,17 @@ Vec mp2_amplitudes(const Vec& K, const Vec& eo, const Vec& ev) {
 // rotation, zero on the other spin):
 //   E_I = sum_JAB (sum_K c_K <KJ||AB>) (1/4 sum_K c_K t_KJAB + 1/2 (sum_K c_K t_KA) t_JB),
 // and (T) with triples_central of cc.cpp. Without truncation the E_I add up to canonical UMP2 / UCCSD / (T).
-struct SpinOrbital {
-  int spin;
-  std::size_t idx;  // index within its spin block
-};
-
-// (pr|qs) with pr of spin s1 and qs of spin s2, from the cluster integrals gaa / gbb [p][r][q][s] (n_s^4) and
-// gab [p][r][q][s] (alpha pr, beta qs; n0^2 n1^2).
-struct SpinIntegrals {
-  std::size_t n[2] = {0, 0};
-  Vec g[3];  // aa, bb, ab
-  double operator()(int s1, int s2, std::size_t p, std::size_t r, std::size_t q, std::size_t s) const {
-    if (s1 == s2) {
-      const std::size_t m = n[s1];
-      return g[s1][((p * m + r) * m + q) * m + s];
-    }
-    if (s1 == 0) return g[2][((p * n[0] + r) * n[1] + q) * n[1] + s];
-    return g[2][((q * n[0] + s) * n[1] + p) * n[1] + r];
+// The (pq|rs) blocks over the alpha orbitals C0 and the beta orbitals C1 (nbf x n_s): from the full AO tensor `ao`,
+// or fitted with `aux` (stage 5c; Jm12 its J^-1/2) when aux is not null.
+SpinIntegrals spin_integrals(const bite::Basis& basis, const Vec& ao, const bite::Basis* aux, const Matrix& Jm12, const Matrix& C0,
+                             const Matrix& C1) {
+  const std::size_t nbf = basis.nbf();
+  if (aux) {
+    Vec B0, B1;
+    if (C0.cols) B0 = df_b_tensor(basis, *aux, C0, C0, Jm12);
+    if (C1.cols) B1 = df_b_tensor(basis, *aux, C1, C1, Jm12);
+    return spin_integrals_from_b(B0, C0.cols, B1, C1.cols, aux->nbf());
   }
-};
-
-SpinIntegrals spin_integrals(const Vec& ao, std::size_t nbf, const Matrix& C0, const Matrix& C1) {
   SpinIntegrals si;
   si.n[0] = C0.cols, si.n[1] = C1.cols;
   if (C0.cols) si.g[0] = transform_eri(ao, nbf, C0, C0, C0, C0);
@@ -387,7 +378,6 @@ LocalCorrelationResult local_correlation_open_shell(SCF& scf, const Result& hf, 
   if (opt.domain_threshold > 0)
     throw std::invalid_argument("local_correlation: domains (domain_threshold > 0) are not implemented for open-shell references");
   if (opt.density) throw std::invalid_argument("local_correlation: density is not implemented for open-shell references");
-  if (opt.aux_basis) throw std::invalid_argument("local_correlation: aux_basis is not implemented for open-shell references");
   const int nfc = opt.frozen_core;
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("local_correlation: bad number of frozen core orbitals");
   const std::size_t nmo = w.nmo, nbf = w.nbf, fc = static_cast<std::size_t>(nfc);
@@ -422,8 +412,12 @@ LocalCorrelationResult local_correlation_open_shell(SCF& scf, const Result& hf, 
   for (const SpinOrbital& p : occ) res.lmo_spin.push_back(p.spin);
 
   // full-molecule MP2 in the localised spin orbitals
-  // shortcut: the full-molecule AO integrals (nbf^4) are held for the whole run and transformed per cluster, upgrade with density fitting (stage 5c)
-  const Vec ao = ao_eri(scf.basis());
+  const bite::Basis* aux = opt.aux_basis;
+  if (aux && aux->angular() != scf.basis().angular())
+    throw std::invalid_argument("local_correlation: orbital and auxiliary basis differ in angular type");
+  const Matrix Jm12 = aux ? df_metric_inv_sqrt(*aux) : Matrix();
+  // shortcut: without aux_basis the full-molecule AO integrals (nbf^4) are held for the whole run and transformed per cluster; aux_basis avoids them
+  const Vec ao = aux ? Vec() : ao_eri(scf.basis());
   Vec G(O * NV * O * NV), T(O * O * NV * NV);  // [I][A][J][B], [I][J][A][B]
   {
     Timer tm("local_mp2_full");
@@ -439,7 +433,7 @@ LocalCorrelationResult local_correlation_open_shell(SCF& scf, const Result& hf, 
         for (std::size_t a = 0; a < v[s]; ++a) Cf[s](r, o[s] + a) = CV[s](r, a);
       }
     }
-    const SpinIntegrals si = spin_integrals(ao, nbf, Cf[0], Cf[1]);
+    const SpinIntegrals si = spin_integrals(scf.basis(), ao, aux, Jm12, Cf[0], Cf[1]);
     auto e_occ = [&](const SpinOrbital& p) { return w.eps[p.spin][fc + p.idx]; };
     auto e_vir = [&](const SpinOrbital& p) { return w.eps[p.spin][nocc[p.spin] + p.idx]; };
     for (std::size_t I = 0; I < O; ++I)
@@ -562,19 +556,8 @@ LocalCorrelationResult local_correlation_open_shell(SCF& scf, const Result& hf, 
       for (int s = 0; s < 2; ++s)
         for (std::size_t a = 0; a < nvs[s]; ++a, ++p) cl[p] = {s, nos[s] + a}, eps_c[p] = el[s][a];
     }
-    Vec Gc(n * n * n * n);  // <pq||rs>
-    {
-      const SpinIntegrals si = spin_integrals(ao, nbf, Cc[0], Cc[1]);
-      for (std::size_t p = 0; p < n; ++p)
-        for (std::size_t q = 0; q < n; ++q)
-          for (std::size_t r = 0; r < n; ++r)
-            for (std::size_t s = 0; s < n; ++s) {
-              double x = 0;
-              if (cl[p].spin == cl[r].spin && cl[q].spin == cl[s].spin) x += si(cl[p].spin, cl[q].spin, cl[p].idx, cl[r].idx, cl[q].idx, cl[s].idx);
-              if (cl[p].spin == cl[s].spin && cl[q].spin == cl[r].spin) x -= si(cl[p].spin, cl[q].spin, cl[p].idx, cl[s].idx, cl[q].idx, cl[r].idx);
-              Gc[((p * n + q) * n + r) * n + s] = x;
-            }
-    }
+    const Vec Gc = antisymmetrized(spin_integrals(scf.basis(), ao, aux, Jm12, Cc[0], Cc[1]), cl);  // <pq||rs>
+    if (aux) res.n_aux[I] = static_cast<int>(aux->nbf());
     // E_I from t1 [k][a], t2 [k][j][a][b] (see above)
     const std::size_t vv = nv * nv;
     Vec Gr(no * vv, 0.0);  // sum_K c_K <KJ||AB>

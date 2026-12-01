@@ -77,3 +77,5 @@ as C++ initialisers by `tests/test_cc_t_density.cpp`. Tolerances fixed with the 
 numbers and MO-basis density elements 1e-6, electron count 1e-9, symmetry 1e-12, finite-difference derivative of the energy 1e-6 a.u.
 pyscf's RHF program (`ccsd_t_lambda_slow`, `ccsd_t_rdm_slow`) and UHF program (`uccsd_t_lambda`, `uccsd_t_rdm`) agree with each other
 on water to 3.4e-11 (density elements and (T) energy).
+The finite-difference derivative is that of the energy for a one-electron operator added after the SCF with the orbitals kept
+(`CCOptions::frozen_orbital_perturbation`): the unrelaxed density has no orbital response, so a field through the SCF is not its derivative.

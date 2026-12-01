@@ -55,7 +55,9 @@ molecules, tested, no tuning:
    `src/post/cc.cpp`, `src/post/tape.hpp`, tests "cc: ..."): water and OH in def2-SVP against pyscf, energies
    within 4e-11 Eh, dipoles of the density within 3e-9 a.u. The Lambda equations and the density come from
    reverse-mode differentiation of the CCSD Lagrangian (`tape.hpp`), not from separately typed equations.
-   STILL OPEN here: a (T) density, MP3 / MP4(SDQ) / MP4 densities (reference: ORCA AutoCI, pyscf has none), a
+   Unrelaxed CCSD(T) density: DONE 2026-12-01 (issue #3, `CCOptions::triples_density`, RHF and UHF, frozen core;
+   pyscf `make_rdm1` definition, see `docs/HANDOVER.md`).
+   STILL OPEN here: MP3 / MP4(SDQ) / MP4 densities (reference: ORCA AutoCI, pyscf has none), a
    frozen-core density check, relaxed CC densities (not asked for).
 3. The SCF settings of the XCW input: mostly covered already (NoSpherA2 session, 2026-11-30). Its backend maps
    damp, shift, diis_damping and diis_shift to `Options::damping`, `level_shift`, `damping_off` and

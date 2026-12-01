@@ -173,6 +173,29 @@ dusk::CCResult c = dusk::cc(scf, hf, {.frozen_core = 1});
 c.e_ccsd; c.e_triples; c.e_total; c.D;      // CCSD, (T), CCSD(T), unrelaxed CCSD density
 ```
 
+`c.D` is the unrelaxed CCSD density. For the unrelaxed CCSD(T) density ask for it:
+
+```cpp
+dusk::CCResult t = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true});
+t.D;                                        // unrelaxed CCSD(T) density (t.e_total is the CCSD(T) energy as before)
+```
+
+What "unrelaxed CCSD(T) density" means here (the definition of pyscf's `ccsd_t_rdm_slow.make_rdm1` /
+`uccsd_t_rdm.make_rdm1`): the Lambda equations are solved with the derivative of the (T) energy with respect to the
+amplitudes as an extra source, and the density is the derivative of E_CCSD + E_(T) + Lambda * residual with respect
+to the Fock matrix with the orbitals held fixed. The (T) energy formula contains the Fock matrix only through the
+orbital energies in the triples denominator and through f_ia, so (T) changes the diagonal occupied and virtual
+elements and the occupied-virtual block directly, and everything else through Lambda. There is no orbital response:
+this is not the orbital-relaxed density, and its dipole is not the derivative of the CCSD(T) energy in a real
+electric field (that derivative also contains the response of the Hartree-Fock orbitals). It is the derivative for a
+one-electron operator that is added after the SCF with the orbitals kept
+(`CCOptions::frozen_orbital_perturbation`, a symmetric AO matrix; this is how the tests check the density by finite
+differences). RHF and UHF, with or without frozen core; frozen-core orbitals keep occupation 1.
+`triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
+products per occupied triple than the (T) energy alone, and the Lambda equations are those of the CCSD density with a
+constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
+almost all of it CCSD and Lambda).
+
 These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
 (CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.
 

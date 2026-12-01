@@ -122,7 +122,11 @@ struct Options {
   double linear_dependence = 1e-7;     ///< overlap eigenvalues below this are projected out (canonical orthogonalisation)
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
-  double memory_mb = 8000;         ///< budget for stored integrals and the RI tensor
+  /// DFT grid: radial points per atom instead of the level's count (60 / 75 / 90 at level 3, 150 / 150 / 200 at level 5);
+  /// the angular rules stay those of grid_level. 0 = from the level. SCAN needs more than level 5 gives: 200 to 300
+  /// reach 1e-6 Eh (docs/crosscheck.md). Not available through the C API struct.
+  int grid_radial_points = 0;
+  double memory_mb = 8000;       ///< budget for stored integrals and the RI tensor
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.

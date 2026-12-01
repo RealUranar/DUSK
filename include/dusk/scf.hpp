@@ -133,7 +133,7 @@ class SCF {
 
   /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
   /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on
-  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level, threads) changed in between.
+  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level, grid_radial_points, threads) changed in between.
   Result run();
 
   const Molecule& molecule() const;

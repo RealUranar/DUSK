@@ -123,6 +123,37 @@ TEST_CASE("dft: Lebedev rules and grid quadrature") {
   CHECK(worst < 1e-8);
 }
 
+TEST_CASE("dft: weight cutoff is divided by Z^3 beyond Ar only") {
+  // count check, not an energy: Kr level 5 has 284684 points with a flat 1e-15 cutoff (measured on main b7ad75b) and
+  // 290800 with none; the Z^3 rule keeps the core points the flat cut dropped. H-Ar grids must stay what they were:
+  // water level 5 has 636894 points on main.
+  const dft::Grid kr = dft::make_grid(make_mol({{36, {0, 0, 0}}}), 5, 0);
+  MESSAGE("Kr level 5: ", kr.size(), " points");
+  CHECK(kr.size() > 284684);
+  CHECK(kr.size() <= 290800);
+  CHECK(dft::make_grid(water(), 5, 0).size() == 636894);
+}
+
+TEST_CASE("dft: grid_radial_points replaces the level's radial count") {
+  const Molecule mol = water();
+  const std::size_t n3 = dft::make_grid(mol, 3, 0).size();
+  CHECK(n3 == 32054);
+  CHECK(dft::make_grid(mol, 3, 0, 0).size() == n3);
+  CHECK(dft::make_grid(mol, 3, 0, 90).size() > n3);
+  Options o = ks("pbe", 3);
+  SCF scf(mol, load_basis(mol, "def2-svp"), o);
+  const double e0 = scf.run().energy;
+  scf.options().grid_radial_points = 90;  // the cached grid must be rebuilt
+  const double e1 = scf.run().energy;
+  Options o2 = o;
+  o2.grid_radial_points = 90;
+  const double e2 = run(mol, "def2-svp", o2).energy;
+  MESSAGE("water PBE level 3: ", e0, ", 90 radial points: ", e1);
+  CHECK(std::abs(e1 - e0) < 1e-6);
+  CHECK(e1 != e0);
+  CHECK(std::abs(e1 - e2) < 1e-9);
+}
+
 TEST_CASE("dft: grid integrates the HF density of water to N") {
   const Molecule mol = water();
   const auto basis = load_basis(mol, "def2-svp");

@@ -90,9 +90,9 @@ Functional parse_functional(const std::string& method) {
   return f;
 }
 
-static Grid timed_grid(const Molecule& mol, int level, int threads) {
+static Grid timed_grid(const Molecule& mol, int level, int threads, int radial_points) {
   Timer tm("grid_build");
-  return make_grid(mol, level, threads);
+  return make_grid(mol, level, threads, radial_points);
 }
 
 struct XC::Impl {
@@ -112,8 +112,9 @@ struct XC::Impl {
   std::vector<Matrix> kern_D;               // reference density of the kept response kernel
   std::vector<std::vector<double>> kern;    // per block, see response()
 
-  Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb)
-      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt)), threads(nt) {
+  Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb,
+       int radial_points)
+      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt, radial_points)), threads(nt) {
     deriv = f.family > 0 ? 1 : 0, ncomp = bite::ao_ncomp(deriv);
     for (int pol = 0; pol < 2; ++pol) {
       fun[pol].resize(f.ids.size());
@@ -167,8 +168,8 @@ struct XC::Impl {
 };
 
 XC::XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-       double cache_mb)
-    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb)) {}
+       double cache_mb, int radial_points)
+    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, radial_points)) {}
 XC::~XC() = default;
 const Functional& XC::functional() const { return impl_->f; }
 const Grid& XC::grid() const { return impl_->grid; }

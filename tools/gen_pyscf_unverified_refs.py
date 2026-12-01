@@ -67,7 +67,11 @@ def gbs(name, sym):
     out = []
     while not lines[i].startswith("****"):
         t, n = lines[i].split()[:2]
-        out.append(["SPDFGHI".index(t.upper())] + [[float(x.replace("D", "E")) for x in lines[i + 1 + k].split()] for k in range(int(n))])
+        rows = [[float(x.replace("D", "E")) for x in lines[i + 1 + k].split()] for k in range(int(n))]
+        if t.upper() == "SP":  # STO-3G: one exponent column, an s and a p coefficient column
+            out += [[0] + [[r[0], r[1]] for r in rows], [1] + [[r[0], r[2]] for r in rows]]
+        else:
+            out.append(["SPDFGHI".index(t.upper())] + rows)
         i += 1 + int(n)
     return out
 

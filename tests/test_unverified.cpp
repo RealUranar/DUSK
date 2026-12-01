@@ -294,8 +294,9 @@ TEST_CASE("ecp: Molden [Pseudo] lines are 'symbol index Z-ncore' for ECP atoms o
     } else if (section == "[Pseudo]") {
       int idx, zeff;
       std::string rest;
-      REQUIRE(ls >> idx >> zeff);
-      CHECK(!(ls >> rest));  // three columns
+      const bool two_numbers = bool(ls >> idx >> zeff), more = bool(ls >> rest);
+      REQUIRE(two_numbers);
+      CHECK(!more);  // three columns
       REQUIRE(idx >= 1);
       REQUIRE(idx <= 4);
       CHECK(a == std::string(bite::element_symbol(m.atoms[idx - 1].Z)));

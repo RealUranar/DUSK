@@ -376,6 +376,7 @@ Result SCF::Impl::run() {
   // the density the perturbations last saw when it is not D (after a confirmation iteration): Perturbation::response()
   // is promised it, so it is the reference density of every Hessian taken afterwards
   std::vector<Matrix> Deval;
+  bool diis_ran = false;    // an iteration took the DIIS branch: level_shift, damping and the DIIS options were used
   bool qn_gave_up = false;  // SOSCF gave up: the next DIIS iteration does not hand back to it (NoSpherA2)
   // the stabilisers of this run: the options, raised by a rescue, each off for good below its commutator threshold
   double shift = opt.level_shift, fixed_damp = opt.damping, shift_off = opt.level_shift_off, damp_off = opt.damping_off;
@@ -686,6 +687,7 @@ Result SCF::Impl::run() {
     }
 
     // DIIS: is the run stuck or lost (SecondOrder::Auto, or On after a fall-back)?
+    diis_ran = true;
     bool oscillating = false;
     if (!dDprev.empty() && !dDprev[0].a.empty() && !dD[0].a.empty()) {
       double d01 = 0, n0 = 0, n1 = 0;
@@ -830,6 +832,21 @@ Result SCF::Impl::run() {
     }
   }
   r.iterations = it;
+  if (opt.verbosity >= 1 && !diis_ran) {
+    // the second-order solver took every step (SecondOrder::On, or a warm start that never fell back to DIIS): the
+    // stabilisers and DIIS options the caller changed were not used (not an error: the values are valid)
+    const Options def;
+    std::string names;
+    auto note = [&](bool set, const char* name) {
+      if (set) names += (names.empty() ? "" : ", ") + std::string(name);
+    };
+    note(opt.level_shift != def.level_shift, "level_shift"), note(opt.damping != def.damping, "damping");
+    note(opt.diis_size != def.diis_size, "diis_size"), note(opt.adiis != def.adiis, "adiis");
+    note(opt.adiis_threshold != def.adiis_threshold, "adiis_threshold");
+    note(opt.level_shift_off != def.level_shift_off, "level_shift_off"), note(opt.damping_off != def.damping_off, "damping_off");
+    note(opt.damping_eases != def.damping_eases, "damping_eases"), note(opt.rescues != def.rescues, "rescues");
+    if (!names.empty()) std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
+  }
   if (opt.verbosity >= 1 && !r.converged) {
     const struct { const char* what; double target, current; } rows[] = {
         {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},

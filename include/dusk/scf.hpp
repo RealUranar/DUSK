@@ -115,8 +115,8 @@ class SCF {
   /// Auxiliary basis for density fitting (JKMethod::RI or Auto).
   void set_aux_basis(bite::Basis aux);
   /// Effective core potentials (see dusk/ecp.hpp, load_ecp): adds the ECP matrix to the core Hamiltonian and reduces
-  /// charges and electron count by the cores (Molecule::ncore). Call before run() and before creating perturbations that use the nuclear charges
-  /// (electric_field, point_charges); an empty list changes nothing.
+  /// charges and electron count by the cores (Molecule::ncore). Call before run(); electric_field and point_charges read the effective
+  /// charges at every evaluation, so they may be created before or after; an empty list changes nothing.
   void set_ecp(std::vector<bite::EcpCenter> centers);
   const std::vector<bite::EcpCenter>& ecp() const;
   /// Start the next run() from these orbitals (same basis) instead of Options::guess.

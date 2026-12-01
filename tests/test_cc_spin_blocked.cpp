@@ -104,9 +104,10 @@ TEST_CASE("cc: spin-blocked equations reproduce the spin-orbital ones and pyscf,
   compare_paths("OH", oh(), "def2-svp", 1, &kOhFc);
 }
 
-// Two alpha electrons and no beta electron: every block with a beta occupied index is empty.
-TEST_CASE("cc: spin-blocked equations with an empty beta occupied space, triplet He") {
-  compare_paths("He triplet", make_mol({{2, {0, 0, 0}}}, 0, 3), "def2-svp", 0);
+// Quartet N with 1s and 2s frozen: three correlated alpha electrons and no beta one, so every block with a beta
+// occupied index is empty and (T) has the all-alpha class only.
+TEST_CASE("cc: spin-blocked equations with an empty beta occupied space, quartet N") {
+  compare_paths("N quartet", make_mol({{7, {0, 0, 0}}}, 0, 4), "def2-svp", 2);
 }
 
 TEST_CASE("slow-cc: spin-blocked equations reproduce the spin-orbital ones and pyscf, OH, CH3 and NH3+") {

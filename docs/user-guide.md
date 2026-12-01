@@ -269,3 +269,70 @@ dusk_destroy(s);
 Matrices come out through `dusk_get_matrix` (row-major, explicit buffer lengths). `examples/c_api_demo.c` is a
 complete program. DUSK is a static library only, so languages that load shared libraries at run time (Python
 ctypes) cannot use it yet.
+
+## 11. occ input files
+
+A TOML input file written for an SCF with [occ](https://github.com/peterspackman/occ) runs through DUSK:
+
+```cpp
+#include <dusk/occ_input.hpp>
+
+std::vector<std::string> notes;
+dusk::Input in = dusk::read_occ_input("water.toml", &notes);   // geometry, basis sets, ECP, options
+for (const auto& n : notes) std::printf("note: %s\n", n.c_str());
+dusk::Result r = dusk::make_scf(in).run();
+```
+
+```toml
+threads = 4
+verbosity = "normal"
+
+[scf]
+input = "water.xyz"            # relative to the .toml file
+method = "b3lyp"
+basis = "def2-svp"
+df-basis = "def2-universal-jkfit"
+spherical = true
+charge = 0
+multiplicity = 1
+```
+
+The keys are those of occ's own TOML reader (occ commit 3058350, `src/io/occ_input.cpp`). `in.options` can be
+changed before `make_scf`; settings that occ's input cannot express (convergence thresholds, grid level, guess)
+keep DUSK's defaults, so iteration counts and the last digits differ from an occ run of the same file.
+
+Keys that are read:
+
+| Key | Type | Goes to | Remarks |
+|---|---|---|---|
+| `threads` (top level) | integer | `Options::threads` | absent: DUSK's default (OpenMP's count), not occ's 1 |
+| `verbosity` (top level) | string | `Options::verbosity` | `silent`, `minimal`: 0; `normal`: 1; `verbose`, `debug`: 2; another word is taken as `normal` (as occ does), with a note |
+| `scf.input` | string | atoms and positions | an XYZ file (angstrom); other formats are refused. `geometry_filename`, which occ's example files use, is taken as the same key |
+| `scf.method` | string | `Options::method`, `reference` | `hf`, `rhf`; `uhf` (unrestricted); anything else is passed on as a functional name (section 4) and refused by the SCF if unknown. Absent: `rhf` |
+| `scf.basis` | string | `Input::basis`, `Input::ecp` | a name or a Gaussian94 file, looked up as in section 1 (a file relative to the input is tried first). An ECP in that file is applied to its elements, with a note. Absent: occ's default `3-21G`, which is not bundled |
+| `scf.df-basis` | string | `Input::aux_basis` | density fitting of J and K. Absent: exact integrals (occ would pick density fitting by itself) |
+| `scf.basis_set_directory` | string | basis lookup | `<directory>/<name>.gbs` is tried before DUSK's own directory; occ's JSON basis files are not read |
+| `scf.charge` | whole number | `Input::charge` | |
+| `scf.multiplicity` | integer | `Input::multiplicity` | above 1 the run is unrestricted even without `unrestricted = true` (note) |
+| `scf.unrestricted` | boolean | `Options::reference` | |
+| `scf.spherical` | boolean | - | DUSK has spherical functions only. `false` or absent (occ's default: cartesian) is accepted for a basis of s and p shells, where it makes no difference, and refused otherwise |
+| `scf.integral_precision` | number | `Options::integral_threshold` | |
+| `scf.driver` | string | - | `energy` only |
+
+Refused with an error (they would change the result and DUSK has no counterpart): `scf.solvent_name`,
+`scf.xdm = true`, a nonzero `scf.orbital_smearing_sigma`, `scf.point_charge_file` (add `dusk::point_charges` to
+the SCF instead), `scf.frequencies = true`, a `driver` other than `energy`, the methods `ghf`, `rohf`, `mp2`,
+`ccsd`, `ccsd(t)` (run the SCF, then section 8), every table other than `[scf]` (`[pair]`, `[cube]`, ...), and
+every key that occ's reader does not know: a misspelt key stops the run instead of silently changing it. The same
+keys set to their "off" value (`xdm = false`, an empty `solvent_name`) are accepted.
+
+Accepted and ignored, each reported in `notes`: `output`, `chelpg`, `solvent_file`, `solvent_radii_scaling`,
+`xdm_a1`, `xdm_a2`, `use_direct_df_kernels`, `ri-basis`, the grid keys `dft_grid_max_angular`,
+`dft_grid_min_angular`, `dft_grid_radial_precision`, `dft_grid_reduce_light_elements` (set `Options::grid_level`
+instead), and the keys of occ's geometry optimiser (`opt_*`, `lbfgs_*`, `neb_*`, `optimizer`, `ts_mode`,
+`project_tr_rot`).
+
+Errors are `std::runtime_error` with file and line: `water.toml:7: unknown key 'scf.mehtod': ...`. The TOML
+parser is DUSK's own and covers what such files contain: comments, tables, bare, quoted and dotted keys, basic and
+literal strings, integers, floats, booleans, arrays. Multi-line strings, inline tables, arrays of tables, dates
+and hexadecimal numbers are reported as not supported.

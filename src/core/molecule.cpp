@@ -102,6 +102,11 @@ std::filesystem::path basis_file(const std::string& name_or_file) {
 }
 }  // namespace
 
+namespace detail {
+// the file load_basis and load_ecp read for a name (src/io/occ_input.cpp)
+std::filesystem::path basis_file(const std::string& name_or_file) { return dusk::basis_file(name_or_file); }
+}  // namespace detail
+
 bite::Basis load_basis(const Molecule& mol, const std::string& name_or_file) {
   return bite::make_basis(mol.atoms, bite::load_gaussian94(basis_file(name_or_file)), bite::Angular::Spherical,
                             bite::Normalization::Unit);

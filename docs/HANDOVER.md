@@ -9,12 +9,14 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 Done 2026-12-01 late: #35, #34, #12 merged into `main` (in that order, conflicts resolved by hand: the XC constructor
 takes `radial_points` then `nl_grid_level`; the model key has both; user guide: occ input is section 11, gradients 12)
 with the three review fixes and a test each (`CHANGES.md`, top entry). Windows fast label 18/18 against BITE
-e74ca0e. Not run: slow label, Linux, macOS. #35 needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative
-order): installed from an export of `D:\Claude_Integration` at e74ca0e (`D:\Claude_SCF_wt\bite-e74ca0e`, its build
-dir `build\dusk-install`) into `extern\bite-e74ca0e`; `build\local-release` is configured against it
-(`DUSK_BITE_PREFIX`, `bite_DIR`). `extern\bite` is still the old install: a fresh build directory needs
-`-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-e74ca0e`, or replace `extern\bite` (ask the BITE session first).
-`BITE_REF` in `ci.yml` was not checked against this.
+e74ca0e and against BITE `codex/open-issues` f49f70d (Lukas's choice: it has the newest BITE fixes; its breaking
+changes since e74ca0e do not touch DUSK, except that DUSK's CMake does not yet accept the new `BITE_BLAS=OPENBLAS`).
+Not run: slow label, Linux, macOS. #35 needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative order).
+Both installs were built from `git archive` exports of `D:\Claude_Integration` (`D:\Claude_SCF_wt\bite-<commit>`,
+build dir `build\dusk-install`, toolchain by junction) into `extern\bite-e74ca0e` and `extern\bite-f49f70d`;
+`build\local-release` is configured against f49f70d (`DUSK_BITE_PREFIX`, `bite_DIR`). `extern\bite` is still the
+old install: a fresh build directory needs `-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-f49f70d`, or replace
+`extern\bite` (ask the BITE session first). `BITE_REF` in `ci.yml` was not changed.
 
 Left from the review (notes, not fixes): a `Result` has no run stamp (gradient accepts a result of another geometry
 or method); the per-stage re-timing of `Downloads\CHECK_issue-12_timing.md` was not done; VV10 open shell untested.

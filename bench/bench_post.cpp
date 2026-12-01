@@ -2,6 +2,7 @@
 // One post-HF call on a tightly converged HF reference; one line of output. Run one call per process (peak memory).
 //   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density;  - = none
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
+//            so = cc with the spin-orbital equations also for a restricted reference (CCOptions::spin_adapted = false)
 //   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside
 //   peak_mb  peak resident memory of the process
 // Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
@@ -28,7 +29,7 @@ int main(int argc, char** argv) {
   try {
     const std::string xyz = argv[1], bas = argv[2], ref = argv[3], method = argv[5], variant = argv[7], flags = argv[8];
     const int mult = std::atoi(argv[4]), nfc = std::atoi(argv[6]);
-    if (variant != "new") throw std::runtime_error("unknown variant " + variant);
+    if (variant != "new" && variant != "so") throw std::runtime_error("unknown variant " + variant);
     auto has = [&](char c) { return flags.find(c) != std::string::npos; };
     Options o;
     o.convergence = Convergence::tight();
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
       std::printf(" e_hf=%.13f e_ss=%.14f e_os=%.14f dsum=%.12f", r.e_hf, r.e_same_spin, r.e_opposite_spin, dsum);
     } else {
       CCOptions co{.frozen_core = nfc, .triples = has('t'), .density = has('d')};
+      co.spin_adapted = variant == "new";
       const auto t0 = std::chrono::steady_clock::now();
       CCResult r;
       {

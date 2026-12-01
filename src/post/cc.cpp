@@ -16,12 +16,14 @@
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "post/cc_internal.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
 
 namespace dusk {
 namespace {
 
+using ccdetail::Diis;
 using tn::Tape;
 using tn::Tensor;
 using Vec = std::vector<double>;
@@ -93,63 +95,6 @@ double max_abs(const Tensor& t) {
   for (double x : t.d) m = std::max(m, std::abs(x));
   return m;
 }
-
-// Pulay DIIS on flat vectors; the error vector is the Jacobi step.
-struct Diis {
-  std::vector<Vec> x, e;
-  Vec next(const Vec& xn, const Vec& en) {
-    x.push_back(xn);
-    e.push_back(en);
-    if (x.size() > 8) x.erase(x.begin()), e.erase(e.begin());
-    while (x.size() >= 2) {
-      const std::size_t n = x.size();
-      std::vector<Vec> B(n + 1, Vec(n + 2, 0.0));  // augmented system [B | rhs]
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-          double s = 0;
-          for (std::size_t k = 0; k < e[i].size(); ++k) s += e[i][k] * e[j][k];
-          B[i][j] = B[j][i] = s;
-        }
-      const double scale = std::max(B[n - 1][n - 1], 1e-300);
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) B[i][j] /= scale;
-      for (std::size_t i = 0; i < n; ++i) B[i][n] = B[n][i] = -1.0;
-      B[n][n + 1] = -1.0;
-      bool ok = true;  // Gaussian elimination with partial pivoting; a tiny pivot means dependent error vectors
-      for (std::size_t col = 0; col <= n && ok; ++col) {
-        std::size_t piv = col;
-        for (std::size_t r = col + 1; r <= n; ++r)
-          if (std::abs(B[r][col]) > std::abs(B[piv][col])) piv = r;
-        if (std::abs(B[piv][col]) < 1e-10) ok = false;
-        else {
-          std::swap(B[col], B[piv]);
-          for (std::size_t r = col + 1; r <= n; ++r) {
-            const double f = B[r][col] / B[col][col];
-            for (std::size_t k = col; k <= n + 1; ++k) B[r][k] -= f * B[col][k];
-          }
-        }
-      }
-      if (ok) {
-        Vec c(n + 1);
-        for (std::size_t r = n + 1; r-- > 0;) {
-          double s = B[r][n + 1];
-          for (std::size_t k = r + 1; k <= n; ++k) s -= B[r][k] * c[k];
-          c[r] = s / B[r][r];
-        }
-        double sum = 0;
-        for (std::size_t i = 0; i < n; ++i) sum += c[i];
-        if (std::isfinite(sum) && std::abs(sum - 1.0) < 1e-8) {
-          Vec out(xn.size(), 0.0);
-          for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * x[i][k];
-          return out;
-        }
-      }
-      x.erase(x.begin()), e.erase(e.begin());  // drop the oldest vector and try again
-    }
-    return xn;
-  }
-};
 
 Vec flat(const Tensor& a, const Tensor& b) {
   Vec v(a.d);
@@ -233,6 +178,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   const int n = static_cast<int>(w.nmo), nfc = opt.frozen_core;
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("cc: bad number of frozen core orbitals");
 
+  if (!w.unrestricted && opt.spin_adapted) return cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
   const int nocc[2] = {w.nalpha, w.nbeta};
   struct SO {

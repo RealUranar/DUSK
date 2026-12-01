@@ -1,0 +1,358 @@
+// Closed-shell (restricted reference) CCSD, (T) and the unrelaxed CCSD density with spin-adapted equations.
+//
+// Spatial orbitals: active occupied i, j, k, l (o of them), virtual a, b, c, d (v). Integrals are (pq|rs), named by
+// their o/v pattern. Amplitudes t1 [i][a], t2 [i][j][a][b] = t2 [j][i][b][a] (alpha-beta amplitudes).
+// Amplitude equations: Hirata, Podeszwa, Tobita, Bartlett, J. Chem. Phys. 120, 2581 (2004), in the form of pyscf's
+// rccsd (pyscf/cc/rccsd.py, rintermediates.py), with the full Fock matrix in the intermediates so that the residual
+// is Omega = RHS - D t as in cc.cpp. The t1 contributions to W_vvvv are contracted with tau first (o^3 v^3) instead
+// of being added to an o v^4 intermediate.
+// Lagrangian L = E(t) + sum lam_ia Omega_ia + sum lam_ijab Omega_ijab with lam_ijab = lam_jiba. As in cc.cpp the
+// Lambda equations (dL/dt = 0) and the density (dL/df, summed over both spins) come from one reverse pass over the
+// recorded residual (tape.hpp). The tape treats t2 as free; formulae that use t2 [i][j][a][b] = t2 [j][i][b][a] are
+// still right for it because only the symmetric part of dL/dt2 is used.
+// Perturbative triples: Rendell, Lee, Komornicki, Chem. Phys. Lett. 178, 462 (1991), canonical orbitals:
+//   E = 1/3 sum_ijk sum_abc (4 W_abc + W_bca + W_cab - 2 W_acb - 2 W_cba - 2 W_bac) (W_abc + V_abc) / D
+//   W_abc = P [ sum_d (ia|bd) t_kj^cd - sum_l (ia|jl) t_lk^bc ],  P: the six simultaneous permutations of (ia)(jb)(kc)
+//   V_abc = (ia|jb) t_k^c + (ia|kc) t_j^b + (jb|kc) t_i^a.
+#include <omp.h>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "core/blas.hpp"
+#include "core/linalg.hpp"
+#include "core/omp_exceptions.hpp"
+#include "core/timer.hpp"
+#include "post/cc_internal.hpp"
+#include "post/mo_integrals.hpp"
+#include "post/tape.hpp"
+
+namespace dusk {
+namespace {
+
+using tn::Tape;
+using tn::Tensor;
+using Vec = std::vector<double>;
+using Pair = std::pair<int, double>;
+
+struct Consts {  // tape variables of the constants
+  int foo, fvv, fov, f1;  // Fock blocks f_ki, f_ac, f_kc and f_ai (stored [i][a]: the source of the T1 equation)
+  int ovov, oovv, ovvo, ovvv, ovoo;  // (ia|jb), (ij|ab), (ia|bj), (ia|bc), (ia|jk)
+  int oooo, vvvv;                    // [k][l][i][j] = (ki|lj), [a][b][c][d] = (ac|bd)
+  int voov, vovo, src;               // [a][k][i][c] = (ai|kc), [a][k][c][i] = (ki|ac), [i][j][a][b] = (ia|jb)
+  int wovov, wovvv, wovoo;           // 2 (kc|ld) - (kd|lc), [k][d][a][c] = 2 (kd|ac) - (kc|ad), [l][c][k][i] = 2 (lc|ki) - (kc|li)
+};
+struct Res {
+  int E, Om1, Om2;
+};
+
+// Omega_ia, Omega_ijab and the energy for amplitudes t1 [i][a], t2 [i][j][a][b] (variables of the tape).
+Res residual(Tape& T, const Consts& c, int t1, int t2) {
+  auto ei = [&](const char* s, int a, int b) { return T.ein(s, a, b, 1.0); };
+  auto pm = [&](const char* s, int a) { return T.perm(s, a); };
+  auto ad = [&](std::initializer_list<Pair> l) { return T.add(l); };
+
+  const int tau = ad({{t2, 1}, {ei("ia,jb->ijab", t1, t1), 1}});
+  const int theta = ad({{t2, 2}, {pm("ijab->ijba", t2), -1}});
+
+  const int Foo = ad({{c.foo, 1}, {ei("kcld,ilcd->ki", c.wovov, tau), 1}});
+  const int Fvv = ad({{c.fvv, 1}, {ei("kcld,klad->ac", c.wovov, tau), -1}});
+  const int Fov = ad({{c.fov, 1}, {ei("kcld,ld->kc", c.wovov, t1), 1}});
+
+  Res r;
+  const int X1 = ad({{ei("kc,ic->ki", Fov, t1), 1}, {ei("kc,ic->ki", c.fov, t1), -2}});
+  r.Om1 = ad({{c.f1, 1}, {ei("ki,ka->ia", X1, t1), 1}, {ei("ic,ac->ia", t1, Fvv), 1}, {ei("ka,ki->ia", t1, Foo), -1},
+              {ei("kc,ikac->ia", Fov, theta), 1}, {ei("kcai,kc->ia", c.ovvo, t1), 2}, {ei("kiac,kc->ia", c.oovv, t1), -1},
+              {ei("kdac,ikcd->ia", c.wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
+
+  const int Loo = ad({{Foo, 1}, {ei("kc,ic->ki", c.fov, t1), 1}, {ei("lcki,lc->ki", c.wovoo, t1), 1}});
+  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {ei("kdac,kd->ac", c.wovvv, t1), 1}});
+  const int Woooo = ad({{c.oooo, 1}, {ei("lcki,jc->klij", c.ovoo, t1), 1}, {ei("kclj,ic->klij", c.ovoo, t1), 1},
+                        {ei("kcld,ijcd->klij", c.ovov, tau), 1}});
+  const int Z = ad({{t2, 0.5}, {ei("id,la->ilda", t1, t1), 1}});
+  const int Wvoov = ad({{c.voov, 1}, {ei("kcad,id->akic", c.ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
+                        {ei("ldkc,ilda->akic", c.ovov, Z), -1}, {ei("ldkc,ilad->akic", c.wovov, t2), 0.5}});
+  const int Wvovo = ad({{c.vovo, 1}, {ei("kdac,id->akci", c.ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
+                        {ei("lckd,ilda->akci", c.ovov, Z), -1}});
+
+  // the terms that enter as X_ijab + X_jiba
+  const int Q = ei("kibc,jc->kijb", c.oovv, t1);
+  // (kc|ai) t_jc from the T1-dressed (ia|jk), and sum_cd (kd|ac) tau_ijcd: the t1 part of W_vvvv
+  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {ei("kdac,ijcd->kaij", c.ovvv, tau), 1}});
+  const int X2 = ad({{ei("iacb,jc->ijab", c.ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
+                     {ei("iajk,kb->ijab", c.ovoo, t1), -1}, {ei("kaij,kb->ijab", M, t1), -1},
+                     {ei("ac,ijcb->ijab", Lvv, t2), 1}, {ei("ki,kjab->ijab", Loo, t2), -1},
+                     {ei("akic,kjcb->ijab", Wvoov, theta), 1}, {ei("akci,kjcb->ijab", Wvovo, t2), -1},
+                     {ei("bkci,kjac->ijab", Wvovo, t2), -1}});
+  r.Om2 = ad({{c.src, 1}, {ei("klij,klab->ijab", Woooo, tau), 1}, {ei("abcd,ijcd->ijab", c.vvvv, tau), 1}, {X2, 1},
+              {pm("ijab->jiba", X2), 1}});
+
+  r.E = ad({{ei("ia,ia->", c.fov, t1), 2}, {ei("iajb,ijab->", c.wovov, tau), 1}});
+  return r;
+}
+
+double max_abs(const Tensor& t) {
+  double m = 0;
+  for (double x : t.d) m = std::max(m, std::abs(x));
+  return m;
+}
+Vec flat(const Tensor& a, const Tensor& b) {
+  Vec v(a.d);
+  v.insert(v.end(), b.d.begin(), b.d.end());
+  return v;
+}
+void unflat(const Vec& v, Tensor& a, Tensor& b) {
+  std::copy(v.begin(), v.begin() + a.d.size(), a.d.begin());
+  std::copy(v.begin() + a.d.size(), v.end(), b.d.begin());
+}
+
+// (T), see the top of the file. One (i <= j <= k) triple per task: six pairs of dgemm (v^2 x v x v and v x v^2 x o)
+// straight from slices of the stored tensors, then the v^3 sum.
+double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Tensor& ovoo, const Tensor& ovov,
+               const Vec& eo, const Vec& ev, int threads) {
+  const std::size_t o = eo.size(), v = ev.size(), vv = v * v, vvv = vv * v;
+  const Tensor ooov = tn::permute(ovoo, "iajm", "ijam");  // [i][j][a][m] = (ia|jm)
+  struct Triple {
+    std::size_t i, j, k;
+  };
+  std::vector<Triple> tr;
+  for (std::size_t i = 0; i < o; ++i)
+    for (std::size_t j = i; j < o; ++j)
+      for (std::size_t k = j; k < o; ++k) tr.push_back({i, j, k});
+  Vec et(tr.size(), 0.0);  // per triple, summed in a fixed order afterwards
+  OmpExceptions ex;
+  const int nt = threads > 0 ? threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+  {
+    const int saved = blas::set_num_threads_local(1);  // sequential BLAS inside our own parallel region
+    Vec A, B, W;
+    ex.run([&] { A.resize(vvv), B.resize(vvv), W.resize(vvv); });
+#pragma omp for schedule(dynamic, 1)
+    for (std::ptrdiff_t n = 0; n < (std::ptrdiff_t)tr.size(); ++n)
+      ex.run([&] {
+        const std::size_t ijk[3] = {tr[n].i, tr[n].j, tr[n].k};
+        const std::size_t i = ijk[0], j = ijk[1], k = ijk[2];
+        std::fill(W.begin(), W.end(), 0.0);
+        static const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+        for (const auto& p : perm) {
+          // (x, y, z) and (p, q, r) are the same permutation of (i, j, k) and (a, b, c)
+          const std::size_t x = ijk[p[0]], y = ijk[p[1]], z = ijk[p[2]];
+          // A[p][q][r] = sum_f (xp|qf) t2[y][z][f][r]
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)vv, (int)v, (int)v, 1.0, &ovvv.d[x * vvv], (int)v,
+                      &t2.d[(y * o + z) * vv], (int)v, 0.0, A.data(), (int)v);
+          // B[p][r][q] = sum_m (xp|ym) t2[z][m][r][q]
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)v, (int)vv, (int)o, 1.0, &ooov.d[(x * o + y) * v * o],
+                      (int)o, &t2.d[z * o * vv], (int)vv, 0.0, B.data(), (int)vv);
+          std::size_t sa[3], sb[3];  // strides of a, b, c in A and in B
+          sa[p[0]] = vv, sa[p[1]] = v, sa[p[2]] = 1;
+          sb[p[0]] = vv, sb[p[2]] = v, sb[p[1]] = 1;
+          for (std::size_t a = 0; a < v; ++a)
+            for (std::size_t b = 0; b < v; ++b) {
+              const double* pa = &A[a * sa[0] + b * sa[1]];
+              const double* pb = &B[a * sb[0] + b * sb[1]];
+              double* w = &W[(a * v + b) * v];
+              for (std::size_t c = 0; c < v; ++c) w[c] += pa[c * sa[2]] - pb[c * sb[2]];
+            }
+        }
+        const double dijk = eo[i] + eo[j] + eo[k];
+        auto g = [&](std::size_t p, std::size_t a, std::size_t q, std::size_t b) { return ovov.d[((p * v + a) * o + q) * v + b]; };
+        double e = 0;
+        for (std::size_t a = 0; a < v; ++a)
+          for (std::size_t b = 0; b < v; ++b) {
+            const double gab = g(i, a, j, b), tjb = t1.d[j * v + b], tia = t1.d[i * v + a];
+            for (std::size_t c = 0; c < v; ++c) {
+              const double wabc = W[(a * v + b) * v + c];
+              const double V = wabc + gab * t1.d[k * v + c] + g(i, a, k, c) * tjb + g(j, b, k, c) * tia;
+              const double R = 4 * wabc + W[(b * v + c) * v + a] + W[(c * v + a) * v + b] -
+                               2 * (W[(a * v + c) * v + b] + W[(c * v + b) * v + a] + W[(b * v + a) * v + c]);
+              e += R * V / (dijk - ev[a] - ev[b] - ev[c]);
+            }
+          }
+        et[n] = (i == k ? 1.0 : (i == j || j == k) ? 3.0 : 6.0) * e;  // number of distinct orderings of (i, j, k)
+      });
+    blas::set_num_threads_local(saved);
+  }
+  ex.rethrow();
+  double e = 0;
+  for (double x : et) e += x;
+  return e / 3.0;
+}
+
+}  // namespace
+
+CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
+  const Wavefunction& w = hf.wfn;
+  const std::size_t n = w.nmo, nfc = static_cast<std::size_t>(opt.frozen_core), nocc = static_cast<std::size_t>(w.nalpha);
+  const std::size_t no = nocc - nfc, nv = n - nocc;
+  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  const Vec& eps = w.eps[0];
+
+  Tape T;
+  Consts c;
+  {
+    Timer tm("cc_integrals");
+    // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
+    Vec g;
+    {
+      const Vec ao = ao_eri(scf.basis());
+      g = transform_eri(ao, scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
+    }
+    auto block = [&](const char* types) {  // (pq|rs) with p, q, r, s in the active occupied ('o') or virtual ('v') orbitals
+      std::size_t off[4], dim[4];
+      for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? nfc : nocc, dim[k] = types[k] == 'o' ? no : nv;
+      Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
+      std::size_t idx = 0;
+      for (std::size_t p = 0; p < dim[0]; ++p)
+        for (std::size_t q = 0; q < dim[1]; ++q)
+          for (std::size_t r = 0; r < dim[2]; ++r) {
+            const double* row = &g[(((off[0] + p) * n + off[1] + q) * n + off[2] + r) * n + off[3]];
+            for (std::size_t s = 0; s < dim[3]; ++s) t.d[idx++] = row[s];
+          }
+      return t;
+    };
+    // 2 A - A with two axes swapped
+    auto two_minus = [](const Tensor& A, const char* from, const char* to) {
+      Tensor X = tn::permute(A, from, to);
+      for (std::size_t m = 0; m < X.d.size(); ++m) X.d[m] = 2 * A.d[m] - X.d[m];
+      return X;
+    };
+    Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
+    for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
+    for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
+    c.foo = T.leaf(std::move(foo));
+    c.fvv = T.leaf(std::move(fvv));
+    c.fov = T.leaf(tn::make({no, nv}));
+    c.f1 = T.leaf(tn::make({no, nv}));
+    {
+      const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovvv = block("ovvv"), ovoo = block("ovoo");
+      c.wovov = T.leaf(two_minus(ovov, "kdlc", "kcld"), false);
+      c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
+      c.wovoo = T.leaf(two_minus(ovoo, "kcli", "lcki"), false);
+      c.voov = T.leaf(tn::permute(ovvo, "kcai", "akic"), false);
+      c.vovo = T.leaf(tn::permute(oovv, "kiac", "akci"), false);
+      c.src = T.leaf(tn::permute(ovov, "iajb", "ijab"), false);
+      c.ovov = T.leaf(ovov, false), c.oovv = T.leaf(oovv, false), c.ovvo = T.leaf(ovvo, false);
+      c.ovvv = T.leaf(ovvv, false), c.ovoo = T.leaf(ovoo, false);
+    }
+    c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
+    c.vvvv = T.leaf(tn::permute(block("vvvv"), "acbd", "abcd"), false);
+  }
+  const std::size_t base = T.v.size();
+
+  Vec D1(no * nv), D2(no * no * nv * nv);
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t a = 0; a < nv; ++a) {
+      D1[i * nv + a] = eps[nfc + i] - eps[nocc + a];
+      for (std::size_t j = 0; j < no; ++j)
+        for (std::size_t b = 0; b < nv; ++b)
+          D2[((i * no + j) * nv + a) * nv + b] = eps[nfc + i] + eps[nfc + j] - eps[nocc + a] - eps[nocc + b];
+    }
+
+  CCResult res;
+  res.e_hf = hf.energy;
+
+  // ---- amplitudes ----
+  Tensor t1 = tn::make({no, nv}), t2 = T.v[c.src];
+  for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
+  int a1 = 0, a2 = 0;
+  Res out{};
+  {
+    Timer tm("cc_amplitudes");
+    ccdetail::Diis diis;
+    double eprev = 0;
+    bool ok = false;
+    for (int it = 1; it <= opt.max_iter && !ok; ++it) {
+      T.reset(base);
+      a1 = T.leaf(t1), a2 = T.leaf(t2);
+      out = residual(T, c, a1, a2);
+      const double e = T.v[out.E].d[0];
+      const Tensor &O1 = T.v[out.Om1], &O2 = T.v[out.Om2];
+      res.iterations = it;
+      res.e_ccsd_corr = e;
+      if (std::max(max_abs(O1), max_abs(O2)) < opt.conv_residual && std::abs(e - eprev) < opt.conv_energy) {
+        ok = true;
+        break;
+      }
+      eprev = e;
+      Vec x = flat(t1, t2), err(x.size());
+      for (std::size_t m = 0; m < O1.d.size(); ++m) err[m] = O1.d[m] / D1[m];
+      for (std::size_t m = 0; m < O2.d.size(); ++m) err[O1.d.size() + m] = O2.d[m] / D2[m];
+      for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
+      unflat(diis.next(x, err), t1, t2);
+    }
+    if (!ok) throw std::runtime_error("cc: the CCSD amplitude equations did not converge");
+  }
+  res.e_ccsd = res.e_hf + res.e_ccsd_corr;
+  res.e_total = res.e_ccsd;
+
+  if (opt.triples) {
+    Timer tm("cc_triples");
+    const Vec eo(eps.begin() + nfc, eps.begin() + nocc), ev(eps.begin() + nocc, eps.end());
+    res.e_triples = triples(t1, t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, scf.options().threads);
+    res.e_total += res.e_triples;
+  }
+  if (!opt.density) return res;
+
+  // ---- Lambda: stationarity of L in t, Jacobi + DIIS on lam = lam + sym(dL/dt) / D ----
+  auto swap_pairs = [&](const Tensor& A, std::size_t i, std::size_t j, std::size_t a, std::size_t b) {
+    return A.d[((j * no + i) * nv + b) * nv + a];
+  };
+  Tensor l1 = t1, l2 = t2;  // start: the first-order values 2 t1 and 2 t_ijab - t_ijba
+  for (double& x : l1.d) x *= 2;
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b)
+          l2.d[((i * no + j) * nv + a) * nv + b] = 2 * t2.d[((i * no + j) * nv + a) * nv + b] - t2.d[((i * no + j) * nv + b) * nv + a];
+  const int vl1 = T.leaf(l1, false), vl2 = T.leaf(l2, false);
+  const int L = T.add({{out.E, 1}, {T.ein("ia,ia->", vl1, out.Om1), 1}, {T.ein("ijab,ijab->", vl2, out.Om2), 1}});
+  {
+    Timer tm("cc_lambda");
+    ccdetail::Diis diis;
+    bool ok = false;
+    for (int it = 1; it <= opt.max_iter; ++it) {
+      T.v[vl1] = l1, T.v[vl2] = l2;
+      T.backward(L);
+      const Tensor &g1 = T.g[a1], &g2 = T.g[a2];
+      Tensor r1 = g1, r2 = tn::make(t2.dim);  // r2: the part of g2 with the symmetry of t2
+      for (std::size_t i = 0; i < no; ++i)
+        for (std::size_t j = 0; j < no; ++j)
+          for (std::size_t a = 0; a < nv; ++a)
+            for (std::size_t b = 0; b < nv; ++b)
+              r2.d[((i * no + j) * nv + a) * nv + b] = 0.5 * (g2.d[((i * no + j) * nv + a) * nv + b] + swap_pairs(g2, i, j, a, b));
+      res.iterations_lambda = it;
+      if (std::max(max_abs(r1), max_abs(r2)) < opt.conv_residual) {
+        ok = true;
+        break;
+      }
+      Vec x = flat(l1, l2), err(x.size());
+      for (std::size_t m = 0; m < r1.d.size(); ++m) err[m] = r1.d[m] / D1[m];
+      for (std::size_t m = 0; m < r2.d.size(); ++m) err[r1.d.size() + m] = r2.d[m] / D2[m];
+      for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
+      unflat(diis.next(x, err), l1, l2);
+    }
+    if (!ok) throw std::runtime_error("cc: the CCSD Lambda equations did not converge");
+  }
+
+  // ---- density: dL/df_pq at the converged t and lam is the spin-summed gamma_pq (T.g holds it from the last pass) ----
+  Matrix M(n, n);
+  {
+    const Tensor &goo = T.g[c.foo], &gvv = T.g[c.fvv], &gov = T.g[c.fov], &gvo = T.g[c.f1];
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t j = 0; j < no; ++j) M(nfc + i, nfc + j) = 0.25 * (goo.d[i * no + j] + goo.d[j * no + i]);
+    for (std::size_t a = 0; a < nv; ++a)
+      for (std::size_t b = 0; b < nv; ++b) M(nocc + a, nocc + b) = 0.25 * (gvv.d[a * nv + b] + gvv.d[b * nv + a]);
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t a = 0; a < nv; ++a)
+        M(nfc + i, nocc + a) = M(nocc + a, nfc + i) = 0.25 * (gov.d[i * nv + a] + gvo.d[i * nv + a]);
+  }
+  for (std::size_t p = 0; p < nocc; ++p) M(p, p) += 1.0;  // HF occupations, frozen core included
+  res.D[0] = la::gemm(la::gemm(w.C[0], false, M, false), false, w.C[0], true);
+  res.D[1] = res.D[0];
+  return res;
+}
+
+}  // namespace dusk

@@ -51,6 +51,12 @@ std::string fmt(double x) {
   return b;
 }
 
+std::string fix10(double x) {  // energies in messages: doctest prints a double with 6 digits
+  char b[40];
+  std::snprintf(b, sizeof b, "%.10f", x);
+  return b;
+}
+
 }  // namespace
 
 TEST_CASE("solver: stability analysis on a minimum, also after a DIIS-only run") {
@@ -608,14 +614,85 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   const Result plain = run(n2, "def2-svp", o);
   REQUIRE(plain.converged);
   o.stability_check = true;
-  const Result r = run(n2, "def2-svp", o);
+  SCF scf(n2, load_basis(n2, "def2-svp"), o);
+  const Result r = scf.run();
   REQUIRE(r.converged);
   CHECK(r.stability_follows == 2);                         // kStabilityFollows
-  // What is left after the two follows depends on the direction taken in the degenerate pi space: a third saddle that is
-  // reported and not followed (Windows, MKL) or a minimum (Linux, MKL: eigenvalue +0.013). Either way it is reported.
+  // What is left after the two follows depends on the path (issue #20; the stationary points are listed in
+  // docs/conventions.md): a third saddle that is reported and not followed (Windows, MKL: eigenvalue -0.42; Linux,
+  // MKL, 2026-12-01: -0.493, E = -108.4645005764) or a minimum (Linux, MKL, 2026-11-29: +0.013). Either way it is reported.
   CHECK(std::isfinite(r.lowest_hessian_eigenvalue));
-  MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", r.energy);
-  CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.1 Eh)
+  MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", fix10(r.energy));
+  CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.35 Eh)
+  // pyscf 2.15.1 (tools/pyscf_stability_refs.py n2: UHF, newton, internal stability followed from 8 starts): lowest
+  // solution -108.6643743014 (<S^2> 2.8937); local minima -108.5536859839 (2.7948) and -108.5453106422 (2.8586). None of
+  // the 8 starts found a solution below the first; the check below fails if DUSK does.
+  const double e_lowest = -108.6643743014;
+  CHECK(r.energy > e_lowest - 1e-6);
+  // A further run() of the same object starts from the orbitals and has two follows of its own: the way on from a
+  // saddle that was reported and not followed. Linux: one follow, the pyscf minimum -108.5453106422 (eigenvalue +0.0128).
+  const Result r2 = scf.run();
+  REQUIRE(r2.converged);
+  CHECK(std::isfinite(r2.lowest_hessian_eigenvalue));
+  CHECK(r2.energy < r.energy + 1e-8);
+  CHECK(r2.energy > e_lowest - 1e-6);
+  if (r.lowest_hessian_eigenvalue < -1e-4) {
+    CHECK(r2.stability_follows >= 1);
+    CHECK(r2.energy < r.energy - 1e-3);
+  }
+  MESSAGE("N2 at 2.2 A after a second run(): ", r2.stability_follows, " follows, lowest Hessian eigenvalue ",
+          r2.lowest_hessian_eigenvalue, ", E = ", fix10(r2.energy), ", above pyscf's lowest UHF solution by ", r2.energy - e_lowest);
+}
+
+TEST_CASE("solver: N2 at 2.2 A, UHF with second order and stability_check, against pyscf's lowest UHF solution") {
+  // Issue #20: the same molecule with the default solver (SecondOrder::Auto). Linux: one follow, then the lowest UHF
+  // solution pyscf finds (-108.6643743014, <S^2> 2.8937), 0.119 Eh below the minimum the DIIS-only path above ends in.
+  // Which solution a path ends in is not guaranteed (measured on Linux only), so the agreement is a warning, not a check.
+  const Molecule n2 = make_mol({{7, {0, 0, 0}}, {7, {0, 0, 2.2}}});
+  const double e_lowest = -108.6643743014;
+  Options o = tight(true);
+  o.max_iterations = 300;
+  o.stability_check = true;
+  const Result r = run(n2, "def2-svp", o);
+  REQUIRE(r.converged);
+  CHECK(r.stability_follows >= 1);  // the spin-symmetric solution of the SAD guess is a saddle (eigenvalue -0.84)
+  CHECK(std::isfinite(r.lowest_hessian_eigenvalue));
+  CHECK(r.energy > e_lowest - 1e-6);
+  CHECK(r.energy < -108.1167004867 - 1e-3);  // below the spin-symmetric solution (pyscf RHF -108.1167004868)
+  WARN(std::abs(r.energy - e_lowest) < 1e-7);
+  WARN(std::abs(r.s_squared - 2.89371) < 1e-4);
+  MESSAGE("N2 at 2.2 A, second order Auto: ", r.stability_follows, " follows, lowest Hessian eigenvalue ",
+          r.lowest_hessian_eigenvalue, ", E - E(pyscf lowest) = ", r.energy - e_lowest);
+}
+
+TEST_CASE("slow-solver: TiO triplet, core guess without ADIIS ends on a saddle; stability_check goes on to pyscf's ground state") {
+  // Issue #20: -923.0223076397 (<S^2> 2.0387) is a saddle point of the UHF energy (lowest Hessian eigenvalue -0.083),
+  // not a second state: DIIS converges on it from the core guess when ADIIS is off. No rescue starts, the energy never
+  // rises 1 Eh above its lowest. pyscf 2.15.1 from its 1e guess ends on saddles as well (-923.0343, -922.9894) and
+  // reaches -923.0939506922 (<S^2> 2.09233) after one stability follow; so do minao, atom and huckel directly
+  // (tools/pyscf_stability_refs.py tio).
+  const Molecule tio = make_mol({{22, {0, 0, 0}}, {8, {0, 0, 1.620}}}, 0, 3);
+  const double e_pyscf = -923.0939506922;
+  Options o = tight(true);
+  o.guess = Guess::Core;
+  o.second_order = SecondOrder::Off;
+  o.adiis = false;
+  o.max_iterations = 300;
+  o.rescues = 3;
+  const Result plain = run(tio, "def2-svp", o);
+  REQUIRE(plain.converged);
+  CHECK(plain.rescues == 0);
+  CHECK(plain.energy > e_pyscf - 1e-7);
+  o.stability_check = true;
+  const Result st = run(tio, "def2-svp", o);
+  REQUIRE(st.converged);
+  CHECK(st.lowest_hessian_eigenvalue > -1e-4);
+  CHECK(std::abs(st.energy - e_pyscf) < 1e-7);
+  CHECK(std::abs(st.s_squared - 2.09233) < 1e-4);
+  if (plain.energy > e_pyscf + 1e-3) CHECK(st.stability_follows >= 1);  // Linux: saddle 0.0716 Eh up, one follow
+  MESSAGE("TiO core guess, ADIIS off: E = ", fix10(plain.energy), " (", plain.energy - e_pyscf, " above pyscf); with stability_check ",
+          st.stability_follows, " follows, <S^2> ", st.s_squared, ", lowest Hessian eigenvalue ", st.lowest_hessian_eigenvalue, ", E - E(pyscf) = ",
+          st.energy - e_pyscf);
 }
 
 TEST_CASE("solver: stability analysis with a perturbation whose energy rises along the eigenvector ends without a follow") {

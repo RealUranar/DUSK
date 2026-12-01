@@ -3,6 +3,14 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-01
+
+- No behaviour change, measurements only (issue #20): TiO triplet from a core guess without ADIIS converges on a saddle
+  point, `stability_check` goes on to pyscf's ground state; N2 at 2.2 A UHF has several stationary points, where
+  `stability_check` ends depends on the path (list in `docs/conventions.md`). Tests "slow-solver: TiO triplet, core guess
+  without ADIIS ...", "solver: N2 at 2.2 A, UHF with second order and stability_check ...", and the second `run()` in
+  "solver: stability analysis follows a saddle point at most twice ...".
+
 ## 2026-11-29
 
 - DEFAULT CHANGE: `Options::soscf` is false again (also `dusk_options_default`). The SOSCF rung cost 17 to 31 % SCF time

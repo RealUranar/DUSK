@@ -171,6 +171,39 @@ TEST_CASE("local: untruncated LNO-MP2 and LNO-CCSD reproduce canonical MP2 and C
   check_anchor(scf, hf, 1, true, "water");
 }
 
+// Stage 2: the cluster code paths with thresholds that change nothing. domain_threshold 1e-30 takes every atom but
+// runs the projection (fit, Loewdin, Fock from the AO matrix, integrals of the rebuilt basis); pair_threshold 1e-30
+// keeps every pair with a nonzero pair energy.
+TEST_CASE("local: cluster construction with all atoms and pairs reproduces canonical MP2 and CCSD, water") {
+  const Molecule mol = from_file("water.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const Canonical ref = canonical(scf, hf, 1, true);
+  for (bool ccsd : {false, true}) {
+    LocalCorrelationOptions o{.frozen_core = 1, .lno_threshold = 0, .pair_threshold = 1e-30, .domain_threshold = 1e-30, .ccsd = ccsd,
+                              .conv_residual = 1e-11, .conv_energy = 1e-13};
+    const LocalCorrelationResult r = local_correlation(scf, hf, o);
+    for (std::size_t i = 0; i < r.n_occ.size(); ++i) {
+      CHECK(r.n_occ[i] == 4);
+      CHECK(r.n_lno[i] == r.nvir);
+      CHECK(r.n_bf[i] == 24);
+      CHECK(r.n_atoms[i] == 3);
+    }
+    std::printf("local PRINT cluster anchor water ccsd=%d: MP2 %.2e", ccsd, r.e_mp2 - ref.mp2);
+    if (ccsd) std::printf(", CCSD %.2e, corrected %.2e", r.e_ccsd - ref.ccsd, r.e_ccsd_corrected - ref.ccsd);
+    std::printf("\n");
+    CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+    if (ccsd) CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+    if (ccsd) CHECK(std::abs(r.e_ccsd_corrected - ref.ccsd) < kAnchorTol);
+  }
+  // the pair energies of the full local MP2 sum to the canonical MP2 energy
+  const LocalCorrelationResult r = run_local(scf, hf, 1, Localization::PipekMezey, 1e-6, false);
+  double s = 0;
+  for (double e : r.pair_energies.a) s += e;
+  CHECK(std::abs(s - ref.mp2) < kAnchorTol);
+}
+
 TEST_CASE("local: unsupported references are refused") {
   SCF scf(methyl(), load_basis(methyl(), "sto-3g"), tight(true));  // UHF doublet
   const Result r = scf.run();
@@ -196,6 +229,40 @@ TEST_CASE("slow-local: localisation of ethane matches pyscf") {
   REQUIRE(hf.converged);
   check_localisation(scf, hf, Localization::PipekMezey, 2, kEthane, "ethane");
   check_localisation(scf, hf, Localization::Boys, 2, kEthane, "ethane");
+}
+
+// Stage 2 on the water dimer: zero thresholds through the cluster paths (asserted), then strong pairs and domains
+// (printed; nothing tuned on them). The settings of the table were fixed before the first run.
+TEST_CASE("slow-local: strong pairs and atomic domains, water dimer") {
+  const Molecule mol = from_file("water_dimer.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const Canonical ref = canonical(scf, hf, 2, true);
+  {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 2, .lno_threshold = 0, .pair_threshold = 1e-30, .domain_threshold = 1e-30, .ccsd = true,
+                  .conv_residual = 1e-11, .conv_energy = 1e-13});
+    std::printf("local PRINT cluster anchor water dimer: MP2 %.2e, CCSD %.2e\n", r.e_mp2 - ref.mp2, r.e_ccsd - ref.ccsd);
+    CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+  }
+  struct Setting {
+    double lno, pair, domain;
+  };
+  for (const Setting s : {Setting{1e-6, 1e-4, 0}, Setting{1e-6, 1e-5, 0}, Setting{1e-6, 0, 1e-2}, Setting{1e-6, 0, 1e-3},
+                          Setting{1e-6, 0, 1e-4}, Setting{1e-6, 1e-5, 1e-3}}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = 2, .lno_threshold = s.lno, .pair_threshold = s.pair, .domain_threshold = s.domain, .ccsd = true,
+                  .conv_residual = 1e-11, .conv_energy = 1e-13});
+    double occ = 0, bf = 0;
+    for (std::size_t i = 0; i < r.n_occ.size(); ++i) occ += r.n_occ[i], bf += r.n_bf[i];
+    std::printf("local PRINT stage2 water dimer lno %.0e pair %.0e domain %.0e: occ %.1f bf %.1f; MP2 %.4f %%; CCSD %.4f %%, "
+                "corrected %.4f %% (err %.2e)\n",
+                s.lno, s.pair, s.domain, occ / r.n_occ.size(), bf / r.n_occ.size(), 100 * r.e_mp2 / ref.mp2, 100 * r.e_ccsd / ref.ccsd,
+                100 * r.e_ccsd_corrected / ref.ccsd, r.e_ccsd_corrected - ref.ccsd);
+    CHECK(std::abs(r.e_mp2_full - ref.mp2) < kAnchorTol);
+  }
 }
 
 TEST_CASE("slow-local: untruncated anchors and LNO truncation, water dimer and water") {

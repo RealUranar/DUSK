@@ -1,19 +1,36 @@
-// Closed-shell local MP2 / CCSD with local natural orbitals, cluster-in-molecule style (issue #10, stage 1).
+// Closed-shell local MP2 / CCSD with local natural orbitals, cluster-in-molecule style (issue #10, stages 1-2).
 // The scheme and the references are at the top of include/dusk/local.hpp; the staged plan is in docs/HANDOVER.md.
 //
 // Indices: i, j, k, l localised active occupied orbitals (o); a, b, c virtual orbitals (canonical or, inside the space
 // of one localised orbital, semicanonical LNOs). K[i][a][j][b] = (ia|jb), amplitudes T[i][j][a][b] (alpha-beta).
 // Local MP2 (Pulay, Saebo 1986) with occupied Fock matrix F (not diagonal for localised orbitals) and diagonal virtual
 // energies e_a:   R_ijab = K_iajb + (e_a + e_b) T_ijab - sum_k (F_ik T_kjab + F_kj T_ikab) = 0,
-// solved by Jacobi steps T += R / (F_ii + F_jj - e_a - e_b) with DIIS.  E_i = sum_j sum_ab K_iajb (2 T_ijab - T_ijba).
-// Virtual density of orbital i, from its pairs: D(i) = sum_j sym(T^ij^T X^ij + T^ij X^ij^T), T^ij the v x v matrix
-// [a][b], X^ij = 2 T^ij - T^ij^T. sum_i D(i) is the spin-summed MP2 virtual density (pyscf's rmp2 make_rdm1 vv block).
+// solved by Jacobi steps T += R / (F_ii + F_jj - e_a - e_b) with DIIS.  e_ij = sum_ab K_iajb (2 T_ijab - T_ijba),
+// E_i = sum_j e_ij.
+// Virtual density of orbital i, from its strong pairs: D(i) = sum_{j strong} sym(T^ij^T X^ij + T^ij X^ij^T), T^ij the
+// v x v matrix [a][b], X^ij = 2 T^ij - T^ij^T. Summed over i with all pairs it is the spin-summed MP2 virtual density
+// (pyscf's rmp2 make_rdm1 vv block).
+//
+// Cluster of i (stage 2): occupied = the localised orbitals S(i) = {i} + strong partners, virtual = the LNOs of i.
+// Both are semicanonicalised (occupied: eigenvectors V of the Fock block over S(i)), MP2 and CCSD are solved in the
+// semicanonical basis and the energy of i is taken with the first occupied index turned back to the localised orbital:
+//   E_i = sum_j sum_ab Kr_jab (2 tr_jab - tr_jba),  Kr_jab = sum_k V_ik (ka|jb),  tr_jab = sum_k V_ik tau_kjab
+// (j, a, b semicanonical: the sum over j is invariant under the rotation of j).
+// Atomic domain (domain_threshold > 0): the cluster orbitals C (nbf x n) are fitted in the basis functions d of the
+// domain atoms, C_d = S_dd^-1 S_d. C (least squares in the overlap metric), the occupied ones orthonormalised
+// (Loewdin), the virtual ones orthogonalised to them and orthonormalised (Loewdin), the Fock blocks taken from the AO
+// Fock matrix restricted to d (the occupied-virtual block is neglected), then the cluster integrals come from the AO
+// integrals of the domain basis only. Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009) build cluster orbitals
+// in an atom subset the same way in spirit; nothing was copied.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <bite/basis.hpp>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
@@ -25,10 +42,11 @@ namespace dusk {
 namespace {
 
 using Vec = std::vector<double>;
+using Idx = std::vector<std::size_t>;
 
 struct Lmp2 {
-  Vec T;  // [i][j][a][b]
-  Vec e;  // E_i
+  Vec T;     // [i][j][a][b]
+  Matrix e;  // e_ij
 };
 
 // Local MP2 amplitudes for integrals K [i][a][j][b] (o, v), occupied Fock F (o x o), virtual energies ev (v).
@@ -74,20 +92,19 @@ Lmp2 solve_lmp2(const Vec& K, const Matrix& F, const Vec& ev, const LocalCorrela
     r.T = diis.next(x, err);
   }
   if (!ok) throw std::runtime_error("local_correlation: the local MP2 equations did not converge");
-  r.e.assign(o, 0.0);
+  r.e = Matrix(o, o);
   for (std::size_t i = 0; i < o; ++i)
     for (std::size_t j = 0; j < o; ++j)
       for (std::size_t a = 0; a < v; ++a)
-        for (std::size_t b = 0; b < v; ++b)
-          r.e[i] += K[kidx(i, a, j, b)] * (2 * r.T[tidx(i, j, a, b)] - r.T[tidx(i, j, b, a)]);
+        for (std::size_t b = 0; b < v; ++b) r.e(i, j) += K[kidx(i, a, j, b)] * (2 * r.T[tidx(i, j, a, b)] - r.T[tidx(i, j, b, a)]);
   return r;
 }
 
-// Virtual density D(i) of localised orbital i (see the top of the file).
-Matrix virtual_density(const Vec& T, std::size_t o, std::size_t v, std::size_t i) {
+// Virtual density D(i) of localised orbital i from its pairs ij, j in S (see the top of the file).
+Matrix virtual_density(const Vec& T, std::size_t o, std::size_t v, std::size_t i, const Idx& S) {
   Matrix D(v, v);
   Matrix Tij(v, v), X(v, v);
-  for (std::size_t j = 0; j < o; ++j) {
+  for (std::size_t j : S) {
     const double* t = &T[((i * o + j) * v) * v];
     std::copy(t, t + v * v, Tij.a.begin());
     for (std::size_t a = 0; a < v; ++a)
@@ -100,27 +117,157 @@ Matrix virtual_density(const Vec& T, std::size_t o, std::size_t v, std::size_t i
   return D;
 }
 
-// K [i][a][j][b] with both virtual indices transformed by Q (v x m): K'[i][a'][j][b'].
-Vec transform_virtuals(const Vec& K, std::size_t o, std::size_t v, const Matrix& Q) {
-  const std::size_t m = Q.cols;
-  Vec out(o * m * o * m, 0.0);
-  Matrix B(v, v);
-  for (std::size_t i = 0; i < o; ++i)
-    for (std::size_t j = 0; j < o; ++j) {
-      for (std::size_t a = 0; a < v; ++a)
-        for (std::size_t b = 0; b < v; ++b) B(a, b) = K[((i * v + a) * o + j) * v + b];
-      const Matrix P = la::gemm(Q, true, la::gemm(B, false, Q, false), false);
-      for (std::size_t a = 0; a < m; ++a)
-        for (std::size_t b = 0; b < m; ++b) out[((i * m + a) * o + j) * m + b] = P(a, b);
-    }
-  return out;
-}
-
 Matrix columns(const Matrix& C, std::size_t first, std::size_t count) {
   Matrix out(C.rows, count);
   for (std::size_t r = 0; r < C.rows; ++r)
     for (std::size_t c = 0; c < count; ++c) out(r, c) = C(r, first + c);
   return out;
+}
+
+Matrix pick_columns(const Matrix& C, const Idx& cols) {
+  Matrix out(C.rows, cols.size());
+  for (std::size_t r = 0; r < C.rows; ++r)
+    for (std::size_t c = 0; c < cols.size(); ++c) out(r, c) = C(r, cols[c]);
+  return out;
+}
+
+Matrix sub_matrix(const Matrix& A, const Idx& rows, const Idx& cols) {
+  Matrix out(rows.size(), cols.size());
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (std::size_t c = 0; c < cols.size(); ++c) out(r, c) = A(rows[r], cols[c]);
+  return out;
+}
+
+// A^p for a symmetric positive definite A (p = -1 or -1/2); throws when A is (nearly) singular.
+Matrix spd_power(const Matrix& A, double p, const char* what) {
+  Vec w;
+  const Matrix U = la::eigh(A, w);
+  if (w.empty() || w.front() < 1e-10)
+    throw std::runtime_error(std::string("local_correlation: ") + what + " is (nearly) singular, smallest eigenvalue " +
+                             std::to_string(w.empty() ? 0.0 : w.front()) + " (domain too small?)");
+  const std::size_t n = A.rows;
+  Matrix X(n, n);
+  for (std::size_t r = 0; r < n; ++r)
+    for (std::size_t c = 0; c < n; ++c) {
+      double s = 0;
+      for (std::size_t k = 0; k < n; ++k) s += U(r, k) * std::pow(w[k], p) * U(c, k);
+      X(r, c) = s;
+    }
+  return X;
+}
+
+// Atom of each shell: the atom at its centre.
+std::vector<int> shell_atoms(const bite::Basis& basis, const Molecule& mol) {
+  std::vector<int> atom(basis.nshell(), -1);
+  for (std::size_t s = 0; s < basis.nshell(); ++s) {
+    const bite::ShellView sh = basis.shell(s);
+    double dmin = std::numeric_limits<double>::max();
+    for (std::size_t A = 0; A < mol.atoms.size(); ++A) {
+      const auto& p = mol.atoms[A].position;
+      const double d = std::hypot(sh.center[0] - p[0], sh.center[1] - p[1], sh.center[2] - p[2]);
+      if (d < dmin) dmin = d, atom[s] = static_cast<int>(A);
+    }
+    if (atom[s] < 0 || dmin > 1e-6)
+      throw std::invalid_argument("local_correlation: a basis shell is not centred on an atom (domains need atoms)");
+  }
+  return atom;
+}
+
+// The orbitals and Fock blocks of one cluster in the basis its integrals are computed in.
+struct ClusterBasis {
+  bite::Basis basis;
+  Matrix Co, Cv;     // nb x no, nb x nv: orthonormal, not yet semicanonical
+  Matrix foo, fvv;   // Fock blocks over Co and Cv
+  int natoms = 0;
+};
+
+// Domain of the cluster orbitals Co (localised occupied of the cluster) and Cv (its LNOs), see the top of the file.
+ClusterBasis project_to_domain(const SCF& scf, const Matrix& Fao, const std::vector<int>& shell_atom, const Matrix& Co,
+                               const Matrix& Cv, double threshold) {
+  const bite::Basis& full = scf.basis();
+  const Matrix& S = scf.overlap();
+  const std::size_t nbf = full.nbf(), natom = scf.molecule().atoms.size(), no = Co.cols, nv = Cv.cols;
+  std::vector<int> fatom(nbf);
+  for (std::size_t s = 0; s < full.nshell(); ++s) {
+    const bite::ShellView sh = full.shell(s);
+    for (int f = 0; f < sh.nfunc; ++f) fatom[sh.offset + f] = shell_atom[s];
+  }
+  // Mulliken gross populations q_A,p = sum_{mu on A} C_mu,p (S C)_mu,p, largest |q| over the occupied orbitals of the
+  // cluster (the LNOs are not used: on butane every atom carried 1e-2 of some LNO, the domain was never smaller)
+  std::vector<double> qmax(natom, 0.0);
+  {
+    const Matrix SC = la::gemm(S, false, Co, false);
+    for (std::size_t p = 0; p < no; ++p) {
+      std::vector<double> q(natom, 0.0);
+      for (std::size_t mu = 0; mu < nbf; ++mu) q[fatom[mu]] += Co(mu, p) * SC(mu, p);
+      for (std::size_t A = 0; A < natom; ++A) qmax[A] = std::max(qmax[A], std::abs(q[A]));
+    }
+  }
+  std::vector<bool> in(natom);
+  ClusterBasis cb{full, {}, {}, {}, {}, 0};
+  for (std::size_t A = 0; A < natom; ++A)
+    if ((in[A] = qmax[A] >= threshold)) ++cb.natoms;
+  std::vector<bite::Shell> shells;
+  Idx d;
+  const auto input = full.input_shells();
+  for (std::size_t s = 0; s < full.nshell(); ++s)
+    if (in[shell_atom[s]]) {
+      shells.push_back(input[s]);
+      const bite::ShellView sh = full.shell(s);
+      for (int f = 0; f < sh.nfunc; ++f) d.push_back(sh.offset + f);
+    }
+  cb.basis = bite::Basis(std::move(shells), full.angular(), full.normalization());
+  if (cb.basis.nbf() != d.size()) throw std::logic_error("local_correlation: domain basis size mismatch");
+  Idx all(nbf);
+  for (std::size_t m = 0; m < nbf; ++m) all[m] = m;
+  const Matrix Sdd = sub_matrix(S, d, d), Sdinv = spd_power(Sdd, -1.0, "the domain overlap");
+  const Matrix P = la::gemm(Sdinv, false, sub_matrix(S, d, all), false);  // nd x nbf
+  // occupied: fit, Loewdin
+  Matrix A = la::gemm(P, false, Co, false);
+  cb.Co = la::gemm(A, false, spd_power(la::gemm(A, true, la::gemm(Sdd, false, A, false), false), -0.5, "the projected occupied overlap"), false);
+  // virtual: fit, remove the occupied part, canonical orthogonalisation (any orthonormal basis of the span will do:
+  // it is semicanonicalised afterwards); directions whose overlap eigenvalue falls below kVirtualDrop are dropped
+  constexpr double kVirtualDrop = 1e-6;
+  Matrix B = la::gemm(P, false, Cv, false);
+  la::axpy(B, -1.0, la::gemm(cb.Co, false, la::gemm(cb.Co, true, la::gemm(Sdd, false, B, false), false), false));
+  cb.Cv = la::gemm(B, false, la::orthogonalizer(la::gemm(B, true, la::gemm(Sdd, false, B, false), false), kVirtualDrop), false);
+  const Matrix Fdd = sub_matrix(Fao, d, d);
+  cb.foo = la::gemm(cb.Co, true, la::gemm(Fdd, false, cb.Co, false), false);
+  cb.fvv = la::gemm(cb.Cv, true, la::gemm(Fdd, false, cb.Cv, false), false);
+  (void)nv;
+  return cb;
+}
+
+// E_i (see the top): K [k][a][j][b] and tau [k][j][a][b] semicanonical (no occupied, nv virtual), row I of V.
+double central_energy(const Vec& K, const Vec& tau, const Matrix& V, std::size_t I, std::size_t no, std::size_t nv) {
+  const std::size_t vv = nv * nv;
+  Vec Kr(no * vv, 0.0), tr(no * vv, 0.0);  // [j][a][b]
+  for (std::size_t k = 0; k < no; ++k) {
+    const double f = V(I, k);
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b) {
+          Kr[(j * nv + a) * nv + b] += f * K[((k * nv + a) * no + j) * nv + b];
+          tr[(j * nv + a) * nv + b] += f * tau[((k * no + j) * nv + a) * nv + b];
+        }
+  }
+  double e = 0;
+  for (std::size_t j = 0; j < no; ++j)
+    for (std::size_t a = 0; a < nv; ++a)
+      for (std::size_t b = 0; b < nv; ++b) e += Kr[(j * nv + a) * nv + b] * (2 * tr[(j * nv + a) * nv + b] - tr[(j * nv + b) * nv + a]);
+  return e;
+}
+
+// MP2 amplitudes [k][j][a][b] in a semicanonical basis from K [k][a][j][b].
+Vec mp2_amplitudes(const Vec& K, const Vec& eo, const Vec& ev) {
+  const std::size_t no = eo.size(), nv = ev.size();
+  Vec t(no * no * nv * nv);
+  for (std::size_t k = 0; k < no; ++k)
+    for (std::size_t j = 0; j < no; ++j)
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b)
+          t[((k * no + j) * nv + a) * nv + b] = K[((k * nv + a) * no + j) * nv + b] / (eo[k] + eo[j] - ev[a] - ev[b]);
+  return t;
 }
 
 }  // namespace
@@ -150,85 +297,120 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     for (std::size_t j = 0; j < o; ++j)
       for (std::size_t k = 0; k < o; ++k) Focc(i, j) += U(k, i) * w.eps[0][nfc + k] * U(k, j);
 
-  // shortcut: the AO integrals (nbf^4) are held and transformed once per localised orbital, upgrade with domains and local density fitting (stage 2+)
-  Vec ao = ao_eri(scf.basis());
-  const Vec K = transform_eri(ao, nbf, CL, CV, CL, CV);
+  // shortcut: the full-molecule AO integrals (nbf^4) are held once for (ia|jb), upgrade with local density fitting (stage 4)
+  const Vec K = transform_eri(ao_eri(scf.basis()), nbf, CL, CV, CL, CV);
   const Lmp2 full = [&] {
     Timer tm("local_mp2_full");
     return solve_lmp2(K, Focc, ev, opt);
   }();
-  for (double e : full.e) res.e_mp2_full += e;
+  res.pair_energies = full.e;
+  for (double e : full.e.a) res.e_mp2_full += e;
 
-  // occupied orbitals of every cluster: all active ones, semicanonical (for CCSD)
-  Vec eo;
-  const Matrix V = la::eigh(Focc, eo);
-  const Matrix Cocc = la::gemm(CL, false, V, false);
+  const bool domains = opt.domain_threshold > 0;
+  const bool cluster_integrals = opt.ccsd || domains;
+  const std::vector<int> shell_atom = domains ? shell_atoms(scf.basis(), scf.molecule()) : std::vector<int>{};
 
-  res.e_mp2_lmo.assign(o, 0.0), res.n_lno.assign(o, 0);
+  res.e_mp2_lmo.assign(o, 0.0), res.n_lno.assign(o, 0), res.n_occ.assign(o, 0), res.n_bf.assign(o, 0), res.n_atoms.assign(o, 0);
   if (opt.ccsd) res.e_ccsd_lmo.assign(o, 0.0);
   for (std::size_t i = 0; i < o; ++i) {
     Timer tm("local_cluster");
+    Idx S;  // the cluster's localised occupied orbitals, ascending
+    for (std::size_t j = 0; j < o; ++j)
+      if (j == i || opt.pair_threshold <= 0 || std::abs(full.e(i, j) + full.e(j, i)) >= opt.pair_threshold) S.push_back(j);
+    const std::size_t no = S.size(), I = static_cast<std::size_t>(std::find(S.begin(), S.end(), i) - S.begin());
+    res.n_occ[i] = static_cast<int>(no);
+
     Vec occ;
-    const Matrix N = la::eigh(virtual_density(full.T, o, v, i), occ);  // ascending
-    std::vector<std::size_t> keep;
+    const Matrix N = la::eigh(virtual_density(full.T, o, v, i, S), occ);  // ascending
+    Idx keep;
     for (std::size_t a = v; a-- > 0;)
       if (opt.lno_threshold <= 0 || std::abs(occ[a]) >= opt.lno_threshold) keep.push_back(a);
-    const std::size_t m = keep.size();
+    std::size_t m = keep.size();
     res.n_lno[i] = static_cast<int>(m);
     if (m == 0) continue;  // E_i = 0: no virtual orbital left
-    Matrix Q(v, m);
-    for (std::size_t a = 0; a < v; ++a)
-      for (std::size_t c = 0; c < m; ++c) Q(a, c) = N(a, keep[c]);
+    Matrix Q = pick_columns(N, keep);
     // semicanonical LNOs: diagonalise the virtual Fock block in their span
     Matrix Fq(m, m);
     for (std::size_t a = 0; a < m; ++a)
       for (std::size_t b = 0; b < m; ++b)
         for (std::size_t c = 0; c < v; ++c) Fq(a, b) += Q(c, a) * ev[c] * Q(c, b);
-    Vec el;
-    Q = la::gemm(Q, false, la::eigh(Fq, el), false);
 
-    const Vec Kl = transform_virtuals(K, o, v, Q);
-    const Lmp2 loc = solve_lmp2(Kl, Focc, el, opt);
-    res.e_mp2_lmo[i] = loc.e[i];
-    res.e_mp2 += loc.e[i];
+    // semicanonical cluster: V (no x no, localised -> semicanonical occupied), energies eo / el, integrals Kc
+    Matrix V;
+    Vec eo, el, Kc, g;
+    std::size_t nc = 0;
+    if (!cluster_integrals) {
+      // MP2 only, no domain: (ka|jb) from the full-molecule integrals
+      V = la::eigh(sub_matrix(Focc, S, S), eo);
+      Q = la::gemm(Q, false, la::eigh(Fq, el), false);
+      Vec K1(no * m * no * m);  // [k][a][j][b], occupied still localised
+      Matrix B(v, v);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t j = 0; j < no; ++j) {
+          for (std::size_t a = 0; a < v; ++a)
+            for (std::size_t b = 0; b < v; ++b) B(a, b) = K[((S[k] * v + a) * o + S[j]) * v + b];
+          const Matrix P = la::gemm(Q, true, la::gemm(B, false, Q, false), false);
+          for (std::size_t a = 0; a < m; ++a)
+            for (std::size_t b = 0; b < m; ++b) K1[((k * m + a) * no + j) * m + b] = P(a, b);
+        }
+      // both occupied indices to the semicanonical orbitals
+      Matrix X(no, no * m * m);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t a = 0; a < m; ++a)
+          for (std::size_t j = 0; j < no; ++j)
+            for (std::size_t b = 0; b < m; ++b) X(k, (a * no + j) * m + b) = K1[((k * m + a) * no + j) * m + b];
+      X = la::gemm(V, true, X, false);  // [k'][a j b]
+      Kc.assign(no * m * no * m, 0.0);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t a = 0; a < m; ++a)
+          for (std::size_t j = 0; j < no; ++j)
+            for (std::size_t b = 0; b < m; ++b) {
+              double s = 0;
+              for (std::size_t l = 0; l < no; ++l) s += V(l, j) * X(k, (a * no + l) * m + b);
+              Kc[((k * m + a) * no + j) * m + b] = s;
+            }
+    } else {
+      const Matrix Co = pick_columns(CL, S), Cv = la::gemm(CV, false, Q, false);
+      ClusterBasis cb = domains ? project_to_domain(scf, w.F[0], shell_atom, Co, Cv, opt.domain_threshold)
+                                : ClusterBasis{scf.basis(), Co, Cv, sub_matrix(Focc, S, S), Fq, static_cast<int>(scf.molecule().atoms.size())};
+      m = cb.Cv.cols;  // the domain projection may drop near-dependent virtual directions
+      res.n_lno[i] = static_cast<int>(m);
+      if (m == 0) continue;
+      V = la::eigh(cb.foo, eo);
+      const Matrix W = la::eigh(cb.fvv, el);
+      const Matrix Cso = la::gemm(cb.Co, false, V, false), Csv = la::gemm(cb.Cv, false, W, false);
+      const std::size_t nb = cb.basis.nbf();
+      res.n_bf[i] = static_cast<int>(nb), res.n_atoms[i] = cb.natoms;
+      nc = no + m;
+      Matrix Cc(nb, nc);
+      for (std::size_t r = 0; r < nb; ++r) {
+        for (std::size_t k = 0; k < no; ++k) Cc(r, k) = Cso(r, k);
+        for (std::size_t a = 0; a < m; ++a) Cc(r, no + a) = Csv(r, a);
+      }
+      g = transform_eri(ao_eri(cb.basis), nb, Cc, Cc, Cc, Cc);
+      Kc.assign(no * m * no * m, 0.0);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t a = 0; a < m; ++a)
+          for (std::size_t j = 0; j < no; ++j)
+            for (std::size_t b = 0; b < m; ++b) Kc[((k * m + a) * no + j) * m + b] = g[((k * nc + no + a) * nc + j) * nc + no + b];
+    }
+    res.e_mp2_lmo[i] = central_energy(Kc, mp2_amplitudes(Kc, eo, el), V, I, no, m);
+    res.e_mp2 += res.e_mp2_lmo[i];
 
     if (!opt.ccsd) continue;
-    // CCSD in (all active occupied, semicanonical) + (LNOs of i), amplitudes back to the localised basis for E_i
-    const std::size_t nc = o + m;
-    Matrix Cc(nbf, nc);
-    const Matrix CQ = la::gemm(CV, false, Q, false);
-    for (std::size_t r = 0; r < nbf; ++r) {
-      for (std::size_t k = 0; k < o; ++k) Cc(r, k) = Cocc(r, k);
-      for (std::size_t a = 0; a < m; ++a) Cc(r, o + a) = CQ(r, a);
-    }
-    const Vec g = transform_eri(ao, nbf, Cc, Cc, Cc, Cc);
-    Matrix foo(o, o), fvv(m, m);
-    for (std::size_t k = 0; k < o; ++k) foo(k, k) = eo[k];
+    Matrix foo(no, no), fvv(m, m);
+    for (std::size_t k = 0; k < no; ++k) foo(k, k) = eo[k];
     for (std::size_t a = 0; a < m; ++a) fvv(a, a) = el[a];
     CCOptions co;
     co.conv_energy = opt.conv_energy, co.conv_residual = opt.conv_residual, co.max_iter = opt.max_iter;
-    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, o, m, foo, fvv, co);
-    // tau_ijab (localised i fixed, j) = sum_kl V_ik V_jl (t2_klab + t1_ka t1_lb)
-    const std::size_t mm = m * m;
-    Vec taui(o * mm, 0.0);  // [j][a][b]
-    for (std::size_t k = 0; k < o; ++k)
-      for (std::size_t l = 0; l < o; ++l) {
-        Vec tau(mm);
+    const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co);
+    Vec tau = cs.t2;
+    for (std::size_t k = 0; k < no; ++k)
+      for (std::size_t j = 0; j < no; ++j)
         for (std::size_t a = 0; a < m; ++a)
-          for (std::size_t b = 0; b < m; ++b) tau[a * m + b] = cs.t2[((k * o + l) * m + a) * m + b] + cs.t1[k * m + a] * cs.t1[l * m + b];
-        for (std::size_t j = 0; j < o; ++j) {
-          const double f = V(i, k) * V(j, l);
-          double* tj = &taui[j * mm];
-          for (std::size_t ab = 0; ab < mm; ++ab) tj[ab] += f * tau[ab];
-        }
-      }
-    double ei = 0;
-    for (std::size_t j = 0; j < o; ++j)
-      for (std::size_t a = 0; a < m; ++a)
-        for (std::size_t b = 0; b < m; ++b)
-          ei += Kl[((i * m + a) * o + j) * m + b] * (2 * taui[(j * m + a) * m + b] - taui[(j * m + b) * m + a]);
-    res.e_ccsd_lmo[i] = ei;
-    res.e_ccsd += ei;
+          for (std::size_t b = 0; b < m; ++b) tau[((k * no + j) * m + a) * m + b] += cs.t1[k * m + a] * cs.t1[j * m + b];
+    res.e_ccsd_lmo[i] = central_energy(Kc, tau, V, I, no, m);
+    res.e_ccsd += res.e_ccsd_lmo[i];
   }
   if (opt.ccsd) res.e_ccsd_corrected = res.e_ccsd + (res.e_mp2_full - res.e_mp2);
   return res;

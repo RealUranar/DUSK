@@ -11,8 +11,11 @@
 // the space (all active occupied orbitals) + (LNOs of i), and E_i = sum_j sum_ab (2 (ia|jb) - (ib|ja)) tau_ij^ab with
 // i fixed is kept. The correlation energy is sum_i E_i. With lno_threshold <= 0 every virtual orbital is kept and the
 // result equals canonical MP2 / CCSD (the correctness anchor of the tests).
-// Stage 1 has NO occupied domains or pair prescreening: every cluster holds all active occupied orbitals, so the cost
-// is that of one canonical calculation per occupied orbital. Not a production method yet.
+// Stage 2 adds the cluster construction (all new thresholds default to 0 = off = stage 1): strong-pair selection of
+// the cluster's occupied orbitals (pair_threshold) and an atomic domain for its integrals (domain_threshold). The
+// local MP2 of the whole molecule (which selects the pairs and builds the LNOs) is still done for all pairs in the
+// full canonical virtual space with the full four-index AO integrals: its cost is that of a canonical MP2 (no PAOs,
+// no distant-pair prescreening). Not a production method yet.
 // References: Foster, Boys, Rev. Mod. Phys. 32, 300 (1960); Pipek, Mezey, J. Chem. Phys. 90, 4916 (1989);
 // Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986) (local MP2 equations in non-canonical occupied orbitals);
 // Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002) and Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009)
@@ -64,6 +67,17 @@ struct LocalCorrelationOptions {
   /// Occupation threshold of the local natural orbitals: those with |occupation| < lno_threshold are dropped.
   /// <= 0 keeps all virtual orbitals (the result then equals the canonical one).
   double lno_threshold = 1e-6;
+  /// Strong-pair selection (stage 2), Eh: the occupied orbitals of the cluster of i are i and every j with
+  /// |e_ij + e_ji| >= pair_threshold, e_ij the local MP2 pair energies of the full calculation; the LNOs of i are
+  /// built from these pairs only. The weak pairs enter e_ccsd_corrected at the MP2 level. <= 0: every pair is strong.
+  double pair_threshold = 0;
+  /// Atomic domain of a cluster (stage 2): > 0 projects the cluster orbitals (its occupied orbitals and LNOs) onto
+  /// the basis functions of the atoms on which one of its occupied orbitals has a Mulliken gross population of at
+  /// least domain_threshold (least squares in the overlap metric, then orthonormalised - virtual directions with an
+  /// overlap eigenvalue below 1e-6 are dropped - and semicanonicalised with the AO Fock matrix; the small
+  /// occupied-virtual Fock block this creates is neglected) and computes the cluster integrals in that smaller basis.
+  /// <= 0: no projection (cluster integrals in the full basis).
+  double domain_threshold = 0;
   bool ccsd = false;            ///< also CCSD for each localised orbital (else MP2 only)
   double conv_residual = 1e-10; ///< largest residual element (local MP2 and CCSD)
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations
@@ -75,12 +89,17 @@ struct LocalCorrelationResult {
   /// MP2 in the localised occupied / full canonical virtual basis (iterative local MP2, all pairs): equal to
   /// canonical MP2 to the convergence of the iterations. The LNOs are built from these amplitudes.
   double e_mp2_full = 0;
-  double e_mp2 = 0;             ///< sum_i E_i(MP2) in the LNO spaces
-  double e_ccsd = 0;            ///< sum_i E_i(CCSD) in the LNO spaces (0 unless LocalCorrelationOptions::ccsd)
-  /// e_ccsd + (e_mp2_full - e_mp2): the usual MP2 correction for the truncated virtual spaces
+  double e_mp2 = 0;             ///< sum_i E_i(MP2) in the cluster spaces (the same spaces as the CCSD)
+  double e_ccsd = 0;            ///< sum_i E_i(CCSD) in the cluster spaces (0 unless LocalCorrelationOptions::ccsd)
+  /// e_ccsd + (e_mp2_full - e_mp2): the usual MP2 correction for the truncated spaces (LNOs, weak pairs, domains)
   double e_ccsd_corrected = 0;
   std::vector<double> e_mp2_lmo, e_ccsd_lmo;  ///< E_i per localised orbital
   std::vector<int> n_lno;                     ///< LNOs kept per localised orbital (of nvir)
+  std::vector<int> n_occ;                     ///< occupied orbitals of the cluster of each localised orbital (of nact)
+  /// Basis functions and atoms of each cluster's integrals: the full basis without a domain, 0 for a cluster whose
+  /// MP2 was taken from the full-molecule integrals (MP2 only, domain_threshold <= 0).
+  std::vector<int> n_bf, n_atoms;
+  Matrix pair_energies;                       ///< e_ij of the full local MP2 (nact x nact; E_i = sum_j e_ij)
   int nvir = 0;
   LocalizedOrbitals orbitals;
 };

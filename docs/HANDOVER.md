@@ -184,7 +184,7 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
   15/15 (run by the agent that wrote the code); macOS not run with these.
 
-## Local correlation (issue #10, branch `issue-10-local-cc`, stage 1 of 6)
+## Local correlation (issue #10, branch `issue-10-local-cc`, stages 1-2 of 6)
 
 Scheme: the issue asks for "local (cluster-in-molecule) CCSD", so the route is cluster-in-molecule (CIM) with local
 natural orbitals (LNO), not DLPNO: Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002); Li, Piecuch, Gour, Li, J. Chem.
@@ -224,6 +224,55 @@ Stage 1 (done; `include/dusk/local.hpp`, `src/post/localize.cpp`, `src/post/loca
   the same LNO space), at 1e-7 and 1e-8 it makes the dimer worse. Too small to say anything about larger molecules.
 - Cost: no occupied domains, so one canonical-sized calculation per occupied orbital, AO integrals nbf^4 in memory
   and transformed once per cluster: slower than `dusk::cc`. All "local" + "slow-local" cases: 16 s on 2 threads.
+
+Stage 2 (done, 2026-12-01 night; options `pair_threshold`, `domain_threshold`, both default 0 = off = stage 1):
+- What it does: CIM-LNO cluster construction. Cluster of i = i + the localised orbitals j with |e_ij + e_ji| >=
+  `pair_threshold` (pair energies of the full local MP2, `r.pair_energies`); LNOs of i from those pairs only; occupied
+  and LNOs semicanonicalised; E_i taken with the first occupied index turned back to i. `domain_threshold` > 0: the
+  atoms on which an occupied orbital of the cluster has a Mulliken gross population >= the threshold form the domain;
+  the cluster orbitals are fitted in the basis functions of those atoms (least squares in S, Loewdin for the occupied,
+  canonical orthogonalisation for the virtual, directions below 1e-6 dropped), Fock blocks from the AO Fock matrix (the
+  occupied-virtual block is neglected), integrals from `coulomb_4c` of the sub-basis. The domain criterion first used
+  the LNOs too: on butane every atom carried >= 1e-2 of some LNO, the domain never shrank; changed to occupied only
+  (before any table below). No PAOs, no distant-pair prescreening: the full local MP2 is still canonical-cost.
+- Anchors (asserted): pair_threshold = domain_threshold = 1e-30 (every pair kept, the projection path run with all
+  atoms) and lno 0: water MP2 4.5e-15, CCSD 6.6e-15, corrected 5.9e-14 Eh; water dimer MP2 1.7e-14, CCSD 2.0e-14 Eh
+  from `dusk::mp2` / `dusk::cc`. The pair energies sum to canonical MP2 (water). Tests "local: cluster construction
+  ..." and "slow-local: strong pairs and atomic domains, water dimer".
+- Size series (n-alkanes all-trans, idealised geometry `bench/geom/gen_alkanes.py`, def2-SVP, frozen core = n,
+  Pipek-Mezey, program `dusk_local` = `bench/bench_local.cpp`; WSL, 2 threads at nice 19, one run each, SCF
+  {1e-11, 1e-8, 1e-8, 1e-9, 1e-8}; the three settings were fixed before the run, % of canonical CCSD correlation
+  energy, err = corrected - canonical; occ / LNO / bf = average (min-max) per cluster):
+
+  | alkane (nbf) | lno / pair / domain | occ per cluster | LNOs | bf per cluster | CCSD % | +MP2 corr. % | err (mEh) | local (s) | canonical (s) | peak MB local |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | C2 (58) | 1e-6 / 0 / 0 | 7.0 (7-7) | 43.6 (42-49) | 58 | 99.978 | 100.008 | -0.03 | 3.1 | 0.8 | 288 |
+  | C2 | 1e-6 / 1e-5 / 1e-3 | 7.0 | 43.6 | 58 | 99.978 | 100.008 | -0.03 | 3.2 | 0.8 | 289 |
+  | C2 | 1e-5 / 1e-4 / 1e-2 | 7.0 | 32.0 (31-38) | 58 | 99.758 | 100.114 | -0.39 | 1.5 | 0.8 | 262 |
+  | C3 (82) | 1e-6 / 0 / 0 | 10.0 | 54.6 (51-62) | 82 | 99.967 | 100.013 | -0.07 | 16.8 | 4.0 | 948 |
+  | C3 | 1e-6 / 1e-5 / 1e-3 | 10.0 | 54.6 | 82 | 99.967 | 100.013 | -0.07 | 16.7 | 4.0 | 948 |
+  | C3 | 1e-5 / 1e-4 / 1e-2 | 10.0 | 37.2 (35-44) | 82 | 99.675 | 100.148 | -0.73 | 7.7 | 4.0 | 830 |
+  | C4 (106) | 1e-6 / 0 / 0 | 13.0 | 62.4 (55-75) | 106 | 99.957 | 100.019 | -0.12 | 55.8 | 14.4 | 2415 |
+  | C4 | 1e-6 / 1e-5 / 1e-3 | 13.0 | 62.4 | 106 | 99.957 | 100.019 | -0.12 | 56.1 | 14.4 | 2424 |
+  | C4 | 1e-5 / 1e-4 / 1e-2 | 11.6 (10-13) | 39.5 (35-49) | 99.1 (91-106) | 99.543 | 100.196 | -1.27 | 19.7 | 14.4 | 2035 |
+  | C5 (130) | 1e-6 / 0 / 0 | 16.0 | 67.1 (57-83) | 130 | 99.947 | 100.025 | -0.20 | 153.3 | 41.7 | 5175 |
+  | C5 | 1e-6 / 1e-5 / 1e-3 | 15.0 (13-16) | 66.9 (55-83) | 130 | 99.943 | 100.026 | -0.21 | 145.6 | 41.7 | 5190 |
+  | C5 | 1e-5 / 1e-4 / 1e-2 | 12.6 (10-16) | 41.4 (35-53) | 115.0 (105-130) | 99.479 | 100.217 | -1.75 | 42.0 | 41.7 | 4244 |
+  | C6 (154) | 1e-5 / 1e-4 / 1e-2 | 13.3 (10-19) | 42.6 (35-56) | 125.9 (105-154) | - | - | - | 76.1 | not run | 7228 |
+  | C6 | 1e-6 / 1e-5 / 1e-3 | 16.4 (13-19) | 70.6 (55-91) | 150.8 (139-154) | - | - | - | 298.9 | not run | 8670 (!) |
+
+  Canonical C6 was not run: canonical CCSD needs about 11 GB there (5.45 GB at C5, nbf^4 scaling). C6 at
+  1e-6/0/0 was killed at 8.4 GB resident (a full-basis nbf^4 AO tensor per cluster); C6 at 1e-6/1e-5/1e-3 peaked at
+  8.7 GB, above the PC's budget (noted, not repeated).
+- Plainly: NO speed-up over canonical CCSD at any reachable size. At the loosest setting the local run equals the
+  canonical time at C5 (42.0 vs 41.7 s) with -1.75 mEh error; at the settings that keep 99.95 % it is 3.5 to 4 times
+  slower. The cluster sizes have not saturated by C6 (occupied 10-19, basis functions 105-154 of 154): butane to
+  hexane are too short for the 1e-4 Eh pairs and 1e-2 domains to cut much. Cost per cluster is dominated by the AO
+  integrals of the cluster basis and their N^5 transformation (C5 loose: 12.4 + 12.5 of 42 s) and the cluster CCSD.
+  The MP2 correction overshoots in every case (100.01 to 100.22 %), more with looser LNOs and longer chains.
+- Open: PAO-based prescreening of the full local MP2 (it is canonical MP2 cost and needs the nbf^4 AO tensor),
+  domains for the LNO construction, a better domain criterion than Mulliken populations (IAO/Boughton-Pulay), and
+  sizes where the clusters saturate (needs stage 4's density fitting to get past ~150 functions).
 
 Next stages (each with its anchor; "BITE main" = e74ca0e):
 2. Cluster construction (occupied domains, pair prescreening): per orbital i the strong pairs j (MP2 pair energies

@@ -290,9 +290,13 @@ r.e_mp2;  r.e_ccsd;  r.e_ccsd_corrected;  r.n_lno;               // correlation 
 Localisation (Foster-Boys or Pipek-Mezey with Mulliken charges) works on any closed-shell restricted result. The local
 correlation is cluster-in-molecule with local natural orbitals: one MP2 (and CCSD) calculation per localised orbital
 in the space of all active occupied orbitals plus that orbital's natural orbitals with occupation >= `lno_threshold`.
-`lno_threshold = 0` reproduces canonical MP2 and CCSD exactly (that is what the tests check). There are no occupied
-domains yet, so this is NOT faster than `dusk::cc`: it costs one canonical-sized calculation per occupied orbital and
-is only meant for small molecules until the later stages (`docs/HANDOVER.md`, "Local correlation"). Closed-shell RHF
+`lno_threshold = 0` reproduces canonical MP2 and CCSD exactly (that is what the tests check). Two cluster thresholds
+(both 0 = off by default): `pair_threshold` (Eh) keeps in the cluster of orbital i only the occupied orbitals j with
+local MP2 pair energy |e_ij + e_ji| above it (the weak pairs enter `e_ccsd_corrected` at the MP2 level);
+`domain_threshold` projects each cluster onto the basis functions of the atoms on which one of its occupied orbitals
+has a Mulliken population above it and computes the cluster integrals in that smaller basis. `r.n_occ`, `r.n_bf`,
+`r.n_atoms` report the cluster sizes. At the sizes this code can reach (n-alkanes up to C6, def2-SVP, exact four-index
+integrals) it is NOT faster than `dusk::cc` (tables in `docs/HANDOVER.md`, "Local correlation"). Closed-shell RHF
 with exact integrals only; open shell, DFT and RI references throw `std::invalid_argument`. No (T), no densities.
 
 ### Atomic charges without an SCF (EEQ)

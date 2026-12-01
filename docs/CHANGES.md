@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Local correlation, stage 2 (issue #10): cluster construction for `dusk::local_correlation` with strong-pair
+  selection (`LocalCorrelationOptions::pair_threshold`) and atomic domains for the cluster integrals
+  (`domain_threshold`), both off by default; cluster sizes in the result (`n_occ`, `n_bf`, `n_atoms`,
+  `pair_energies`). Zero thresholds reproduce canonical MP2 / CCSD within 6e-14 Eh. Size series on n-alkanes (C2-C6,
+  def2-SVP) in `docs/HANDOVER.md`: no speed-up over `dusk::cc` at these sizes. Bench program `dusk_local`
+  (`bench/bench_local.cpp`), alkane geometries `bench/geom/alkane_c*.xyz`.
 - Local correlation, first stage (issue #10, branch `issue-10-local-cc`): `dusk::localize_occupied` (Foster-Boys,
   Pipek-Mezey) and `dusk::local_correlation` (closed-shell cluster-in-molecule MP2 / CCSD with local natural orbitals,
   `include/dusk/local.hpp`). New functions only; `dusk::mp2` and `dusk::cc` give the same numbers as before (the

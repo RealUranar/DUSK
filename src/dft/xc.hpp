@@ -52,6 +52,13 @@ class XC {
   /// convention. LDA and GGA: libxc's second derivatives (fxc). Meta-GGA: central difference of evaluate along dD.
   /// The VV10 part is a central difference of its potential along dD for every family.
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc);
+  /// dE_xc/dR at fixed density matrices (the Pulay term of the nuclear gradient): 3 * natom, [atom][xyz]. D as for
+  /// evaluate; `mol` is the molecule the grid was made for, the basis shells must carry their atom index. LDA needs
+  /// first, GGA and meta-GGA second AO derivatives on the grid (not cached).
+  /// grid_response true: the exact derivative of the quadrature - the Becke weights depend on the geometry and every
+  /// point moves with its atom (the sum over atoms then vanishes to rounding). false: weights and points held fixed
+  /// (pyscf's default, grid_response = False); the error and the sum over atoms go to zero with the grid.
+  std::vector<double> gradient(const Molecule& mol, const std::vector<Matrix>& D, bool grid_response);
   /// Integrated electron number of the last evaluate().
   double electrons() const;
   /// Size of the AO cache (filled during the first call), 0 when it is off.

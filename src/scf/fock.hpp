@@ -45,6 +45,12 @@ class FockModel {
   void save_terms();
   void restore_terms();
 
+  /// For the nuclear gradient: the XC object (null for HF) and the exact-exchange weights ax K(1/r) + bx K(erfc(omega r)/r)
+  dft::XC* xc() { return xc_.get(); }
+  double exchange_full() const { return ax_; }
+  double exchange_short() const { return bx_; }
+  double exchange_omega() const { return xc_ ? xc_->functional().omega : 0.0; }
+
   int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
   int responses_df = 0;           ///< of responses, those with the density-fitting builders of Options::hessian_df
   /// Handed to Perturbation::exact_evaluation before every evaluate(): false in DIIS and SOSCF iterations

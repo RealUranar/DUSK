@@ -403,3 +403,61 @@ Errors are `std::runtime_error` with file and line: `water.toml:7: unknown key '
 parser is DUSK's own and covers what such files contain: comments, tables, bare, quoted and dotted keys, basic and
 literal strings, integers, floats, booleans, arrays. Multi-line strings, inline tables, arrays of tables, dates
 and hexadecimal numbers are reported as not supported.
+
+## 12. Nuclear gradients
+
+Analytic first derivatives of the SCF energy with respect to the atom positions:
+
+```cpp
+dusk::Options opt;
+opt.method = "pbe";
+opt.convergence = dusk::Convergence::tight();        // see the note on convergence below
+dusk::SCF scf(mol, dusk::load_basis(mol, "def2-svp"), opt);
+dusk::Result r = scf.run();
+
+dusk::Matrix g = scf.gradient(r);                    // natom x 3, dE/dR in hartree/bohr; force = -g
+g(0, 2);                                             // dE/dz of the first atom
+dusk::Matrix g0 = scf.gradient(r, /*grid_response=*/false);
+```
+
+`r` must be the result of the last `run()` of the same `SCF` object, with no option changed in between.
+
+| Covered | Not covered: `gradient` throws |
+|---|---|
+| RHF, UHF | ROHF / ROKS |
+| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | density fitting: any run that used an auxiliary basis (RI-J, RI-K) |
+| exact four-index integrals (`JKMethod::Direct`, `Stored`) | perturbations with a non-zero strength (fields, point charges, your own terms) |
+| effective core potentials | a basis whose linear dependencies were projected out (`nmo < nbf`) |
+| | a run that did not converge; second derivatives; gradients of MP2 and coupled cluster |
+
+An unsupported case throws (`std::invalid_argument`, `std::logic_error` when `run()` is missing or stale,
+`std::runtime_error` when the SCF did not converge); it never returns an approximate gradient. The C interface has
+no gradient function yet.
+
+**Convergence.** The formula assumes a stationary energy, so the error of the gradient is of the order of the
+orbital gradient the SCF leaves behind, not its square as for the energy. Use `Convergence::tight()` or tighter
+thresholds for geometry work and finite-difference comparisons.
+
+**DFT grid (`grid_response`).** With `grid_response = true` (the default) the quadrature is differentiated too:
+the Becke weights depend on the atom positions and every grid point moves with its atom. The result is then the
+exact derivative of the energy DUSK computes on that grid, on any grid level, and the gradient sums to zero over
+the atoms. With `false`, weights and points are held fixed (the default of pyscf, `grid_response = False`, and of
+most programs): cheaper, but the gradient carries a grid-dependent error and the forces do not sum to zero. The
+Lebedev spheres keep their orientation in space, so a DFT energy and gradient are invariant under rotation of the
+molecule only to the accuracy of the grid, with either setting.
+
+**Grid error of the gradient.** Measured on water/def2-SVP (distorted geometry of `tests/test_gradient.cpp`),
+largest component in hartree/bohr against pyscf 2.15.1 on an unpruned (400, 5810) grid per atom (converged to
+1e-9: its two `grid_response` settings agree to that), with the grid response on both sides:
+
+| `grid_level` | wB97X | TPSS |
+|---|---|---|
+| 3 | 1.2e-5 | 5.4e-6 |
+| 4 | 4.1e-6 | 9.3e-7 |
+| 5 | 3.0e-7 | 8.3e-8 |
+
+Level 5 is as large as pyscf's unpruned (200, 1454) grid, and there the two programs agree to 6e-10 hartree/bohr
+(energies to 3e-10 hartree) for both functionals and both `grid_response` settings, so what the table shows is the
+quadrature, not the formulas; pyscf on (200, 1454) is off its own (400, 5810) result by the same 3.0e-7 and 8.3e-8.
+PBE, B3LYP and LDA are an order of magnitude less sensitive (6e-8 or better at level 5 against pyscf on (150, 974)).
+There is no grid finer than level 5.

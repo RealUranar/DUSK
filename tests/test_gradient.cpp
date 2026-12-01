@@ -1,0 +1,380 @@
+// Analytic nuclear gradients (SCF::gradient): against pyscf's analytic gradients (tests/ref/pyscf_gradients.inc,
+// written by tools/gen_pyscf_gradient_refs.py), against central finite differences of DUSK's own energy, and the
+// translational and rotational invariance. Cases named "gradient: ..." are fast, "slow-gradient: ..." are not.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "doctest.h"
+
+#include "common.hpp"
+#include "dusk/ecp.hpp"
+#include "dusk/perturbation.hpp"
+
+using namespace dusk;
+using namespace testing_dusk;
+
+namespace {
+
+struct PyscfRow {
+  const char* id;
+  std::vector<double> g;  // [atom][xyz], hartree/bohr
+};
+const std::vector<PyscfRow> kPyscf = {
+#include "ref/pyscf_gradients.inc"
+};
+
+// the geometries of tools/gen_pyscf_gradient_refs.py (angstrom), distorted so that no component vanishes by symmetry
+Molecule water_d() { return make_mol({{8, {0, 0, 0.117790}}, {1, {0.05, 0.755453, -0.471161}}, {1, {0, -0.80, -0.45}}}); }
+Molecule h2s_d() { return make_mol({{16, {0, 0, 0.10}}, {1, {0, 0.97, -0.82}}, {1, {0.10, -0.95, -0.85}}}); }
+Molecule ch3_d() {
+  return make_mol({{6, {0, 0, 0.05}}, {1, {1.079, 0, 0}}, {1, {-0.5395, 0.934441, 0.10}}, {1, {-0.5395, -0.934441, -0.05}}}, 0, 2);
+}
+Molecule hi_d() { return make_mol({{53, {0, 0, 0}}, {1, {0.10, 0, 1.609}}}); }
+
+// converged far below the default: the error of the gradient is first order in what the SCF leaves
+Options gopt(const char* method = "hf", bool uhf = false, int grid = 3) {
+  Options o = tight(uhf);
+  o.method = method;
+  o.grid_level = grid;
+  o.convergence = {1e-10, 2e-9, 2e-8, 1e-9, 1e-8};
+  return o;
+}
+
+struct Job {
+  Molecule mol;
+  std::string basis;
+  Options opt;
+  bool ecp = false;
+};
+
+SCF make(const Job& j) {
+  SCF scf(j.mol, load_basis(j.mol, j.basis), j.opt);
+  if (j.ecp) scf.set_ecp(load_ecp(j.mol, j.basis));
+  return scf;
+}
+
+double energy(const Job& j) {
+  SCF scf = make(j);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  return r.energy;
+}
+
+Matrix gradient(const Job& j, bool grid_response = true) {
+  SCF scf = make(j);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  return scf.gradient(r, grid_response);
+}
+
+// largest |sum over atoms| of a component: zero for a translationally invariant energy
+double force_sum(const Matrix& g) {
+  double m = 0;
+  for (int c = 0; c < 3; ++c) {
+    double s = 0;
+    for (std::size_t a = 0; a < g.rows; ++a) s += g(a, c);
+    m = std::max(m, std::abs(s));
+  }
+  return m;
+}
+
+// largest component of the torque sum_A R_A x g_A: zero for a rotationally invariant energy
+double torque(const Molecule& m, const Matrix& g) {
+  double t[3] = {0, 0, 0};
+  for (std::size_t a = 0; a < g.rows; ++a) {
+    const auto& p = m.atoms[a].position;
+    t[0] += p[1] * g(a, 2) - p[2] * g(a, 1), t[1] += p[2] * g(a, 0) - p[0] * g(a, 2), t[2] += p[0] * g(a, 1) - p[1] * g(a, 0);
+  }
+  return std::max({std::abs(t[0]), std::abs(t[1]), std::abs(t[2])});
+}
+
+double max_diff(const Matrix& g, const std::vector<double>& ref) {
+  REQUIRE(g.a.size() == ref.size());
+  double m = 0;
+  for (std::size_t i = 0; i < ref.size(); ++i) m = std::max(m, std::abs(g.a[i] - ref[i]));
+  return m;
+}
+
+const std::vector<double>& pyscf(const std::string& id) {
+  for (const auto& r : kPyscf)
+    if (id == r.id) return r.g;
+  throw std::runtime_error("no pyscf gradient for " + id);
+}
+
+// a fixed unit vector in the 3 natom coordinates
+std::vector<double> direction(std::size_t n, unsigned seed) {
+  std::vector<double> v(n);
+  unsigned x = 12345u + 7919u * seed;
+  double s = 0;
+  for (double& e : v) {
+    x = 1664525u * x + 1013904223u;
+    e = (double)(x >> 8) / (double)(1u << 24) - 0.5;
+    s += e * e;
+  }
+  for (double& e : v) e /= std::sqrt(s);
+  return v;
+}
+
+// dE/dh along v by the five-point central difference (error h^4 E^(5) / 30) and the analytic g . v; returns their difference
+double fd_check(const std::string& what, const Job& j, const Matrix& g, unsigned seed, double h = 5e-3) {
+  const std::vector<double> v = direction(g.a.size(), seed);
+  double E[4];
+  const double steps[4] = {h, -h, 2 * h, -2 * h};
+  for (int k = 0; k < 4; ++k) {
+    Job d = j;
+    for (std::size_t a = 0; a < d.mol.atoms.size(); ++a)
+      for (int c = 0; c < 3; ++c) d.mol.atoms[a].position[c] += steps[k] * v[3 * a + c];
+    E[k] = energy(d);
+  }
+  const double fd = (8 * (E[0] - E[1]) - (E[2] - E[3])) / (12 * h);
+  double an = 0;
+  for (std::size_t i = 0; i < v.size(); ++i) an += g.a[i] * v[i];
+  MESSAGE(what, ", direction ", seed, ": analytic ", an, " finite difference ", fd, " difference ", an - fd);
+  return an - fd;
+}
+
+// the molecule turned by the rotation Q (about the axis (1, 2, 3) by 0.7 rad) and shifted
+struct Moved {
+  Molecule mol;
+  double Q[3][3];
+};
+Moved moved(const Molecule& m) {
+  Moved out{m, {}};
+  const double n = std::sqrt(14.0), u[3] = {1 / n, 2 / n, 3 / n}, c = std::cos(0.7), s = std::sin(0.7);
+  const double K[3][3] = {{0, -u[2], u[1]}, {u[2], 0, -u[0]}, {-u[1], u[0], 0}};
+  for (int i = 0; i < 3; ++i)
+    for (int k = 0; k < 3; ++k) out.Q[i][k] = (i == k ? c : 0.0) + s * K[i][k] + (1 - c) * u[i] * u[k];
+  const double shift[3] = {0.3, -1.1, 0.7};
+  for (auto& a : out.mol.atoms) {
+    const auto p = a.position;
+    for (int i = 0; i < 3; ++i) a.position[i] = shift[i] + out.Q[i][0] * p[0] + out.Q[i][1] * p[1] + out.Q[i][2] * p[2];
+  }
+  return out;
+}
+// max |g(Q R + t) - Q g(R)|
+double covariance_error(const Job& j, const Matrix& g) {
+  const Moved mv = moved(j.mol);
+  Job jm = j;
+  jm.mol = mv.mol;
+  const Matrix gm = gradient(jm);
+  double m = 0;
+  for (std::size_t a = 0; a < g.rows; ++a)
+    for (int i = 0; i < 3; ++i)
+      m = std::max(m, std::abs(gm(a, i) - (mv.Q[i][0] * g(a, 0) + mv.Q[i][1] * g(a, 1) + mv.Q[i][2] * g(a, 2))));
+  return m;
+}
+
+// gradient against pyscf, sum of forces and torque; returns the gradient
+Matrix check_pyscf(const std::string& id, const Job& j, double tol, double tol_sum, bool grid_response = true) {
+  const Matrix g = gradient(j, grid_response);
+  const double dev = max_diff(g, pyscf(id)), fs = force_sum(g), tq = torque(j.mol, g);
+  MESSAGE(id, ": max |DUSK - pyscf| = ", dev, " Eh/bohr, |sum of forces| = ", fs, ", torque = ", tq);
+  CHECK(dev < tol);
+  CHECK(fs < tol_sum);
+  return g;
+}
+
+}  // namespace
+
+TEST_CASE("gradient: RHF against pyscf (water, H2S with d functions, water def2-TZVP with f)") {
+  const Matrix g = check_pyscf("water_svp_hf", {water_d(), "def2-svp", gopt()}, 2e-8, 1e-9);
+  CHECK(torque(water_d(), g) < 1e-8);
+  check_pyscf("h2s_svp_hf", {h2s_d(), "def2-svp", gopt()}, 2e-8, 1e-9);
+  check_pyscf("water_tzvp_hf", {water_d(), "def2-tzvp", gopt()}, 2e-8, 1e-9);
+}
+
+TEST_CASE("gradient: RHF against finite differences of the energy, translation and rotation") {
+  const Job w{water_d(), "def2-svp", gopt()};
+  const Matrix g = gradient(w);
+  CHECK(std::abs(fd_check("water RHF/def2-SVP", w, g, 1)) < 5e-8);
+  CHECK(std::abs(fd_check("water RHF/def2-SVP", w, g, 2)) < 5e-8);
+  const double cov = covariance_error(w, g);
+  MESSAGE("water RHF/def2-SVP: max |g(QR + t) - Q g(R)| = ", cov);
+  CHECK(cov < 1e-8);
+  const Job s{h2s_d(), "def2-svp", gopt()};
+  CHECK(std::abs(fd_check("H2S RHF/def2-SVP", s, gradient(s), 1)) < 5e-8);
+}
+
+TEST_CASE("gradient: UHF methyl against pyscf and finite differences") {
+  const Job j{ch3_d(), "def2-svp", gopt("hf", true)};
+  const Matrix g = check_pyscf("ch3_svp_uhf", j, 2e-8, 1e-9);
+  CHECK(torque(j.mol, g) < 1e-8);
+  CHECK(std::abs(fd_check("CH3 UHF/def2-SVP", j, g, 1)) < 5e-8);
+}
+
+TEST_CASE("gradient: ECP (HI, def2-SVP) against pyscf and finite differences") {
+  const Job j{hi_d(), "def2-svp", gopt(), true};
+  const Matrix g = check_pyscf("hi_svp_hf", j, 1e-7, 1e-8);
+  CHECK(std::abs(fd_check("HI RHF/def2-SVP with ECP", j, g, 1)) < 1e-7);
+}
+
+TEST_CASE("gradient: DFT against finite differences with the grid response (LDA, GGA)") {
+  // with the weight derivatives and moving points the gradient is the derivative of the energy on ANY grid: level 1
+  for (const char* m : {"lda", "pbe"}) {
+    const Job j{water_d(), "def2-svp", gopt(m, false, 1)};
+    const Matrix g = gradient(j);
+    CHECK(std::abs(fd_check(std::string("water ") + m + "/def2-SVP, grid 1", j, g, 1)) < 2e-7);
+    const double fs = force_sum(g), fs0 = force_sum(gradient(j, false));
+    MESSAGE("water ", std::string(m), " grid 1:|sum of forces| with grid response ", fs, ", without ", fs0);
+    CHECK(fs < 1e-8);
+  }
+}
+
+TEST_CASE("gradient: DFT against pyscf (water PBE, grid 4, with and without grid response)") {
+  const Job j{water_d(), "def2-svp", gopt("pbe", false, 4)};
+  check_pyscf("water_svp_pbe_gr1", j, 5e-6, 1e-8, true);
+  check_pyscf("water_svp_pbe_gr0", j, 5e-6, 1e-4, false);
+}
+
+TEST_CASE("gradient: unsupported combinations throw") {
+  const Molecule mol = water();
+  {
+    SCF scf(mol, load_basis(mol, "sto-3g"), gopt());
+    Result none;
+    CHECK_THROWS_AS(scf.gradient(none), std::logic_error);  // no run yet
+    Result r = scf.run();
+    CHECK_NOTHROW(scf.gradient(r));
+    r.converged = false;
+    CHECK_THROWS_AS(scf.gradient(r), std::runtime_error);
+    r.converged = true;
+    scf.options().grid_level = 2;  // an option the model was built for changed
+    CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
+  }
+  {  // density fitting
+    SCF scf(mol, load_basis(mol, "sto-3g"), gopt());
+    scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    const Result r = scf.run();
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
+  {  // a perturbation with a strength; fine again at strength 0
+    SCF scf(mol, load_basis(mol, "sto-3g"), gopt());
+    const std::size_t p = scf.add_perturbation(electric_field(scf, {0.0, 0.0, 0.01}));
+    const Result r = scf.run();
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+    scf.set_strength(p, 0.0);
+    const Result r0 = scf.run();
+    CHECK_NOTHROW(scf.gradient(r0));
+  }
+  {  // ROHF
+    const Molecule m = methyl();
+    Options o = gopt();
+    o.reference = Reference::RestrictedOpen;
+    SCF scf(m, load_basis(m, "sto-3g"), o);
+    const Result r = scf.run();
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
+  {  // a Result of another calculation
+    SCF a(mol, load_basis(mol, "sto-3g"), gopt()), b(mol, load_basis(mol, "def2-svp"), gopt());
+    const Result ra = a.run();
+    b.run();
+    CHECK_THROWS_AS(b.gradient(ra), std::invalid_argument);
+  }
+}
+
+TEST_CASE("slow-gradient: DFT against pyscf on fine grids (LDA, PBE, B3LYP, wB97X, TPSS, H2S, UKS, ECP)") {
+  struct C {
+    const char* id;
+    Job j;
+  };
+  const std::vector<C> cases = {
+      {"water_svp_lda", {water_d(), "def2-svp", gopt("lda", false, 5)}},
+      {"water_svp_pbe", {water_d(), "def2-svp", gopt("pbe", false, 5)}},
+      {"water_svp_b3lyp", {water_d(), "def2-svp", gopt("b3lyp", false, 5)}},
+      {"water_svp_wb97x", {water_d(), "def2-svp", gopt("wb97x", false, 5)}},
+      {"water_svp_tpss", {water_d(), "def2-svp", gopt("tpss", false, 5)}},
+      {"h2s_svp_pbe", {h2s_d(), "def2-svp", gopt("pbe", false, 5)}},
+      {"ch3_svp_pbe_uks", {ch3_d(), "def2-svp", gopt("pbe", true, 5)}},
+      {"ch3_svp_b3lyp_uks", {ch3_d(), "def2-svp", gopt("b3lyp", true, 5)}},
+      {"hi_svp_pbe", {hi_d(), "def2-svp", gopt("pbe", false, 5), true}},
+  };
+  for (const C& c : cases) {
+    check_pyscf(std::string(c.id) + "_gr1", c.j, 3e-6, 1e-8, true);
+    check_pyscf(std::string(c.id) + "_gr0", c.j, 3e-6, 1e-4, false);
+  }
+}
+
+TEST_CASE("slow-gradient: DFT against finite differences (hybrids, range separation, meta-GGA, UKS, ECP)") {
+  struct C {
+    const char* what;
+    Job j;
+  };
+  const std::vector<C> cases = {
+      {"water B3LYP", {water_d(), "def2-svp", gopt("b3lyp", false, 2)}},
+      {"water wB97X", {water_d(), "def2-svp", gopt("wb97x", false, 2)}},
+      {"water TPSS", {water_d(), "def2-svp", gopt("tpss", false, 2)}},
+      {"water r2SCAN", {water_d(), "def2-svp", gopt("r2scan", false, 2)}},
+      {"H2S PBE", {h2s_d(), "def2-svp", gopt("pbe", false, 2)}},
+      {"CH3 UKS LDA", {ch3_d(), "def2-svp", gopt("lda", true, 2)}},
+      {"CH3 UKS PBE", {ch3_d(), "def2-svp", gopt("pbe", true, 2)}},
+      {"CH3 UKS B3LYP", {ch3_d(), "def2-svp", gopt("b3lyp", true, 2)}},
+      {"CH3 UKS TPSS", {ch3_d(), "def2-svp", gopt("tpss", true, 2)}},
+      {"HI PBE with ECP", {hi_d(), "def2-svp", gopt("pbe", false, 2), true}},
+  };
+  for (const C& c : cases) {
+    const Matrix g = gradient(c.j);
+    CHECK(std::abs(fd_check(std::string(c.what) + "/def2-SVP, grid 2", c.j, g, 1)) < 3e-7);
+    const double fs = force_sum(g);
+    MESSAGE(std::string(c.what), ": |sum of forces| with grid response ", fs);
+    CHECK(fs < 1e-8);
+  }
+}
+
+TEST_CASE("slow-gradient: DFT translational residual and rotation, with and without the grid response") {
+  for (int level = 1; level <= 5; ++level) {
+    const Job j{water_d(), "def2-svp", gopt("pbe", false, level)};
+    const Matrix g1 = gradient(j, true), g0 = gradient(j, false);
+    double d = 0;
+    for (std::size_t i = 0; i < g1.a.size(); ++i) d = std::max(d, std::abs(g1.a[i] - g0.a[i]));
+    const double cov = covariance_error(j, g1);
+    MESSAGE("water PBE/def2-SVP grid ", level, ": |sum of forces| with grid response ", force_sum(g1), ", without ", force_sum(g0),
+            "; max |difference| ", d, "; torque with ", torque(j.mol, g1), "; max |g(QR + t) - Q g(R)| ", cov);
+    CHECK(force_sum(g1) < 1e-8);
+    // the Lebedev spheres do not turn with the molecule: the energy is rotationally invariant to the grid error only
+    CHECK(cov < (level >= 3 ? 2e-5 : 5e-4));
+  }
+}
+
+TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a matched and on a converged pyscf grid") {
+  // the deviations from pyscf on its (150, 974) grid (1e-6 wB97X, 4e-7 TPSS) are grid errors (docs/user-guide.md,
+  // section 12): on pyscf's (200, 1454) grid, the size of DUSK's level 5, the two programs agree to 6e-10 Eh/bohr;
+  // against pyscf on (400, 5810) points per atom both carry the error of that grid (3e-7 wB97X, 8e-8 TPSS)
+  for (const char* m : {"wb97x", "tpss"})
+    for (int level = 3; level <= 5; ++level) {
+      const Job j{water_d(), "def2-svp", gopt(m, false, level)};
+      SCF scf = make(j);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      const std::string id = std::string("water_svp_") + m + "_g400x5810_gr";
+      for (int gr = 1; gr >= 0; --gr) {
+        const Matrix g = scf.gradient(r, gr == 1);
+        char buf[64];
+        std::string row;
+        for (double x : g.a) std::snprintf(buf, sizeof buf, " %.12f", x), row += buf;
+        std::snprintf(buf, sizeof buf, "%.10f", r.energy);
+        const double dev = max_diff(g, pyscf(id + std::to_string(gr)));
+        MESSAGE(std::string(m), " grid ", level, " grid_response ", gr, ": E = ", std::string(buf), ", max |DUSK - pyscf| = ", dev,
+                ", g =", row);
+        if (level == 5) {
+          const double same = max_diff(g, pyscf(std::string("water_svp_") + m + "_g200x1454_gr" + std::to_string(gr)));
+          MESSAGE(std::string(m), " grid 5 grid_response ", gr, ": max |DUSK - pyscf (200, 1454)| = ", same);
+          CHECK(same < 5e-9);
+          CHECK(dev < 5e-7);
+        }
+      }
+    }
+}
+
+TEST_CASE("slow-gradient: UHF and RHF finite differences, more directions and molecules") {
+  const Job w{water_d(), "def2-tzvp", gopt()};
+  CHECK(std::abs(fd_check("water RHF/def2-TZVP", w, gradient(w), 3)) < 5e-8);
+  const Job c{ch3_d(), "def2-svp", gopt("hf", true)};
+  const Matrix g = gradient(c);
+  CHECK(std::abs(fd_check("CH3 UHF/def2-SVP", c, g, 2)) < 5e-8);
+  CHECK(covariance_error(c, g) < 1e-8);
+}

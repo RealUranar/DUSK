@@ -2,10 +2,13 @@
 
 A walk through the C++ API with examples. Every header in `include/dusk/` documents its functions in full; this
 guide shows how they fit together. Units are atomic units throughout (bohr, hartree) unless a function says
-otherwise. `examples/tour.cpp` contains the main examples of this page as one program that compiles and runs:
+otherwise. `examples/tour.cpp` contains the main examples of this page as one program that compiles and runs
+(`examples/tour_more.cpp` the rest of the C++ snippets, `examples/c_tour.c` the C one):
 
 ```bash
-build/tour tests/ref/geom/water.xyz
+build/release/tour tests/ref/geom/water.xyz     # build/tour if you built by hand
+build/release/tour_more tests/ref/geom/water.xyz tests/ref/geom/hi.xyz
+build/release/c_tour
 ```
 
 Conventions (basis-function order, spin storage, every option in detail) are in [conventions.md](conventions.md).
@@ -195,6 +198,7 @@ Progress of a run: `scf.set_iteration_callback([](const dusk::IterationInfo& it)
 converged, and `dusk_last_error()` gives the message. No exception crosses the boundary.
 
 ```c
+#include <stdio.h>
 #include "dusk/dusk.h"
 
 const int Z[3] = {8, 1, 1};

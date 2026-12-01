@@ -618,6 +618,34 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.1 Eh)
 }
 
+// Issue 18: the spin-symmetric UHF solution of water with both O-H bonds at 2 A (def2-SVP, 104.5 degrees) is a saddle
+// point (lowest Hessian eigenvalue -0.61 at the end of a second-order run). One follow reaches the minimum.
+// Reference: pyscf 2.15.1, UHF from its default guess, then mf.stability() followed until stable: E = -75.7208332340,
+// <S^2> = 1.834667; the symmetric saddle is -75.4994591425 in both programs.
+TEST_CASE("solver: stability analysis takes UHF water at 2 A from the saddle to pyscf's minimum, DIIS and second order") {
+  const Molecule mol = stretched_water();
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::On}) {
+    Options o = tight(true);
+    o.second_order = so;
+    o.stability_check = true;
+    const Result r = run(mol, "def2-svp", o);
+    CAPTURE(so == SecondOrder::On);
+    REQUIRE(r.converged);
+    CHECK(r.stability_follows == 1);
+    CHECK(std::abs(r.energy + 75.7208332340) < 1e-7);
+    CHECK(r.s_squared == doctest::Approx(1.834667).epsilon(1e-5));
+    REQUIRE(std::isfinite(r.lowest_hessian_eigenvalue));
+    CHECK(r.lowest_hessian_eigenvalue > 0);
+  }
+  // without the analysis the second-order run reports the saddle it stopped on
+  Options o = tight(true);
+  o.second_order = SecondOrder::On;
+  const Result saddle = run(mol, "def2-svp", o);
+  REQUIRE(saddle.converged);
+  CHECK(std::abs(saddle.energy + 75.4994591425) < 1e-7);
+  CHECK(saddle.lowest_hessian_eigenvalue < -0.1);
+}
+
 TEST_CASE("solver: stability analysis with a perturbation whose energy rises along the eigenvector ends without a follow") {
   // stretched H2, UHF from the closed-shell guess: a saddle of the unperturbed energy (follows == 1 below). The
   // perturbation adds -K Tr(DSDS) with no Fock contribution; the trace falls when the spin symmetry breaks, so every

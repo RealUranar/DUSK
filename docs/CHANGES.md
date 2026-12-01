@@ -5,6 +5,10 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- New: orbital-relaxed CCSD and CCSD(T) one-particle density, `CCOptions::relaxed_density` -> `CCResult::D_relaxed`
+  (issue #3). Its dipole is the finite-field derivative of the CCSD / CCSD(T) energy (2e-9 a.u., water RHF and OH UHF,
+  with and without frozen core). Nothing changes without the option. Tests "cc: relaxed-density ..." and
+  "slow-cc: relaxed-density ..." [issue-3-relaxed-density].
 - No behaviour change, measurements only (issue #20): TiO triplet from a core guess without ADIIS converges on a saddle
   point, `stability_check` goes on to pyscf's ground state; N2 at 2.2 A UHF has several stationary points, where
   `stability_check` ends depends on the path (list in `docs/conventions.md`). Tests "slow-solver: TiO triplet, core guess

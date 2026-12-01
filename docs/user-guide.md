@@ -200,7 +200,7 @@ dusk::CCResult c = dusk::cc(scf, hf, {.frozen_core = 1});
 c.e_ccsd; c.e_triples; c.e_total; c.D;      // CCSD, (T), CCSD(T), unrelaxed CCSD density
 ```
 
-`c.D` is the unrelaxed CCSD density. For the unrelaxed CCSD(T) density ask for it:
+`c.D` is the unrelaxed CCSD density (the orbital-relaxed ones: table below). For the unrelaxed CCSD(T) density ask for it:
 
 ```cpp
 dusk::CCResult t = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true});
@@ -222,6 +222,38 @@ differences). RHF and UHF, with or without frozen core; frozen-core orbitals kee
 products per occupied triple than the (T) energy alone, and the Lambda equations are those of the CCSD density with a
 constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
 almost all of it CCSD and Lambda).
+
+Which coupled-cluster density is which:
+
+| Density | Options | Tr(D V) is the derivative of the energy when x V is ... |
+|---|---|---|
+| `c.D`, unrelaxed CCSD | default | added after the SCF, orbitals kept (`frozen_orbital_perturbation`) |
+| `c.D`, unrelaxed CCSD(T) | `triples_density` | the same, for the CCSD(T) energy |
+| `c.D_relaxed`, relaxed CCSD | `relaxed_density` | in the Hamiltonian during the SCF (a real field): dE_CCSD/dx |
+| `c.D_relaxed`, relaxed CCSD(T) | `relaxed_density` and `triples_density` | the same, for the CCSD(T) energy |
+
+```cpp
+dusk::CCResult r = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true, .relaxed_density = true});
+r.D;          // unrelaxed CCSD(T) density
+r.D_relaxed;  // orbital-relaxed CCSD(T) density: its dipole is the finite-field derivative of r.e_total
+```
+
+The relaxed density is the one a finite-field calculation reproduces: put a small homogeneous field into the SCF
+(`electric_field`, `SCF::set_strength`), rerun SCF and `cc`, and the central difference of the total energy is the
+dipole of `D_relaxed`, not of `D` (water in def2-SVP: the unrelaxed CCSD dipole is off by 1.9e-3 a.u., the unrelaxed
+CCSD(T) one by 1e-4). It contains the response of the Hartree-Fock orbitals (one Z-vector / CPHF solve as for the
+relaxed MP2 density), with a frozen core also the rotations between core and correlated occupied orbitals, and for
+CCSD(T) the rotations among occupied and among virtual orbitals, because the (T) energy is defined in canonical
+orbitals. RHF and UHF, with or without frozen core. Checked against central differences of the energy in a field
+(steps 4e-3 and 2e-3 a.u., Richardson): water RHF and OH UHF in def2-SVP agree to 2e-9 a.u. for CCSD and CCSD(T).
+`relaxed_density` without `density`, or together with `frozen_orbital_perturbation`, throws `std::invalid_argument`.
+For CCSD(T), two orbitals of one spin that are degenerate within 1e-6 Eh are only accepted when the (T) energy is
+stationary for their rotation (degeneracy by symmetry in a totally symmetric state); otherwise `std::runtime_error`.
+Cost on top of the unrelaxed density: one more reverse pass that also differentiates with respect to the integrals,
+and two dense arrays of (2 nmo)^4 numbers (the symmetrised two-particle derivative and the integrals with one general
+index) next to the ones `cc` already holds, plus a Z-vector solve. Time and memory of this step were not measured
+separately (the water def2-SVP test, four energy and two relaxed-density runs, takes 8 s on 2 threads). For a degenerate open-shell state (OH is 2-Pi) only a field that keeps the state apart from
+its partner gives a derivative at all (along the bond).
 
 These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
 (CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.

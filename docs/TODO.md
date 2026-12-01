@@ -58,7 +58,9 @@ molecules, tested, no tuning:
    Unrelaxed CCSD(T) density: DONE 2026-12-01 (issue #3, `CCOptions::triples_density`, RHF and UHF, frozen core;
    pyscf `make_rdm1` definition, see `docs/HANDOVER.md`).
    STILL OPEN here: MP3 / MP4(SDQ) / MP4 densities (reference: ORCA AutoCI, pyscf has none), a
-   frozen-core density check, relaxed CC densities (not asked for).
+   frozen-core density check.
+   Relaxed CCSD and CCSD(T) densities: DONE 2026-12-01 (`CCOptions::relaxed_density`, `src/post/cc_relaxed.cpp`,
+   finite-field check 2e-9 a.u., see `docs/HANDOVER.md`).
 3. The SCF settings of the XCW input: mostly covered already (NoSpherA2 session, 2026-11-30). Its backend maps
    damp, shift, diis_damping and diis_shift to `Options::damping`, `level_shift`, `damping_off` and
    `level_shift_off`; the presets slow/normal/fast_conv only set those. Missing in DUSK: `hessian_df_basis`

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -752,6 +753,28 @@ TEST_CASE("jk: DUSK_RI_SINGLE energies against double B: water RHF PBE (RI-J) an
     CHECK(rf.energy != rd.energy);
     CHECK(std::abs(rf.energy - rd.energy) < 5e-6);
   }
+}
+
+// Options::ri_single_precision does what the environment variable does, without it; same tolerance as the test above.
+TEST_CASE("jk: Options::ri_single_precision energy against double B: water RHF PBE (RI-J)") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  Options o = with(JKMethod::RI, false);
+  o.method = "pbe";
+  REQUIRE_FALSE(o.ri_single_precision);  // default off
+  REQUIRE(std::getenv("DUSK_RI_SINGLE") == nullptr);
+  SCF sd(mol, basis, o);
+  sd.set_aux_basis(aux);
+  const Result rd = sd.run();
+  o.ri_single_precision = true;
+  SCF sf(mol, basis, o);
+  sf.set_aux_basis(aux);
+  const Result rf = sf.run();
+  REQUIRE(rd.converged);
+  REQUIRE(rf.converged);
+  MESSAGE("water PBE: E(double B) ", rd.energy, ", E(float B, option) ", rf.energy, ", difference ", rf.energy - rd.energy, " Eh");
+  CHECK(rf.energy != rd.energy);
+  CHECK(std::abs(rf.energy - rd.energy) < 5e-6);
 }
 
 // Two waters 25 A apart: the cross shell pairs are screened out and are exact zero rows (RIBuilder::b returns 0).

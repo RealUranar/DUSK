@@ -80,6 +80,7 @@ Frequently used fields:
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
+| `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 
 The full list with every value's effect: `include/dusk/options.hpp` and [conventions.md](conventions.md).
 

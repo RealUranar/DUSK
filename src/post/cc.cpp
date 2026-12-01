@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -205,6 +206,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   auto eps = [&](std::size_t p) { return w.eps[w.unrestricted ? so[p].spin : 0][so[p].mo]; };
 
   // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
+  std::optional<Timer> tm_integrals(std::in_place, "cc_integrals");  // the stage names of cc_rhf.cpp and cc_uhf.cpp
   const MOIntegrals mo = mo_integrals(scf.basis(), w);
   Vec G(nso * nso * nso * nso);
   for (std::size_t p = 0; p < nso; ++p)
@@ -247,6 +249,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   c.oovo = T.leaf(block("oovo"), false), c.ovov = T.leaf(block("ovov"), false), c.vvvo = T.leaf(block("vvvo"), false);
   c.ovoo = T.leaf(block("ovoo"), false), c.oooo = T.leaf(block("oooo"), false);
   G = Vec();
+  tm_integrals.reset();
   const std::size_t base = T.v.size();
 
   Vec D1(no * nv), D2(no * no * nv * nv);
@@ -266,6 +269,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   int a1 = 0, a2 = 0;
   Res out{};
   {
+    Timer tm("cc_amplitudes");
     Diis diis;
     double eprev = 0;
     bool ok = false;
@@ -294,6 +298,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   res.e_total = res.e_ccsd;
 
   if (opt.triples) {
+    Timer tm("cc_triples");
     Vec eo(no), ev(nv);
     for (std::size_t i = 0; i < no; ++i) eo[i] = eps(i);
     for (std::size_t a = 0; a < nv; ++a) ev[a] = eps(no + a);
@@ -308,6 +313,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   const int vl1 = T.leaf(l1, false), vl2 = T.leaf(l2, false);
   const int L = T.add({{out.E, 1}, {T.ein("ia,ia->", vl1, out.Om1), 1}, {T.ein("ijab,ijab->", vl2, out.Om2), 0.25}});
   {
+    Timer tm("cc_lambda");
     Diis diis;
     bool ok = false;
     for (int it = 1; it <= opt.max_iter; ++it) {
@@ -336,6 +342,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   }
 
   // ---- density: gamma_pq = dL/df_pq at the converged t and lam (T.g holds it from the last backward pass) ----
+  Timer tm_density("cc_density");
   Matrix gam(nso, nso);
   {
     const Tensor &goo = T.g[c.foo], &gvv = T.g[c.fvv], &gov = T.g[c.fov], &gvo = T.g[c.f1];

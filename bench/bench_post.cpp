@@ -4,7 +4,9 @@
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
 //            so = cc with the spin-orbital equations also for a restricted reference (CCOptions::spin_adapted = false)
 //            old = so, and the tensor kernels of cc as first written (tn::reference_kernels)
-//   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside
+//   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside;
+//            s_cc_<stage>  inclusive seconds of the stages of cc(): integrals (AO integrals, MO transformation, blocks),
+//            amplitudes, triples, lambda, density (assembly of the AO density from the last Lambda pass)
 //   peak_mb  peak resident memory of the process
 // Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
 #include "proc.hpp"
@@ -15,6 +17,8 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+
+#include <bite/drivers.hpp>
 
 #include "core/timer.hpp"
 #include "dusk/cc.hpp"
@@ -79,11 +83,28 @@ int main(int argc, char** argv) {
         for (double x : r.D[s].a) dsum += x * x;
       std::printf(" e_hf=%.13f e_ccsd=%.14f e_t=%.14f dsum=%.12f it=%d itl=%d", r.e_hf, r.e_ccsd_corr, r.e_triples, dsum, r.iterations,
                   r.iterations_lambda);
+      if (has('d')) {  // what the density is checked by: electron count Tr(D S) - N and the dipole moment (origin 0)
+        const std::size_t n = basis.nbf();
+        double tr = -(hf.wfn.nalpha + hf.wfn.nbeta);
+        for (int s = 0; s < 2; ++s)
+          for (std::size_t i = 0; i < n * n; ++i) tr += r.D[s].a[i] * scf.overlap().a[i];
+        const auto m = bite::multipole(basis, {0, 0, 0}, 1);
+        double mu[3];
+        for (int x = 0; x < 3; ++x) {
+          mu[x] = 0;
+          for (const auto& a : mol.atoms) mu[x] += a.Z * a.position[x];
+          for (int s = 0; s < 2; ++s)
+            for (std::size_t i = 0; i < n * n; ++i) mu[x] -= r.D[s].a[i] * m[x * n * n + i];
+        }
+        std::printf(" trace_err=%.2e dipole=%.10f,%.10f,%.10f", tr, mu[0], mu[1], mu[2]);
+      }
     }
     double ws = 0, commit = 0;
     proc_peak_mb(ws, commit);
     std::printf(" wall=%.3f peak_mb=%.0f", wall, ws);
     for (const auto& e : tab.entries()) std::printf(" t_%s=%.3f", e.name, e.excl);
+    for (const auto& e : tab.entries())  // the stages of cc(), everything inside them included
+      if (std::strncmp(e.name, "cc_", 3) == 0) std::printf(" s_%s=%.3f", e.name, e.incl);
     std::printf("\n");
   } catch (const std::exception& e) {
     std::fprintf(stderr, "error: %s\n", e.what());

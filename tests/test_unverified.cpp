@@ -4,6 +4,7 @@
 //   unrestricted and density-fitted scans under the second-order warm start     -> cold DIIS-only runs of fresh objects
 //   the Molden [Pseudo] section                                                  -> the format as Molden2AIM documents it
 // The meta-GGA response is in test_convergence.cpp (it needs the finite-difference helper there).
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -236,6 +237,57 @@ TEST_CASE("slow-reference: I2 PBE/def2-SVP RI-J against pyscf on two grids and o
 TEST_CASE("slow-reference: 150 atoms (50 water molecules, STO-3G) against pyscf: RHF exact integrals, PBE RI-J") {
   const int n = compare_pyscf([](const std::string& id) { return starts(id, "water50"); }, 4);
   CHECK(n == 2);
+}
+
+// ---- ECP timings: BITE's ECP has no screening --------------------------------------------------------------------------
+// One ECP centre (HI) inside a growing water cluster (the lattice of water50.xyz, its first molecule replaced by HI).
+// Verified: the HI block of the ECP matrix does not depend on the other atoms, and functions far from the centre have
+// no element. Reported: the wall time of the ECP matrix against overlap + kinetic + nuclear attraction, and the share
+// of elements above 1e-12 (what a screening would have to compute). Times on this shared machine are rough.
+TEST_CASE("slow-ecp: one ECP centre in 0 to 49 water molecules: far functions add nothing; ECP matrix time and share of non-zero elements") {
+  const Molecule w50 = geometry("water50", 0, 1);
+  const auto seconds = [](std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  };
+  std::vector<double> U0;
+  std::size_t n0 = 0;
+  std::ostringstream table;
+  table << "\n| waters | atoms | functions | ECP matrix / s | S + T + V / s | ratio | elements above 1e-12 |\n|---|---|---|---|---|---|---|\n";
+  for (int nw : {0, 7, 24, 49}) {
+    Molecule m;
+    m.atoms.push_back({53, w50.atoms[0].position});
+    m.atoms.push_back({1, {w50.atoms[0].position[0], w50.atoms[0].position[1], w50.atoms[0].position[2] - 1.609 * bite::bohr_per_angstrom}});
+    for (int i = 0; i < 3 * nw; ++i) m.atoms.push_back(w50.atoms[3 + i]);
+    const auto basis = load_basis(m, "def2-svp");
+    const auto ecp = load_ecp(m, "def2-svp");
+    REQUIRE(ecp.size() == 1);
+    const std::size_t n = basis.nbf();
+    std::vector<bite::PointCharge> nuclei;
+    for (const auto& a : m.atoms) nuclei.push_back({double(a.Z), a.position});
+    auto t0 = std::chrono::steady_clock::now();
+    const auto U = bite::ecp(basis, ecp);
+    const double t_ecp = seconds(t0);
+    t0 = std::chrono::steady_clock::now();
+    const auto S = bite::overlap(basis), T = bite::kinetic(basis), V = bite::nuclear(basis, nuclei);
+    const double t_one = seconds(t0);
+    if (nw == 0) U0 = U, n0 = n;
+    double block = 0, far = 0;
+    std::size_t nonzero = 0;
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) {
+        const double u = U[i * n + j];
+        if (std::abs(u) > 1e-12) ++nonzero;
+        if (i < n0 && j < n0) block = std::max(block, std::abs(u - U0[i * n0 + j]));
+        if (nw == 49 && i >= n - 24 && j >= n - 24) far = std::max(far, std::abs(u));  // the last water, 19.5 angstrom away
+      }
+    CAPTURE(nw);
+    CHECK(block < 1e-12);
+    CHECK(far < 1e-12);
+    table << "| " << nw << " | " << m.atoms.size() << " | " << n << " | " << std::setprecision(3) << t_ecp << " | " << t_one << " | " << t_ecp / t_one
+          << " | " << nonzero << " of " << n * n << " (" << 100.0 * double(nonzero) / double(n * n) << " %) |\n";
+    if (nw > 0) MESSAGE("waters ", nw, ": largest change of the HI block ", block, nw == 49 ? ", largest element on the last water " : "", nw == 49 ? far : 0.0);
+  }
+  MESSAGE("ECP matrix, one iodine centre, def2-SVP", table.str());
 }
 
 // ---- scans under the second-order warm start --------------------------------------------------------------------------

@@ -112,6 +112,15 @@ struct Options {
   /// Result::hessian_check (three more Fock builds). Under SecondOrder::Auto the hand-over then happens as soon as the
   /// commutator is below 1e-2, so a cold start has a step to check.
   bool check_hessian = false;
+  /// NoSpherA2's hessian_df_basis: exact Fock builds and energies, density fitting (RI-J, RI-K, also the short-range
+  /// K of a range-separated hybrid; the auxiliary basis of SCF::set_hessian_aux_basis, required: run() throws without
+  /// it) only in the J/K part of the Hessian-vector products of the second-order solver, its preconditioner and the
+  /// stability analysis (whose eigenvalue is then that of the fitted Hessian; with check_hessian the check reports
+  /// the fitting error). The converged solution is set by the exact gradient, only the path changes. Redundant, and
+  /// ignored, when the Fock builds are RI already (jk = RI, or Auto with SCF::set_aux_basis). No effect without
+  /// second-order steps or stability_check (SecondOrder::Off). The first-step line search stays exact.
+  /// Part of what makes the J/K builders (and so the model) rebuild.
+  bool hessian_df = false;
 
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds

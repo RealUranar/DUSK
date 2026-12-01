@@ -138,19 +138,19 @@ struct SCF::Impl {
   int nalpha = 0, nbeta = 0;
   std::vector<Term> terms;
   std::optional<Wavefunction> start;
-  std::optional<bite::Basis> aux, guess_basis;
+  std::optional<bite::Basis> aux, hessian_aux, guess_basis;
   std::function<void(const IterationInfo&)> on_iteration;
   Trah::Memory trah_memory;  // the preconditioner's J/K part of the Hessian, carried to the next run of a scan
 
   std::vector<bite::EcpCenter> ecp;
   // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
   // change; S and H, recomputed when the integral threshold changes. set_aux_basis and set_ecp drop the model.
-  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int>;
+  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int, bool>;
   std::unique_ptr<FockModel> fock;
   ModelKey fock_key;
   double h_threshold = 0;
   ModelKey model_key() const {
-    return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.threads};
+    return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.threads, opt.hessian_df};
   }
 
   Impl(Molecule m, bite::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
@@ -213,6 +213,7 @@ Result SCF::Impl::run() {
   const TimerScope scope(timers);
   validate(opt);
   if (opt.integral_threshold != h_threshold) init();
+  if (opt.hessian_df && !hessian_aux) throw std::invalid_argument("Options::hessian_df needs an auxiliary basis: call SCF::set_hessian_aux_basis");
   // ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET; read the warning at the top of src/scf/rohf.hpp before
   // touching any rohf branch. Held as an unrestricted wavefunction whose spin blocks carry the same orbitals.
   const bool rohf = opt.reference == Reference::RestrictedOpen;
@@ -225,11 +226,11 @@ Result SCF::Impl::run() {
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
-    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf);
+    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf, hessian_aux ? &*hessian_aux : nullptr);
     fock_key = model_key();
   }
   FockModel& model = *fock;
-  const int builds0 = model.builds, responses0 = model.responses;
+  const int builds0 = model.builds, responses0 = model.responses, responses_df0 = model.responses_df;
   for (const Term& t : terms) t.p->strength_changed(t.strength);
 
   std::vector<Matrix> D(ns), C(ns), F(ns);
@@ -812,7 +813,7 @@ Result SCF::Impl::run() {
     if (diis.size() == 1 && damp == 0) {
       std::vector<Matrix> step = Dn, dF;
       for (int s = 0; s < ns; ++s) la::axpy(step[s], -1.0, D[s]);
-      model.response(D, step, dF);
+      model.response(D, step, dF, true);  // a step length: exact, not part of the Hessian products
       double slope = 0, curv = 0;
       for (int s = 0; s < ns; ++s) slope += (uhf ? 1 : 2) * la::dot(F[s], step[s]), curv += (uhf ? 1 : 2) * la::dot(dF[s], step[s]);
       const double lambda = slope < 0 && curv > 0 ? std::min(1.0, -slope / curv) : 1.0;
@@ -850,6 +851,7 @@ Result SCF::Impl::run() {
   trah_memory = trah.memory();
   r.fock_builds = model.builds - builds0;
   r.response_builds = model.responses - responses0;
+  r.response_builds_df = model.responses_df - responses_df0;
   // <S^2> = sz^2 + (N_alpha + N_beta) / 2 - sum_ij |<i_alpha|S|j_beta>|^2 over the occupied orbitals
   const double sz = 0.5 * (nalpha - nbeta);
   r.s_squared = sz * (sz + 1);
@@ -881,6 +883,10 @@ Options& SCF::options() { return impl_->opt; }
 void SCF::set_aux_basis(bite::Basis aux) {
   impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
   impl_->aux = std::move(aux);
+}
+void SCF::set_hessian_aux_basis(bite::Basis aux) {
+  impl_->fock.reset();  // its RI builders refer to the old auxiliary basis
+  impl_->hessian_aux = std::move(aux);
 }
 void SCF::set_guess_basis(bite::Basis guess_basis) { impl_->guess_basis = std::move(guess_basis); }
 void SCF::set_iteration_callback(std::function<void(const IterationInfo&)> f) { impl_->on_iteration = std::move(f); }

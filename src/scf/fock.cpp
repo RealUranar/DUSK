@@ -2,6 +2,7 @@
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
+#include "integrals/jk_builders.hpp"
 
 #include <cctype>
 #include <string>
@@ -9,8 +10,11 @@
 namespace dusk {
 
 FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
-                     const Matrix& H, const std::vector<Term>& terms, bool unrestricted)
-    : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()) {
+                     const Matrix& H, const std::vector<Term>& terms, bool unrestricted, const bite::Basis* hessian_aux)
+    : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()), basis_(&basis), haux_(nullptr), opt_(opt) {
+  // redundant when the Fock builds are RI already: then the response uses them
+  if (opt.hessian_df && hessian_aux && resolve_jk_method(basis, aux != nullptr, opt, 0.0) != JKMethod::RI) haux_ = hessian_aux;
+  opt_.jk = JKMethod::RI;
   {
     Timer tm("jk_setup");
     jk_ = make_jk(basis, aux, opt);
@@ -30,6 +34,7 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
     if (bx_ != 0) {
       Timer tm("jk_setup");
       jk_sr_ = make_jk(basis, aux, opt, -f.omega);
+      omega_ = -f.omega;
     }
   }
 }
@@ -104,15 +109,22 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   return E;
 }
 
-void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) {
+void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact) {
   const int ns = (int)D.size();
   // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
   std::vector<Matrix> J, K, KS, dV;
+  const bool df = haux_ && !exact;
+  if (df && !hjk_) {
+    Timer tm("jk_setup");
+    hjk_ = make_jk(*basis_, haux_, opt_);
+    if (jk_sr_) hjk_sr_ = make_jk(*basis_, haux_, opt_, omega_);
+  }
   {
     Timer tm("jk_build");
-    jk_->build(dD, &J, ax_ != 0 ? &K : nullptr);
-    if (jk_sr_) jk_sr_->build(dD, nullptr, &KS);
+    (df ? hjk_ : jk_)->build(dD, &J, ax_ != 0 ? &K : nullptr);
+    if (jk_sr_) (df ? hjk_sr_ : jk_sr_)->build(dD, nullptr, &KS);
   }
+  if (df) ++responses_df;
   if (xc_) {
     Timer tm("xc_response");
     xc_->response(D, dD, dV);

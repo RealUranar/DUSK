@@ -1,9 +1,11 @@
 // Solver features ported from NoSpherA2's SCF_solver: stability analysis and instability following, the confirmation
 // iteration, SOSCF, the rescue, the stabilisers' switch-off, the broken-symmetry guess, <S^2>, NoSpherA2's convergence
 // measures, the Hessian check, the commutator-drop full rebuild and the exact-evaluation hint for perturbations.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -800,4 +802,147 @@ TEST_CASE("solver: SOSCF from the first iteration with a level shift on the core
   CHECK(qn > 0);
   REQUIRE(r.converged);
   CHECK(std::abs(r.energy - ref.energy) < 1e-7);
+}
+
+// Options::hessian_df: exact Fock builds and energies, density fitting only in the J/K part of the second-order Hessian
+// products. The converged solution is set by the exact gradient, so the energy must not move (|dE| <= 1e-8 Eh) and the
+// gradient meets the same threshold; only the path (iterations, exact builds) may differ.
+namespace {
+
+struct DfPair {
+  Result off, on;
+};
+
+DfPair hessian_df_pair(const Molecule& mol, const char* basis, Options o) {
+  o.second_order = SecondOrder::On;
+  DfPair p;
+  {
+    SCF scf(mol, load_basis(mol, basis), o);
+    p.off = scf.run();
+  }
+  {
+    o.hessian_df = true;
+    SCF scf(mol, load_basis(mol, basis), o);
+    scf.set_hessian_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    p.on = scf.run();
+  }
+  return p;
+}
+
+int exact_builds(const Result& r) { return r.fock_builds + r.response_builds - r.response_builds_df; }
+
+void check_hessian_df(const char* name, const DfPair& p, double gradient_threshold) {
+  REQUIRE(p.off.converged);
+  REQUIRE(p.on.converged);
+  CHECK(std::abs(p.on.energy - p.off.energy) <= 1e-8);
+  CHECK(p.off.criteria.gradient <= gradient_threshold);
+  CHECK(p.on.criteria.gradient <= gradient_threshold);
+  CHECK(p.off.response_builds_df == 0);
+  CHECK(p.on.response_builds_df > 0);
+  CHECK(p.on.response_builds_df == p.on.response_builds);  // every product of the second-order solver is fitted
+  CHECK(exact_builds(p.on) < exact_builds(p.off));
+  MESSAGE(name, ": dE ", fmt(p.on.energy - p.off.energy), " Eh; without the option ", p.off.iterations, " iterations, ",
+          exact_builds(p.off), " exact J/K builds; with it ", p.on.iterations, " iterations, ", exact_builds(p.on),
+          " exact builds and ", p.on.response_builds_df, " fitted products");
+}
+
+}  // namespace
+
+TEST_CASE("solver: hessian_df RHF water reaches the exact energy with fitted Hessian products") {
+  check_hessian_df("RHF water def2-SVP", hessian_df_pair(water(), "def2-svp", tight()), 7e-6);
+}
+
+TEST_CASE("solver: hessian_df UHF methyl radical reaches the exact energy with fitted Hessian products") {
+  check_hessian_df("UHF CH3 def2-SVP", hessian_df_pair(methyl(), "def2-svp", tight(true)), 7e-6);
+}
+
+TEST_CASE("solver: hessian_df B3LYP water reaches the exact energy with fitted Hessian products") {
+  Options o = tight();
+  o.method = "b3lyp";
+  check_hessian_df("B3LYP water def2-SVP", hessian_df_pair(water(), "def2-svp", o), 7e-6);
+}
+
+TEST_CASE("solver: hessian_df with a range-separated hybrid (wB97X) and with a pure functional (PBE)") {
+  for (const char* m : {"wb97x", "pbe"}) {
+    Options o = tight();
+    o.method = m;
+    check_hessian_df(m, hessian_df_pair(water(), "def2-svp", o), 7e-6);
+  }
+}
+
+TEST_CASE("solver: hessian_df is ignored with RI Fock builds, without second order, and refused without a basis") {
+  const Molecule mol = water();
+  const auto aux = load_basis(mol, "def2-universal-jkfit");
+  {  // RI Fock builds: the option is redundant, no product is counted as fitted, the energy is the RI one
+    Options o = tight();
+    o.second_order = SecondOrder::On;
+    o.jk = JKMethod::RI;
+    SCF a(mol, load_basis(mol, "def2-svp"), o);
+    a.set_aux_basis(aux);
+    const Result ra = a.run();
+    o.hessian_df = true;
+    SCF b(mol, load_basis(mol, "def2-svp"), o);
+    b.set_aux_basis(aux);
+    b.set_hessian_aux_basis(aux);
+    const Result rb = b.run();
+    REQUIRE(ra.converged);
+    REQUIRE(rb.converged);
+    CHECK(rb.response_builds_df == 0);
+    CHECK(rb.energy == doctest::Approx(ra.energy).epsilon(1e-12));
+    CHECK(rb.response_builds == ra.response_builds);
+  }
+  {  // SecondOrder::Off: no second-order product, the option has no effect
+    Options o = tight();
+    o.second_order = SecondOrder::Off;
+    const Result ra = run(mol, "def2-svp", o);
+    o.hessian_df = true;
+    SCF b(mol, load_basis(mol, "def2-svp"), o);
+    b.set_hessian_aux_basis(aux);
+    const Result rb = b.run();
+    CHECK(rb.response_builds_df == 0);
+    CHECK(rb.energy == doctest::Approx(ra.energy).epsilon(1e-12));
+    // the stability analysis is a Hessian product consumer: fitted, at the exact energy
+    o.stability_check = true;
+    SCF c(mol, load_basis(mol, "def2-svp"), o);
+    c.set_hessian_aux_basis(aux);
+    const Result rc = c.run();
+    CHECK(rc.response_builds_df > 0);
+    CHECK(rc.energy == doctest::Approx(ra.energy).epsilon(1e-12));
+    CHECK(rc.lowest_hessian_eigenvalue > 0);
+  }
+  {  // no auxiliary basis for the option: refused at run()
+    Options o = tight();
+    o.hessian_df = true;
+    SCF scf(mol, load_basis(mol, "def2-svp"), o);
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  }
+}
+
+// Indicative only: single run, no interval, 2 threads on a shared PC. Not a benchmark.
+TEST_CASE("slow-solver: hessian_df alanine def2-SVP second-order solver, wall time and exact builds (report)") {
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  Options o;
+  o.verbosity = 0;
+  o.threads = 2;
+  o.second_order = SecondOrder::On;
+  DfPair p;
+  double sec[2];
+  for (int k = 0; k < 2; ++k) {
+    o.hessian_df = k == 1;
+    const auto t0 = std::chrono::steady_clock::now();
+    SCF scf(mol, load_basis(mol, "def2-svp"), o);
+    if (k) scf.set_hessian_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    (k ? p.on : p.off) = scf.run();
+    sec[k] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  }
+  REQUIRE(p.off.converged);
+  REQUIRE(p.on.converged);
+  CHECK(std::abs(p.on.energy - p.off.energy) <= 1e-6);
+  for (int k = 0; k < 2; ++k) {
+    const Result& r = k ? p.on : p.off;
+    MESSAGE("alanine HF def2-SVP, hessian_df ", k ? "on " : "off", ": ", sec[k], " s wall, ", r.iterations, " iterations, ",
+            exact_builds(r), " exact J/K builds (", r.fock_builds, " Fock + ", r.response_builds - r.response_builds_df,
+            " exact products), ", r.response_builds_df, " fitted products, E ", r.energy,
+            " (single run, no interval, indicative only)");
+  }
 }

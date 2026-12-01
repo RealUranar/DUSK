@@ -82,6 +82,9 @@ struct Result {
   /// J/K builds of this run(): of densities (one per iteration, plus the guess's) and of trial density changes
   /// (second-order micro-iterations, the first-step line search, the Hessian eigenvalue above)
   int fock_builds = 0, response_builds = 0;
+  /// Of response_builds, those made with the density-fitting builders of Options::hessian_df (the others, and every
+  /// Fock build, are exact when the main builder is). Exact J/K builds: fock_builds + response_builds - response_builds_df.
+  int response_builds_df = 0;
   Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;
@@ -114,6 +117,8 @@ class SCF {
   Options& options();
   /// Auxiliary basis for density fitting (JKMethod::RI or Auto).
   void set_aux_basis(bite::Basis aux);
+  /// Auxiliary basis of Options::hessian_df (any fitting basis, usually the same set as set_aux_basis would take).
+  void set_hessian_aux_basis(bite::Basis aux);
   /// Effective core potentials (see dusk/ecp.hpp, load_ecp): adds the ECP matrix to the core Hamiltonian and reduces
   /// charges and electron count by the cores (Molecule::ncore). Call before run() and before creating perturbations that use the nuclear charges
   /// (electric_field, point_charges); an empty list changes nothing.

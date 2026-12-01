@@ -197,8 +197,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
     // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
     Vec g;
     {
-      const Vec ao = ao_eri(scf.basis());
-      g = transform_eri(ao, scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
+      g = transform_eri(ao_eri(scf.basis()), scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
     }
     auto block = [&](const char* types) {  // (pq|rs) with p, q, r, s in the active occupied ('o') or virtual ('v') orbitals
       std::size_t off[4], dim[4];

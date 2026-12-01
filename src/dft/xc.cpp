@@ -31,7 +31,15 @@ const std::map<std::string, std::string> kAlias = {
     {"pbe", "gga_x_pbe,gga_c_pbe"},        {"blyp", "gga_x_b88,gga_c_lyp"},     {"b3lyp", "hyb_gga_xc_b3lyp"},
     {"b3lyp5", "hyb_gga_xc_b3lyp5"},       {"pbe0", "hyb_gga_xc_pbeh"},         {"pbeh", "hyb_gga_xc_pbeh"},
     {"tpss", "mgga_x_tpss,mgga_c_tpss"},   {"scan", "mgga_x_scan,mgga_c_scan"}, {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
-    {"wb97x", "hyb_gga_xc_wb97x"}};
+    {"wb97x", "hyb_gga_xc_wb97x"},
+    // VV10 non-local correlation (b and C from libxc) and laplacian-dependent (deorbitalised) meta-GGAs
+    {"vv10", "gga_xc_vv10"},               {"lc-vv10", "hyb_gga_xc_lc_vv10"},   {"wb97x-v", "hyb_gga_xc_wb97x_v"},
+    {"wb97m-v", "hyb_mgga_xc_wb97m_v"},    {"b97m-v", "mgga_xc_b97m_v"},        {"scan-l", "mgga_x_scanl,mgga_c_scanl"},
+    {"r2scan-l", "mgga_x_r2scanl,mgga_c_r2scanl"}};
+
+// VV10: points of the non-local grid whose total density is below this take no part in the double integral (the
+// threshold of pyscf's numint._vv10nlc)
+constexpr double kNlRho = 1e-8;
 
 // Per-block buffers of one accumulation chunk: the blocks' compact Vxc triangles are written in parallel, then added to
 // the global matrix in block order. shortcut: 64 MB chosen, not tuned (a chunk ends in two barriers; sucrose: about
@@ -72,11 +80,18 @@ Functional parse_functional(const std::string& method) {
     xc_func_type p;
     if (xc_func_init(&p, id, XC_UNPOLARIZED) != 0) throw std::invalid_argument("libxc cannot initialise " + name);
     const int flags = p.info->flags, fam = family_of(p.info->family);
-    double om, a, b;
+    double om, a, b, nl_b = 0, nl_C = 0;
     xc_hyb_cam_coef(&p, &om, &a, &b);
+    if (flags & XC_FLAGS_VV10) xc_nlc_coef(&p, &nl_b, &nl_C);
     xc_func_end(&p);
-    if (flags & XC_FLAGS_NEEDS_LAPLACIAN) throw std::invalid_argument(name + " needs the density laplacian: not supported");
-    if (flags & XC_FLAGS_VV10) throw std::invalid_argument(name + " needs VV10 non-local correlation: not supported");
+    if (!(flags & XC_FLAGS_HAVE_EXC) || !(flags & XC_FLAGS_HAVE_VXC))
+      throw std::invalid_argument(name + " has no energy or no potential in libxc: not supported");
+    if (flags & XC_FLAGS_VV10) {
+      if (f.vv10_b != 0) throw std::invalid_argument("two VV10 components in method '" + method + "': not supported");
+      if (!(nl_b > 0) || !(nl_C > 0)) throw std::invalid_argument(name + ": libxc gives no VV10 parameters");
+      f.vv10_b = nl_b, f.vv10_C = nl_C;
+    }
+    if (fam == 2 && (flags & XC_FLAGS_NEEDS_LAPLACIAN)) f.laplacian = true;
     if (flags & (XC_FLAGS_HYB_CAMY | XC_FLAGS_HYB_LCY)) throw std::invalid_argument(name + ": Yukawa range separation not supported");
     if (fam < 0) throw std::invalid_argument(name + ": functional family not supported");
     // shortcut: double hybrids are not detected and run without their MP2 part; reject them once one is needed
@@ -100,7 +115,13 @@ struct XC::Impl {
   Functional f;
   Grid grid;
   int threads, deriv, ncomp;
+  bool lapl = false;                                  // AO laplacians are kept as a fifth component
   std::vector<std::vector<std::size_t>> shells, bfs;  // per block: shells that reach it, their basis functions (ascending)
+  // VV10: its own (coarser) grid with the same kind of lists; AO values and gradients are recomputed in every pass
+  Grid nl_grid;
+  std::vector<std::vector<std::size_t>> nl_shells, nl_bfs;
+  std::vector<std::size_t> nl_chunk_end;
+  double e_nl = 0;
   std::vector<xc_func_type> fun[2];                   // unpolarised, polarised
   double rho_zero[2] = {0, 0};                        // per polarisation: libxc returns zeros below this total density
   double nelec = 0;
@@ -112,9 +133,39 @@ struct XC::Impl {
   std::vector<Matrix> kern_D;               // reference density of the kept response kernel
   std::vector<std::vector<double>> kern;    // per block, see response()
 
-  Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb)
+  // Fills the per-block lists of one grid and its accumulation chunks; returns the bytes of its AO values (nc components)
+  double block_lists(const Grid& g, const std::vector<double>& R, int nc, std::vector<std::vector<std::size_t>>& sh,
+                     std::vector<std::vector<std::size_t>>& bf, std::vector<std::size_t>& chunks) const {
+    const std::size_t nblk = g.nblocks();
+    sh.resize(nblk);
+    bf.resize(nblk);
+    double bytes = 0, chunk = 0;
+    for (std::size_t k = 0; k < nblk; ++k) {
+      for (std::size_t i = 0; i < basis.nshell(); ++i) {
+        const auto s = basis.shell(i);
+        const double* c = &g.block_centre[3 * k];
+        if (R[i] > 0 && std::hypot(s.center[0] - c[0], s.center[1] - c[1], s.center[2] - c[2]) <= R[i] + g.block_radius[k]) {
+          sh[k].push_back(i);
+          for (int j = 0; j < s.nfunc; ++j) bf[k].push_back(s.offset + j);
+        }
+      }
+      // the compact triangles are scattered as upper triangles: local order must be global order
+      if (!std::is_sorted(bf[k].begin(), bf[k].end())) throw std::logic_error("XC: basis functions out of order");
+      const double nb = (double)bf[k].size();
+      bytes += 8.0 * nc * nb * double(g.block[k + 1] - g.block[k]);
+      chunk += 8.0 * 2 * nb * nb;  // two spins at most
+      if (chunk > kChunkBytes) chunks.push_back(k), chunk = 8.0 * 2 * nb * nb;
+    }
+    chunks.push_back(nblk);
+    return bytes;
+  }
+
+  Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb,
+       int nl_level)
       : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt)), threads(nt) {
-    deriv = f.family > 0 ? 1 : 0, ncomp = bite::ao_ncomp(deriv);
+    if (nl_level < 0 || nl_level > 5) throw std::invalid_argument("nl_grid_level must be 0 (automatic) or 1..5");
+    // the laplacian needs the AO second derivatives; their six components are reduced to the laplacian at once
+    deriv = f.family > 0 ? 1 : 0, lapl = f.laplacian, ncomp = lapl ? 5 : bite::ao_ncomp(deriv);
     for (int pol = 0; pol < 2; ++pol) {
       fun[pol].resize(f.ids.size());
       rho_zero[pol] = 1e300;
@@ -123,32 +174,18 @@ struct XC::Impl {
         rho_zero[pol] = std::min(rho_zero[pol], zero_below(&fun[pol][i]));
       }
     }
-    // tighter than the value threshold because gradients enter GGA and meta-GGA terms
-    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12);
-    const std::size_t nblk = grid.nblocks();
-    shells.resize(nblk);
-    bfs.resize(nblk);
-    double bytes = 0, chunk = 0;
-    for (std::size_t k = 0; k < nblk; ++k) {
-      for (std::size_t i = 0; i < basis.nshell(); ++i) {
-        const auto sh = basis.shell(i);
-        const double* c = &grid.block_centre[3 * k];
-        if (R[i] > 0 && std::hypot(sh.center[0] - c[0], sh.center[1] - c[1], sh.center[2] - c[2]) <= R[i] + grid.block_radius[k]) {
-          shells[k].push_back(i);
-          for (int j = 0; j < sh.nfunc; ++j) bfs[k].push_back(sh.offset + j);
-        }
-      }
-      // the compact triangles are scattered as upper triangles: local order must be global order
-      if (!std::is_sorted(bfs[k].begin(), bfs[k].end())) throw std::logic_error("XC: basis functions out of order");
-      const double nb = (double)bfs[k].size();
-      bytes += 8.0 * ncomp * nb * double(grid.block[k + 1] - grid.block[k]);
-      chunk += 8.0 * 2 * nb * nb;  // two spins at most
-      if (chunk > kChunkBytes) chunk_end.push_back(k), chunk = 8.0 * 2 * nb * nb;
-    }
-    chunk_end.push_back(nblk);
+    // tighter than the value threshold because gradients enter GGA and meta-GGA terms; with the laplacian the bound
+    // covers the second derivatives themselves
+    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12, lapl ? 2 : 0);
+    const double bytes = block_lists(grid, R, ncomp, shells, bfs, chunk_end);
     cache_bytes = (std::size_t)bytes;
     cache = bytes <= cache_mb * 1048576.0;
-    if (cache) ao.resize(nblk);
+    if (cache) ao.resize(grid.nblocks());
+    if (f.vv10_b != 0) {
+      nl_grid = timed_grid(mol, nl_level > 0 ? nl_level : nl_grid_default(level), nt);
+      block_lists(nl_grid, R, 4, nl_shells, nl_bfs, nl_chunk_end);
+    } else
+      nl_grid.block.push_back(0);  // no blocks
   }
   ~Impl() {
     for (auto& v : fun)
@@ -161,37 +198,56 @@ struct XC::Impl {
     if (cache && !ao[k].empty()) return ao[k].data();
     std::vector<double>& out = cache ? ao[k] : buf;  // each block is written by one thread per pass
     out.resize(ncomp * np * nb);
-    bite::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], deriv, out.data());
+    if (!lapl) {
+      bite::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], deriv, out.data());
+      return out.data();
+    }
+    // bite's order 2: value | x y z | xx xy xz yy yz zz. Kept: value | x y z | laplacian
+    thread_local std::vector<double> d2;
+    const std::size_t n = np * nb;
+    d2.resize(10 * n);
+    bite::ao_values(basis, shells[k], np, &grid.xyz[3 * p0], 2, d2.data());
+    std::copy_n(d2.data(), 4 * n, out.data());
+    const double *xx = &d2[4 * n], *yy = &d2[7 * n], *zz = &d2[9 * n];
+    for (std::size_t i = 0; i < n; ++i) out[4 * n + i] = xx[i] + yy[i] + zz[i];
     return out.data();
   }
+
+  double nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::vector<Matrix>& V);
 };
 
 XC::XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-       double cache_mb)
-    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb)) {}
+       double cache_mb, int nl_grid_level)
+    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, nl_grid_level)) {}
 XC::~XC() = default;
 const Functional& XC::functional() const { return impl_->f; }
 const Grid& XC::grid() const { return impl_->grid; }
+const Grid& XC::nl_grid() const { return impl_->nl_grid; }
+double XC::nl_energy() const { return impl_->e_nl; }
 double XC::electrons() const { return impl_->nelec; }
 std::size_t XC::ao_cache_bytes() const { return impl_->cache ? impl_->cache_bytes : 0; }
 
 namespace {
 
-// One grid block: AO values phi(c)[p * nb + j], c = 0 the value, 1..3 the gradient
+// One grid block: AO values phi(c)[p * nb + j], c = 0 the value, 1..3 the gradient, 4 the laplacian (only with lapl)
 struct Block {
   const double* ao;
   std::size_t np, nb;
   const std::vector<std::size_t>& bf;
   const double* w;
   int deriv;
+  bool lapl = false;
   const double* phi(int c) const { return ao + c * np * nb; }
 };
 
-// rho[s][p], grad[s][c][p] and (with_tau) tau[s][p] of the matrices M[s] scaled by fac; returns max_p of the total rho
+// rho[s][p], grad[s][c][p] and (with_tau) tau[s][p] of the matrices M[s] scaled by fac; returns max_p of the total rho.
+// lap (needs with_tau and a block with laplacians): the laplacian of rho, lap[s][p]
 double densities(const Block& B, const std::vector<Matrix>& M, double fac, bool with_tau, std::vector<double>& Dl,
-                 std::vector<double>& X, std::vector<double>& rho, std::vector<double>& grad, std::vector<double>& tau) {
+                 std::vector<double>& X, std::vector<double>& rho, std::vector<double>& grad, std::vector<double>& tau,
+                 std::vector<double>* lap = nullptr) {
   const std::size_t np = B.np, nb = B.nb, ns = M.size(), rows = with_tau ? 4 * np : np;
   rho.assign(ns * np, 0.0), grad.assign(ns * 3 * np, 0.0), tau.assign(ns * np, 0.0);
+  if (lap) lap->assign(ns * np, 0.0);
   Dl.resize(nb * nb), X.resize(rows * nb);
   for (std::size_t s = 0; s < ns; ++s) {
     for (std::size_t i = 0; i < nb; ++i) {
@@ -219,6 +275,13 @@ double densities(const Block& B, const std::vector<Matrix>& M, double fac, bool 
         for (std::size_t j = 0; j < nb; ++j) t += x[j] * fc[j];
         tau[s * np + p] += 0.5 * t;
       }
+    // lap rho = sum_ij D_ij (2 phi_i lap phi_j + 2 grad phi_i . grad phi_j) = 2 X_0 . lap phi + 4 tau
+    for (std::size_t p = 0; lap && p < np; ++p) {
+      const double *x = &X[p * nb], *fl = B.phi(4) + p * nb;
+      double l = 0;
+      for (std::size_t j = 0; j < nb; ++j) l += x[j] * fl[j];
+      (*lap)[s * np + p] = 2 * l + 4 * tau[s * np + p];
+    }
   }
   double m = 0;
   for (std::size_t p = 0; p < np; ++p) m = std::max(m, ns == 2 ? rho[p] + rho[np + p] : rho[p]);
@@ -228,8 +291,10 @@ double densities(const Block& B, const std::vector<Matrix>& M, double fac, bool 
 // Vb[s] (upper triangle, nb x nb) = phi0^T Z + Z^T phi0 (+ sum_c phi_c^T (w vt_s / 2) phi_c with tau),
 // Z = w (vr_s/2 phi0 + g_s . grad phi); vr[p][s], g[s][c][p], vt[p][s] (null without tau). One dsyr2k over the
 // stacked components: exactly symmetric, half the flops of the general product.
-void potential(const Block& B, std::size_t ns, const double* vr, const double* g, const double* vt, double* Vb,
-               std::vector<double>& Z) {
+// vl[p][s] (null without the laplacian; needs vt): adds w vl_s (phi0^T lap phi + lap phi^T phi0 + 2 sum_c phi_c^T phi_c),
+// the derivative of lap rho; its first part goes into Z, its second rides with the tau term.
+void potential(const Block& B, std::size_t ns, const double* vr, const double* g, const double* vt, const double* vl,
+               double* Vb, std::vector<double>& Z) {
   const std::size_t np = B.np, nb = B.nb, rows = vt ? 4 * np : np;
   Z.resize(rows * nb);
   for (std::size_t s = 0; s < ns; ++s) {
@@ -244,10 +309,15 @@ void potential(const Block& B, std::size_t ns, const double* vr, const double* g
         for (std::size_t j = 0; j < nb; ++j) z[j] = w * (v * f0[j] + gc[0] * fx[j] + gc[1] * fy[j] + gc[2] * fz[j]);
       } else
         for (std::size_t j = 0; j < nb; ++j) z[j] = w * v * f0[j];
+      if (vl) {
+        const double l = w * vl[p * ns + s];
+        const double* fl = B.phi(4) + p * nb;
+        for (std::size_t j = 0; j < nb; ++j) z[j] += l * fl[j];
+      }
     }
     for (int c = 1; vt && c < 4; ++c)
       for (std::size_t p = 0; p < np; ++p) {
-        const double t = 0.25 * B.w[p] * vt[p * ns + s];  // syr2k doubles it
+        const double t = B.w[p] * (0.25 * vt[p * ns + s] + (vl ? vl[p * ns + s] : 0.0));  // syr2k doubles it
         const double* fc = B.phi(c) + p * nb;
         double* z = &Z[(c * np + p) * nb];
         for (std::size_t j = 0; j < nb; ++j) z[j] = t * fc[j];
@@ -368,14 +438,15 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
   const Grid& G = I.grid;
 
   Vxc = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) {
-    thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau, gv, z1,
-        vr1, vs1, vl1, vt1, Z;
+    thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, lap, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau,
+        vlapl, gv, z1, vr1, vs1, vl1, vt1, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
     if (nb == 0) return false;
     const auto c0 = clk::now();
-    const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv};
+    const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv, I.lapl};
     const auto c1 = clk::now();
-    const double rmax = densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau);  // restricted: the total
+    // restricted: the total density
+    const double rmax = densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau, I.lapl ? &lap : nullptr);
     for (std::size_t p = 0; p < np; ++p) Nb[k] += B.w[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
     if (rmax < cut) {  // libxc would return zeros at every point: no energy, no potential (exact)
       cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
@@ -384,7 +455,9 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
     libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
     const auto c2 = clk::now();
     zk.assign(np, 0.0), vrho.assign(ns * np, 0.0), vsigma.assign(nsig * np, 0.0), vtau.assign(ns * np, 0.0);
-    lapl.assign(ns * np, 0.0), vl1.resize(ns * np);
+    lapl.assign(ns * np, 0.0), vl1.resize(ns * np), vlapl.assign(ns * np, 0.0);
+    for (std::size_t p = 0; I.lapl && p < np; ++p)
+      for (int s = 0; s < ns; ++s) lapl[p * ns + s] = lap[s * np + p];  // libxc's layout
     z1.resize(np), vr1.resize(ns * np), vs1.resize(nsig * np), vt1.resize(ns * np);
     for (const auto& fn : funcs) {
       const int ff = family_of(fn.info->family);
@@ -397,6 +470,9 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
       for (std::size_t i = 0; i < ns * np; ++i) vrho[i] += vr1[i];
       for (std::size_t i = 0; ff > 0 && i < nsig * np; ++i) vsigma[i] += vs1[i];
       for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += vt1[i];
+      // libxc writes vlapl only for the functionals that use the laplacian
+      if (ff == 2 && (fn.info->flags & XC_FLAGS_NEEDS_LAPLACIAN))
+        for (std::size_t i = 0; i < ns * np; ++i) vlapl[i] += vl1[i];
     }
     const auto c3 = clk::now();
     for (std::size_t p = 0; p < np; ++p) Eb[k] += B.w[p] * zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
@@ -408,7 +484,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
           gv[(s * 3 + c) * np + p] = pol ? 2 * vsigma[3 * p + 2 * s] * grad[(s * 3 + c) * np + p] +
                                                vsigma[3 * p + 1] * grad[((1 - s) * 3 + c) * np + p]
                                          : 2 * vsigma[p] * grad[c * np + p];
-    potential(B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr, Vb, Z);
+    potential(B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr, I.lapl ? vlapl.data() : nullptr, Vb, Z);
     const auto c4 = clk::now();
     cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2), cpu[tid][2] += secs(c2, c3), cpu[tid][3] += secs(c3, c4);
     return true;
@@ -417,6 +493,13 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
   double E = 0, N = 0;
   for (std::size_t k = 0; k < nblk; ++k) E += Eb[k], N += Nb[k];
   impl_->nelec = N;
+  I.e_nl = 0;
+  if (I.f.vv10_b != 0) {
+    std::vector<Matrix> Vnl;
+    I.e_nl = I.nl_evaluate(*this, D, Vnl);
+    for (int s = 0; s < ns; ++s) la::axpy(Vxc[s], 1.0, Vnl[s]);
+    E += I.e_nl;
+  }
   return E;
 }
 
@@ -439,13 +522,13 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
       dV.assign(ns, Matrix(D[0].rows, D[0].cols));
       return;
     }
-    const double h = 1e-4 / m, nelec = impl_->nelec;
+    const double h = 1e-4 / m, nelec = impl_->nelec, e_nl = impl_->e_nl;
     std::vector<Matrix> Dp = D, Dm = D, Vp, Vm;
     for (int s = 0; s < ns; ++s)
       for (std::size_t i = 0; i < D[s].a.size(); ++i) Dp[s].a[i] += h * dD[s].a[i], Dm[s].a[i] -= h * dD[s].a[i];
     evaluate(Dp, Vp);
     evaluate(Dm, Vm);
-    impl_->nelec = nelec;
+    impl_->nelec = nelec, impl_->e_nl = e_nl;
     dV = std::move(Vp);
     for (int s = 0; s < ns; ++s)
       for (std::size_t i = 0; i < dV[s].a.size(); ++i) dV[s].a[i] = (dV[s].a[i] - Vm[s].a[i]) / (2 * h);
@@ -538,13 +621,137 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
           gv[(s * 3 + c) * np + p] = 2 * dvs[2 * s] * gr(grad, s, c) + 2 * vsigma[3 * p + 2 * s] * gr(dgrad, s, c) +
                                      dvs[1] * gr(grad, 1 - s, c) + vsigma[3 * p + 1] * gr(dgrad, 1 - s, c);
     }
-    potential(B, ns, dvr.data(), gv.data(), nullptr, Vb, Z);
+    potential(B, ns, dvr.data(), gv.data(), nullptr, nullptr, Vb, Z);
     const auto c4 = clk::now();
     cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2) + secs(c3, c3d), cpu[tid][2] += secs(c2, c3),
         cpu[tid][3] += secs(c3d, c4);
     return true;
   });
   report_cpu(cpu);
+  if (I.f.vv10_b != 0) {
+    // VV10: the kernel of the double integral is not coded; its potential along dD by a central difference (two
+    // evaluations of the double integral per call), O(h^2) exact like the meta-GGA branch above
+    double m = 0;
+    for (const Matrix& d : dD) m = std::max(m, la::maxabs(d));
+    if (m == 0) return;
+    const double h = 1e-4 / m;
+    std::vector<Matrix> Dp = D, Dm = D, Vp, Vm;
+    for (int s = 0; s < ns; ++s)
+      for (std::size_t i = 0; i < D[s].a.size(); ++i) Dp[s].a[i] += h * dD[s].a[i], Dm[s].a[i] -= h * dD[s].a[i];
+    I.nl_evaluate(*this, Dp, Vp);
+    I.nl_evaluate(*this, Dm, Vm);
+    for (int s = 0; s < ns; ++s)
+      for (std::size_t i = 0; i < dV[s].a.size(); ++i) dV[s].a[i] += (Vp[s].a[i] - Vm[s].a[i]) / (2 * h);
+  }
+}
+
+// VV10 (Vydrov and Van Voorhis, J. Chem. Phys. 133, 244103 (2010)) on the non-local grid, with the total density:
+//   E = sum_i w_i rho_i (beta + 1/2 sum_j w_j rho_j Phi_ij),  Phi = -3 / (2 g g' (g + g')),  g = omega0(r) R^2 + kappa(r),
+//   omega0 = sqrt(C |grad rho|^4 / rho^4 + 4 pi rho / 3),  kappa = b (3 pi / 2) (9 pi)^(-1/6) rho^(1/6),
+//   beta = (3 / b^2)^(3/4) / 32.
+// The sums run over the points with rho >= kNlRho, i = j included (formulas and threshold of pyscf's numint._vv10nlc).
+// Cost: (number of such points)^2 kernel values per call. Returns E and V[s] = dE/dD_s in evaluate's convention; the
+// potential is the same for both spins. Each point's sum is formed by one thread: independent of the thread count.
+double XC::Impl::nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::vector<Matrix>& V) {
+  Timer tm("xc_nl");
+  const Grid& G = nl_grid;
+  const int ns = (int)D.size(), nt = threads > 0 ? threads : omp_get_max_threads();
+  const bool pol = ns == 2;
+  const std::size_t N = G.size();
+  const std::ptrdiff_t nblk = (std::ptrdiff_t)G.nblocks();
+  std::vector<double> rho(N, 0.0), gr(3 * N, 0.0);  // total density and its gradient at every point
+  {
+    OmpExceptions ex;
+#pragma omp parallel num_threads(nt)
+    {
+      const int saved = blas::set_num_threads_local(1);
+      std::vector<double> aobuf, Dl, X, r, g, t;
+#pragma omp for schedule(dynamic, 1)
+      for (std::ptrdiff_t k = 0; k < nblk; ++k)
+        ex.run([&] {
+          const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = nl_bfs[k].size();
+          if (nb == 0) return;
+          aobuf.resize(4 * np * nb);
+          bite::ao_values(basis, nl_shells[k], np, &G.xyz[3 * p0], 1, aobuf.data());
+          const Block B{aobuf.data(), np, nb, nl_bfs[k], &G.w[p0], 1};
+          densities(B, D, pol ? 1.0 : 2.0, false, Dl, X, r, g, t);
+          for (std::size_t p = 0; p < np; ++p) {
+            rho[p0 + p] = pol ? r[p] + r[np + p] : r[p];
+            for (int c = 0; c < 3; ++c) gr[3 * (p0 + p) + c] = g[c * np + p] + (pol ? g[(3 + c) * np + p] : 0.0);
+          }
+        });
+      blas::set_num_threads_local(saved);
+    }
+    ex.rethrow();
+  }
+  std::vector<std::size_t> idx;
+  for (std::size_t i = 0; i < N; ++i)
+    if (rho[i] >= kNlRho) idx.push_back(i);
+  const std::ptrdiff_t M = (std::ptrdiff_t)idx.size();
+  const double pi = 3.14159265358979323846, pi43 = 4 * pi / 3, b = f.vv10_b, C = f.vv10_C;
+  const double kvv = b * 1.5 * pi * std::pow(9 * pi, -1.0 / 6), beta = std::pow(3 / (b * b), 0.75) / 32;
+  std::vector<double> x(M), y(M), z(M), w0(M), kap(M), rw(M), wg(M), g2(M), F(M), U(M), W(M);
+  for (std::ptrdiff_t m = 0; m < M; ++m) {
+    const std::size_t i = idx[m];
+    const double R = rho[i], q = (gr[3 * i] * gr[3 * i] + gr[3 * i + 1] * gr[3 * i + 1] + gr[3 * i + 2] * gr[3 * i + 2]);
+    x[m] = G.xyz[3 * i], y[m] = G.xyz[3 * i + 1], z[m] = G.xyz[3 * i + 2];
+    g2[m] = q;
+    wg[m] = C * (q / (R * R)) * (q / (R * R));
+    w0[m] = std::sqrt(wg[m] + pi43 * R);
+    kap[m] = kvv * std::pow(R, 1.0 / 6);
+    rw[m] = G.w[i] * R;
+  }
+  {
+    const double *px = x.data(), *py = y.data(), *pz = z.data(), *pw = w0.data(), *pk = kap.data(), *pr = rw.data();
+#pragma omp parallel for schedule(static) num_threads(nt)
+    for (std::ptrdiff_t i = 0; i < M; ++i) {
+      const double xi = px[i], yi = py[i], zi = pz[i], wi = pw[i], ki = pk[i];
+      double sf = 0, su = 0, sw = 0;
+#pragma omp simd reduction(+ : sf, su, sw)
+      for (std::ptrdiff_t j = 0; j < M; ++j) {
+        const double dx = px[j] - xi, dy = py[j] - yi, dz = pz[j] - zi, r2 = dx * dx + dy * dy + dz * dz;
+        const double gp = r2 * pw[j] + pk[j], g = r2 * wi + ki, gt = g + gp;
+        double t = pr[j] / (g * gp * gt);
+        sf += t;
+        t *= 1 / g + 1 / gt;
+        su += t;
+        sw += t * r2;
+      }
+      F[i] = -1.5 * sf, U[i] = su, W[i] = sw;
+    }
+  }
+  // per point: e = beta + F / 2, dE/d rho and dE/d sigma (sigma = |grad rho|^2 of the total density)
+  std::vector<double> vr(N, 0.0), vs(N, 0.0);
+  double E = 0;
+  for (std::ptrdiff_t m = 0; m < M; ++m) {
+    const std::size_t i = idx[m];
+    const double R = rho[i];
+    const double dw0_dr = (0.5 * pi43 * R - 2 * wg[m]) / w0[m];  // rho d omega0 / d rho
+    const double dw0_dg = C * g2[m] / (R * R * R * w0[m]);       // rho d omega0 / d sigma
+    E += rw[m] * (beta + 0.5 * F[m]);
+    vr[i] = beta + F[m] + 1.5 * (U[m] * kap[m] / 6 + W[m] * dw0_dr);
+    vs[i] = 1.5 * W[m] * dw0_dg;
+  }
+  V = over_blocks(xc, nl_bfs, nl_chunk_end, basis.nbf(), ns, threads, [&](int, std::size_t k, double* Vb) {
+    thread_local std::vector<double> aobuf, vrb, gv, Z;
+    const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = nl_bfs[k].size();
+    if (nb == 0) return false;
+    bool any = false;
+    for (std::size_t p = 0; p < np; ++p) any = any || rho[p0 + p] >= kNlRho;
+    if (!any) return false;
+    aobuf.resize(4 * np * nb);
+    bite::ao_values(basis, nl_shells[k], np, &G.xyz[3 * p0], 1, aobuf.data());
+    const Block B{aobuf.data(), np, nb, nl_bfs[k], &G.w[p0], 1};
+    vrb.resize(ns * np), gv.resize(ns * 3 * np);
+    for (int s = 0; s < ns; ++s)
+      for (std::size_t p = 0; p < np; ++p) {
+        vrb[p * ns + s] = vr[p0 + p];
+        for (int c = 0; c < 3; ++c) gv[(s * 3 + c) * np + p] = 2 * vs[p0 + p] * gr[3 * (p0 + p) + c];
+      }
+    potential(B, ns, vrb.data(), gv.data(), nullptr, nullptr, Vb, Z);
+    return true;
+  });
+  return E;
 }
 
 }  // namespace dusk::dft

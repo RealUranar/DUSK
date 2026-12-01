@@ -122,6 +122,9 @@ struct Options {
   double linear_dependence = 1e-7;     ///< overlap eigenvalues below this are projected out (canonical orthogonalisation)
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
+  /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
+  /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
+  int nl_grid_level = 0;
   double memory_mb = 8000;         ///< budget for stored integrals and the RI tensor
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format

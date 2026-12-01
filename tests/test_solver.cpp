@@ -51,6 +51,12 @@ std::string fmt(double x) {
   return b;
 }
 
+std::string fix10(double x) {  // energies in messages: doctest prints a double with 6 digits
+  char b[40];
+  std::snprintf(b, sizeof b, "%.10f", x);
+  return b;
+}
+
 }  // namespace
 
 TEST_CASE("solver: stability analysis on a minimum, also after a DIIS-only run") {
@@ -616,7 +622,7 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   // docs/conventions.md): a third saddle that is reported and not followed (Windows, MKL: eigenvalue -0.42; Linux,
   // MKL, 2026-12-01: -0.493, E = -108.4645005764) or a minimum (Linux, MKL, 2026-11-29: +0.013). Either way it is reported.
   CHECK(std::isfinite(r.lowest_hessian_eigenvalue));
-  MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", r.energy);
+  MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", fix10(r.energy));
   CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.35 Eh)
   // pyscf 2.15.1 (UHF, newton, internal stability followed from 8 starts): lowest solution -108.6643743014 (<S^2> 2.8937);
   // local minima -108.5536859839 (2.7948) and -108.5453106422 (2.8586). No UHF determinant lies below the first.
@@ -634,7 +640,7 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
     CHECK(r2.energy < r.energy - 1e-3);
   }
   MESSAGE("N2 at 2.2 A after a second run(): ", r2.stability_follows, " follows, lowest Hessian eigenvalue ",
-          r2.lowest_hessian_eigenvalue, ", E = ", r2.energy, ", above pyscf's lowest UHF solution by ", r2.energy - e_lowest);
+          r2.lowest_hessian_eigenvalue, ", E = ", fix10(r2.energy), ", above pyscf's lowest UHF solution by ", r2.energy - e_lowest);
 }
 
 TEST_CASE("solver: N2 at 2.2 A, UHF with second order and stability_check, against pyscf's lowest UHF solution") {
@@ -682,8 +688,8 @@ TEST_CASE("slow-solver: TiO triplet, core guess without ADIIS ends on a saddle; 
   CHECK(std::abs(st.energy - e_pyscf) < 1e-7);
   CHECK(std::abs(st.s_squared - 2.09233) < 1e-4);
   if (plain.energy > e_pyscf + 1e-3) CHECK(st.stability_follows >= 1);  // Linux: saddle 0.0716 Eh up, one follow
-  MESSAGE("TiO core guess, ADIIS off: E = ", plain.energy, " (", plain.energy - e_pyscf, " above pyscf); with stability_check ",
-          st.stability_follows, " follows, lowest Hessian eigenvalue ", st.lowest_hessian_eigenvalue, ", E - E(pyscf) = ",
+  MESSAGE("TiO core guess, ADIIS off: E = ", fix10(plain.energy), " (", plain.energy - e_pyscf, " above pyscf); with stability_check ",
+          st.stability_follows, " follows, <S^2> ", st.s_squared, ", lowest Hessian eigenvalue ", st.lowest_hessian_eigenvalue, ", E - E(pyscf) = ",
           st.energy - e_pyscf);
 }
 

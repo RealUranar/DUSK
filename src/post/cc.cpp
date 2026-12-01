@@ -18,12 +18,14 @@
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "post/cc_internal.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
 
 namespace dusk {
 namespace {
 
+using ccdetail::Diis;
 using tn::Tape;
 using tn::Tensor;
 using Vec = std::vector<double>;
@@ -54,13 +56,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int Fmi = ad({{c.foo, 1}, {ei("ie,me->mi", t1, c.fov), 0.5}, {ei("ne,mnie->mi", t1, c.ooov), 1},
                       {ei("inef,mnef->mi", taut, c.oovv), 0.5}});
   const int Fme = ad({{c.fov, 1}, {ei("nf,mnef->me", t1, c.oovv), 1}});
+  const bool ref = tn::reference_kernels;
   const int Wmnij = [&] {
     const int X = ei("je,mnie->mnij", t1, c.ooov);
-    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), 0.25}});
+    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), ref ? 0.25 : 0.5}});
   }();
-  const int Wabef = [&] {
-    const int Y = ei("mb,amef->abef", t1, c.vovv);
-    return ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+  // 1/2 sum_ef tau_ijef W_abef. First version (ref): W_abef as a v^4 intermediate. Now its parts meet tau one by one:
+  // <ab||ef> in one o^2 v^4 dgemm, the t1 part through sum_ef tau_ijef <am||ef> (o^3 v^3), and the tau part is the
+  // same number as the tau part of W_mnij, which therefore counts twice above. Nothing of size v^4 is built or
+  // differentiated.
+  const int ladder = [&] {
+    if (ref) {
+      const int Y = ei("mb,amef->abef", t1, c.vovv);
+      const int Wabef = ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+      return ei("ijef,abef->ijab", tau, Wabef, 0.5);
+    }
+    const int N = ei("mb,amij->ijab", t1, ei("ijef,amef->amij", tau, c.vovv));
+    return ad({{ei("ijef,abef->ijab", tau, c.vvvv), 0.5}, {N, -0.5}, {pm("ijab->ijba", N), 0.5}});
   }();
   const int Wmbej = [&] {
     const int Z = ad({{ei("jf,nb->jnfb", t1, t1), 1}, {t2, 0.5}});
@@ -82,7 +94,7 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int B2 = ad({{B1, 1}, {pm("ijab->ijba", B1), -1}});
   const int C0 = ei("ie,abej->ijab", t1, c.vvvo), D0 = ei("ma,mbij->ijab", t1, c.ovoo);
   r.Om2 = ad({{c.oovv, 1}, {A1, 1}, {pm("ijab->ijba", A1), -1}, {A2, -1}, {pm("ijab->jiab", A2), 1},
-              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ei("ijef,abef->ijab", tau, Wabef), 0.5}, {B2, 1},
+              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ladder, 1}, {B2, 1},
               {C0, 1}, {pm("ijab->jiab", C0), -1}, {D0, -1}, {pm("ijab->ijba", D0), 1}});
 
   r.E = ad({{ei("ia,ia->", c.fov, t1), 1}, {ei("ijab,ijab->", c.oovv, t2), 0.25},
@@ -95,63 +107,6 @@ double max_abs(const Tensor& t) {
   for (double x : t.d) m = std::max(m, std::abs(x));
   return m;
 }
-
-// Pulay DIIS on flat vectors; the error vector is the Jacobi step.
-struct Diis {
-  std::vector<Vec> x, e;
-  Vec next(const Vec& xn, const Vec& en) {
-    x.push_back(xn);
-    e.push_back(en);
-    if (x.size() > 8) x.erase(x.begin()), e.erase(e.begin());
-    while (x.size() >= 2) {
-      const std::size_t n = x.size();
-      std::vector<Vec> B(n + 1, Vec(n + 2, 0.0));  // augmented system [B | rhs]
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-          double s = 0;
-          for (std::size_t k = 0; k < e[i].size(); ++k) s += e[i][k] * e[j][k];
-          B[i][j] = B[j][i] = s;
-        }
-      const double scale = std::max(B[n - 1][n - 1], 1e-300);
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) B[i][j] /= scale;
-      for (std::size_t i = 0; i < n; ++i) B[i][n] = B[n][i] = -1.0;
-      B[n][n + 1] = -1.0;
-      bool ok = true;  // Gaussian elimination with partial pivoting; a tiny pivot means dependent error vectors
-      for (std::size_t col = 0; col <= n && ok; ++col) {
-        std::size_t piv = col;
-        for (std::size_t r = col + 1; r <= n; ++r)
-          if (std::abs(B[r][col]) > std::abs(B[piv][col])) piv = r;
-        if (std::abs(B[piv][col]) < 1e-10) ok = false;
-        else {
-          std::swap(B[col], B[piv]);
-          for (std::size_t r = col + 1; r <= n; ++r) {
-            const double f = B[r][col] / B[col][col];
-            for (std::size_t k = col; k <= n + 1; ++k) B[r][k] -= f * B[col][k];
-          }
-        }
-      }
-      if (ok) {
-        Vec c(n + 1);
-        for (std::size_t r = n + 1; r-- > 0;) {
-          double s = B[r][n + 1];
-          for (std::size_t k = r + 1; k <= n; ++k) s -= B[r][k] * c[k];
-          c[r] = s / B[r][r];
-        }
-        double sum = 0;
-        for (std::size_t i = 0; i < n; ++i) sum += c[i];
-        if (std::isfinite(sum) && std::abs(sum - 1.0) < 1e-8) {
-          Vec out(xn.size(), 0.0);
-          for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * x[i][k];
-          return out;
-        }
-      }
-      x.erase(x.begin()), e.erase(e.begin());  // drop the oldest vector and try again
-    }
-    return xn;
-  }
-};
 
 Vec flat(const Tensor& a, const Tensor& b) {
   Vec v(a.d);
@@ -298,6 +253,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     }
   }
 
+  if (!w.unrestricted && opt.spin_adapted) return cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
   const int nocc[2] = {w.nalpha, w.nbeta};
   struct SO {

@@ -5,8 +5,8 @@
 //   dusk::CCResult r = dusk::cc(scf, hf, {.frozen_core = 1});                            // r.D: CCSD density
 //   dusk::CCResult t = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true});  // t.D: CCSD(T) density
 //
-// One spin-orbital code path (antisymmetrised integrals, standard spin-orbital CCSD equations); a restricted
-// wavefunction is the case of equal alpha and beta orbitals. Correct first, not fast. The Lambda equations and the
+// An unrestricted reference uses the spin-orbital equations (antisymmetrised integrals), a restricted one the
+// closed-shell spin-adapted equations (CCOptions::spin_adapted). Correct first. The Lambda equations and the
 // density are the derivatives of the CCSD Lagrangian, obtained by reverse-mode differentiation of the amplitude
 // equations (src/post/tape.hpp). Integrals are the exact four-centre ones from bite. Atomic units.
 #pragma once
@@ -23,6 +23,9 @@ struct CCOptions {
   double conv_energy = 1e-11;    ///< change of the CCSD correlation energy between two iterations
   double conv_residual = 1e-10;  ///< largest element of the amplitude (and Lambda) residual
   int max_iter = 100;            ///< per equation set (amplitudes, Lambda)
+  /// Restricted reference: closed-shell spin-adapted equations (the default). false: the spin-orbital equations that
+  /// an unrestricted reference always uses, many times slower and larger; kept as the cross-check of the tests.
+  bool spin_adapted = true;
   bool triples = true;           ///< perturbative (T) energy
   bool density = true;           ///< solve the Lambda equations and build the unrelaxed CCSD density
   /// CCResult::D is the unrelaxed CCSD(T) density instead of the CCSD one (needs triples and density). The Lagrangian

@@ -10,9 +10,15 @@
 #include <utility>
 #include <vector>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
 
 namespace dusk::tn {
+
+/// true: einsum, permute and the tape work as they were first written (einsum_reference below, one thread, a copy
+/// per step). For the tests and bench/bench_post.cpp, which compare the two; not thread-safe, set it between calls.
+inline bool reference_kernels = false;
 
 struct Tensor {
   std::vector<std::size_t> dim;
@@ -25,12 +31,29 @@ inline Tensor make(std::vector<std::size_t> dim, double v = 0.0) {
   return Tensor{std::move(dim), std::vector<double>(n, v)};
 }
 
+/// x *= a and y += a x, threaded for large vectors.
+inline void scale(std::vector<double>& x, double a) {
+  if (a == 1.0) return;
+  double* p = x.data();
+  const std::ptrdiff_t n = (std::ptrdiff_t)x.size();
+#pragma omp parallel for schedule(static) if (n >= 262144)
+  for (std::ptrdiff_t i = 0; i < n; ++i) p[i] *= a;
+}
+inline void axpy(double a, const std::vector<double>& x, std::vector<double>& y) {
+  const double* px = x.data();
+  double* py = y.data();
+  const std::ptrdiff_t n = (std::ptrdiff_t)y.size();
+#pragma omp parallel for schedule(static) if (n >= 262144)
+  for (std::ptrdiff_t i = 0; i < n; ++i) py[i] += a * px[i];
+}
+
 /// Result C with axes in the order `to`; `from` labels the axes of A. C(to) = A(from).
-// shortcut: copy-based permutation of the whole tensor, upgrade with blocked transposes when it shows in a profile
+// shortcut: the output is written in order and the input read with strides (threads over the first output axis), upgrade with cache-blocked transposes when it shows in a profile again
 inline Tensor permute(const Tensor& A, const std::string& from, const std::string& to) {
   if (from == to) return A;
+  Timer tm("tn_permute");
   const std::size_t r = from.size();
-  if (to.size() != r) throw std::logic_error("tn::permute: rank mismatch");
+  if (to.size() != r || r > 8) throw std::logic_error("tn::permute: rank mismatch");
   std::vector<std::size_t> stride(r, 1), cs(r), dim(r);
   for (std::size_t k = r; k-- > 1;) stride[k - 1] = stride[k] * A.dim[k];
   for (std::size_t k = 0; k < r; ++k) {
@@ -45,23 +68,46 @@ inline Tensor permute(const Tensor& A, const std::string& from, const std::strin
   const std::size_t n = C.d.size();
   if (n == 0) return C;
   const std::size_t last = dim[r - 1], ls = cs[r - 1];
-  std::vector<std::size_t> idx(r, 0);
-  std::size_t off = 0;
-  for (std::size_t o = 0; o < n; o += last) {
-    for (std::size_t j = 0; j < last; ++j) C.d[o + j] = A.d[off + j * ls];
-    for (std::size_t k = r - 1; k-- > 0;) {
-      off += cs[k];
-      if (++idx[k] < dim[k]) break;
-      off -= cs[k] * dim[k];
-      idx[k] = 0;
+  if (reference_kernels) {
+    std::vector<std::size_t> idx(r, 0);
+    std::size_t off = 0;
+    for (std::size_t o = 0; o < n; o += last) {
+      for (std::size_t j = 0; j < last; ++j) C.d[o + j] = A.d[off + j * ls];
+      for (std::size_t k = r - 1; k-- > 0;) {
+        off += cs[k];
+        if (++idx[k] < dim[k]) break;
+        off -= cs[k] * dim[k];
+        idx[k] = 0;
+      }
+    }
+    return C;
+  }
+  // one slab per value of the first output axis; inside it an odometer over the axes between the first and the last
+  const std::size_t slab = n / dim[0];
+  const double* a = A.d.data();
+  double* c = C.d.data();
+#pragma omp parallel for schedule(static) if (n >= 262144 && dim[0] > 1)
+  for (std::ptrdiff_t s = 0; s < (std::ptrdiff_t)dim[0]; ++s) {
+    std::size_t idx[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    std::size_t off = (std::size_t)s * cs[0];
+    const std::size_t o0 = (std::size_t)s * slab;
+    for (std::size_t o = o0; o < o0 + slab; o += last) {
+      if (ls == 1) std::copy(a + off, a + off + last, c + o);
+      else
+        for (std::size_t j = 0; j < last; ++j) c[o + j] = a[off + j * ls];
+      for (std::size_t k = r - 1; k-- > 1;) {
+        off += cs[k];
+        if (++idx[k] < dim[k]) break;
+        off -= cs[k] * dim[k];
+        idx[k] = 0;
+      }
     }
   }
   return C;
 }
 
-/// alpha * einsum("<a>,<b>-><c>", A, B); with B == nullptr a plain permutation "<a>-><c>". Every label is a free
-/// label of one operand (in the output) or contracted between both; no label is shared by both operands and the output.
-inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, double alpha) {
+/// The first version: both operands and the result are permuted copies, one gemm in between.
+inline Tensor einsum_reference(const std::string& spec, const Tensor& A, const Tensor* B, double alpha) {
   const auto arrow = spec.find("->");
   const std::string sc = spec.substr(arrow + 2);
   Tensor C;
@@ -90,7 +136,11 @@ inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, 
     Matrix Am, Bm;
     Am.rows = m, Am.cols = kk, Am.a = permute(A, sa, fa + k).d;
     Bm.rows = kk, Bm.cols = n, Bm.a = permute(*B, sb, k + fb).d;
-    Matrix Cm = la::gemm(Am, false, Bm, false);
+    Matrix Cm;
+    {
+      Timer tm("tn_gemm");
+      Cm = la::gemm(Am, false, Bm, false);
+    }
     for (char ch : fa) C.dim.push_back(dimof(ch));
     for (char ch : fb) C.dim.push_back(dimof(ch));
     C.d = std::move(Cm.a);
@@ -98,6 +148,88 @@ inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, 
   }
   if (alpha != 1.0)
     for (double& x : C.d) x *= alpha;
+  return C;
+}
+
+/// alpha * einsum("<a>,<b>-><c>", A, B); with B == nullptr a plain permutation "<a>-><c>". Every label is a free
+/// label of one operand (in the output) or contracted between both; no label is shared by both operands and the output.
+/// One dgemm. An operand that already is a matrix [free][contracted] or [contracted][free] goes into it as it is
+/// (transposition flag), the result is written in place when the output order is that of the product; of the two
+/// operand orders and the two orders of the contracted labels the one that copies the fewest elements is taken.
+inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, double alpha) {
+  if (reference_kernels) return einsum_reference(spec, A, B, alpha);
+  const auto arrow = spec.find("->");
+  const std::string sc = spec.substr(arrow + 2);
+  if (!B) {
+    Tensor C = permute(A, spec.substr(0, arrow), sc);
+    scale(C.d, alpha);
+    return C;
+  }
+  const auto comma = spec.find(',');
+  const std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1);
+  std::string fa, fb, ka, kb;  // free labels of A and B, contracted labels in the order of A and of B
+  for (char ch : sa) {
+    const bool inb = sb.find(ch) != std::string::npos, inc = sc.find(ch) != std::string::npos;
+    if (inb && inc) throw std::logic_error("tn::einsum: batch label in " + spec);
+    if (inc) fa += ch;
+    else if (inb) ka += ch;
+    else throw std::logic_error("tn::einsum: summed label in " + spec);
+  }
+  for (char ch : sb)
+    if (sc.find(ch) != std::string::npos) fb += ch;
+    else if (sa.find(ch) == std::string::npos) throw std::logic_error("tn::einsum: summed label in " + spec);
+    else kb += ch;
+  if (fa.size() + fb.size() != sc.size()) throw std::logic_error("tn::einsum: output labels in " + spec);
+  auto dimof = [&](char ch) { const auto p = sa.find(ch); return p != std::string::npos ? A.dim[p] : B->dim[sb.find(ch)]; };
+  auto count = [&](const std::string& s) {
+    std::size_t x = 1;
+    for (char ch : s) x *= dimof(ch);
+    return x;
+  };
+  const std::size_t na = count(fa), nb = count(fb), kk = count(ka);
+  // a plan: rows from X (A, or B if swap), columns from the other operand, contracted labels in the order k
+  struct Plan {
+    bool swap;
+    const std::string* k;
+    std::size_t cost;  // elements copied by permutations
+  };
+  auto cost_of = [&](bool swap, const std::string& k) {
+    const std::string &sx = swap ? sb : sa, &sy = swap ? sa : sb, &fx = swap ? fb : fa, &fy = swap ? fa : fb;
+    std::size_t c = 0;
+    if (sx != fx + k && sx != k + fx) c += (swap ? B->d.size() : A.d.size());
+    if (sy != k + fy && sy != fy + k) c += (swap ? A.d.size() : B->d.size());
+    if (sc != fx + fy) c += na * nb;
+    return c;
+  };
+  Plan best{false, &ka, cost_of(false, ka)};
+  for (const Plan& p : {Plan{false, &kb, 0}, Plan{true, &ka, 0}, Plan{true, &kb, 0}}) {
+    const std::size_t c = cost_of(p.swap, *p.k);
+    if (c < best.cost) best = {p.swap, p.k, c};
+  }
+  const Tensor &X = best.swap ? *B : A, &Y = best.swap ? A : *B;
+  const std::string &sx = best.swap ? sb : sa, &sy = best.swap ? sa : sb, &fx = best.swap ? fb : fa, &fy = best.swap ? fa : fb;
+  const std::string& k = *best.k;
+  const std::size_t m = best.swap ? nb : na, n = best.swap ? na : nb;
+
+  Tensor C;
+  for (char ch : fx) C.dim.push_back(dimof(ch));
+  for (char ch : fy) C.dim.push_back(dimof(ch));
+  C.d.resize(m * n);
+  if (m * n * kk != 0) {
+    Tensor xc, yc;  // permuted copies, where needed
+    const double *px = X.d.data(), *py = Y.d.data();
+    bool tx = false, ty = false;  // stored transposed: X as [k][fx], Y as [fy][k]
+    if (sx == fx + k) tx = false;
+    else if (sx == k + fx) tx = true;
+    else xc = permute(X, sx, fx + k), px = xc.d.data();
+    if (sy == k + fy) ty = false;
+    else if (sy == fy + k) ty = true;
+    else yc = permute(Y, sy, k + fy), py = yc.d.data();
+    Timer tm("tn_gemm");
+    cblas_dgemm(CblasRowMajor, tx ? CblasTrans : CblasNoTrans, ty ? CblasTrans : CblasNoTrans, (int)m, (int)n, (int)kk, alpha, px,
+                (int)(tx ? m : kk), py, (int)(ty ? kk : n), 0.0, C.d.data(), (int)n);
+  }
+  if (sc != fx + fy) C = permute(C, fx + fy, sc);
   return C;
 }
 
@@ -134,10 +266,26 @@ struct Tape {
   }
   int perm(const std::string& spec, int a, double alpha = 1.0) { return ein(spec, a, -1, alpha); }
   int add(std::initializer_list<std::pair<int, double>> terms) {
-    Tensor c = make(v[terms.begin()->first].dim);
-    for (const auto& [var, coef] : terms) {
-      if (v[var].d.size() != c.d.size()) throw std::logic_error("tn::Tape::add: shape mismatch");
-      for (std::size_t i = 0; i < c.d.size(); ++i) c.d[i] += coef * v[var].d[i];
+    Timer tm("tn_add");
+    Tensor c;
+    if (reference_kernels) {
+      c = make(v[terms.begin()->first].dim);
+      for (const auto& [var, coef] : terms) {
+        if (v[var].d.size() != c.d.size()) throw std::logic_error("tn::Tape::add: shape mismatch");
+        for (std::size_t i = 0; i < c.d.size(); ++i) c.d[i] += coef * v[var].d[i];
+      }
+    } else {
+      bool first = true;
+      for (const auto& [var, coef] : terms) {
+        if (first) {
+          c = v[var];  // the first term is copied, not added to zeros
+          scale(c.d, coef);
+          first = false;
+          continue;
+        }
+        if (v[var].d.size() != c.d.size()) throw std::logic_error("tn::Tape::add: shape mismatch");
+        axpy(coef, v[var].d, c.d);
+      }
     }
     const int o = leaf(std::move(c), true);
     ops.push_back({"", -1, -1, o, 1.0, std::vector<std::pair<int, double>>(terms)});
@@ -146,12 +294,14 @@ struct Tape {
 
   /// `out` must be a scalar.
   void backward(int out) {
+    Timer tm("tn_backward");  // its exclusive time: the sums of gradients
     g.assign(v.size(), Tensor{});
     g[out] = make({}, 1.0);
     auto acc = [&](int var, Tensor&& t) {
       if (nograd[var]) return;
       if (g[var].d.empty()) g[var] = std::move(t);
-      else for (std::size_t i = 0; i < t.d.size(); ++i) g[var].d[i] += t.d[i];
+      else if (reference_kernels) for (std::size_t i = 0; i < t.d.size(); ++i) g[var].d[i] += t.d[i];
+      else axpy(1.0, t.d, g[var].d);
     };
     for (std::size_t n = ops.size(); n-- > 0;) {
       const Op& op = ops[n];
@@ -159,9 +309,14 @@ struct Tape {
       const Tensor& go = g[op.out];
       if (!op.terms.empty()) {
         for (const auto& [var, coef] : op.terms) {
-          Tensor t = go;
-          for (double& x : t.d) x *= coef;
-          acc(var, std::move(t));
+          if (reference_kernels) {
+            Tensor t = go;
+            for (double& x : t.d) x *= coef;
+            acc(var, std::move(t));
+          } else if (!nograd[var]) {  // no temporary: the scaled gradient goes straight into g[var]
+            if (g[var].d.empty()) g[var] = go, scale(g[var].d, coef);
+            else axpy(coef, go.d, g[var].d);
+          }
         }
         continue;
       }

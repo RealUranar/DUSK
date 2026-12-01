@@ -1,3 +1,5 @@
+#include <cmath>
+#include <limits>
 #include <thread>
 #include <atomic>
 #include <stdexcept>
@@ -203,4 +205,22 @@ TEST_CASE("unit: lstsq with a NaN in the matrix fails (MKL: dgelss rejects it) a
   const auto x = la::lstsq(B, {1, 2, 1});
   CHECK(std::abs(x[0] - 1) < 1e-12);
   CHECK(std::abs(x[1] - 2) < 1e-12);
+}
+
+TEST_CASE("unit: eigh with a NaN or Inf in the matrix throws, a finite matrix solves") {
+  Matrix A(3, 3);
+  A(0, 0) = 2;
+  A(1, 1) = 3;
+  A(2, 2) = 5;
+  std::vector<double> w;
+  A(0, 1) = A(1, 0) = std::nan("");
+  CHECK_THROWS_AS(la::eigh(A, w), std::runtime_error);
+  A(0, 1) = A(1, 0) = std::numeric_limits<double>::infinity();
+  CHECK_THROWS_AS(la::eigh(A, w), std::runtime_error);
+  A(0, 1) = A(1, 0) = 0;
+  la::eigh(A, w);
+  REQUIRE(w.size() == 3);
+  CHECK(std::abs(w[0] - 2) < 1e-12);
+  CHECK(std::abs(w[1] - 3) < 1e-12);
+  CHECK(std::abs(w[2] - 5) < 1e-12);
 }

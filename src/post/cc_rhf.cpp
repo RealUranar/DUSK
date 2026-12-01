@@ -181,27 +181,15 @@ double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Ten
   return e / 3.0;
 }
 
-}  // namespace
-
-CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
-  const Wavefunction& w = hf.wfn;
-  const std::size_t n = w.nmo, nfc = static_cast<std::size_t>(opt.frozen_core), nocc = static_cast<std::size_t>(w.nalpha);
-  const std::size_t no = nocc - nfc, nv = n - nocc;
-  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
-  const Vec& eps = w.eps[0];
-
-  Tape T;
+// The tape constants from all (pq|rs) over n orbitals (row-major n^4): active occupied orbitals off_o .. off_o+no-1,
+// virtual orbitals off_v .. off_v+nv-1; foo (no x no) and fvv (nv x nv) are the Fock blocks, f_ov is zero.
+Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, std::size_t no, std::size_t off_v, std::size_t nv,
+                      Tensor foo, Tensor fvv) {
   Consts c;
   {
-    Timer tm("cc_integrals");
-    // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
-    Vec g;
-    {
-      g = transform_eri(ao_eri(scf.basis()), scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
-    }
     auto block = [&](const char* types) {  // (pq|rs) with p, q, r, s in the active occupied ('o') or virtual ('v') orbitals
       std::size_t off[4], dim[4];
-      for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? nfc : nocc, dim[k] = types[k] == 'o' ? no : nv;
+      for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? off_o : off_v, dim[k] = types[k] == 'o' ? no : nv;
       Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
       std::size_t idx = 0;
       for (std::size_t p = 0; p < dim[0]; ++p)
@@ -218,9 +206,6 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
       for (std::size_t m = 0; m < X.d.size(); ++m) X.d[m] = 2 * A.d[m] - X.d[m];
       return X;
     };
-    Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
-    for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
-    for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
     c.foo = T.leaf(std::move(foo));
     c.fvv = T.leaf(std::move(fvv));
     c.fov = T.leaf(tn::make({no, nv}));
@@ -239,51 +224,129 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
     c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
     c.vvvv = T.leaf(tn::permute(block("vvvv"), "acbd", "abcd"), false);
   }
-  const std::size_t base = T.v.size();
+  return c;
+}
 
-  Vec D1(no * nv), D2(no * no * nv * nv);
+// Jacobi denominators from the diagonal orbital energies eo (no) and ev (nv).
+void denominators(const Vec& eo, const Vec& ev, Vec& D1, Vec& D2) {
+  const std::size_t no = eo.size(), nv = ev.size();
+  D1.assign(no * nv, 0.0), D2.assign(no * no * nv * nv, 0.0);
   for (std::size_t i = 0; i < no; ++i)
     for (std::size_t a = 0; a < nv; ++a) {
-      D1[i * nv + a] = eps[nfc + i] - eps[nocc + a];
+      D1[i * nv + a] = eo[i] - ev[a];
       for (std::size_t j = 0; j < no; ++j)
-        for (std::size_t b = 0; b < nv; ++b)
-          D2[((i * no + j) * nv + a) * nv + b] = eps[nfc + i] + eps[nfc + j] - eps[nocc + a] - eps[nocc + b];
+        for (std::size_t b = 0; b < nv; ++b) D2[((i * no + j) * nv + a) * nv + b] = eo[i] + eo[j] - ev[a] - ev[b];
     }
+}
+
+struct Amplitudes {
+  Tensor t1, t2;
+  int a1 = 0, a2 = 0;  // their tape variables in the last recorded residual
+  Res out{};
+  double e = 0;
+  int iterations = 0;
+};
+
+// Jacobi + DIIS on the amplitude equations, starting from t1 = 0, t2 = MP2. The tape keeps the last residual.
+Amplitudes solve_amplitudes(Tape& T, const Consts& c, std::size_t base, const Vec& D1, const Vec& D2, std::size_t no,
+                            std::size_t nv, const CCOptions& opt) {
+  Amplitudes r;
+  r.t1 = tn::make({no, nv}), r.t2 = T.v[c.src];
+  Tensor &t1 = r.t1, &t2 = r.t2;
+  for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
+  Timer tm("cc_amplitudes");
+  ccdetail::Diis diis;
+  double eprev = 0;
+  bool ok = false;
+  for (int it = 1; it <= opt.max_iter && !ok; ++it) {
+    T.reset(base);
+    r.a1 = T.leaf(t1), r.a2 = T.leaf(t2);
+    r.out = residual(T, c, r.a1, r.a2);
+    const double e = T.v[r.out.E].d[0];
+    const Tensor &O1 = T.v[r.out.Om1], &O2 = T.v[r.out.Om2];
+    r.iterations = it;
+    r.e = e;
+    if (std::max(max_abs(O1), max_abs(O2)) < opt.conv_residual && std::abs(e - eprev) < opt.conv_energy) {
+      ok = true;
+      break;
+    }
+    eprev = e;
+    Vec x = flat(t1, t2), err(x.size());
+    for (std::size_t m = 0; m < O1.d.size(); ++m) err[m] = O1.d[m] / D1[m];
+    for (std::size_t m = 0; m < O2.d.size(); ++m) err[O1.d.size() + m] = O2.d[m] / D2[m];
+    for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
+    unflat(diis.next(x, err), t1, t2);
+  }
+  if (!ok) throw std::runtime_error("cc: the CCSD amplitude equations did not converge");
+  return r;
+}
+
+}  // namespace
+
+namespace ccdetail {
+
+ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
+                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt) {
+  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  const std::size_t n = no + nv;
+  if (g.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
+    throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
+  Tensor to = tn::make({no, no}), tv = tn::make({nv, nv});
+  to.d = foo.a, tv.d = fvv.a;
+  Vec eo(no), ev(nv);
+  for (std::size_t i = 0; i < no; ++i) eo[i] = foo(i, i);
+  for (std::size_t a = 0; a < nv; ++a) ev[a] = fvv(a, a);
+  Tape T;
+  const Consts c = load_constants(T, g, n, 0, no, no, nv, std::move(to), std::move(tv));
+  const std::size_t base = T.v.size();
+  Vec D1, D2;
+  denominators(eo, ev, D1, D2);
+  Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
+  ClosedShellAmplitudes r;
+  r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
+  r.e = a.e;
+  r.iterations = a.iterations;
+  return r;
+}
+
+}  // namespace ccdetail
+
+CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
+  const Wavefunction& w = hf.wfn;
+  const std::size_t n = w.nmo, nfc = static_cast<std::size_t>(opt.frozen_core), nocc = static_cast<std::size_t>(w.nalpha);
+  const std::size_t no = nocc - nfc, nv = n - nocc;
+  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  const Vec& eps = w.eps[0];
+
+  Tape T;
+  Consts c;
+  {
+    Timer tm("cc_integrals");
+    // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
+    Vec g;
+    {
+      g = transform_eri(ao_eri(scf.basis()), scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
+    }
+    Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
+    for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
+    for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
+    c = load_constants(T, g, n, nfc, no, nocc, nv, std::move(foo), std::move(fvv));
+  }
+  const std::size_t base = T.v.size();
+
+  Vec D1, D2;
+  denominators(Vec(eps.begin() + nfc, eps.begin() + nocc), Vec(eps.begin() + nocc, eps.begin() + n), D1, D2);
 
   CCResult res;
   res.e_hf = hf.energy;
 
   // ---- amplitudes ----
-  Tensor t1 = tn::make({no, nv}), t2 = T.v[c.src];
-  for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
-  int a1 = 0, a2 = 0;
-  Res out{};
-  {
-    Timer tm("cc_amplitudes");
-    ccdetail::Diis diis;
-    double eprev = 0;
-    bool ok = false;
-    for (int it = 1; it <= opt.max_iter && !ok; ++it) {
-      T.reset(base);
-      a1 = T.leaf(t1), a2 = T.leaf(t2);
-      out = residual(T, c, a1, a2);
-      const double e = T.v[out.E].d[0];
-      const Tensor &O1 = T.v[out.Om1], &O2 = T.v[out.Om2];
-      res.iterations = it;
-      res.e_ccsd_corr = e;
-      if (std::max(max_abs(O1), max_abs(O2)) < opt.conv_residual && std::abs(e - eprev) < opt.conv_energy) {
-        ok = true;
-        break;
-      }
-      eprev = e;
-      Vec x = flat(t1, t2), err(x.size());
-      for (std::size_t m = 0; m < O1.d.size(); ++m) err[m] = O1.d[m] / D1[m];
-      for (std::size_t m = 0; m < O2.d.size(); ++m) err[O1.d.size() + m] = O2.d[m] / D2[m];
-      for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
-      unflat(diis.next(x, err), t1, t2);
-    }
-    if (!ok) throw std::runtime_error("cc: the CCSD amplitude equations did not converge");
-  }
+  Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
+  Tensor &t1 = amp.t1, &t2 = amp.t2;
+  const int a1 = amp.a1, a2 = amp.a2;
+  const Res out = amp.out;
+  res.iterations = amp.iterations;
+  res.e_ccsd_corr = amp.e;
   res.e_ccsd = res.e_hf + res.e_ccsd_corr;
   res.e_total = res.e_ccsd;
 

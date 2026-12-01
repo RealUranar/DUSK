@@ -16,6 +16,21 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt);
 
 namespace ccdetail {
 
+struct ClosedShellAmplitudes {
+  std::vector<double> t1;  ///< [i][a]
+  std::vector<double> t2;  ///< [i][j][a][b] (alpha-beta amplitudes)
+  double e = 0;            ///< CCSD correlation energy
+  int iterations = 0;
+};
+
+/// Closed-shell CCSD amplitudes in any orthonormal orbital set (used by the local correlation code, issue #10):
+/// orbitals 0..no-1 active occupied, no..no+nv-1 virtual, g = all (pq|rs) over them (row-major (no+nv)^4), foo and fvv
+/// the Fock blocks (need not be diagonal; their diagonals give the Jacobi denominators), f_ov = 0 (HF orbitals rotated
+/// within the occupied and within the virtual space). Same equations and solver as cc_closed_shell. Uses
+/// conv_energy, conv_residual and max_iter of `opt`; throws like cc().
+ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
+                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt);
+
 // Pulay DIIS on flat vectors; the error vector is the Jacobi step.
 struct Diis {
   using Vec = std::vector<double>;

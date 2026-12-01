@@ -8,8 +8,8 @@ come from the integral library [BITE](https://github.com/RealUranar/BITE), funct
 
 ## Features
 
-- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA, global and range-separated hybrids (any libxc functional
-  without laplacian or VV10 terms).
+- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA (with tau or the laplacian), global and range-separated
+  hybrids, VV10 non-local correlation (wB97X-V, wB97M-V, B97M-V, ...) from libxc's definitions.
 - **Coulomb and exchange**: integral-direct, from stored integrals, or density-fitted (RI-J, RI-K, with a given
   or an automatically generated auxiliary basis).
 - **Effective core potentials**: def2 ECPs for Rb-Rn.

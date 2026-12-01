@@ -176,6 +176,11 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   also the energy components, dipoles, HOMO/LUMO energies and <S^2> against pyscf. r2SCAN agrees with pyscf to
   7e-8 Eh, which answers the r2SCAN question in the occ line below: occ's grid, not DUSK's. NOT verified: SCAN
   (item 10 of the open work).
+- VV10 (2026-12-01, `docs/user-guide.md` section 4, tests "dft: VV10 ..." and "slow-dft: VV10 ..."): water totals
+  of VV10, LC-VV10, wB97X-V, wB97M-V, B97M-V within 2.3e-8 Eh of pyscf (B97M-V 4e-9 on pyscf's (200, 1454)
+  grid), Ar2/def2-TZVP interaction energies within 1.1e-7 Eh (3e-8 on that grid). Laplacian meta-GGAs: E_xc of
+  the HF density against libxc on pyscf's grid, BR89 2e-8 Eh, r2SCAN-L 2.6e-6 and SCAN-L 1.2e-5 (grids of both
+  sides); NOT verified: their SCF energies against another program (pyscf refuses them), open-shell cases.
 
 - Exact-integral HF vs occ: 24 cases (water, CH3, CH3F, ethane, NH3+, alanine; sto-3g to cc-pVTZ) within 1e-7 Eh.
 - Density-fitted HF vs occ (RI-J and RI-K, def2-universal-jkfit): -9e-11 (water), -8e-11 (ethane), -1.4e-9 (alanine).
@@ -244,8 +249,8 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
    instead of the effective charge.
 8. **Not implemented**, with what BITE already offers for it: nuclear gradients (`coulomb_4c_gradient`,
    3-centre and ECP gradients), X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
-   functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
-   part), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
+   double hybrids (not detected: they would run without the MP2 part), `nl_grid_level` in the C API (it uses
+   the default), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
    (`find_package(dusk)`).
 9. **Formerly not verified** (issue #17, checked 2026-12-01 in `tests/test_unverified.cpp` and
    `tests/test_convergence.cpp`, references in `tests/ref/pyscf_unverified.json` from pyscf 2.15.1):

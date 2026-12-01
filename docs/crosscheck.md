@@ -175,6 +175,7 @@ Eh) and not DUSK level 5 (-76.3273727): level 5's 150 radial points are 2.3e-5 E
 4 and 5 agree to 7e-7" only showed that the angular part is converged. r2SCAN does not care (4e-9 between 150 and 400).
 The defaults stay as they are; `Options::grid_radial_points` (0 = from the level) requests more radial points, e.g.
 200 to 300 for SCAN. The reference test's SCAN case stays reported, not asserted.
+
 ## Convergence robustness, issue 18 (2026-12-01, Linux, 2 threads)
 
 **UHF saddle point (stretched water, O-H 2.0 A, 104.5 degrees, def2-SVP).** `Options::stability_check` does handle it.

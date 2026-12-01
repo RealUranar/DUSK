@@ -283,7 +283,7 @@ const double xyz[9] = {0, 0, 0.2226, 0, 1.4276, -0.8904, 0, -1.4276, -0.8904};  
 dusk_scf* s = dusk_create(3, Z, xyz, /*charge*/ 0, /*mult*/ 1, "def2-svp", NULL); /* aux: NULL, "auto" or a name */
 dusk_options o; dusk_options_default(&o); o.method = "pbe";
 dusk_set_options(s, &o);
-dusk_result r; r.struct_size = sizeof r;
+dusk_result r = {0}; r.struct_size = sizeof r;
 if (dusk_run(s, &r) < 0) fprintf(stderr, "%s\n", dusk_last_error());
 printf("E = %.10f\n", r.energy);
 dusk_destroy(s);

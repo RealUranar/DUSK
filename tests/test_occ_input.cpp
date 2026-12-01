@@ -184,6 +184,8 @@ TEST_CASE("input: occ toml - the TOML subset of the reader") {
   CHECK(in.options.integral_threshold == 1e-13);
   CHECK(in.atomic_numbers.size() == 3);
   CHECK(notes.size() == 1);
+  // a UTF-8 byte-order mark (written by editors on Windows) is skipped
+  CHECK(parse("\xEF\xBB\xBFthreads = 3\n" + kWater).options.threads == 3);
   CHECK(parse(kWater + "integral_precision = 1\n").options.integral_threshold == 1.0);  // an integer where a float is read
   CHECK(parse(kWater + "integral_precision = 5e-11").options.integral_threshold == 5e-11);  // no line end at the end
 

@@ -377,7 +377,9 @@ std::vector<EcpTerm> terms(const std::vector<bite::EcpTerm>& in) {
 
 Input build(const std::string& text, const std::string& label, const std::filesystem::path& directory,
             std::vector<std::string>* notes_out) {
-  Document doc = Parser(text, label).parse();
+  // a UTF-8 byte-order mark (written by editors on Windows) is not part of the TOML
+  const std::string_view body = std::string_view(text).starts_with("\xEF\xBB\xBF") ? std::string_view(text).substr(3) : text;
+  Document doc = Parser(body, label).parse();
   Reader r{label, std::move(doc.tables[""]), {}, {}};
 
   // tables: [scf] only

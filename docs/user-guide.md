@@ -85,6 +85,7 @@ Frequently used fields:
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 200 to 300 where level 5 has 150 |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
+| `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1, again if the run does not converge: raise it to 1e-5. Nothing else changes |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 

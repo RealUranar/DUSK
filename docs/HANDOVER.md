@@ -219,6 +219,15 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
    `stability_check`, ends after its two follows on a third saddle on Windows (lowest eigenvalue -0.42) and in a
    minimum on Linux (+0.013); the test "solver: stability analysis follows a saddle point at most twice ..." pins
    only the two follows and the lower energy. Whether the two platforms end at the same energy was not compared.
+   **Measured 2026-12-01 on Linux (issue #20; table in `docs/conventions.md`, `stability_check`):** the TiO value is a
+   saddle point (lowest eigenvalue -0.083), `stability_check` follows it to the ground state, which is pyscf's
+   (-923.0939506922, difference below 1e-10 Eh); nothing changed in the solver. N2: a saddle and a minimum cannot have
+   the same energy, and they do not: the Linux build of 2026-12-01 (BITE e74ca0e) itself ends on the third saddle
+   (-108.4645005764, eigenvalue -0.493) and reaches the +0.013 minimum (-108.5453106422, a pyscf minimum too) only in a
+   second `run()`, 0.0808 Eh lower; pyscf's lowest UHF solution is another 0.1191 Eh down (-108.6643743014) and DUSK
+   reaches it with `second_order = Auto`. Open: the Windows energy was not measured (no Windows toolchain on that PC; the
+   test prints it); whether the -0.42 seen there is the same saddle as Linux's -0.493 (the Davidson stops early on a
+   saddle, the value is an upper bound) is not known. Owner's call, not changed: the limit of two follows per run.
 12. **Grid for heavy elements** (from the BITE session's reading of NoSpherA2 PR 256, FlorianKleemiss/NoSpherA2,
    head bda024a3, 2026-11-30; nothing measured in DUSK): (a) `make_grid` (`src/dft/grid.cpp` 236) has three
    element classes only (Z <= 2, <= 10, heavier), so Na and Hg get the same radial count, Lebedev ladder and

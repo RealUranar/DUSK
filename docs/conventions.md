@@ -92,6 +92,20 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
     warm start; at most two follows per run (`Result::stability_follows`). Within the run's parametrisation: RHF stays RHF,
     a spin-symmetric UHF (alpha = beta, e.g. a singlet from SAD) breaks its symmetry this way. The eigenvalue is reported even when
     Davidson stopped at 40 products (then an upper bound).
+    Each follow is a line search along one eigenvector, so the analysis ends in a stationary point near the start, not
+    necessarily in the lowest solution, and after two follows it may end on a saddle that is reported
+    (`lowest_hessian_eigenvalue` < 0) and not followed. A further `run()` of the same object goes on from there with two
+    follows of its own. Measured 2026-12-01 (issue #20, Linux, MKL, UHF/def2-SVP, pyscf 2.15.1 with its internal
+    stability analysis followed from 8 starts as the reference):
+    N2 at 2.2 A has the stationary points -108.1167004867 (spin-symmetric, eigenvalue -0.84), -108.4645005764 (<S^2> 1.990,
+    saddle, -0.493), -108.5407345819 (2.876, eigenvalue -7e-7), the minima -108.5453106422 (2.859, +0.0128) and
+    -108.5536859839 (2.795, pyscf only), and the lowest solution -108.6643743014 (2.894, +0.587). With
+    `second_order = Off` DUSK ends on the -108.4645 saddle after its two follows and in the -108.5453 minimum after a
+    second `run()`; with a core guess or `broken_symmetry = 30` at -108.5407; with `second_order = Auto` (the default) in
+    the lowest solution after one follow. Where DUSK and pyscf reach the same point the energies agree to 1e-10 Eh.
+    TiO triplet (1.620 A) from a core guess with `adiis = false` and `second_order = Off` converges on a saddle,
+    -923.0223076397 (eigenvalue -0.083); `stability_check` follows it once to -923.0939506922, pyscf's ground state
+    (difference below 1e-10 Eh). The other paths tried (SAD; core guess with ADIIS or with second order) end there directly.
   - `confirm_convergence`: one more iteration after the criteria hold: full Fock build at the converged density, F C = S C eps
     without shift or damping, all criteria judged again (density change = that Roothaan step). It counts as an iteration and the
     iteration callback sees it (`IterationInfo::confirmation`). The returned C and eps are canonical, D is the density of C, and

@@ -3,6 +3,7 @@
 //   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density;  - = none
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
 //            so = cc with the spin-orbital equations also for a restricted reference (CCOptions::spin_adapted = false)
+//            old = so, and the tensor kernels of cc as first written (tn::reference_kernels)
 //   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside
 //   peak_mb  peak resident memory of the process
 // Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
@@ -19,6 +20,7 @@
 #include "dusk/cc.hpp"
 #include "dusk/mp2.hpp"
 #include "dusk/scf.hpp"
+#include "post/tape.hpp"
 
 int main(int argc, char** argv) {
   using namespace dusk;
@@ -29,7 +31,7 @@ int main(int argc, char** argv) {
   try {
     const std::string xyz = argv[1], bas = argv[2], ref = argv[3], method = argv[5], variant = argv[7], flags = argv[8];
     const int mult = std::atoi(argv[4]), nfc = std::atoi(argv[6]);
-    if (variant != "new" && variant != "so") throw std::runtime_error("unknown variant " + variant);
+    if (variant != "new" && variant != "so" && variant != "old") throw std::runtime_error("unknown variant " + variant);
     auto has = [&](char c) { return flags.find(c) != std::string::npos; };
     Options o;
     o.convergence = Convergence::tight();
@@ -42,6 +44,7 @@ int main(int argc, char** argv) {
     SCF scf(mol, basis, o);
     const Result hf = scf.run();
     if (!hf.converged) throw std::runtime_error("SCF not converged");
+    tn::reference_kernels = variant == "old";
     TimerTable tab;
     double wall = 0;
     std::printf("%s %s %s %s nfc=%d %s flags=%s nbf=%zu", xyz.c_str(), bas.c_str(), ref.c_str(), method.c_str(), nfc, variant.c_str(),

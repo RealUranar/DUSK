@@ -357,9 +357,9 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
   const std::size_t n = no + nv;
   if (g.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
     throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
-  const bool want_t = opt.triples && central != nullptr;
+  const bool want_t = opt.triples;
   if (want_t) {
-    if (central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
+    if (central && central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
     for (const Matrix* F : {&foo, &fvv})
       for (std::size_t p = 0; p < F->rows; ++p)
         for (std::size_t q = 0; q < F->cols; ++q)
@@ -377,9 +377,12 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
   denominators(eo, ev, D1, D2);
   Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
   ClosedShellAmplitudes r;
-  if (want_t) {
+  if (want_t && central) {
     Timer tm("cc_triples_central");
     r.e_triples_central = triples_central(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, *central, 0);
+  } else if (want_t) {
+    Timer tm("cc_triples");
+    r.e_triples = triples(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, 0);
   }
   r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
   r.e = a.e;

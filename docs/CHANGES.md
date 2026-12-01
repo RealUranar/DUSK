@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Local correlation, stage 4 (issue #10): density fitting. New `dusk::df_correlation` (`include/dusk/df_corr.hpp`):
+  closed-shell RI-MP2, DF-CCSD and DF-(T) energies on an exact-integral RHF, against pyscf 2.15.1 with the same
+  auxiliary basis file within 2.4e-11 Eh (`tools/gen_df_refs.py`, `tests/ref/df_corr_pyscf.txt`).
+  `LocalCorrelationOptions::aux_basis` fits the local calculation (local fitting domains with `domain_threshold`);
+  zero thresholds reproduce `df_correlation` within 2e-14 Eh. The full-molecule MP2 of `local_correlation` is now the
+  canonical MP2 turned to the localised orbitals (exact, non-iterative; its numbers change at the 1e-13 level).
 - Local correlation, stage 3 (issue #10): per-cluster (T) for `dusk::local_correlation`
   (`LocalCorrelationOptions::triples`, result `e_triples`), partitioned to the central localised orbital; without
   truncation equal to the canonical (T) within 8e-16 Eh. `dusk::cc`'s closed-shell (T) now builds W through a shared

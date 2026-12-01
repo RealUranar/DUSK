@@ -2,7 +2,8 @@
 // One correlation calculation on a tightly converged RHF reference; one line of output (issue #10 size series).
 //   canon   dusk::mp2 + dusk::cc (CCSD; with flag t also (T))
 //   local   dusk::local_correlation with Pipek-Mezey orbitals and CCSD (flag t: also the per-cluster (T))
-//   flags   t = (T);  m = MP2 only (local) / MP2 only (canon);  - = none
+//   flags   t = (T);  m = MP2 only (local) / MP2 only (canon);  d = density fitting with def2-svp-rifit
+//           (canon: dusk::df_correlation, local: LocalCorrelationOptions::aux_basis);  - = none
 //   wall    seconds of the correlation call(s), SCF excluded;  t_<name>  exclusive seconds of the timed sections
 //   peak_mb peak resident memory of the process
 // Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
@@ -12,11 +13,13 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 #include "core/timer.hpp"
 #include "dusk/cc.hpp"
+#include "dusk/df_corr.hpp"
 #include "dusk/local.hpp"
 #include "dusk/mp2.hpp"
 #include "dusk/scf.hpp"
@@ -45,7 +48,14 @@ int main(int argc, char** argv) {
     TimerTable tab;
     std::printf("%s %s nfc=%d %s nbf=%zu nocc=%d", xyz.c_str(), bas.c_str(), nfc, mode.c_str(), basis.nbf(), hf.wfn.nalpha);
     const auto t0 = std::chrono::steady_clock::now();
-    if (mode == "canon") {
+    std::optional<bite::Basis> aux;
+    if (has('d')) aux = load_basis(mol, "def2-svp-rifit");
+    if (mode == "canon" && has('d')) {
+      TimerScope scope(tab);
+      const DFCorrelationResult r = df_correlation(scf, hf, {.aux_basis = &*aux, .frozen_core = nfc, .ccsd = !has('m'), .triples = has('t'),
+                                                             .conv_energy = 1e-10, .conv_residual = 1e-8});
+      std::printf(" df naux=%d e_mp2=%.12f e_ccsd=%.12f e_t=%.12f it=%d", r.naux, r.e_mp2, r.e_ccsd, r.e_triples, r.iterations);
+    } else if (mode == "canon") {
       TimerScope scope(tab);
       const double emp2 = mp2(scf, hf, {.frozen_core = nfc, .relaxed = false}).e_corr;
       std::printf(" e_mp2=%.12f", emp2);
@@ -59,6 +69,7 @@ int main(int argc, char** argv) {
       lo.ccsd = !has('m');
       lo.conv_residual = 1e-8, lo.conv_energy = 1e-10;
       lo.triples = has('t');
+      if (has('d')) lo.aux_basis = &*aux;
       LocalCorrelationResult r;
       {
         TimerScope scope(tab);

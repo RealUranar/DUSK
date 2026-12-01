@@ -301,6 +301,23 @@ with exact integrals only; open shell, DFT and RI references throw `std::invalid
 `ccsd`) adds a (T) per cluster, `r.e_triples` (not MP2-corrected); without truncation it equals the canonical (T). No
 densities.
 
+Density fitting of the correlation integrals (the reference stays an exact-integral RHF):
+
+```cpp
+#include <dusk/df_corr.hpp>
+
+bite::Basis aux = dusk::load_basis(mol, "def2-svp-rifit");
+dusk::DFCorrelationResult d = dusk::df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1, .ccsd = true, .triples = true});
+d.e_mp2;  d.e_ccsd;  d.e_triples;                                  // canonical RI-MP2, DF-CCSD, DF-(T)
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, hf, {.frozen_core = 1, .ccsd = true, .aux_basis = &aux});
+```
+
+`df_correlation` fits every (pq|rs) with the Coulomb metric; with the same auxiliary basis it gives pyscf's DF-MP2 /
+DF-CCSD / DF-(T) (tests: within 3e-11 Eh). Energies only; DF-CCSD still builds all n^4 fitted integrals.
+`LocalCorrelationOptions::aux_basis` fits the full-molecule (ia|jb) and every cluster; with `domain_threshold` a
+cluster is fitted with the auxiliary functions on its domain atoms only. Zero thresholds give `df_correlation`'s
+numbers.
+
 ### Atomic charges without an SCF (EEQ)
 
 ```cpp

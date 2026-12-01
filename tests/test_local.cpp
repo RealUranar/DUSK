@@ -11,6 +11,7 @@
 
 #include "common.hpp"
 #include "dusk/cc.hpp"
+#include "dusk/df_corr.hpp"
 #include "dusk/local.hpp"
 #include "dusk/mp2.hpp"
 
@@ -246,6 +247,60 @@ TEST_CASE("slow-local: per-cluster (T), water dimer") {
                 100 * (r.e_ccsd_corrected + r.e_triples) / (ref.e_ccsd_corr + ref.e_triples),
                 r.e_ccsd_corrected + r.e_triples - ref.e_ccsd_corr - ref.e_triples);
   }
+}
+
+// Stage 4: density fitting. First the canonical fitted energies against pyscf 2.15.1 with the same auxiliary basis file
+// (tools/gen_df_refs.py -> tests/ref/df_corr_pyscf.txt), then the local ones against them at zero thresholds.
+namespace {
+struct PyscfDF {
+  int naux;
+  double e_hf, dfmp2, dfccsd, dft, mp2, ccsd;
+};
+// pyscf 2.15.1 (tools/gen_df_refs.py -> tests/ref/df_corr_pyscf.txt, 2026-12-01): naux, E_HF, DF-MP2, DF-CCSD, DF-(T),
+// exact MP2, exact CCSD (correlation energies; def2-SVP, aux data/basis/def2-svp-rifit.gbs)
+constexpr PyscfDF kDFWater{76, -75.960969833602, -0.201099986076, -0.210858717429, -0.002988762050, -0.201183882774, -0.210786910000};
+constexpr PyscfDF kDFDimer{152, -151.931125123030, -0.404834493146, -0.423553350941, -0.006307270249, -0.404986638277, -0.423398893180};
+
+constexpr double kPyscfDFTol = 1e-8;  // Eh, fitted correlation energies DUSK - pyscf (tolerance fixed before the run)
+
+void check_df(const char* xyz, int nfc, const PyscfDF& ref, bool local_too, const char* label) {
+  const Molecule mol = from_file(xyz);
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const bite::Basis aux = load_basis(mol, "def2-svp-rifit");
+  const DFCorrelationResult d = df_correlation(
+      scf, hf, {.aux_basis = &aux, .frozen_core = nfc, .ccsd = true, .triples = true, .conv_energy = 1e-13, .conv_residual = 1e-11});
+  std::printf("local PRINT df %s: naux %d (pyscf %d); E_HF %.2e; DF-MP2 %.14f (pyscf %.2e, minus exact MP2 %.2e); DF-CCSD %.2e; "
+              "DF-(T) %.2e (DUSK - pyscf)\n",
+              label, d.naux, ref.naux, hf.energy - ref.e_hf, d.e_mp2, d.e_mp2 - ref.dfmp2, d.e_mp2 - ref.mp2, d.e_ccsd - ref.dfccsd,
+              d.e_triples - ref.dft);
+  CHECK(d.naux == ref.naux);
+  CHECK(std::abs(d.e_mp2 - ref.dfmp2) < kPyscfDFTol);
+  CHECK(std::abs(d.e_ccsd - ref.dfccsd) < kPyscfDFTol);
+  CHECK(std::abs(d.e_triples - ref.dft) < kPyscfDFTol);
+  if (!local_too) return;
+  for (double dom : {0.0, 1e-30}) {
+    const LocalCorrelationResult r = local_correlation(
+        scf, hf, {.frozen_core = nfc, .lno_threshold = 0, .domain_threshold = dom, .ccsd = true, .triples = true, .aux_basis = &aux,
+                  .conv_residual = 1e-11, .conv_energy = 1e-13});
+    std::printf("local PRINT df anchor %s domain %.0e: MP2 full %.2e, MP2 %.2e, CCSD %.2e, (T) %.2e (local - canonical fitted)\n", label,
+                dom, r.e_mp2_full - d.e_mp2, r.e_mp2 - d.e_mp2, r.e_ccsd - d.e_ccsd, r.e_triples - d.e_triples);
+    for (int n : r.n_aux) CHECK(n == d.naux);
+    CHECK(std::abs(r.e_mp2_full - d.e_mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_mp2 - d.e_mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_ccsd - d.e_ccsd) < kAnchorTol);
+    CHECK(std::abs(r.e_triples - d.e_triples) < kAnchorTol);
+  }
+}
+}  // namespace
+
+TEST_CASE("local: density-fitted MP2 / CCSD / (T) match pyscf and the local ones reproduce them, water") {
+  check_df("water.xyz", 1, kDFWater, true, "water");
+}
+
+TEST_CASE("slow-local: density-fitted correlation, water dimer") {
+  check_df("water_dimer.xyz", 2, kDFDimer, true, "water dimer");
 }
 
 TEST_CASE("local: unsupported references are refused") {

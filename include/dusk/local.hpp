@@ -18,6 +18,9 @@
 // no distant-pair prescreening). Not a production method yet.
 // Stage 3: (T) per cluster (`triples`), partitioned to the central orbital like the CCSD energy (src/post/cc_rhf.cpp,
 // triples_central).
+// Stage 4: density fitting (`aux_basis`) of the full-molecule (ia|jb) and of every cluster, with local fitting domains;
+// the full-molecule MP2 is now the canonical MP2 turned to the localised orbitals (no iterations, no nbf^4 tensor
+// with aux_basis).
 // References: Foster, Boys, Rev. Mod. Phys. 32, 300 (1960); Pipek, Mezey, J. Chem. Phys. 90, 4916 (1989);
 // Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986) (local MP2 equations in non-canonical occupied orbitals);
 // Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002) and Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009)
@@ -85,15 +88,21 @@ struct LocalCorrelationOptions {
   /// semicanonical orbitals with its first occupied index turned back to the localised orbital i, so that the cluster
   /// energies add up to the canonical (T) when no cluster is truncated.
   bool triples = false;
-  double conv_residual = 1e-10; ///< largest residual element (local MP2 and CCSD)
+  /// Density fitting of every two-electron integral (stage 4; not owned, e.g. load_basis(mol, "def2-svp-rifit")):
+  /// the full-molecule (ia|jb) and the cluster integrals, with a domain the auxiliary functions of the domain atoms
+  /// only. Zero thresholds then give the canonical density-fitted energies of dusk::df_correlation. nullptr: exact
+  /// four-index integrals.
+  const bite::Basis* aux_basis = nullptr;
+  double conv_residual = 1e-10; ///< largest residual element of the cluster CCSD
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations
   int max_iter = 200;
 };
 
 struct LocalCorrelationResult {
   double e_hf = 0;
-  /// MP2 in the localised occupied / full canonical virtual basis (iterative local MP2, all pairs): equal to
-  /// canonical MP2 to the convergence of the iterations. The LNOs are built from these amplitudes.
+  /// MP2 in the localised occupied / full canonical virtual basis (the canonical amplitudes turned to the localised
+  /// orbitals = the local MP2 solution for all pairs): equal to canonical (or, with aux_basis, density-fitted) MP2.
+  /// The pair energies and the LNOs are built from these amplitudes.
   double e_mp2_full = 0;
   double e_mp2 = 0;             ///< sum_i E_i(MP2) in the cluster spaces (the same spaces as the CCSD)
   double e_ccsd = 0;            ///< sum_i E_i(CCSD) in the cluster spaces (0 unless LocalCorrelationOptions::ccsd)
@@ -106,6 +115,7 @@ struct LocalCorrelationResult {
   /// Basis functions and atoms of each cluster's integrals: the full basis without a domain, 0 for a cluster whose
   /// MP2 was taken from the full-molecule integrals (MP2 only, domain_threshold <= 0).
   std::vector<int> n_bf, n_atoms;
+  std::vector<int> n_aux;                     ///< auxiliary functions of each cluster's fit (0 without aux_basis)
   Matrix pair_energies;                       ///< e_ij of the full local MP2 (nact x nact; E_i = sum_j e_ij)
   int nvir = 0;
   LocalizedOrbitals orbitals;

@@ -1,12 +1,14 @@
-// Closed-shell local MP2 / CCSD with local natural orbitals, cluster-in-molecule style (issue #10, stages 1-2).
+// Closed-shell local MP2 / CCSD / (T) with local natural orbitals, cluster-in-molecule style (issue #10, stages 1-4).
 // The scheme and the references are at the top of include/dusk/local.hpp; the staged plan is in docs/HANDOVER.md.
 //
 // Indices: i, j, k, l localised active occupied orbitals (o); a, b, c virtual orbitals (canonical or, inside the space
 // of one localised orbital, semicanonical LNOs). K[i][a][j][b] = (ia|jb), amplitudes T[i][j][a][b] (alpha-beta).
-// Local MP2 (Pulay, Saebo 1986) with occupied Fock matrix F (not diagonal for localised orbitals) and diagonal virtual
-// energies e_a:   R_ijab = K_iajb + (e_a + e_b) T_ijab - sum_k (F_ik T_kjab + F_kj T_ikab) = 0,
-// solved by Jacobi steps T += R / (F_ii + F_jj - e_a - e_b) with DIIS.  e_ij = sum_ab K_iajb (2 T_ijab - T_ijba),
-// E_i = sum_j e_ij.
+// Full-molecule MP2 in the localised occupied orbitals (full_lmp2): the canonical amplitudes turned to the localised
+// orbitals, which is the solution of the local MP2 equations of Pulay, Saebo (1986) for all pairs and the full virtual
+// space.  e_ij = sum_ab K_iajb (2 T_ijab - T_ijba), E_i = sum_j e_ij.
+// Density fitting (stage 4, aux_basis): (pq|rs) = sum_P B_pq^P B_rs^P (src/post/df_ints.hpp) for the full-molecule
+// (ia|jb) and for every cluster; with a domain the cluster is fitted with the auxiliary functions on its domain atoms
+// only (local fitting domain, metric of that subset).
 // Virtual density of orbital i, from its strong pairs: D(i) = sum_{j strong} sym(T^ij^T X^ij + T^ij X^ij^T), T^ij the
 // v x v matrix [a][b], X^ij = 2 T^ij - T^ij^T. Summed over i with all pairs it is the spin-summed MP2 virtual density
 // (pyscf's rmp2 make_rdm1 vv block).
@@ -36,6 +38,7 @@
 #include "core/timer.hpp"
 #include "dusk/local.hpp"
 #include "post/cc_internal.hpp"
+#include "post/df_ints.hpp"
 #include "post/mo_integrals.hpp"
 
 namespace dusk {
@@ -45,58 +48,59 @@ using Vec = std::vector<double>;
 using Idx = std::vector<std::size_t>;
 
 struct Lmp2 {
+  Vec K;     // [i][a][j][b] = (ia|jb), localised occupied
   Vec T;     // [i][j][a][b]
   Matrix e;  // e_ij
 };
 
-// Local MP2 amplitudes for integrals K [i][a][j][b] (o, v), occupied Fock F (o x o), virtual energies ev (v).
-Lmp2 solve_lmp2(const Vec& K, const Matrix& F, const Vec& ev, const LocalCorrelationOptions& opt) {
-  const std::size_t o = F.rows, v = ev.size(), vv = v * v;
-  auto kidx = [&](std::size_t i, std::size_t a, std::size_t j, std::size_t b) { return ((i * v + a) * o + j) * v + b; };
-  auto tidx = [&](std::size_t i, std::size_t j, std::size_t a, std::size_t b) { return ((i * o + j) * v + a) * v + b; };
-  Vec Dn(o * o * vv);
-  for (std::size_t i = 0; i < o; ++i)
-    for (std::size_t j = 0; j < o; ++j)
-      for (std::size_t a = 0; a < v; ++a)
-        for (std::size_t b = 0; b < v; ++b) Dn[tidx(i, j, a, b)] = F(i, i) + F(j, j) - ev[a] - ev[b];
+// X [p][rest] (p = 0..o-1, rest = X.size() / o) -> sum_k U_kp X [k][rest]
+void rotate_first(Vec& X, const Matrix& U) {
+  const std::size_t o = U.rows;
+  Matrix M;
+  M.rows = o, M.cols = X.size() / o, M.a = std::move(X);
+  X = std::move(la::gemm(U, true, M, false).a);
+}
+// X [outer][q][inner] with q = 0..o-1: q -> sum_l U_lq X [outer][l][inner]
+void rotate_middle(Vec& X, const Matrix& U, std::size_t inner) {
+  const std::size_t o = U.rows, outer = X.size() / (o * inner);
+  Matrix blk(o, inner);
+  for (std::size_t r = 0; r < outer; ++r) {
+    double* x = &X[r * o * inner];
+    std::copy(x, x + o * inner, blk.a.begin());
+    const Matrix y = la::gemm(U, true, blk, false);
+    std::copy(y.a.begin(), y.a.end(), x);
+  }
+}
+
+// MP2 of the whole molecule in the localised occupied orbitals. With every pair and the full canonical virtual space
+// the local MP2 equations (Pulay, Saebo 1986; stages 1-3 solved them iteratively) have the canonical MP2 amplitudes,
+// turned to the localised occupied orbitals, as their solution: T_ij = sum_kl U_ki U_lj T_kl(canonical). That is what
+// is computed here (non-iterative, exact). Kc [k][a][l][b] in the canonical active occupied orbitals (eo), virtual ev;
+// L = C_canonical U.
+Lmp2 full_lmp2(Vec Kc, const Vec& eo, const Vec& ev, const Matrix& U) {
+  Timer tm("local_mp2_full");
+  const std::size_t o = eo.size(), v = ev.size(), vv = v * v;
   Lmp2 r;
   r.T.assign(o * o * vv, 0.0);
-  for (std::size_t i = 0; i < o; ++i)
-    for (std::size_t j = 0; j < o; ++j)
+  for (std::size_t k = 0; k < o; ++k)
+    for (std::size_t l = 0; l < o; ++l)
       for (std::size_t a = 0; a < v; ++a)
-        for (std::size_t b = 0; b < v; ++b) r.T[tidx(i, j, a, b)] = K[kidx(i, a, j, b)] / Dn[tidx(i, j, a, b)];
-  ccdetail::Diis diis;
-  Vec R(r.T.size());
-  bool ok = false;
-  for (int it = 1; it <= opt.max_iter; ++it) {
-    double rmax = 0;
-    for (std::size_t i = 0; i < o; ++i)
-      for (std::size_t j = 0; j < o; ++j) {
-        double* Rij = &R[tidx(i, j, 0, 0)];
-        for (std::size_t a = 0; a < v; ++a)
-          for (std::size_t b = 0; b < v; ++b) Rij[a * v + b] = K[kidx(i, a, j, b)] + (ev[a] + ev[b]) * r.T[tidx(i, j, a, b)];
-        for (std::size_t k = 0; k < o; ++k) {
-          const double fik = F(i, k), fkj = F(k, j);
-          const double* Tkj = &r.T[tidx(k, j, 0, 0)];
-          const double* Tik = &r.T[tidx(i, k, 0, 0)];
-          for (std::size_t ab = 0; ab < vv; ++ab) Rij[ab] -= fik * Tkj[ab] + fkj * Tik[ab];
-        }
-        for (std::size_t ab = 0; ab < vv; ++ab) rmax = std::max(rmax, std::abs(Rij[ab]));
-      }
-    if (rmax < opt.conv_residual) {
-      ok = true;
-      break;
-    }
-    Vec x = r.T, err(R.size());
-    for (std::size_t m = 0; m < R.size(); ++m) err[m] = R[m] / Dn[m], x[m] += err[m];
-    r.T = diis.next(x, err);
-  }
-  if (!ok) throw std::runtime_error("local_correlation: the local MP2 equations did not converge");
+        for (std::size_t b = 0; b < v; ++b)
+          r.T[((k * o + l) * v + a) * v + b] = Kc[((k * v + a) * o + l) * v + b] / (eo[k] + eo[l] - ev[a] - ev[b]);
+  rotate_first(r.T, U);
+  rotate_middle(r.T, U, vv);
+  rotate_first(Kc, U);
+  rotate_middle(Kc, U, v);
+  r.K = std::move(Kc);
   r.e = Matrix(o, o);
   for (std::size_t i = 0; i < o; ++i)
-    for (std::size_t j = 0; j < o; ++j)
+    for (std::size_t j = 0; j < o; ++j) {
+      double s = 0;
       for (std::size_t a = 0; a < v; ++a)
-        for (std::size_t b = 0; b < v; ++b) r.e(i, j) += K[kidx(i, a, j, b)] * (2 * r.T[tidx(i, j, a, b)] - r.T[tidx(i, j, b, a)]);
+        for (std::size_t b = 0; b < v; ++b)
+          s += r.K[((i * v + a) * o + j) * v + b] * (2 * r.T[((i * o + j) * v + a) * v + b] - r.T[((i * o + j) * v + b) * v + a]);
+      r.e(i, j) = s;
+    }
   return r;
 }
 
@@ -179,7 +183,17 @@ struct ClusterBasis {
   Matrix Co, Cv;     // nb x no, nb x nv: orthonormal, not yet semicanonical
   Matrix foo, fvv;   // Fock blocks over Co and Cv
   int natoms = 0;
+  std::vector<bool> atoms_in;  // domain atoms (empty: no domain, all atoms)
 };
+
+// The shells of `basis` on the atoms marked in `in` (shell_atom: atom of each shell), in their original order.
+bite::Basis subset_basis(const bite::Basis& basis, const std::vector<int>& shell_atom, const std::vector<bool>& in) {
+  std::vector<bite::Shell> shells;
+  const auto input = basis.input_shells();
+  for (std::size_t s = 0; s < basis.nshell(); ++s)
+    if (in[shell_atom[s]]) shells.push_back(input[s]);
+  return bite::Basis(std::move(shells), basis.angular(), basis.normalization());
+}
 
 // Domain of the cluster orbitals Co (localised occupied of the cluster) and Cv (its LNOs), see the top of the file.
 ClusterBasis project_to_domain(const SCF& scf, const Matrix& Fao, const std::vector<int>& shell_atom, const Matrix& Co,
@@ -204,19 +218,17 @@ ClusterBasis project_to_domain(const SCF& scf, const Matrix& Fao, const std::vec
     }
   }
   std::vector<bool> in(natom);
-  ClusterBasis cb{full, {}, {}, {}, {}, 0};
+  ClusterBasis cb{full, {}, {}, {}, {}, 0, {}};
   for (std::size_t A = 0; A < natom; ++A)
     if ((in[A] = qmax[A] >= threshold)) ++cb.natoms;
-  std::vector<bite::Shell> shells;
   Idx d;
-  const auto input = full.input_shells();
   for (std::size_t s = 0; s < full.nshell(); ++s)
     if (in[shell_atom[s]]) {
-      shells.push_back(input[s]);
       const bite::ShellView sh = full.shell(s);
       for (int f = 0; f < sh.nfunc; ++f) d.push_back(sh.offset + f);
     }
-  cb.basis = bite::Basis(std::move(shells), full.angular(), full.normalization());
+  cb.basis = subset_basis(full, shell_atom, in);
+  cb.atoms_in = in;
   if (cb.basis.nbf() != d.size()) throw std::logic_error("local_correlation: domain basis size mismatch");
   Idx all(nbf);
   for (std::size_t m = 0; m < nbf; ++m) all[m] = m;
@@ -298,20 +310,34 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     for (std::size_t j = 0; j < o; ++j)
       for (std::size_t k = 0; k < o; ++k) Focc(i, j) += U(k, i) * w.eps[0][nfc + k] * U(k, j);
 
-  // shortcut: the full-molecule AO integrals (nbf^4) are held once for (ia|jb), upgrade with local density fitting (stage 4)
-  const Vec K = transform_eri(ao_eri(scf.basis()), nbf, CL, CV, CL, CV);
-  const Lmp2 full = [&] {
-    Timer tm("local_mp2_full");
-    return solve_lmp2(K, Focc, ev, opt);
-  }();
+  // (ka|lb) over the canonical active occupied orbitals: fitted, or from the full-molecule AO integrals
+  const Matrix CO = columns(w.C[0], nfc, o);
+  const Vec eoc(w.eps[0].begin() + nfc, w.eps[0].begin() + nocc);
+  const bite::Basis* aux = opt.aux_basis;
+  const Matrix Jm12 = aux ? df_metric_inv_sqrt(*aux) : Matrix();
+  Vec Kcan;
+  if (aux) {
+    const Vec B = df_b_tensor(scf.basis(), *aux, CO, CV, Jm12);  // [k][a][P]
+    const std::size_t naux = aux->nbf();
+    Matrix M;
+    M.rows = o * v, M.cols = naux, M.a = B;
+    Kcan = std::move(la::gemm(M, false, M, true).a);
+  } else {
+    // shortcut: the full-molecule AO integrals (nbf^4) are held once for (ia|jb); aux_basis avoids them
+    Kcan = transform_eri(ao_eri(scf.basis()), nbf, CO, CV, CO, CV);
+  }
+  const Lmp2 full = full_lmp2(std::move(Kcan), eoc, ev, U);
+  const Vec& K = full.K;
   res.pair_energies = full.e;
   for (double e : full.e.a) res.e_mp2_full += e;
 
   const bool domains = opt.domain_threshold > 0;
   const bool cluster_integrals = opt.ccsd || domains;
   const std::vector<int> shell_atom = domains ? shell_atoms(scf.basis(), scf.molecule()) : std::vector<int>{};
+  const std::vector<int> aux_atom = domains && aux ? shell_atoms(*aux, scf.molecule()) : std::vector<int>{};
 
   res.e_mp2_lmo.assign(o, 0.0), res.n_lno.assign(o, 0), res.n_occ.assign(o, 0), res.n_bf.assign(o, 0), res.n_atoms.assign(o, 0);
+  res.n_aux.assign(o, 0);
   if (opt.ccsd) res.e_ccsd_lmo.assign(o, 0.0);
   if (opt.triples) res.e_triples_lmo.assign(o, 0.0);
   for (std::size_t i = 0; i < o; ++i) {
@@ -374,7 +400,7 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     } else {
       const Matrix Co = pick_columns(CL, S), Cv = la::gemm(CV, false, Q, false);
       ClusterBasis cb = domains ? project_to_domain(scf, w.F[0], shell_atom, Co, Cv, opt.domain_threshold)
-                                : ClusterBasis{scf.basis(), Co, Cv, sub_matrix(Focc, S, S), Fq, static_cast<int>(scf.molecule().atoms.size())};
+                                : ClusterBasis{scf.basis(), Co, Cv, sub_matrix(Focc, S, S), Fq, static_cast<int>(scf.molecule().atoms.size()), {}};
       m = cb.Cv.cols;  // the domain projection may drop near-dependent virtual directions
       res.n_lno[i] = static_cast<int>(m);
       if (m == 0) continue;
@@ -389,7 +415,15 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
         for (std::size_t k = 0; k < no; ++k) Cc(r, k) = Cso(r, k);
         for (std::size_t a = 0; a < m; ++a) Cc(r, no + a) = Csv(r, a);
       }
-      g = transform_eri(ao_eri(cb.basis), nb, Cc, Cc, Cc, Cc);
+      if (aux) {
+        // local fitting domain: the auxiliary functions on the atoms of the cluster's domain (all without a domain)
+        const bite::Basis sub_aux = domains ? subset_basis(*aux, aux_atom, cb.atoms_in) : *aux;
+        const Matrix Jd = domains ? df_metric_inv_sqrt(sub_aux) : Jm12;
+        res.n_aux[i] = static_cast<int>(sub_aux.nbf());
+        g = df_four_index(df_b_tensor(cb.basis, sub_aux, Cc, Cc, Jd), nc, sub_aux.nbf());
+      } else {
+        g = transform_eri(ao_eri(cb.basis), nb, Cc, Cc, Cc, Cc);
+      }
       Kc.assign(no * m * no * m, 0.0);
       for (std::size_t k = 0; k < no; ++k)
         for (std::size_t a = 0; a < m; ++a)

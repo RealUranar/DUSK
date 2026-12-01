@@ -107,12 +107,15 @@ elseif(DUSK_WITH_LIBXC)
   set(_shared ${BUILD_SHARED_LIBS})
   set(BUILD_SHARED_LIBS OFF)                         # libxc is always a static archive, linked into DUSK
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)            # in case DUSK is shared
-  set(_skip_install ${CMAKE_SKIP_INSTALL_RULES})
-  set(CMAKE_SKIP_INSTALL_RULES ON)                   # libxc's own install rules stay out of ours (xc goes into dusk's export set)
-  FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz")
+  # EXCLUDE_FROM_ALL (CMake 3.28): libxc's own install rules stay out, xc goes into dusk's export set. With an older CMake
+  # `cmake --install` also installs libxc's own files (headers, Libxc package): harmless.
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz" EXCLUDE_FROM_ALL)
+  else()
+    FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz")
+  endif()
   FetchContent_MakeAvailable(libxc)
   set(BUILD_SHARED_LIBS ${_shared})
-  set(CMAKE_SKIP_INSTALL_RULES ${_skip_install})
   # BUILD_INTERFACE: the in-tree tests include xc.h; an installed DUSK needs no libxc headers
   target_include_directories(dusk PUBLIC "$<BUILD_INTERFACE:${libxc_SOURCE_DIR}/src;${libxc_BINARY_DIR}/src;${libxc_BINARY_DIR}>")  # not on xc: its install export rejects source-tree paths
   if(DUSK_SHARED)

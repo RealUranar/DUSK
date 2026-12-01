@@ -1,4 +1,5 @@
-// dusk - coupled cluster on a converged RHF or UHF wavefunction: CCSD, (T), the unrelaxed CCSD and CCSD(T) densities.
+// dusk - coupled cluster on a converged RHF or UHF wavefunction: CCSD, (T), the unrelaxed CCSD and CCSD(T) densities,
+// and their orbital-relaxed counterparts (CCOptions::relaxed_density).
 //
 //   dusk::SCF scf(mol, basis);
 //   dusk::Result hf = scf.run();
@@ -39,6 +40,17 @@ struct CCOptions {
   /// d e_total / dx at x = 0 are Tr(D V) with the unrelaxed CCSD and CCSD(T) density: the finite-difference check
   /// of those densities. nullptr: none.
   const Matrix* frozen_orbital_perturbation = nullptr;
+  /// Also build CCResult::D_relaxed, the orbital-relaxed density: Tr(D_relaxed V) is the derivative of the energy for
+  /// a real one-electron perturbation x V that is in the Hamiltonian BEFORE the SCF, so that the Hartree-Fock orbitals
+  /// respond (an electric field through the SCF). Of e_ccsd, or of e_total = CCSD(T) with triples_density. Needs
+  /// density; cannot be combined with frozen_orbital_perturbation. On top of the unrelaxed density: the derivative of
+  /// the Lagrangian with respect to the integrals (two-particle density, one more reverse pass, plus the (T) terms),
+  /// the orbital gradient from it, and one Z-vector (CPHF) solve. With a frozen core the core-active rotations are
+  /// included; for CCSD(T) also the occupied-occupied and virtual-virtual ones, because the (T) energy is defined in
+  /// canonical orbitals. Throws std::runtime_error for CCSD(T) if two orbitals of one spin are degenerate (within
+  /// 1e-6 Eh) and the (T) energy is not stationary for their rotation (a degeneracy that symmetry does not make
+  /// harmless), and if the Z-vector equations do not converge.
+  bool relaxed_density = false;
 };
 
 struct CCResult {
@@ -53,11 +65,15 @@ struct CCResult {
   /// Empty unless CCOptions::density. Orbitals are frozen: this is the unrelaxed density, no orbital response.
   /// The CCSD density, or the CCSD(T) density with CCOptions::triples_density.
   std::array<Matrix, 2> D;
+  /// Orbital-relaxed AO spin densities (same layout as D), empty unless CCOptions::relaxed_density: of CCSD, or of
+  /// CCSD(T) with CCOptions::triples_density. Its dipole is the finite-field derivative of the energy; D's is not.
+  std::array<Matrix, 2> D_relaxed;
 };
 
 /// `hf` must come from `scf.run()` with method "hf", Restricted or Unrestricted reference and exact (not RI)
 /// Coulomb/exchange. Throws std::invalid_argument otherwise (also for triples_density without triples and density, or
-/// a frozen_orbital_perturbation of the wrong size or not symmetric), std::runtime_error if the amplitude or Lambda
+/// a frozen_orbital_perturbation of the wrong size or not symmetric, relaxed_density without density or together with
+/// frozen_orbital_perturbation), std::runtime_error if the amplitude or Lambda
 /// equations do not converge within max_iter. The reference is the canonical HF orbitals, so a frozen core is the
 /// lowest orbitals by energy.
 CCResult cc(SCF& scf, const Result& hf, const CCOptions& options = {});

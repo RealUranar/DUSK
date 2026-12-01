@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
 
@@ -168,6 +169,9 @@ void unflat(const Vec& v, Tensor& a, Tensor& b) {
 struct TriplesGrad {
   Tensor t1, t2, fov;
   Vec eo, ev;
+  // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks
+  bool ints = false;
+  Tensor gvovv, govoo, goovv;
 };
 
 // (T): E = 1/36 sum t_c D (t_c + t_d) over all ijkabc = 1/6 sum over i<j<k and all abc = 1/6 sum C (C + V) / d with
@@ -197,6 +201,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   if (grad) {
     grad->t1 = tn::make(t1.dim), grad->t2 = tn::make(t2.dim), grad->fov = tn::make(t1.dim);
     grad->eo.assign(o, 0.0), grad->ev.assign(v, 0.0);
+    if (grad->ints) grad->gvovv = tn::make(gvovv.dim), grad->govoo = tn::make(govoo.dim), grad->goovv = tn::make(goovv.dim);
   }
   // P(a/bc) h = h(abc) - h(bac) - h(cba), added into `out` with weight w
   auto pabc = [&](const Vec& h, Vec& out, double w) {
@@ -266,6 +271,18 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
             grad->t1.d[x * v + a] += w * s1;
             grad->fov.d[x * v + a] += w * sf;
           }
+          if (grad->ints) {  // the same terms differentiated with respect to <ex||bc>, <ma||yz> and <yz||bc>
+            Matrix Tyz(v, v);
+            std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
+            const Matrix A2 = la::gemm(Tyz, true, Xm, false);    // [e][bc]: sum_a t_yz^ae X_abc
+            const Matrix B2 = la::gemm(Ti[x], false, Xm, true);  // [m][a]: sum_bc t_xm^bc X_abc
+            for (std::size_t e2 = 0; e2 < v; ++e2)
+              for (std::size_t bc = 0; bc < vv; ++bc) grad->gvovv.d[(e2 * o + x) * vv + bc] += w * A2(e2, bc);
+            for (std::size_t m = 0; m < o; ++m)
+              for (std::size_t a = 0; a < v; ++a) grad->govoo.d[((m * v + a) * o + y) * o + z] -= w * B2(m, a);
+            for (std::size_t a = 0; a < v; ++a)
+              for (std::size_t bc = 0; bc < vv; ++bc) grad->goovv.d[(y * o + z) * vv + bc] += w * Ym(a, bc) * t1.d[x * v + a];
+          }
         }
       }
   return e / 6.0;
@@ -283,6 +300,9 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("cc: bad number of frozen core orbitals");
   if (opt.triples_density && !(opt.triples && opt.density))
     throw std::invalid_argument("cc: triples_density needs triples and density");
+  if (opt.relaxed_density && !opt.density) throw std::invalid_argument("cc: relaxed_density needs density");
+  if (opt.relaxed_density && opt.frozen_orbital_perturbation)
+    throw std::invalid_argument("cc: relaxed_density cannot be combined with frozen_orbital_perturbation");
   // V in the MO basis of each spin; the orbitals are not relaxed
   std::array<Matrix, 2> vmo;
   if (const Matrix* V = opt.frozen_orbital_perturbation) {
@@ -416,6 +436,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   res.e_total = res.e_ccsd;
 
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
+  tg.ints = opt.relaxed_density;
   if (opt.triples) {
     Vec eo(no), ev(nv);
     for (std::size_t i = 0; i < no; ++i) eo[i] = fock(i, i);
@@ -490,6 +511,24 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
         if (so[p].spin == s && so[q].spin == s) M(so[p].mo, so[q].mo) += 0.5 * (gam(p, q) + gam(q, p));
     const Matrix& C = w.C[w.unrestricted ? s : 0];
     res.D[s] = la::gemm(la::gemm(C, false, M, false), false, C, true);
+  }
+
+  // ---- orbital-relaxed density (cc_relaxed.cpp): needs dL/d<pq||rs>, one more reverse pass with the integral leaves on ----
+  if (opt.relaxed_density) {
+    const std::pair<const char*, int> blocks[] = {{"oovv", c.oovv}, {"ooov", c.ooov}, {"ovvv", c.ovvv}, {"vovv", c.vovv},
+                                                  {"vvvv", c.vvvv}, {"ovvo", c.ovvo}, {"oovo", c.oovo}, {"ovov", c.ovov},
+                                                  {"vvvo", c.vvvo}, {"ovoo", c.ovoo}, {"oooo", c.oooo}};
+    for (const auto& [types, var] : blocks) T.nograd[var] = 0;
+    T.backward(L);
+    ccrelax::Input in;
+    in.w = &w, in.mo = &mo, in.nfc = nfc, in.no = no, in.gam = &gam;
+    for (const SO& p : so) in.spin.push_back(p.spin), in.orb.push_back(p.mo);
+    for (const auto& [types, var] : blocks) in.gamma2.push_back({types, &T.g[var]});
+    if (opt.triples_density) {
+      in.gamma2.push_back({"vovv", &tg.gvovv}), in.gamma2.push_back({"ovoo", &tg.govoo}), in.gamma2.push_back({"oovv", &tg.goovv});
+      in.canonical = true;
+    }
+    res.D_relaxed = ccrelax::relaxed_density(in);
   }
   return res;
 }

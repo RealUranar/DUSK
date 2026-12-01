@@ -138,12 +138,15 @@ class SCF {
 
   /// Analytic nuclear gradient dE/dR of the energy of `r` (the Result of this object's last run()): natom x 3,
   /// hartree/bohr, rows in atom order; the force is its negative. First derivatives only.
-  /// Covered: RHF, UHF and Kohn-Sham (LDA, GGA, meta-GGA, global and range-separated hybrids) with exact four-index
-  /// integrals (JKMethod::Direct or Stored), with or without ECPs. Everything else throws instead of returning an
-  /// approximate gradient: std::invalid_argument for density fitting (an auxiliary basis in use), ROHF, perturbations
-  /// with a non-zero strength, a basis with projected-out linear dependencies (nmo < nbf); std::logic_error when
-  /// run() has not been called or an option that rebuilds the integrals or the grid changed since; std::runtime_error
-  /// for a Result that did not converge.
+  /// Covered: RHF, UHF and Kohn-Sham (LDA, GGA, meta-GGA, global and range-separated hybrids), with or without ECPs,
+  /// with exact four-index integrals (JKMethod::Direct or Stored) or density fitting (JKMethod::RI: RI-J, and RI-K for
+  /// full-range and short-range exchange). A density-fitted gradient is the exact derivative of the density-fitted
+  /// energy, the response of the auxiliary basis included. Everything else throws instead of returning an
+  /// approximate gradient: std::invalid_argument for ROHF, perturbations with a non-zero strength, a basis with
+  /// projected-out linear dependencies (nmo < nbf), a linearly dependent auxiliary basis (dropped directions of the
+  /// fitting metric), density-fitted exchange whose fitted tensor did not fit Options::memory_mb; std::logic_error
+  /// when run() has not been called or an option that rebuilds the integrals or the grid changed since;
+  /// std::runtime_error for a Result that did not converge.
   /// The gradient is exact for the converged energy only: its error is of the order of the orbital gradient left by
   /// the SCF, so converge with Convergence::tight() (water/def2-SVP RHF: 1e-8 Eh/bohr against finite differences).
   /// grid_response (DFT only): true differentiates the quadrature as well - Becke weights and the points moving with

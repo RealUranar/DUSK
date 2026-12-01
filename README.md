@@ -35,7 +35,7 @@ Energies are checked against pyscf, ORCA and occ (`docs/crosscheck.md`).
 
 ```bash
 git clone https://github.com/RealUranar/DUSK.git dusk
-git clone https://github.com/RealUranar/BITE.git bite        # private for now: needs access
+git clone https://github.com/RealUranar/BITE.git bite
 cd dusk
 tools/build.sh toolchain ~/dusk-tools ../bite     # once: compiler, CMake, MKL into ~/dusk-tools (micromamba)
 tools/build.sh bite      ~/dusk-tools ../bite     # build BITE and install it into extern/bite

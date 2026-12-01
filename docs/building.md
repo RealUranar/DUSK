@@ -27,7 +27,7 @@ BITE and DUSK with it. It needs bash, curl and a BITE checkout.
 
 ```bash
 git clone https://github.com/RealUranar/DUSK.git dusk
-git clone https://github.com/RealUranar/BITE.git bite        # private for now: needs access
+git clone https://github.com/RealUranar/BITE.git bite
 cd dusk
 tools/build.sh toolchain ~/dusk-tools ../bite   # once: clang, CMake, Ninja, MKL + Intel OpenMP into ~/dusk-tools
 tools/build.sh bite      ~/dusk-tools ../bite   # BITE into extern/bite (again after every BITE update)
@@ -40,9 +40,12 @@ route below is the tested one there.
 
 ## Linux and macOS: by hand
 
-With a compiler, CMake, Ninja and a BLAS on the system:
+With clang, CMake, Ninja and a BLAS on the system. CMake takes the compiler from `CC` and `CXX`, otherwise the system default
+(usually gcc, which has not been tried), so name clang first:
 
 ```bash
+export CC=clang CXX=clang++      # full paths if clang is not on the PATH
+
 # 1. BITE, installed into DUSK's extern/bite
 cmake -S bite -B bite/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DBITE_BLAS=MKL -DBITE_OPENMP=IOMP -DBITE_ENV_PREFIX=/path/to/mkl-prefix \
@@ -56,8 +59,9 @@ cmake --build dusk/build
 ctest --test-dir dusk/build -L fast
 ```
 
-`/path/to/mkl-prefix` is a prefix with `lib/cmake/mkl` in it (a conda environment with `mkl-devel` and
-`intel-openmp`, or an oneAPI installation). On macOS, replace the BLAS and OpenMP arguments:
+The commands above were run as written on Linux (clang 22, fresh clones of DUSK and BITE main). `/path/to/mkl-prefix` is a prefix with `lib/cmake/mkl` in it (a conda environment with `mkl-devel` and
+`intel-openmp`, or an oneAPI installation). On macOS, replace the BLAS and OpenMP arguments (not run as written: these
+lines are assembled from the macOS runs of `tools/build.sh`'s arguments):
 
 ```bash
 # BITE

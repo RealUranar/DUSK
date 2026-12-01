@@ -173,8 +173,12 @@ dusk::CCResult c = dusk::cc(scf, hf, {.frozen_core = 1});
 c.e_ccsd; c.e_triples; c.e_total; c.D;      // CCSD, (T), CCSD(T), unrelaxed CCSD density
 ```
 
-These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
-(CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.
+All MO integrals are kept in memory (nmo^4 numbers), so these are for small molecules. A restricted reference runs
+closed-shell coupled-cluster equations: CCSD(T) with the density takes 0.2 s for water and 6 s for CH3F in
+def2-TZVP (43 and 80 basis functions, 2 threads). An unrestricted reference runs spin-orbital equations and costs
+much more for the same size (CH3, 49 functions: 9.5 s, 1.5 GB). `CCOptions::spin_adapted = false` runs the
+spin-orbital equations on a restricted reference too; it exists as a cross-check. The closed-shell (T) uses
+`Options::threads`. Densities are AO spin densities, both spins stored.
 
 ## 9. Output
 

@@ -3,6 +3,17 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-01
+
+- `dusk::cc` on a restricted reference runs closed-shell spin-adapted equations (new option `CCOptions::spin_adapted`,
+  default true; false gives the spin-orbital equations as before). Same energies and density (within 3e-13 Eh and
+  9e-13 against the spin-orbital path), water def2-TZVP CCSD(T) + density 40 s -> 0.24 s and 3.4 GB -> 0.1 GB. The
+  unrestricted path is 8 times faster (CH3 def2-TZVP 78 s -> 9.5 s, 6.0 -> 1.5 GB) from leaner tensor kernels; MP2 on
+  a restricted reference needs about half the memory. Numbers and what is still slow: `docs/HANDOVER.md`,
+  "Correlated methods". Tests "cc: closed-shell equations reproduce the spin-orbital ones ..." (also "slow-cc: ..."),
+  "cc: einsum and the tape reproduce their first versions ...", "cc: the tensor kernels reproduce their first
+  versions ..." [issue #12, branch issue-12-cc-speed].
+
 ## 2026-11-29
 
 - DEFAULT CHANGE: `Options::soscf` is false again (also `dusk_options_default`). The SOSCF rung cost 17 to 31 % SCF time

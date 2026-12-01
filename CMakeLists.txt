@@ -16,21 +16,27 @@ if(TARGET bite::bite)
   # the parent added BITE's source tree before this one: MKL, OpenMP and the C runtime are the parent's choice
   set(bite_BLAS "${BITE_BLAS}")
 else()
-  set(DUSK_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromamba env prefix (MKL, Intel OpenMP)")
+  # prefix holding MKL's CMake package (micromamba env, oneAPI); the environment variable of the same name is the default
+  set(_dusk_env_default "")
+  if(DEFINED ENV{DUSK_ENV_PREFIX})
+    set(_dusk_env_default "$ENV{DUSK_ENV_PREFIX}")
+  endif()
+  set(DUSK_ENV_PREFIX "${_dusk_env_default}" CACHE PATH "prefix holding MKL's CMake package (lib/cmake/mkl; Windows Library/lib/cmake/mkl)")
   # bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
-  # through bite::bite; point it at our env instead of the path it was built with.
-  if(WIN32)
-    set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
-  else()
-    set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+  # through bite::bite; with a prefix given, point it at that env instead of the path it was built with.
+  if(DUSK_ENV_PREFIX)
+    if(WIN32)
+      set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+    else()
+      set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+    endif()
   endif()
   set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
-  if(NOT EXISTS "${DUSK_BITE_PREFIX}")
-    # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
-    # remove when bite has a proper shared install location
-    set(DUSK_BITE_PREFIX "D:/Claude_SCF/extern/bite" CACHE PATH "bite install prefix" FORCE)
+  find_package(bite CONFIG QUIET PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
+  if(NOT bite_FOUND)
+    message(FATAL_ERROR "BITE not found in '${DUSK_BITE_PREFIX}'. Install it there, or pass -DDUSK_BITE_PREFIX=<BITE install prefix> "
+                        "(or add BITE before DUSK as a subproject). See docs/building.md.")
   endif()
-  find_package(bite CONFIG REQUIRED PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
 endif()
 
 # glob: several agents add files at the same time; a list here would be a merge point

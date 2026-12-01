@@ -6,7 +6,9 @@
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Dir = Join-Path $Root 'build\win-clang-cov'
-$llvm = 'D:\Claude_Integration\.mambaenv\llvm\Library\bin'
+$tc = $env:DUSK_TOOLCHAIN_PREFIX   # the toolchain directory of the presets (docs/building.md)
+if (-not $tc) { Write-Output 'FAILED: DUSK_TOOLCHAIN_PREFIX is not set (see docs/building.md)'; exit 2 }
+$llvm = Join-Path $tc 'llvm\Library\bin'
 New-Item -ItemType Directory -Force "$Dir\prof" | Out-Null
 Remove-Item "$Dir\prof\*.profraw" -ErrorAction SilentlyContinue
 $env:LLVM_PROFILE_FILE = "$Dir\prof\dusk-%p.profraw"   # one file per ctest entry (process)

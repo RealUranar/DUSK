@@ -1,0 +1,22 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "local-base",
+      "hidden": true,
+      "inherits": "windows-base",
+      "environment": { "DUSK_TOOLCHAIN_PREFIX": "D:/Claude_Integration/.mambaenv" }
+    },
+    { "name": "local-release", "inherits": ["local-base", "win-clang-release"] },
+    { "name": "local-debug", "inherits": ["local-base", "win-clang-debug"] }
+  ],
+  "buildPresets": [
+    { "name": "local-release", "configurePreset": "local-release" },
+    { "name": "local-debug", "configurePreset": "local-debug" }
+  ],
+  "testPresets": [
+    { "name": "local-release", "configurePreset": "local-release", "output": { "outputOnFailure": true } },
+    { "name": "local-debug", "configurePreset": "local-debug", "output": { "outputOnFailure": true } }
+  ]
+}

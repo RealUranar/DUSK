@@ -71,9 +71,13 @@ Without MKL on Linux: build BITE with `-DBITE_BLAS=NONE` and give DUSK an OpenBL
 
 ## Windows
 
-The development machine uses `tools\build.ps1` with the presets of `CMakePresets.json`. The presets name the
-paths of one particular toolchain installation (`D:/Claude_Integration/.mambaenv`); on any other machine put
-your own paths into a git-ignored `CMakeUserPresets.json`.
+The presets of `CMakePresets.json` contain no paths of their own: they read the environment variable
+`DUSK_TOOLCHAIN_PREFIX`, the directory that holds `llvm\Library\bin` (clang-cl, lld-link, llvm-lib) and `env`
+(Ninja, MKL, Intel OpenMP), normally BITE's `<BITE>\.mambaenv`. Set it before configuring, for example
+`$env:DUSK_TOOLCHAIN_PREFIX = 'D:/path/to/.mambaenv'` (forward slashes). The presets set `DUSK_ENV_PREFIX` to
+`$env{DUSK_TOOLCHAIN_PREFIX}/env`. `tools\coverage.ps1` needs the same variable. A machine that wants fixed paths
+copies `CMakeUserPresets.json.example` to `CMakeUserPresets.json` (git-ignored) and edits it; its presets are
+`local-release` and `local-debug`.
 
 1. Toolchain. BITE's bootstrap installs clang-cl, lld, Ninja, MKL and Intel OpenMP into `<BITE>\.mambaenv`:
 
@@ -91,15 +95,13 @@ your own paths into a git-ignored `CMakeUserPresets.json`.
    cmake --install <BITE>\build\dusk-install --prefix <DUSK>\extern\bite
    ```
 
-3. A `CMakeUserPresets.json` in the DUSK checkout with presets that inherit `win-clang-release` (and
-   `win-clang-debug`) and set `CMAKE_C_COMPILER`, `CMAKE_CXX_COMPILER`, `CMAKE_LINKER`, `CMAKE_AR`,
-   `CMAKE_MAKE_PROGRAM`, `DUSK_ENV_PREFIX` and `PATH` to the matching files under `<BITE>\.mambaenv`
-   (`llvm\Library\bin` and `env`).
+3. Set `DUSK_TOOLCHAIN_PREFIX` as above (or use a `CMakeUserPresets.json`; its presets inherit `win-clang-release`
+   and can override any cache variable, `PATH` included).
 
 4. DUSK (`tools\build.ps1` enters the Visual Studio environment itself):
 
    ```powershell
-   cd <DUSK>; tools\build.ps1 -Preset local-release -Test
+   cd <DUSK>; tools\build.ps1 -Preset win-clang-release -Test
    ```
 
 `-Test` runs the fast tests (about a minute), `-Slow` adds the long ones, `-Clean` wipes the build directory,
@@ -114,8 +116,8 @@ copied next to them; your own programs need it next to the `.exe` or on the `PAT
 | `DUSK_BUILD_TESTS` | ON at top level, OFF as a subproject | the doctest suite and its ctest entries |
 | `DUSK_BUILD_PROGRAMS` | ON at top level, OFF as a subproject | example and benchmark programs |
 | `DUSK_WITH_LIBXC` | ON | libxc 6.2.2 via FetchContent. Keep it ON: the DFT sources include libxc unconditionally, a build without it is not supported |
-| `DUSK_BITE_PREFIX` | `extern/bite` | where BITE was installed |
-| `DUSK_ENV_PREFIX` | (development machine path) | prefix holding MKL's CMake package (`lib/cmake/mkl`, Windows `Library/lib/cmake/mkl`) |
+| `DUSK_BITE_PREFIX` | `extern/bite` | where BITE was installed; configuring stops with a message when it is not there |
+| `DUSK_ENV_PREFIX` | the environment variable of the same name, else empty | prefix holding MKL's CMake package (`lib/cmake/mkl`, Windows `Library/lib/cmake/mkl`); empty: the MKL path BITE was built with |
 
 Without network access, point FetchContent at an unpacked libxc 6.2.2 source:
 `-DFETCHCONTENT_SOURCE_DIR_LIBXC=/path/to/libxc-6.2.2`.

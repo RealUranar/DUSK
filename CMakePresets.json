@@ -9,15 +9,15 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "environment": {
-        "PATH": "D:/Claude_Integration/.mambaenv/llvm/Library/bin;D:/Claude_Integration/.mambaenv/env/Library/bin;D:/Claude_Integration/.mambaenv/env;$penv{PATH}"
+        "PATH": "$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/bin;$env{DUSK_TOOLCHAIN_PREFIX}/env/Library/bin;$env{DUSK_TOOLCHAIN_PREFIX}/env;$penv{PATH}"
       },
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/clang-cl.exe",
-        "CMAKE_CXX_COMPILER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/clang-cl.exe",
-        "CMAKE_LINKER": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/lld-link.exe",
-        "CMAKE_AR": "D:/Claude_Integration/.mambaenv/llvm/Library/bin/llvm-lib.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/Claude_Integration/.mambaenv/env/Library/bin/ninja.exe",
-        "DUSK_ENV_PREFIX": "D:/Claude_Integration/.mambaenv/env"
+        "CMAKE_C_COMPILER": "$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/bin/clang-cl.exe",
+        "CMAKE_CXX_COMPILER": "$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/bin/clang-cl.exe",
+        "CMAKE_LINKER": "$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/bin/lld-link.exe",
+        "CMAKE_AR": "$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/bin/llvm-lib.exe",
+        "CMAKE_MAKE_PROGRAM": "$env{DUSK_TOOLCHAIN_PREFIX}/env/Library/bin/ninja.exe",
+        "DUSK_ENV_PREFIX": "$env{DUSK_TOOLCHAIN_PREFIX}/env"
       }
     },
     {
@@ -39,7 +39,7 @@
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
         "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /GR /EHsc /D_DISABLE_STL_ANNOTATION -fsanitize=address -fno-omit-frame-pointer",
         "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS /D_DISABLE_STL_ANNOTATION -fsanitize=address -fno-omit-frame-pointer",
-        "CMAKE_EXE_LINKER_FLAGS": "/libpath:D:/Claude_Integration/.mambaenv/llvm/Library/lib/clang/22/lib/windows clang_rt.asan_dynamic-x86_64.lib /wholearchive:clang_rt.asan_dynamic_runtime_thunk-x86_64.lib"
+        "CMAKE_EXE_LINKER_FLAGS": "/libpath:$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/lib/clang/22/lib/windows clang_rt.asan_dynamic-x86_64.lib /wholearchive:clang_rt.asan_dynamic_runtime_thunk-x86_64.lib"
       }
     },
     {
@@ -55,7 +55,7 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_CXX_FLAGS": "/DWIN32 /D_WINDOWS /GR /EHsc -fprofile-instr-generate -fcoverage-mapping",
         "CMAKE_C_FLAGS": "/DWIN32 /D_WINDOWS -fprofile-instr-generate -fcoverage-mapping",
-        "CMAKE_EXE_LINKER_FLAGS": "/libpath:D:/Claude_Integration/.mambaenv/llvm/Library/lib/clang/22/lib/windows clang_rt.profile-x86_64.lib"
+        "CMAKE_EXE_LINKER_FLAGS": "/libpath:$env{DUSK_TOOLCHAIN_PREFIX}/llvm/Library/lib/clang/22/lib/windows clang_rt.profile-x86_64.lib"
       }
     }
   ],

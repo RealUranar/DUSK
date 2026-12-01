@@ -172,6 +172,51 @@ TEST_CASE("convergence: Hessian-vector product against finite differences of the
   }
 }
 
+// Issue #17: the meta-GGA response (a central difference of Vxc along the density change, src/dft/xc.cpp) had only been
+// checked for r2SCAN, restricted. Same finite-difference check of H v for other tau-dependent functionals, restricted and
+// unrestricted, and the second-order solver that uses the response must end at the DIIS energy.
+namespace {
+void meta_gga_response(const std::vector<std::pair<const char*, bool>>& cases, const std::vector<std::pair<const char*, bool>>& solver) {
+  for (const auto& [method, uhf] : cases) {
+    Options o = tight(uhf);
+    o.method = method;
+    const double err = hessian_fd_error(uhf ? methyl() : water(), "def2-svp", o);
+    MESSAGE(std::string(uhf ? "UKS methyl " : "RKS water "), std::string(method), "/def2-SVP: |Hv - FD| / |FD| = ", err);
+    CAPTURE(std::string(method));
+    CAPTURE(uhf);
+    CHECK(err <= 1e-5);
+  }
+  for (const auto& [method, uhf] : solver) {
+    const Molecule mol = uhf ? methyl() : water();
+    const auto basis = load_basis(mol, "def2-svp");
+    Options diis = tight(uhf);
+    diis.method = method;
+    Options so = diis;
+    diis.second_order = SecondOrder::Off;
+    so.second_order = SecondOrder::On;
+    const Result a = SCF(mol, basis, diis).run(), b = SCF(mol, basis, so).run();
+    MESSAGE(std::string(uhf ? "UKS methyl " : "RKS water "), std::string(method), ": second order - DIIS = ", b.energy - a.energy, " (",
+            b.iterations, " iterations, ", b.response_builds, " response builds), lowest Hessian eigenvalue ", b.lowest_hessian_eigenvalue);
+    CAPTURE(std::string(method));
+    CAPTURE(uhf);
+    CHECK(a.converged);
+    CHECK(b.converged);
+    CHECK(b.response_builds > 0);
+    CHECK(std::abs(a.energy - b.energy) < 1e-8);
+    CHECK(b.lowest_hessian_eigenvalue > 0);
+  }
+}
+}  // namespace
+
+TEST_CASE("convergence: meta-GGA response other than r2SCAN: TPSS, restricted and unrestricted, against finite differences") {
+  meta_gga_response({{"tpss", false}, {"tpss", true}}, {{"tpss", false}});
+}
+TEST_CASE("slow-convergence: meta-GGA response: SCAN, M06-L, TPSSh, r2SCAN (UKS), against finite differences and the DIIS energy") {
+  meta_gga_response({{"scan", false}, {"scan", true}, {"mgga_x_m06_l,mgga_c_m06_l", false}, {"mgga_x_m06_l,mgga_c_m06_l", true},
+                     {"hyb_mgga_xc_tpssh", false}, {"hyb_mgga_xc_tpssh", true}, {"r2scan", true}},
+                    {{"tpss", true}, {"scan", false}, {"mgga_x_m06_l,mgga_c_m06_l", false}, {"hyb_mgga_xc_tpssh", true}, {"r2scan", true}});
+}
+
 TEST_CASE("convergence: second order from the start reaches the DIIS energy") {
   struct Case {
     const char* name;

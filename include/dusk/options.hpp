@@ -42,7 +42,7 @@ struct Convergence {
 
 struct Options {
   /// "hf", or a density functional: a libxc name ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp") or one of the
-  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, ...).
+  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, wb97x-v, wb97m-v, b97m-v, vv10, ...).
   std::string method = "hf";
   Reference reference = Reference::Restricted;
   JKMethod jk = JKMethod::Auto;

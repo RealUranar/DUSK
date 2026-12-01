@@ -276,7 +276,7 @@ TEST_CASE("dft: functional definitions") {
   CHECK(dft::parse_functional("scan-l").family == 2);
   CHECK(!dft::parse_functional("r2scan").laplacian);
   // still refused, with the reason in the message
-  CHECK_THROWS_WITH_AS(dft::parse_functional("vv10,mgga_xc_b97m_v"), doctest::Contains("two VV10 components"), std::invalid_argument);
+  CHECK_THROWS_WITH_AS(dft::parse_functional("gga_xc_vv10,mgga_xc_b97m_v"), doctest::Contains("two VV10 components"), std::invalid_argument);
   CHECK_THROWS_WITH_AS(dft::parse_functional("hyb_gga_xc_camy_blyp"), doctest::Contains("Yukawa range separation not supported"),
                        std::invalid_argument);
   CHECK_THROWS_WITH_AS(dft::parse_functional("gga_x_lb"), doctest::Contains("not supported"), std::invalid_argument);  // no energy
@@ -545,77 +545,173 @@ TEST_CASE("dft: VV10 does not depend on the thread count, and its response is th
   }
 }
 
-// pyscf 2.15.1, tools/gen_vv10_refs.py: RKS, XC grid (150, 974) unpruned, VV10 grid (75, 302) unpruned, conv_tol 1e-11
+// pyscf 2.15.1 references of tools/gen_vv10_refs.py: RKS, exact J and K, XC grid (150, 974), VV10 grid (75, 302), both
+// unpruned, conv_tol 1e-11. water: def2-SVP, the geometry of common.hpp; ar2, ar: def2-TZVP, Ar2 at 3.76 angstrom
+// (0: not run). ar2_fine, ar_fine: the same on the XC grid (200, 1454), which tells grid error from the rest.
 struct VvRef {
   const char* method;
-  double water, ar2, ar;  // def2-SVP water; def2-TZVP Ar2 at 3.76 A and Ar
+  double water, ar2, ar, ar2_fine, ar_fine;
 };
-static const VvRef kVvRef[] = {{"vv10", 0, 0, 0}, {"b97m-v", 0, 0, 0}, {"wb97x-v", 0, 0, 0}, {"wb97m-v", 0, 0, 0}, {"lc-vv10", 0, 0, 0}};
+static const VvRef kVvRef[] = {{"vv10", -76.4497606585, -1055.7150305733, -527.8572342727, -1055.7150304831, -527.8572342725},
+                               {"wb97x-v", -76.3289843693, -1054.9183009809, -527.4588744357, -1054.9183009336, -527.4588744357},
+                               {"b97m-v", -76.3299902417, -1054.7959011949, -527.3977359775, -1054.7959011724, -527.3977359775},
+                               {"wb97m-v", -76.3254790441, 0, 0, 0, 0},
+                               {"lc-vv10", -76.2777766699, 0, 0, 0, 0}};
 
-TEST_CASE("slow-dft: VV10 report: water and Ar2 against pyscf over the grid levels") {
-  const std::pair<int, int> grids[] = {{3, 0}, {4, 0}, {4, 3}, {5, 3}};
-  for (const VvRef& ref : kVvRef)
-    for (const auto& [level, nl] : grids) {
-      const auto t = std::chrono::steady_clock::now();
-      const Result r = run(water(), "def2-svp", ks_nl(ref.method, level, nl));
-      char line[200];
-      std::snprintf(line, sizeof line, "water %-8s grid %d vv10 grid %d: E = %.10f  - pyscf = %+.2e  %d iterations%s  %.1f s",
-                    ref.method, level, nl, r.energy, r.energy - ref.water, r.iterations, r.converged ? "" : " NOT converged",
-                    seconds_since(t));
-      MESSAGE(line);
-    }
-  for (const char* method : {"vv10", "wb97x-v", "b97m-v"})
-    for (const auto& [level, nl] : grids) {
-      const auto t = std::chrono::steady_clock::now();
-      const Result d = run(argon(2), "def2-tzvp", ks_nl(method, level, nl)), a = run(argon(1), "def2-tzvp", ks_nl(method, level, nl));
-      char line[240];
-      std::snprintf(line, sizeof line, "Ar2 %-8s grid %d vv10 grid %d: E(Ar2) = %.10f  E(Ar) = %.10f  interaction %.10f%s  %.1f s", method,
-                    level, nl, d.energy, a.energy, d.energy - 2 * a.energy, d.converged && a.converged ? "" : " NOT converged",
-                    seconds_since(t));
-      MESSAGE(line);
-    }
-}
-
-TEST_CASE("slow-dft: VV10 report: the VV10 energy of one density over the VV10 grid levels") {
-  const Molecule mol = water();
-  const auto basis = load_basis(mol, "def2-svp");
-  SCF scf(mol, basis, ks_nl("vv10", 5, 3));
-  const Result r = scf.run();
-  REQUIRE(r.converged);
-  for (int nl = 1; nl <= 4; ++nl) {
-    const auto t = std::chrono::steady_clock::now();
-    dft::XC xc(mol, basis, "vv10", 1, 0, 0, nl);
-    std::vector<Matrix> V;
-    xc.evaluate({r.wfn.D[0]}, V);
-    char line[200];
-    std::snprintf(line, sizeof line, "water vv10 density of E = %.10f: VV10 grid level %d (%zu points) E_nl = %.10f  %.1f s", r.energy, nl,
-                  xc.nl_grid().size(), xc.nl_energy(), seconds_since(t));
+TEST_CASE("dft: VV10 water energies against pyscf, a pure functional and a range-separated hybrid") {
+  // grid level 4, VV10 on level 2 (the default for level 4). Measured 2026-12-01: vv10 -1.3e-7, wb97x-v -1.2e-7 Eh;
+  // on level 5 / VV10 level 3 (slow case below) -2.3e-8 and +4e-10: what is left here is the XC grid.
+  for (const VvRef& ref : kVvRef) {
+    if (std::string(ref.method) != "vv10" && std::string(ref.method) != "wb97x-v") continue;
+    CAPTURE(ref.method);
+    const Result r = run(water(), "def2-svp", ks(ref.method, 4));
+    char line[160];
+    std::snprintf(line, sizeof line, "water %s grid 4, VV10 grid 2: E = %.10f, - pyscf = %+.2e, E_xc %.8f, %d iterations", ref.method,
+                  r.energy, r.energy - ref.water, r.components.at("xc"), r.iterations);
     MESSAGE(line);
+    CHECK(r.converged);
+    CHECK(std::abs(r.energy - ref.water) < 5e-7);
   }
 }
 
-TEST_CASE("slow-dft: laplacian report: water energies and E_xc of the HF density") {
+TEST_CASE("dft: VV10 energy of one density over the VV10 grid levels, against pyscf") {
+  // pyscf, VV10 energy of its converged water/def2-SVP VV10 density (E = -76.4497606585) on unpruned VV10 grids:
+  // (50, 194) 0.0436298679, (75, 302) 0.0436298980, (99, 590) 0.0436298898, (150, 974) 0.0436298954; SG1-pruned
+  // (50, 194), pyscf's default, 0.0436298311. Both programs scatter by 1e-8 Eh on their finer grids.
+  const double pyscf = 0.0436298954;
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, ks("vv10", 4));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  double e[4] = {0, 0, 0, 0};
+  for (int nl = 1; nl <= 3; ++nl) {
+    const auto t = std::chrono::steady_clock::now();
+    dft::XC xc(mol, basis, "vv10", 1, 0, 0, nl);  // the local part does not matter here: coarsest grid
+    std::vector<Matrix> V;
+    xc.evaluate({r.wfn.D[0]}, V);
+    e[nl] = xc.nl_energy();
+    char line[160];
+    std::snprintf(line, sizeof line, "VV10 grid level %d (%zu points): E_nl = %.10f, - pyscf = %+.2e, %.2f s", nl, xc.nl_grid().size(),
+                  e[nl], e[nl] - pyscf, seconds_since(t));
+    MESSAGE(line);
+  }
+  // measured: +4.7e-7, -1.1e-8, -6.6e-9 (level 4, 67372 points, 2.5 s: -7.5e-9)
+  CHECK(std::abs(e[1] - pyscf) < 2e-6);
+  CHECK(std::abs(e[2] - pyscf) < 5e-8);
+  CHECK(std::abs(e[3] - pyscf) < 5e-8);
+}
+
+TEST_CASE("dft: UKS equals RKS for VV10 and laplacian functionals") {
+  for (const char* method : {"vv10", "b97m-v", "r2scan-l"}) {
+    CAPTURE(method);
+    const Result a = run(water(), "def2-svp", ks(method, 3)), b = run(water(), "def2-svp", ks(method, 3, true));
+    CHECK(a.converged);
+    CHECK(b.converged);
+    char line[160];
+    std::snprintf(line, sizeof line, "water %s grid 3: RKS %.10f in %d iterations, UKS - RKS = %+.2e", method, a.energy, a.iterations,
+                  b.energy - a.energy);
+    MESSAGE(line);
+    CHECK(std::abs(a.energy - b.energy) < 1e-8);
+  }
+}
+
+// E_xc of the HF density of water (def2-SVP, E = -75.9609698336 in both programs) from the libxc inside pyscf 2.15.1
+// (7.1.2), called with pyscf's density, gradient, laplacian and tau on its unpruned grids (tools/gen_vv10_refs.py lapl;
+// pyscf itself refuses laplacian-dependent functionals). (99, 590) | (150, 974):
+//   r2scan-l  -9.3559021304 | -9.3558792249    scan-l  -9.3643189500 | -9.3642989804    mgga_x_br89  -9.1161418761 | -9.1161418005
+// DUSK on levels 3 | 4 | 5 (2026-12-01):
+//   r2scan-l  -9.3559138794 | -9.3558844541 | -9.3558818413     scan-l  -9.3635644306 | -9.3643783662 | -9.3642869138
+//   mgga_x_br89  -9.1161418078 | -9.1161412891 | -9.1161417810
+// Becke-Roussel agrees to 2e-8 Eh: the laplacian of the density and its use are right. r2SCAN-L (2.6e-6) and SCAN-L
+// (1.2e-5) are limited by the grids of both sides: pyscf's own two grids differ by 2.3e-5 and 2.0e-5 for them.
+struct LaplRef {
+  const char* method;
+  double exc, tol4, tol5;
+};
+static const LaplRef kLaplRef[] = {{"mgga_x_br89", -9.1161418005, 2e-6, 1e-7}, {"r2scan-l", -9.3558792249, 2e-5, 1e-5},
+                                   {"scan-l", -9.3642989804, 3e-4, 5e-5}};
+
+static void compare_laplacian(int level) {
   const Molecule mol = water();
   const auto basis = load_basis(mol, "def2-svp");
   SCF scf(mol, basis, tight());
   const Result hf = scf.run();
   REQUIRE(hf.converged);
-  for (const char* method : {"r2scan-l", "scan-l", "mgga_x_br89"})
-    for (int level : {3, 4, 5}) {
-      dft::XC xc(mol, basis, method, level, 0);
-      std::vector<Matrix> V;
-      const double e = xc.evaluate({hf.wfn.D[0]}, V);
-      char line[200];
-      std::snprintf(line, sizeof line, "E_xc[%s](HF density of E = %.10f), grid %d: %.10f", method, hf.energy, level, e);
-      MESSAGE(line);
-    }
-  for (const char* method : {"r2scan-l", "scan-l"})
-    for (int level : {3, 4, 5}) {
+  for (const LaplRef& ref : kLaplRef) {
+    CAPTURE(ref.method);
+    dft::XC xc(mol, basis, ref.method, level, 0), cached(mol, basis, ref.method, level, 0, 4000);
+    std::vector<Matrix> V, Vc;
+    const double e = xc.evaluate({hf.wfn.D[0]}, V);
+    cached.evaluate({hf.wfn.D[0]}, Vc);  // fills the AO cache (values, gradients, laplacians)
+    const double ec = cached.evaluate({hf.wfn.D[0]}, Vc);
+    double dv = 0;
+    for (std::size_t i = 0; i < V[0].a.size(); ++i) dv = std::max(dv, std::abs(V[0].a[i] - Vc[0].a[i]));
+    char line[200];
+    std::snprintf(line, sizeof line, "E_xc[%s](HF density), grid %d: %.10f, - libxc on pyscf's (150, 974) grid = %+.2e; cached - not = %.1e, max |dVxc| %.1e",
+                  ref.method, level, e, e - ref.exc, ec - e, dv);
+    MESSAGE(line);
+    CHECK(cached.ao_cache_bytes() > 0);
+    CHECK(std::abs(ec - e) < 1e-10);
+    CHECK(dv < 1e-10);
+    CHECK(std::abs(e - ref.exc) < (level == 5 ? ref.tol5 : ref.tol4));
+  }
+}
+
+TEST_CASE("dft: laplacian meta-GGA E_xc of the HF density against libxc on pyscf's grid") { compare_laplacian(4); }
+TEST_CASE("slow-dft: laplacian meta-GGA E_xc of the HF density against libxc on pyscf's grid, level 5") { compare_laplacian(5); }
+
+TEST_CASE("slow-dft: VV10 water energies against pyscf over the grid levels, five functionals") {
+  // Measured 2026-12-01, DUSK - pyscf on (grid 3, VV10 1) | (4, 2) | (5, 3):
+  //   vv10 +3.0e-7 | -1.3e-7 | -2.3e-8     wb97x-v +3.7e-7 | -1.2e-7 | +4e-10     wb97m-v +7.7e-8 | -9.1e-8 | -3.6e-9
+  //   lc-vv10 +3.3e-7 | -1.1e-7 | +6.2e-9  b97m-v +4.2e-7 | -4.1e-7 | -1.3e-7
+  // B97M-V is the one that moves with the XC grid on both sides: pyscf -76.3299895815 on (99, 590),
+  // -76.3299902417 on (150, 974), -76.3299903630 on (200, 1454): DUSK level 5 is 4e-9 from the last.
+  const std::pair<int, int> grids[] = {{3, 0}, {4, 0}, {5, 3}};
+  const double tol[] = {2e-6, 1e-6, 5e-8};
+  for (const VvRef& ref : kVvRef)
+    for (int g = 0; g < 3; ++g) {
+      CAPTURE(ref.method);
+      CAPTURE(grids[g].first);
       const auto t = std::chrono::steady_clock::now();
-      const Result r = run(mol, "def2-svp", ks(method, level));
+      const Result r = run(water(), "def2-svp", ks_nl(ref.method, grids[g].first, grids[g].second));
       char line[200];
-      std::snprintf(line, sizeof line, "water %s grid %d: E = %.10f  %d iterations%s  %.1f s", method, level, r.energy, r.iterations,
-                    r.converged ? "" : " NOT converged", seconds_since(t));
+      std::snprintf(line, sizeof line, "water %-8s grid %d, VV10 grid %d: E = %.10f, - pyscf = %+.2e, %d iterations, %.1f s", ref.method,
+                    grids[g].first, grids[g].second ? grids[g].second : dft::nl_grid_default(grids[g].first), r.energy,
+                    r.energy - ref.water, r.iterations, seconds_since(t));
       MESSAGE(line);
+      CHECK(r.converged);
+      CHECK(std::abs(r.energy - ref.water) < (g == 2 && std::string(ref.method) == "b97m-v" ? 3e-7 : tol[g]));
     }
+}
+
+TEST_CASE("slow-dft: VV10 Ar2 interaction energy against pyscf over the grid levels") {
+  const std::pair<int, int> grids[] = {{3, 0}, {4, 0}, {5, 3}};
+  for (const VvRef& ref : kVvRef) {
+    if (ref.ar2 == 0) continue;
+    const double ie = ref.ar2 - 2 * ref.ar, ie_fine = ref.ar2_fine - 2 * ref.ar_fine;
+    char head[200];
+    std::snprintf(head, sizeof head, "Ar2 %s, pyscf: interaction %.10f on (150, 974), %.10f on (200, 1454)", ref.method, ie, ie_fine);
+    MESSAGE(head);
+    for (int g = 0; g < 3; ++g) {
+      CAPTURE(ref.method);
+      CAPTURE(grids[g].first);
+      const auto t = std::chrono::steady_clock::now();
+      const Options o = ks_nl(ref.method, grids[g].first, grids[g].second);
+      const Result d = run(argon(2), "def2-tzvp", o), a = run(argon(1), "def2-tzvp", o);
+      const double e = d.energy - 2 * a.energy;
+      char line[260];
+      std::snprintf(line, sizeof line,
+                    "  grid %d, VV10 grid %d: E(Ar2) %.10f (%+.2e), E(Ar) %.10f (%+.2e), interaction %.10f (%+.2e; fine %+.2e), %.1f s",
+                    grids[g].first, grids[g].second ? grids[g].second : dft::nl_grid_default(grids[g].first), d.energy,
+                    d.energy - ref.ar2, a.energy, a.energy - ref.ar, e, e - ie, e - ie_fine, seconds_since(t));
+      MESSAGE(line);
+      CHECK(d.converged);
+      CHECK(a.converged);
+      if (g < 2) continue;
+      CHECK(std::abs(a.energy - ref.ar_fine) < 1e-7);
+      CHECK(std::abs(d.energy - ref.ar2_fine) < 2e-7);
+      CHECK(std::abs(e - ie_fine) < 1e-7);
+    }
+  }
 }

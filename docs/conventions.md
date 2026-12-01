@@ -60,7 +60,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
   the SmallBasis guess a basis object instead of the name.
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
-  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level or threads.
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level, nl_grid_level or threads.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
   `SCF::set_iteration_callback` sees every iteration (energy, change, commutator, second order, per-term E_p).
   `Result::fock_builds` / `response_builds` count the J/K builds of one run. `warm_start_second_order` (default off) sends a
@@ -78,7 +78,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   then DUSK's own damping on energy rises and sloshing densities (not in NoSpherA2), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian
   when DIIS stalls) | On. Under `On`, `level_shift`, `damping`, `diis_size` and `adiis` are not used. `incremental_fock`,
   `full_rebuild_every` >= 1.
-- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT). `verbosity` 0 | 1 | 2.
+- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT), `nl_grid_level` 0 (two levels below `grid_level`) or 1..5 (only VV10 functionals). `verbosity` 0 | 1 | 2.
 - Invalid values (`full_rebuild_every = 0`, `damping >= 1`, `memory_mb <= 0`, ...) throw `std::invalid_argument` from `run()`; through
   the C interface a rejected enum leaves the live options unchanged.
 - NoSpherA2 solver features. On by default: `second_order = Auto`, `warm_start_second_order` and NoSpherA2's dynamic damping
@@ -193,9 +193,14 @@ the basis directory (`set_basis_directory` is not synchronised).
 
 ## DFT
 Functionals: `parse_functional` takes the aliases lda/svwn (VWN3 as in occ/Gaussian), svwn5, pbe, blyp, b3lyp (libxc's VWN-RPA form),
-b3lyp5, pbe0/pbeh, tpss, scan, r2scan, wb97x, or comma-separated libxc names ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp"). Rejected with
-`std::invalid_argument`: laplacian-dependent, VV10, Yukawa-type range separation, unknown names. Exact exchange: alpha K(1/r) +
+b3lyp5, pbe0/pbeh, tpss, scan, r2scan, wb97x, vv10, lc-vv10, wb97x-v, wb97m-v, b97m-v, scan-l, r2scan-l, or comma-separated libxc
+names ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp"). Rejected with `std::invalid_argument`: Yukawa-type range separation, unknown names,
+functionals without an energy or a potential in libxc, two VV10 components. Exact exchange: alpha K(1/r) +
 beta K(erfc(omega r)/r) in libxc's convention. libxc 6.2.2 has no double hybrids. Meta-GGA response by finite differences.
+VV10 (b, C from libxc's `xc_nlc_coef`): energy and potential of the double integral on a second grid of level `nl_grid_level`
+(0 = two levels below `grid_level`, at least 1), total density, points with rho < 1e-8 left out (pyscf's threshold), the i = j term
+included; its response is a central difference of its potential. Laplacian-dependent meta-GGAs: AO second derivatives from
+`bite::ao_values` order 2, reduced to the laplacian per block (a fifth cached component).
 Grid: Becke partition with Treutler-Ahlrichs size adjustment, Mura-Knowles radial points, Lebedev angular rules, NWChem-style pruning
 below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws.
 

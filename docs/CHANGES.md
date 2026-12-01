@@ -3,6 +3,20 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-01
+
+- VV10 non-local correlation and laplacian-dependent meta-GGAs (issue #35, branch `issue-35-vv10`). Functionals that
+  threw "not supported" now run: new aliases `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`, and
+  every libxc name with a VV10 term or the density laplacian (`mgga_x_br89`, ...). VV10: energy and Fock contribution in
+  every iteration, b and C from libxc, on a second grid `Options::nl_grid_level` (new; 0 = two levels below `grid_level`).
+  Laplacian: AO second derivatives from `bite::ao_values` order 2. Still refused, now with the reason: Yukawa range
+  separation, functionals without energy or potential in libxc (`gga_x_lb`; such names were accepted before), two
+  VV10 components. Against pyscf 2.15.1: water totals of the five VV10 aliases within 2.3e-8 Eh (B97M-V 4e-9 against
+  pyscf's finest grid), Ar2 interaction energies within 1.1e-7 Eh; E_xc of BR89 2e-8 Eh from libxc on pyscf's grid.
+  Tests "dft: VV10 ...", "dft: laplacian ...", "dft: UKS equals RKS for VV10 and laplacian functionals", "slow-dft: VV10
+  ...", "slow-dft: laplacian ..."; references from `tools/gen_vv10_refs.py`. Not in the C API: `nl_grid_level` (default
+  used). Not verified against another program: SCF energies of SCAN-L and r2SCAN-L (pyscf refuses them).
+
 ## 2026-11-29
 
 - DEFAULT CHANGE: `Options::soscf` is false again (also `dusk_options_default`). The SOSCF rung cost 17 to 31 % SCF time

@@ -78,6 +78,14 @@ def main():
                 (_, e2, t2), (_, e1, _) = run(AR2, "def2-tzvp", m, grid, nlg), run(AR, "def2-tzvp", m, grid, nlg)
                 print(f"Ar2 3.76 A def2-tzvp {m:8s} grid {grid} nlc {nlg}: E(Ar2) = {e2:.10f} E(Ar) = {e1:.10f} "
                       f"interaction = {e2 - 2 * e1:.10f}  {t2:.0f} s", flush=True)
+    if "fine" in parts:  # not in the default list: a finer XC grid, to tell grid error from the rest
+        grid, nlg = (200, 1454), (75, 302)
+        _, e, t = run(WATER, "def2-svp", "b97m-v", grid, nlg)
+        print(f"water def2-svp b97m-v grid {grid} nlc {nlg}: E = {e:.10f}  {t:.0f} s", flush=True)
+        for m in ("vv10", "wb97x-v", "b97m-v"):
+            (_, e2, t2), (_, e1, _) = run(AR2, "def2-tzvp", m, grid, nlg), run(AR, "def2-tzvp", m, grid, nlg)
+            print(f"Ar2 3.76 A def2-tzvp {m:8s} grid {grid} nlc {nlg}: E(Ar2) = {e2:.10f} E(Ar) = {e1:.10f} "
+                  f"interaction = {e2 - 2 * e1:.10f}  {t2:.0f} s", flush=True)
     if "lapl" in parts:
         for m in ("r2scan-l", "scan-l"):
             try:
@@ -85,23 +93,39 @@ def main():
                 print(f"water def2-svp {m}: E = {e:.10f}  {t:.0f} s", flush=True)
             except Exception as ex:  # pyscf has no laplacian-dependent meta-GGA
                 print(f"water def2-svp {m}: pyscf refuses: {type(ex).__name__}: {ex}", flush=True)
-        # E_xc of the HF density from libxc directly, with pyscf's density laplacian
+        # pyscf refuses these functionals, so: E_xc of the HF density from the libxc that pyscf ships, called through
+        # ctypes with pyscf's density, gradient, laplacian and tau on pyscf's grid. r2scan (no laplacian) checks the route
+        # against pyscf's own evaluation.
+        import ctypes
+        L = dft.libxc._itrf
+        L.xc_func_alloc.restype = ctypes.c_void_p
+        L.xc_version_string.restype = ctypes.c_char_p
         mol = molecule(WATER, "def2-svp")
         hf = mol.RHF().run(conv_tol=1e-12)
-        print(f"water def2-svp HF E = {hf.e_tot:.10f}")
-        g = dft.gen_grid.Grids(mol)
-        g.atom_grid, g.prune = (150, 974), None
-        g.build()
-        ao = dft.numint.eval_ao(mol, g.coords, deriv=2)
-        rho = dft.numint.eval_rho(mol, ao, hf.make_rdm1(), xctype="MGGA", with_lapl=True)  # rho, 3 gradient, laplacian, tau
-        print("N =", float(g.weights @ rho[0]), " integral of the laplacian =", float(g.weights @ rho[4]))
-        for m in ("r2scan-l", "scan-l", "mgga_x_br89"):
-            try:
-                exc = dft.libxc.eval_xc(XC.get(m, m), rho, spin=0, deriv=0)[0]
-                print(f"water def2-svp E_xc[{m}](HF density, (150, 974)) = {float(g.weights @ (rho[0] * exc)):.10f}", flush=True)
-            except Exception as ex:
-                print(f"E_xc[{m}]: pyscf refuses: {type(ex).__name__}: {ex}", flush=True)
-
+        print(f"water def2-svp HF E = {hf.e_tot:.10f}, libxc {L.xc_version_string().decode()}")
+        ptr = lambda v: v.ctypes.data_as(ctypes.c_void_p)
+        for grid in ((99, 590), (150, 974)):
+            g = dft.gen_grid.Grids(mol)
+            g.atom_grid, g.prune = grid, None
+            g.build()
+            ao = dft.numint.eval_ao(mol, g.coords, deriv=2)
+            rho = dft.numint.eval_rho(mol, ao, hf.make_rdm1(), xctype="MGGA", with_lapl=True)  # rho, 3 gradient, laplacian, tau
+            n = rho.shape[1]
+            r, sigma, lapl, tau = (np.ascontiguousarray(v) for v in (rho[0], (rho[1:4] ** 2).sum(0), rho[4], rho[5]))
+            print(f"grid {grid}: N = {float(g.weights @ r):.10f}, integral of the laplacian = {float(g.weights @ lapl):.3e}")
+            for m in ("mgga_x_r2scan,mgga_c_r2scan", "r2scan-l", "scan-l", "mgga_x_br89"):
+                exc = np.zeros(n)
+                for name in XC.get(m, m).split(","):
+                    f, zk = ctypes.c_void_p(L.xc_func_alloc()), np.zeros(n)
+                    assert L.xc_func_init(f, L.xc_functional_get_number(name.encode()), 1) == 0
+                    L.xc_mgga_exc(f, ctypes.c_size_t(n), ptr(r), ptr(sigma), ptr(lapl), ptr(tau), ptr(zk))
+                    L.xc_func_end(f)
+                    exc += zk
+                line = f"  E_xc[{m}](HF density) = {float(g.weights @ (r * exc)):.10f}"
+                if "scan," in m:
+                    own = dft.libxc.eval_xc(m, rho[[0, 1, 2, 3, 5]], spin=0, deriv=0)[0]
+                    line += f"   pyscf's own evaluation: {float(g.weights @ (r * own)):.10f}"
+                print(line, flush=True)
 
 if __name__ == "__main__":
     main()

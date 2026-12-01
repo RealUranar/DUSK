@@ -79,6 +79,7 @@ Frequently used fields:
 | `stability_check` | false | lowest orbital-Hessian eigenvalue after convergence; follows saddle points downhill |
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
+| `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 
 The full list with every value's effect: `include/dusk/options.hpp` and [conventions.md](conventions.md).
@@ -86,16 +87,59 @@ The full list with every value's effect: `include/dusk/options.hpp` and [convent
 ## 4. Density functionals
 
 `method` takes an alias (`lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `b3lyp`, `b3lyp5`, `pbe0`, `tpss`, `scan`,
-`r2scan`, `wb97x`) or libxc names, comma-separated for exchange and correlation:
+`r2scan`, `wb97x`, `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`) or libxc names,
+comma-separated for exchange and correlation:
 
 ```cpp
 opt.method = "pbe";
 opt.method = "gga_x_pbe,gga_c_pbe";        // the same
 opt.method = "hyb_gga_xc_b3lyp";
+opt.method = "wb97x-v";                    // = "hyb_gga_xc_wb97x_v", with VV10 non-local correlation
 ```
 
-LDA, GGA, meta-GGA, global and range-separated hybrids are supported. Not supported: double hybrids, VV10,
-laplacian-dependent meta-GGAs, elements beyond Z = 86 in DFT.
+LDA, GGA, meta-GGA (also those that need the laplacian of the density), global and range-separated hybrids and
+VV10 non-local correlation are supported. Refused with `std::invalid_argument` and the reason: unknown names,
+Yukawa range separation, functionals for which libxc has no energy or no potential, two VV10 components in one
+method, elements beyond Z = 86. Double hybrids are NOT detected: they would run without their MP2 part.
+
+### VV10 non-local correlation
+
+A functional whose libxc definition carries a VV10 term (`vv10` = rPW86 + PBE correlation + VV10, `lc-vv10`,
+`wb97x-v`, `wb97m-v`, `b97m-v`, or any libxc name with it) gets the VV10 energy and its Fock contribution in
+every SCF iteration (self-consistent, restricted and unrestricted). The parameters b and C are libxc's
+(`xc_nlc_coef`), e.g. 6.0 and 0.01 for wB97X-V. The VV10 energy is part of `components["xc"]`.
+
+The VV10 double integral runs on a second, coarser grid, because its cost grows with the square of the number
+of points while the integrand is smooth:
+
+| option | default | meaning |
+|---|---|---|
+| `nl_grid_level` | 0 | grid of the VV10 double integral: 0 = two levels below `grid_level` (at least 1), or 1..5 |
+
+Water, def2-SVP, VV10 energy of one density (0.04363 Eh) on the levels 1 to 4: 6 500, 16 700, 32 100 and 67 400
+points, errors 5e-7, 4e-9, 1e-9 Eh and the reference; 0.03, 0.2, 0.5 and 2.5 s per evaluation on two threads.
+The default (level 1 under `grid_level` 3) is therefore converged to better than 1e-6 Eh; level 5 has no pruning
+and is only meant for checks on small molecules (water: 640 000 points, minutes per evaluation).
+
+Checked against pyscf 2.15.1 (its grids (150, 974) for XC and (75, 302) for VV10, both unpruned; DUSK
+`grid_level` 5, `nl_grid_level` 3): water/def2-SVP total energies of the five aliases agree within 2.3e-8 Eh,
+except B97M-V with 1.3e-7, which is pyscf's XC grid (4e-9 against its (200, 1454) grid). Ar2 at 3.76 A, def2-TZVP,
+with VV10, wB97X-V and B97M-V: totals within 1.6e-7 Eh and interaction energies (-5.6e-4, -5.5e-4, -4.3e-4 Eh)
+within 1.1e-7 Eh; against pyscf's (200, 1454) grid 7e-8 and 3e-8 Eh. On the defaults (`grid_level` 3, VV10 on
+level 1) the water totals are within 4.2e-7 Eh and the Ar2 interaction energies within 2.5e-6 Eh of those
+references (moving VV10 from level 2 to 3 changes the Ar2 interaction energy by 1e-7 Eh, the XC grid from
+level 4 to 5 by 1e-6 Eh: the XC grid dominates). The numbers per grid level are in the tests "dft: VV10 ..."
+and "slow-dft: VV10 ...".
+
+### Functionals of the laplacian
+
+Meta-GGAs that need the laplacian of the density (`scan-l`, `r2scan-l`, `mgga_x_br89`, ...) use the second
+derivatives of the basis functions on the grid; nothing has to be set. They are more sensitive to the grid than
+the tau-based ones: E_xc of one water density moves by 3e-6 Eh (r2SCAN-L) and 9e-5 Eh (SCAN-L) between
+`grid_level` 4 and 5, against 5e-7 Eh for Becke-Roussel 89. pyscf does not run these functionals; E_xc of the
+HF density of water was compared with libxc called on pyscf's (150, 974) grid: BR89 2e-8 Eh, r2SCAN-L 3e-6 Eh,
+SCAN-L 1e-5 Eh (the last two limited by the grids of both programs). The second-order solver takes their
+response from a finite difference of the potential, as for every meta-GGA.
 
 ## 5. Density fitting
 

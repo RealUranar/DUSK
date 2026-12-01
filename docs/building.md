@@ -173,7 +173,18 @@ have: call `dusk::set_basis_directory(BASIS_DIR)` (or set the `DUSK_BASIS_DIR` e
 `-DDUSK_SHARED=ON` (or `BUILD_SHARED_LIBS=ON`) builds `libdusk.so` with hidden symbol visibility, position-independent
 code (also for libxc), and BITE and libxc linked inside. Only the C functions of `dusk.h` (`DUSK_API`) are exported;
 the C++ API has no export annotations and is not usable from the shared library. Use it from Python with `ctypes`:
-`ctypes.CDLL("libdusk.so")`. BITE is a static library and must itself be built position independent.
+`ctypes.CDLL("libdusk.so")`. BITE is a static library and a shared DUSK can only link a BITE that is position
+independent (the default build fails with `relocation R_X86_64_TPOFF32 ... can not be used when making a shared
+object`). Configure BITE with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`; with the script route:
+
+```bash
+BITE_CMAKE_ARGS=-DCMAKE_POSITION_INDEPENDENT_CODE=ON tools/build.sh bite ~/dusk-tools ../bite
+CMAKE_ARGS=-DDUSK_SHARED=ON BUILD_DIR=build/shared tools/build.sh dusk ~/dusk-tools --no-tests=ignore
+```
+
+Tested on Linux (clang, MKL static, Intel OpenMP): `nm -D` shows the 20 `dusk_` functions plus a few inline
+libstdc++ template instances and OpenMP `.gomp_critical` variables; water RHF/STO-3G through ctypes agrees with
+the static build. The speed of a position-independent BITE has not been measured.
 
 ## Tests
 

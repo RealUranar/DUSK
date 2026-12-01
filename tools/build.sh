@@ -9,7 +9,8 @@
 #   tools/build.sh dusk <root> [ctest arguments]      configure, build, test (e.g. -L fast; none = all tests)
 #
 # Environment: JOBS (parallel compile jobs, default: ninja's), BUILD_DIR (build/release), CMAKE_ARGS (extra
-# configure arguments for DUSK, split on spaces).
+# configure arguments for DUSK, split on spaces), BITE_CMAKE_ARGS (the same for the `bite` step, e.g.
+# -DCMAKE_POSITION_INDEPENDENT_CODE=ON for a BITE that a shared DUSK can link).
 set -euo pipefail
 cmd=$1
 mkdir -p "$2"
@@ -62,7 +63,7 @@ bite() {
   if [ $os = macos ]; then flags=(-DBITE_OPENMP=SYSTEM -DBITE_BLAS=ACCELERATE)
   else flags=(-DBITE_OPENMP=IOMP -DBITE_BLAS=MKL "-DBITE_ENV_PREFIX=$root/env"); fi
   cmake -S "$b" -B "$b/build/dusk-install" "${tc_args[@]}" "${flags[@]}" \
-    -DBITE_BUILD_TESTS=OFF -DBITE_BUILD_BENCH=OFF -DBITE_WITH_LIBCINT_REF=OFF
+    -DBITE_BUILD_TESTS=OFF -DBITE_BUILD_BENCH=OFF -DBITE_WITH_LIBCINT_REF=OFF ${BITE_CMAKE_ARGS:-}
   cmake --build "$b/build/dusk-install" ${JOBS:+-j "$JOBS"}
   cmake --install "$b/build/dusk-install" --prefix "$src/extern/bite"
 }

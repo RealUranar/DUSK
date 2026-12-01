@@ -433,6 +433,8 @@ dusk::Matrix g0 = scf.gradient(r, /*grid_response=*/false);
 | LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | density fitting: any run that used an auxiliary basis (RI-J, RI-K) |
 | exact four-index integrals (`JKMethod::Direct`, `Stored`) | perturbations with a non-zero strength (fields, point charges, your own terms) |
 | effective core potentials | a basis whose linear dependencies were projected out (`nmo < nbf`) |
+| | VV10 functionals (`wb97x-v`, ...) and functionals of the density laplacian (`scan-l`, ...) |
+| | a run with `set_jk_builder` (the host's J/K are not differentiated) |
 | | a run that did not converge; second derivatives; gradients of MP2 and coupled cluster |
 
 An unsupported case throws (`std::invalid_argument`, `std::logic_error` when `run()` is missing or stale,

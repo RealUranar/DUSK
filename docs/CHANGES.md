@@ -5,6 +5,13 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Fixes from the review of #34, #35, #12 when merging them: `SCF::gradient` throws after `set_jk_builder` (it would
+  differentiate DUSK's exact integrals, not the host's J/K) and for VV10 and laplacian functionals (their terms are not
+  in `XC::gradient`); `dusk::cc` on an RHF reference with `triples_density` or `frozen_orbital_perturbation` runs the
+  spin-orbital equations (the closed-shell path ignored both: it returned the CCSD density and the unperturbed
+  energies). Tests "gradient: unsupported combinations throw", "cc: an RHF job with triples_density or
+  frozen_orbital_perturbation is not run on the closed-shell path" (replaces a case that compared a path with itself).
+  Needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative order, #35).
 - No behaviour change, measurements only (issue #20): TiO triplet from a core guess without ADIIS converges on a saddle
   point, `stability_check` goes on to pyscf's ground state; N2 at 2.2 A UHF has several stationary points, where
   `stability_check` ends depends on the path (list in `docs/conventions.md`). Tests "slow-solver: TiO triplet, core guess

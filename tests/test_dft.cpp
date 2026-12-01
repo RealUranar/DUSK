@@ -313,11 +313,11 @@ TEST_CASE("dft: functional definitions") {
   CHECK_THROWS_WITH_AS(dft::parse_functional("gga_x_lb"), doctest::Contains("not supported"), std::invalid_argument);  // no energy
   const Molecule mol = water();
   const auto basis = load_basis(mol, "sto-3g");
-  CHECK_THROWS_WITH_AS(dft::XC(mol, basis, "vv10", 2, 1, 0, 6), doctest::Contains("nl_grid_level"), std::invalid_argument);
+  CHECK_THROWS_WITH_AS(dft::XC(mol, basis, "vv10", 2, 1, 0, 0, 6), doctest::Contains("nl_grid_level"), std::invalid_argument);
   CHECK(dft::XC(mol, basis, "pbe", 2, 1).nl_grid().size() == 0);
   CHECK(dft::XC(mol, basis, "vv10", 4, 1).nl_grid().size() == dft::make_grid(mol, 2).size());  // default: two levels below
   CHECK(dft::XC(mol, basis, "vv10", 2, 1).nl_grid().size() == dft::make_grid(mol, 1).size());
-  CHECK(dft::XC(mol, basis, "vv10", 2, 1, 0, 3).nl_grid().size() == dft::make_grid(mol, 3).size());
+  CHECK(dft::XC(mol, basis, "vv10", 2, 1, 0, 0, 3).nl_grid().size() == dft::make_grid(mol, 3).size());
 }
 
 TEST_CASE("dft: double hybrids are rejected, ordinary hybrids are not") {
@@ -624,7 +624,7 @@ TEST_CASE("dft: VV10 energy of one density over the VV10 grid levels, against py
   double e[4] = {0, 0, 0, 0};
   for (int nl = 1; nl <= 3; ++nl) {
     const auto t = std::chrono::steady_clock::now();
-    dft::XC xc(mol, basis, "vv10", 1, 0, 0, nl);  // the local part does not matter here: coarsest grid
+    dft::XC xc(mol, basis, "vv10", 1, 0, 0, 0, nl);  // the local part does not matter here: coarsest grid
     std::vector<Matrix> V;
     xc.evaluate({r.wfn.D[0]}, V);
     e[nl] = xc.nl_energy();

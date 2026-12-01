@@ -960,6 +960,8 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   for (int s = 0; s < ns; ++s)
     if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
   if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented");
+  // the gradient differentiates DUSK's exact integrals, not what the host's builder computed
+  if (I.jk_hook) unsupported("a run with set_jk_builder has no gradient (the host's J/K are not differentiated)");
   if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
   if (wf.nmo != n)
     unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");

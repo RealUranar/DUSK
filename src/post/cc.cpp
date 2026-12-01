@@ -253,7 +253,9 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     }
   }
 
-  if (!w.unrestricted && opt.spin_adapted) return cc_closed_shell(scf, hf, opt);
+  // the closed-shell path has no (T) density and no frozen-orbital perturbation: such RHF jobs take the spin orbitals
+  if (!w.unrestricted && opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation)
+    return cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
   const int nocc[2] = {w.nalpha, w.nbeta};
   struct SO {

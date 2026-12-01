@@ -520,6 +520,9 @@ std::vector<double> XC::gradient(const Molecule& mol, const std::vector<Matrix>&
   Impl& I = *impl_;
   const int ns = (int)D.size();
   if (ns != 1 && ns != 2) throw std::invalid_argument("XC::gradient: one or two spin densities");
+  // neither term is differentiated below: the gradient would silently miss it
+  if (I.f.vv10_b != 0) throw std::invalid_argument("XC::gradient: VV10 non-local correlation has no gradient");
+  if (I.f.laplacian) throw std::invalid_argument("XC::gradient: functionals of the density laplacian have no gradient");
   const bool pol = ns == 2;
   // one derivative more than the energy: d/dR of chi (LDA), of grad chi (GGA, meta-GGA)
   const int fam = I.f.family, deriv = I.deriv, nc2 = bite::ao_ncomp(deriv + 1), nsig = pol ? 3 : 1;

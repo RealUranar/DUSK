@@ -15,6 +15,7 @@
 #include "common.hpp"
 #include "dusk/ecp.hpp"
 #include "dusk/perturbation.hpp"
+#include "integrals/jk_builders.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -267,6 +268,30 @@ TEST_CASE("gradient: unsupported combinations throw") {
     o.reference = Reference::RestrictedOpen;
     SCF scf(m, load_basis(m, "sto-3g"), o);
     const Result r = scf.run();
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
+  {  // a host J/K builder: its integrals are not the ones the gradient differentiates
+    Options o = gopt();
+    o.jk = JKMethod::Direct;
+    const bite::Basis basis = load_basis(mol, "sto-3g");
+    std::shared_ptr<JKBuilder> jk = make_jk(basis, nullptr, o);
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder([jk](const Matrix* D, int nd, Matrix* J, Matrix* K) {
+      std::vector<Matrix> d(D, D + nd), j, k;
+      jk->build(d, &j, K ? &k : nullptr);
+      for (int s = 0; s < nd; ++s) {
+        J[s] = j[s];
+        if (K) K[s] = k[s];
+      }
+    });
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
+  for (const char* method : {"wb97x-v", "scan-l"}) {  // VV10, laplacian: terms the XC gradient does not have
+    SCF scf(mol, load_basis(mol, "sto-3g"), gopt(method));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
     CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
   }
   {  // a Result of another calculation

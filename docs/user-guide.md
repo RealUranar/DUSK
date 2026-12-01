@@ -203,7 +203,8 @@ DFT-D4 of Caldeweyher et al. (J. Chem. Phys. 150, 154122 (2019)) with EEQ charge
 Axilrod-Teller-Muto three-body term (`s9`, set it to 0 for the two-body energy only). `d4_parameters` knows the published
 `bj-eeq-atm` parameters of about 120 functionals (case-insensitive: `pbe`, `pbe0`, `b3lyp`, `tpss`, `r2scan`, `wb97x`, `hf`,
 `blyp`, ...) and throws `std::invalid_argument` for an unknown name. Z = 1..103, non-periodic, energy only (no gradients
-yet), coordinates in bohr. A pair interaction is the difference of three energies as shown. Reference data, source commits and
+yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
+the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
 licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
 ## 9. Output
 

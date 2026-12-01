@@ -41,6 +41,8 @@ struct D4Result {
 
 /// Published D4 parameters (bj-eeq-atm; s6 = 1, s9 = 1 unless the functional says otherwise) of a functional, case
 /// insensitive ("pbe", "pbe0", "b3lyp", "tpss", "r2scan", "wb97x", "hf", "blyp", ... see data/d4/README.md).
+/// "wb97x" (alias "wb97x-2008") is the set fitted for the original 2008 functional = DUSK's / libxc's wb97x; note that
+/// dftd4-python calls that set "wb97x-2008" and uses "wb97x" for the 2013 set, which is not available here (throws).
 /// Throws std::invalid_argument for an unknown name.
 D4Parameters d4_parameters(const std::string& functional);
 

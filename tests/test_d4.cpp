@@ -206,6 +206,13 @@ TEST_CASE("d4: published parameters, case-insensitive names, errors") {
   CHECK(b3.a2 == 4.53807137);
   CHECK(d4_parameters("hf").s6 == 1.0);
   CHECK(d4_parameters("pbe0").s8 == 1.20065498);
+  // "wb97x" = the 2008 functional (DUSK's xc name = libxc hyb_gga_xc_wb97x); dftd4-python calls this set "wb97x-2008"
+  CHECK(d4_parameters("wb97x-2008").s8 == -0.07519516);
+  CHECK(d4_parameters("wb97x-2008").a1 == 0.45094893);
+  CHECK(d4_parameters("wb97x-2008").a2 == 6.78425255);
+  // the 2013 set is not in the permissive source: unavailable, must be passed explicitly
+  CHECK_THROWS_AS(d4_parameters("wb97x-2013"), std::invalid_argument);
+  CHECK_THROWS_AS(d4_parameters("wb97x-v"), std::invalid_argument);
   CHECK(d4_parameters("wb97x").s8 == -0.07519516);
   CHECK(d4_parameters("wb97x").a1 == 0.45094893);
   CHECK(d4_parameters("wb97x").a2 == 6.78425255);

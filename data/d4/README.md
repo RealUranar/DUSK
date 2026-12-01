@@ -52,14 +52,20 @@ Constants (not tables) were read from `tad_dftd4/defaults.py`, `model/base.py`, 
 header of `src/d4/d4.cpp`). The algorithm in `src/d4/d4.cpp` is written from the published equations.
 
 ## Known discrepancy: wb97x
+## wb97x naming (resolved)
 
-For pbe, pbe0, b3lyp, tpss, r2scan, hf and blyp the parameters of `d4.toml` reproduce the by-name run of dftd4-python 4.3.1
-exactly. For `wb97x` they do not: dftd4-python 4.3.1 `DampingParam(method="wb97x")` gives -3.247e-4 Eh for water, the
-`d4.toml` values (s8 = -0.07519516, a1 = 0.45094893, a2 = 6.78425255) give -2.289e-5 Eh. Presumably the dftd4 library
-changed its `wb97x` entry after the 2019 publication; we did not read dftd4's data (LGPL) to find out. DUSK uses the
-`d4.toml` values (permissive source); the wb97x reference energies in the tests are computed by the reference program with
-those explicit parameters, so they test the engine and the table, not agreement with dftd4's own `wb97x` name.
-Use explicit `D4Parameters` for a functional whose parameters must follow another source.
+Two different D4 parameter sets exist for omega-B97X functionals, and the names differ between the sources:
+
+| set | tad-dftd4 `d4.toml` (permissive) | dftd4-python 4.3.1 (reference program only) |
+|---|---|---|
+| original 2008 functional (Chai, Head-Gordon, doi:10.1063/1.2834918; = libxc `hyb_gga_xc_wb97x`) | `wb97x`: s8 = -0.07519516, a1 = 0.45094893, a2 = 6.78425255 | `wb97x-2008` (same numbers) |
+| 2013 set (wB97X-V based, doi:10.1063/1.4952647 / JCC 26411) | not in the file | `wb97x`: s8 = 0.5093, a1 = 0.0662, a2 = 5.4487 |
+
+(For the numbers of the second row we looked at the reference program's parameter file only to explain the mismatch; they
+are not used or stored in DUSK because that file is LGPL.) DUSK's own `wb97x` functional is the libxc 2008 one
+(`src/dft/xc.cpp`), so `d4_parameters("wb97x")` and the explicit alias `d4_parameters("wb97x-2008")` both return the 2008 set.
+The 2013 set is not available (`d4_parameters("wb97x-2013")` / `"wb97x-v"` throw); pass explicit `D4Parameters` for it.
+The reference energies are generated with dftd4-python by the name `wb97x-2008`.
 
 ## Reference numbers
 

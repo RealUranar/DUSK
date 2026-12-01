@@ -1,4 +1,5 @@
-// Closed-shell local MP2 / CCSD / (T) with local natural orbitals, cluster-in-molecule style (issue #10, stages 1-4).
+// Local MP2 / CCSD / (T) with local natural orbitals, cluster-in-molecule style (issue #10, stages 1-5): closed shell
+// (with unrelaxed densities, stage 5a) and, further down (local_correlation_open_shell), UHF in spin orbitals (5b, 5c).
 // The scheme and the references are at the top of include/dusk/local.hpp; the staged plan is in docs/HANDOVER.md.
 //
 // Indices: i, j, k, l localised active occupied orbitals (o); a, b, c virtual orbitals (canonical or, inside the space

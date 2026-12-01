@@ -55,6 +55,18 @@ double zero_below(const xc_func_type* p) {
   return t;
 }
 
+// libxc 6.2.2 has no double-hybrid ids or flags (no PT2 coefficient), so there is nothing to test on the functional: match the
+// names instead, ignoring '-' and '_' (and so libxc's prefix), so that a later libxc or an alias cannot let one through
+bool is_double_hybrid(const std::string& name) {
+  std::string n;
+  for (char c : name)
+    if (c != '-' && c != '_') n += c;
+  for (const char* dh : {"b2plyp", "b2gpplyp", "dsd", "pwpb95", "xyg3", "xyg7", "xygjos", "ptpss", "dodpbe", "dodblyp", "pbe0dh",
+                         "pbeqidh", "b2tplyp", "b2kplyp", "b2nclyp", "sosblyp", "scsblyp"})
+    if (n.find(dh) != std::string::npos) return true;
+  return false;
+}
+
 }  // namespace
 
 Functional parse_functional(const std::string& method) {
@@ -67,6 +79,7 @@ Functional parse_functional(const std::string& method) {
     const std::size_t end = std::min(m.find(',', pos), m.size());
     const std::string name = m.substr(pos, end - pos);
     pos = end + 1;
+    if (is_double_hybrid(name)) throw std::invalid_argument(name + " is a double hybrid (needs an MP2 part): not supported");
     const int id = xc_functional_get_number(name.c_str());
     if (id <= 0) throw std::invalid_argument("unknown functional '" + name + "' in method '" + method + "'");
     xc_func_type p;
@@ -79,7 +92,6 @@ Functional parse_functional(const std::string& method) {
     if (flags & XC_FLAGS_VV10) throw std::invalid_argument(name + " needs VV10 non-local correlation: not supported");
     if (flags & (XC_FLAGS_HYB_CAMY | XC_FLAGS_HYB_LCY)) throw std::invalid_argument(name + ": Yukawa range separation not supported");
     if (fam < 0) throw std::invalid_argument(name + ": functional family not supported");
-    // shortcut: double hybrids are not detected and run without their MP2 part; reject them once one is needed
     if (b != 0 && f.beta != 0 && om != f.omega) throw std::invalid_argument("two different range-separation parameters");
     if (b != 0) f.omega = om;
     f.ids.push_back(id);

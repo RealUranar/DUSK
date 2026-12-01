@@ -176,6 +176,19 @@ c.e_ccsd; c.e_triples; c.e_total; c.D;      // CCSD, (T), CCSD(T), unrelaxed CCS
 These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
 (CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.
 
+### Atomic charges without an SCF (EEQ)
+
+```cpp
+#include <dusk/eeq.hpp>
+
+std::vector<double> q = dusk::eeq_charges(mol);            // fractional charges (e), sum = mol.charge
+std::vector<double> cn = dusk::eeq_coordination_numbers(mol);
+```
+
+Electronegativity-equilibration charges of the D4 model (Caldeweyher et al., J. Chem. Phys. 150, 154122 (2019)): four
+parameters per element, Z = 1..103 (`std::invalid_argument` otherwise), non-periodic, coordinates in bohr like everywhere
+else. Cheap (one small linear solve), independent of any basis set. Parameter source and licence: `data/eeq/README.md`.
+
 ## 9. Output
 
 ```cpp

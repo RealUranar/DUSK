@@ -243,7 +243,7 @@ TEST_CASE("slow-reference: I2 PBE/def2-SVP RI-J against pyscf on two grids and o
 
 // ---- above 108 atoms -------------------------------------------------------------------------------------------------
 // RHF with exact integrals is asserted at 1e-7 Eh; the PBE RI-J energy is reported only (pyscf's (99, 590) grid is itself
-// off by about 2e-6 Eh on 4 waters, see the next case and tools/scan_grid_water.py)
+// off by +5.3e-7 Eh on 4 waters, see the next case and tools/scan_grid_water.py)
 TEST_CASE("slow-reference: 150 atoms (50 water molecules, STO-3G) against pyscf: RHF exact integrals asserted, PBE RI-J reported") {
   const int n = compare_pyscf([](const std::string& id) { return starts(id, "water50"); }, 4);
   CHECK(n == 2);

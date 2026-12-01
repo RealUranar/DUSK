@@ -42,6 +42,37 @@ TEST_CASE("unit: an exception inside an OpenMP loop reaches the caller") {
   CHECK_THROWS_AS(loop(0), std::runtime_error);
 }
 
+// the guarded regions of the library, through SCF::run: a fault injected into one iteration of each region must reach the caller
+TEST_CASE("unit: an exception in a library OpenMP region reaches SCF::run, 1 and 2 threads") {
+  const Molecule mol = testing_dusk::water();
+  const bite::Basis basis = load_basis(mol, "sto-3g"), aux = load_basis(mol, "def2-universal-jkfit");
+  struct Site {
+    int id;
+    const char* what;
+    bool dft;
+  };
+  for (const Site s : {Site{1, "RI-K half transform", false}, Site{2, "XC block loop", true}, Site{3, "Becke grid weights", true}}) {
+    for (const int threads : {1, 2}) {
+      Options o = testing_dusk::tight();
+      o.threads = threads;
+      o.jk = JKMethod::RI;
+      if (s.dft) o.method = "pbe", o.grid_level = 1;
+      auto run = [&] {
+        SCF scf(mol, basis, o);
+        scf.set_aux_basis(aux);
+        return scf.run();
+      };
+      CAPTURE(s.what);
+      CAPTURE(threads);
+      omp_fault_site = s.id;
+      CHECK_THROWS_WITH_AS(run(), "injected OpenMP fault", std::runtime_error);
+      omp_fault_site = 0;
+      CHECK(run().converged);  // the seam is off again and nothing is left in a bad state
+    }
+  }
+  omp_fault_site = 0;
+}
+
 TEST_CASE("unit: set_basis_directory while another thread loads bases") {
   // review-round2 item 16: the directory was an unguarded static path
   const auto dir = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis";

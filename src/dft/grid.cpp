@@ -11,6 +11,8 @@
 
 #include <omp.h>
 
+#include "core/omp_exceptions.hpp"
+
 namespace dusk::dft {
 namespace {
 
@@ -254,12 +256,17 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   }
   const std::ptrdiff_t ncand = (std::ptrdiff_t)cw.size();
   std::vector<double> wt(ncand);
+  OmpExceptions ex;  // bad_alloc of a thread's buffers ends the build with the exception, not the process
 #pragma omp parallel num_threads(threads > 0 ? threads : omp_get_max_threads())
   {
-    std::vector<double> d(na), P(na);
-    std::vector<std::size_t> near(na);
+    std::vector<double> d, P;  // empty if the allocation failed: then every body is skipped
+    std::vector<std::size_t> near;
+    ex.run([&] {
+      omp_fault_point(3);
+      d.resize(na), P.resize(na), near.resize(na);
+    });
 #pragma omp for schedule(static)
-    for (std::ptrdiff_t k = 0; k < ncand; ++k) {
+    for (std::ptrdiff_t k = 0; k < ncand; ++k) ex.run([&] {
       const double* p = &cxyz[3 * k];
       for (std::size_t j = 0; j < na; ++j) {
         const auto& q = mol.atoms[j].position;
@@ -284,8 +291,9 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
         sum += Pi;
       }
       wt[k] = cw[k] * P[catom[k]] / sum;
-    }
+    });
   }
+  ex.rethrow();
   std::vector<double> xyz, w;
   for (std::ptrdiff_t k = 0; k < ncand; ++k) {
     if (wt[k] < 1e-15) continue;  // also drops points whose Becke weight vanishes

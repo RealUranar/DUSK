@@ -102,6 +102,7 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
     for (std::ptrdiff_t t = 0; t < n; ++t) ex.run([&] {
       const std::size_t j0 = rows.ptr[t], k = rows.ptr[t + 1] - j0;
       if (k == 0) return;
+      omp_fault_point(1);
       const std::size_t qs = std::min(kQSub, nq);
       if (w.size() < k * (qs + rw)) w.resize(k * (qs + rw));
       double *Wt = w.data(), *Bt = Wt + k * rw;
@@ -129,15 +130,20 @@ void coulomb_rows(const double* B, std::size_t nrow, std::size_t naux, const dou
 }
 void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const double* d, double* gamma, double* j, int nt) {
   std::fill(gamma, gamma + naux, 0.0);
+  OmpExceptions ex;  // bad_alloc of a thread's gamma ends the build with the exception, not the process
 #pragma omp parallel num_threads(nt)
   {
-    std::vector<double> g(naux, 0.0);
+    std::vector<double> g;  // empty if its allocation failed: then every body is skipped and the merge adds nothing
+    ex.run([&] { g.assign(naux, 0.0); });
 #pragma omp for schedule(static)
     for (std::ptrdiff_t r = 0; r < (std::ptrdiff_t)nrow; ++r)
-      for (std::size_t q = 0; q < naux; ++q) g[q] += d[r] * B[r * naux + q];
+      ex.run([&] {
+        for (std::size_t q = 0; q < naux; ++q) g[q] += d[r] * B[r * naux + q];
+      });
 #pragma omp critical
-    for (std::size_t q = 0; q < naux; ++q) gamma[q] += g[q];
+    for (std::size_t q = 0; q < g.size(); ++q) gamma[q] += g[q];
   }
+  ex.rethrow();
 #pragma omp parallel for schedule(static) num_threads(nt)
   for (std::ptrdiff_t r = 0; r < (std::ptrdiff_t)nrow; ++r) {
     double s = 0;
@@ -150,7 +156,10 @@ void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const doub
 
 RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega,
                      std::unique_ptr<JKBuilder> exact, bool single)
-    : basis_(basis), threads_(opt.threads), budget_(0.75 * opt.memory_mb * kMB),
+    : basis_(basis), threads_(opt.threads),
+      thread_bytes_(thread_buffer_bytes(basis.nbf(), aux.nbf(), opt.reference == Reference::Restricted ? 1 : 2, opt.threads)),
+      // the per-thread buffers come first; if they leave nothing, B is direct with one row per batch and one column of Z per pass
+      budget_(std::max(0.0, 0.75 * opt.memory_mb * kMB - static_cast<double>(thread_bytes_))),
       temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
       exact_(std::move(exact)) {
   Timer tm("ri_btensor");
@@ -182,6 +191,17 @@ RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Opt
     // direct: a quarter of the budget for one batch of B rows, half for Z (see exchange)
     batches_ = make_batches(basis, pairs, std::max<std::size_t>(1, static_cast<std::size_t>(budget_ / 4 / (8.0 * na))));
   }
+}
+
+std::size_t RIBuilder::thread_buffer_bytes(std::size_t nbf, std::size_t naux, std::size_t nd, int threads) {
+  return static_cast<std::size_t>(team(threads)) * sizeof(double) * (nd * nbf * nbf + nbf * (std::min(kQSub, naux) + nd * nbf) + naux);
+}
+
+std::size_t RIBuilder::estimated_bytes() const {
+  if (in_core()) return B_.size() * sizeof(double) + B32_.size() * sizeof(float) + temp_bytes_ + thread_bytes_;
+  std::size_t rows = 0;
+  for (const Batch& b : batches_) rows = std::max(rows, b.nrow);
+  return rows * fitter_.naux() * sizeof(double) + static_cast<std::size_t>(budget_ / 2) + thread_bytes_;
 }
 
 double RIBuilder::b(std::size_t mu, std::size_t nu, std::size_t q) const {

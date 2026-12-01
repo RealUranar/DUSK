@@ -62,13 +62,4 @@ TEST_CASE("slow-cc: closed-shell equations reproduce the spin-orbital ones, wate
   compare_paths(from_file("ch3f.xyz"), "def2-svp", 2);
 }
 
-TEST_CASE("cc: spin_adapted has no effect on an unrestricted reference") {
-  const Molecule mol = make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2);
-  const auto basis = load_basis(mol, "sto-3g");
-  SCF scf(mol, basis, tight(true));
-  const Result hf = scf.run();
-  REQUIRE(hf.converged);
-  const CCResult a = cc(scf, hf, {.spin_adapted = true, .density = false}), b = cc(scf, hf, {.spin_adapted = false, .density = false});
-  CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < 1e-12);  // the same code path twice
-  CHECK(std::abs(a.e_triples - b.e_triples) < 1e-12);
-}
+// An unrestricted reference: spin_adapted selects the spin-blocked path, see test_cc_spin_blocked.cpp.

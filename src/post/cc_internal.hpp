@@ -1,4 +1,5 @@
-// Internal: what the two coupled-cluster code paths share (cc.cpp: spin orbitals; cc_rhf.cpp: closed shell).
+// Internal: what the coupled-cluster code paths share (cc.cpp: spin orbitals; cc_rhf.cpp: closed shell;
+// cc_uhf.cpp: spin blocks of an unrestricted reference).
 #pragma once
 
 #include <algorithm>
@@ -13,6 +14,10 @@ namespace dusk {
 /// CCSD, (T) and the unrelaxed CCSD density of a restricted (closed-shell) reference with spin-adapted equations.
 /// Called by cc() after it has checked its arguments.
 CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt);
+
+/// The same for an unrestricted reference with the spin-orbital equations evaluated per spin block (cc_uhf.cpp).
+/// Called by cc() after it has checked its arguments.
+CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt);
 
 namespace ccdetail {
 

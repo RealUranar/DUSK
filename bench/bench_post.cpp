@@ -2,7 +2,8 @@
 // One post-HF call on a tightly converged HF reference; one line of output. Run one call per process (peak memory).
 //   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density;  - = none
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
-//            so = cc with the spin-orbital equations also for a restricted reference (CCOptions::spin_adapted = false)
+//            so = cc with the equations on full spin-orbital tensors (CCOptions::spin_adapted = false), not the
+//                 closed-shell (restricted) or spin-blocked (unrestricted) ones
 //            old = so, and the tensor kernels of cc as first written (tn::reference_kernels)
 //   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside;
 //            s_cc_<stage>  inclusive seconds of the stages of cc(): integrals (AO integrals, MO transformation, blocks),

@@ -190,6 +190,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("cc: bad number of frozen core orbitals");
 
   if (!w.unrestricted && opt.spin_adapted) return cc_closed_shell(scf, hf, opt);
+  if (w.unrestricted && opt.spin_adapted) return cc_spin_blocked(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
   const int nocc[2] = {w.nalpha, w.nbeta};
   struct SO {

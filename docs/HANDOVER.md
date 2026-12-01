@@ -4,31 +4,31 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## NEXT (2026-12-01 late): the open owner decisions
+## NEXT (2026-12-01 night): issue walk-through with Lukas done
 
-Done 2026-12-01 late: #35, #34, #12 merged into `main` (in that order, conflicts resolved by hand: the XC constructor
-takes `radial_points` then `nl_grid_level`; the model key has both; user guide: occ input is section 11, gradients 12)
-with the three review fixes and a test each (`CHANGES.md`, top entry). Windows fast label 18/18 against BITE
-e74ca0e and against BITE `codex/open-issues` f49f70d (Lukas's choice: it has the newest BITE fixes; its breaking
-changes since e74ca0e do not touch DUSK, except that DUSK's CMake does not yet accept the new `BITE_BLAS=OPENBLAS`).
-Not run: slow label, Linux, macOS. #35 needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative order).
-Both installs were built from `git archive` exports of `D:\Claude_Integration` (`D:\Claude_SCF_wt\bite-<commit>`,
-build dir `build\dusk-install`, toolchain by junction) into `extern\bite-e74ca0e` and `extern\bite-f49f70d`;
-`build\local-release` is configured against f49f70d (`DUSK_BITE_PREFIX`, `bite_DIR`). `extern\bite` is still the
-old install: a fresh build directory needs `-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-f49f70d`, or replace
-`extern\bite` (ask the BITE session first). `BITE_REF` in `ci.yml` was not changed.
+`main` = `origin/main` (pushed). Tonight: #35, #34, #12 merged with the review fixes; #7 merged (B-F polarisabilities
+read in Das and Thakkar 1998 via Zotero); #18 warning on a nearly singular overlap (option b); #17 tolerance (option
+c: 4 waters at level 5 asserted at 1e-7 Eh/atom, 150 atoms reported only) and Molden [Pseudo] checked; BSD-2
+`LICENSE`; ORCA AutoCI MP3/MP4(SDQ)/MP4 references for #4 (`tests/ref/orca_mpn.json`, `tools/gen_orca_mpn_refs.py`,
+no DUSK code uses them yet). Full suite 20/20 on Windows, Linux and macOS at bbdc409 against BITE `codex/open-issues`
+f49f70d (GitHub's branch has moved on: 9711118 at 2026-12-01 night). Closed: #35, #7, #14, #17, #18, #24, #26.
 
-Left from the review (notes, not fixes): a `Result` has no run stamp (gradient accepts a result of another geometry
-or method); the per-stage re-timing of `Downloads\CHECK_issue-12_timing.md` was not done; VV10 open shell untested.
+Lukas's decisions per open issue (2026-12-01):
+- #3 (T) density: work is under way elsewhere, expected in the next zip. Do not start it here.
+- #4 MPn: references are in; AutoCI unrelaxed density is the target (what NoSpherA2 reads). Implementation next.
+- #10 CIM-CCSD: keep open, last of the NoSpherA2 list.
+- #12 CC speed: wait for BITE `mo_eri` on BITE `main` before the MO-integral work.
+- #22 CI: later; BITE is public, no deploy key needed. #36 (new): BITE as a git submodule; also holds the
+  Windows/macOS install and shared-build check moved from #24.
+- #25 Accelerate threads, #28-#30 speed, #31 XCW jitter, #32 benchmarks: keep open, no work now ("correctness first").
+- #34 gradients: open for RI/ROHF gradients, the C entry and the run stamp on `Result`.
 
-Issues (2026-12-01, Lukas's word): #35 closed, #34 commented and kept open (RI and ROHF gradients, C API entry,
-no run stamp on `Result`), #12 stays open (UHF spin blocking; `mo_eri` waits for BITE PR #32). Held, do not merge:
-`issue-7-ce-polarisation` (polarisabilities B, N, O typed from memory).
-
-Open owner decisions (in the issue comments): #17 widened 150-atom tolerance, #18 near-linear-dependence safeguard,
-#20 two saddle follows per run, #7 table values, #3 close or keep for the relaxed density. SUMMARY.md also asks for
-ORCA MP3/MP4 reference values on the cluster for #4 (not started). Cleanup when done: local branches
-`integration-2026-12-01`, `integration-2026-12-01b`, `integration-2026-12-01c`, refs `refs/bundle*`.
+Builds: Windows `build\local-release` is configured against `extern\bite-f49f70d` (`DUSK_BITE_PREFIX`, `bite_DIR`);
+`extern\bite` is still the old install. Cluster: `~/source/dusk-linux/bite-install-f49f70d`, DUSK trees
+`dusk-main-bbdc409`, `dusk-i17`, `dusk-i18`; Mac: `~/agent-work/dusk/bite-install-f49f70d`, `dusk-bbdc409`.
+For NoSpherA2 (not passed on yet): NoSpherA2 10_26 rejects a Molden `[Pseudo]` block right after `[Atoms]`.
+Cleanup when convenient: worktrees `D:\Claude_SCF_wt\i17`, `i18`; local branches `integration-2026-12-01*`,
+`integration-issue-7`, `issue-17-followup`, `issue-18-lindep-warning`; refs `refs/bundle*`.
 
 State of the branches on 2026-11-30:
 

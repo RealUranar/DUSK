@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <stdexcept>
 
 #include <bite/drivers.hpp>
 
@@ -189,6 +190,34 @@ double RIBuilder::b(std::size_t mu, std::size_t nu, std::size_t q) const {
   for (std::size_t j = r.ptr[mu]; j < r.ptr[mu + 1]; ++j)
     if (r.src[j] == nu) return B_.empty() ? B32_[r.row[j] * fitter_.naux() + q] : B_[r.row[j] * fitter_.naux() + q];
   return 0.0;
+}
+
+std::vector<bite::ShellPair> RIBuilder::pairs() const {
+  std::vector<bite::ShellPair> out;
+  for (const Batch& b : batches_) out.insert(out.end(), b.pairs.begin(), b.pairs.end());
+  return out;
+}
+
+void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
+  if (!in_core()) throw std::logic_error("RIBuilder::fitted_pairs: the fitted tensor is not in core");
+  const MklThreads guard(threads_);
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), r = W.cols;
+  const int nt = team(threads_);
+  b.assign(r * r * na, 0.0);
+  if (r == 0) return;
+  // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu W(mu, i) Z[mu][j][q]
+  const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * r), 1, na);
+  std::vector<double> z(n * r * nq), t(r * r * nq);
+  std::vector<std::vector<double>> work;
+  for (std::size_t qb = 0; qb < na; qb += nq) {
+    const std::size_t q = std::min(nq, na - qb);
+    std::fill(z.begin(), z.begin() + n * r * q, 0.0);
+    if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work);
+    else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work);
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * q), (int)n, 1.0, W.data(), (int)r, z.data(),
+                (int)(r * q), 0.0, t.data(), (int)(r * q));
+    for (std::size_t ij = 0; ij < r * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
+  }
 }
 
 void RIBuilder::coulomb(const std::vector<Matrix>& D, std::vector<Matrix>& J) {

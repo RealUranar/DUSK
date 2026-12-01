@@ -2,13 +2,28 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 #include <bite/derivatives.hpp>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
+#include "integrals/jk_builders.hpp"
 
 namespace dusk {
+namespace {
+
+// The fitter of a density-fitted builder, refused when its metric was inverted as a pseudo-inverse: the gradient
+// formulas below differentiate M^-1 as -M^-1 dM M^-1, which does not hold for a projected inverse.
+const bite::DensityFitter& fitter_of(const RIBuilder& ri) {
+  if (ri.fit_info().ndropped != 0)
+    throw std::invalid_argument("SCF::gradient: the auxiliary basis is linearly dependent (" + std::to_string(ri.fit_info().ndropped) +
+                                " directions of the fitting metric were dropped); the gradient of that fit is not implemented");
+  return ri.fitter();
+}
+
+}  // namespace
 
 Matrix scf_gradient(const Molecule& mol, const bite::Basis& basis, const Options& opt,
                     const std::vector<bite::EcpCenter>& ecp, FockModel& model, const Wavefunction& wf, bool grid_response) {
@@ -56,18 +71,38 @@ Matrix scf_gradient(const Molecule& mol, const bite::Basis& basis, const Options
     }
   }
   {
-    // E_J = 1/2 Tr(Dt J[Dt]); E_K = -ax/4 Tr(Dt K[Dt]) restricted, -ax/2 sum_s Tr(D_s K[D_s]) unrestricted
+    // E_J = 1/2 Tr(Dt J[Dt]); E_K = -ax/4 Tr(Dt K[Dt]) restricted, -ax/2 sum_s Tr(D_s K[D_s]) unrestricted; the same with
+    // bx and erfc(omega r)/r for the short-range exchange of a range-separated hybrid. Each of the three parts is
+    // differentiated as the builder of the run computed it: four-index integrals, or density fitting.
     Timer tm("gradient_two_electron");
     const double ax = model.exchange_full(), bx = model.exchange_short();
+    RIBuilder* ri = dynamic_cast<RIBuilder*>(model.jk());
+    RIBuilder* ri_sr = bx != 0 ? dynamic_cast<RIBuilder*>(model.jk_short()) : nullptr;
+    if ((ri && ax != 0) || ri_sr)
+      throw std::invalid_argument("SCF::gradient: density-fitted exchange (RI-K) gradients are not implemented");
     std::vector<double> d(Dt.a), cj{0.5}, ck{-0.25 * ax}, cs{-0.25 * bx};
     if (wf.unrestricted) {
       d.resize(3 * nn);
       for (int s = 0; s < 2; ++s) std::copy(wf.D[s].a.begin(), wf.D[s].a.end(), d.begin() + (1 + s) * nn);
       cj = {0.5, 0.0, 0.0}, ck = {0.0, -0.5 * ax, -0.5 * ax}, cs = {-0.5 * bx, -0.5 * bx};
     }
-    bite::coulomb_4c_gradient(basis, cj.size(), d.data(), d.data(), cj.data(), ax != 0 ? ck.data() : nullptr, nat, t.data(), e);
-    add(1.0);
-    if (bx != 0) {  // short-range exchange of a range-separated hybrid: erfc(omega r)/r
+    if (ri) {
+      // E_J = 1/2 gamma^T M^-1 gamma, gamma_P = sum D_mn (mn|P), M = (P|Q); with c = M^-1 gamma:
+      // dE_J = sum_P c_P sum_mn D_mn d(mn|P) - 1/2 sum_PQ c_P c_Q d(P|Q)
+      const bite::DensityFitter& fit = fitter_of(*ri);
+      std::vector<double> c(fit.naux());
+      fit.fit(basis, 1, Dt.a.data(), c.data());
+      const bite::ExecOptions ef = fit.options().exec;
+      bite::coulomb_3c_gradient(basis, fit.aux(), Dt.a.data(), c.data(), nat, t.data(), ef);
+      add(1.0);
+      bite::coulomb_2c_gradient(fit.aux(), c.data(), c.data(), nat, t.data(), ef);
+      add(-0.5);
+    }
+    if (!ri) {
+      bite::coulomb_4c_gradient(basis, cj.size(), d.data(), d.data(), cj.data(), ax != 0 ? ck.data() : nullptr, nat, t.data(), e);
+      add(1.0);
+    }
+    if (bx != 0 && !ri_sr) {  // short-range exchange of a range-separated hybrid: erfc(omega r)/r
       bite::ExecOptions es = e;
       es.omega = -model.exchange_omega();
       const double* ds = d.data() + (wf.unrestricted ? nn : 0);

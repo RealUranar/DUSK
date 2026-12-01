@@ -111,6 +111,9 @@ def run_pyscf(c, threads):
         mf = mf.density_fit(auxbasis={s: gbs("def2-universal-jkfit", s) for s in syms})
     mf.conv_tol, mf.conv_tol_grad, mf.direct_scf_tol, mf.max_cycle = 1e-11, 1e-7, 1e-14, 300
     e = mf.kernel()
+    if not mf.converged:  # LuF: the default (minao) guess ends in an oscillation, the atomic-density guess converges
+        mf.init_guess = "atom"
+        e = mf.kernel()
     if not mf.converged:  # one more try with the second-order solver
         mf = mf.newton()
         mf.conv_tol, mf.conv_tol_grad, mf.max_cycle = 1e-11, 1e-7, 100

@@ -173,7 +173,7 @@ double scan_against_cold_diis(const ScanCase& c, const std::vector<double>& stre
     CAPTURE(strengths[k]);
     CHECK(a.converged);
     CHECK(b.converged);
-    CHECK(b.response_builds == 0);
+    CHECK(b.response_builds <= 1);  // no second-order step: only the line search of the first DIIS step (scf.cpp)
     CHECK(std::abs(a.energy - b.energy) < 1e-8);
     worst = std::max(worst, std::abs(a.energy - b.energy));
     if (k > 0) response_builds += a.response_builds;

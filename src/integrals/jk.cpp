@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <stdexcept>
+#include <string>
 
 #include <bite/drivers.hpp>
 #include <bite/fock.hpp>
@@ -49,12 +51,44 @@ class DirectJK final : public JKBuilder {
   bite::ExecOptions exec_;
 };
 
+class CallbackJK final : public JKBuilder {
+ public:
+  CallbackJK(std::function<void(const Matrix*, int, Matrix*, Matrix*)> fn, std::size_t n) : fn_(std::move(fn)), n_(n) {}
+
+  void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override {
+    const std::size_t nd = D.size();
+    if (nd == 0 || nd > 2) throw std::invalid_argument("external J/K builder: 1 or 2 densities expected");
+    for (const Matrix& d : D)
+      if (d.rows != n_ || d.cols != n_) throw std::invalid_argument("external J/K builder: density is not nbf x nbf");
+    // the callback always gets J (the contract has it non-null); K only when requested
+    std::vector<Matrix> j(nd, Matrix(n_, n_)), k(K ? nd : 0, Matrix(n_, n_));
+    fn_(D.data(), (int)nd, j.data(), K ? k.data() : nullptr);
+    auto check = [&](const std::vector<Matrix>& v, const char* what) {
+      for (const Matrix& m : v)
+        if (m.rows != n_ || m.cols != n_ || m.a.size() != n_ * n_)
+          throw std::runtime_error(std::string("external J/K builder resized ") + what);
+    };
+    check(j, "J");
+    check(k, "K");
+    if (J) *J = std::move(j);
+    if (K) *K = std::move(k);
+  }
+
+ private:
+  std::function<void(const Matrix*, int, Matrix*, Matrix*)> fn_;
+  std::size_t n_;
+};
+
 }  // namespace
 
 OneElectron one_electron(const bite::Basis& basis, std::span<const bite::PointCharge> nuclei, const Options& opt) {
   const auto e = exec(opt);
   return {wrap(basis, bite::overlap(basis, e)), wrap(basis, bite::kinetic(basis, e)),
           wrap(basis, bite::nuclear(basis, nuclei, e))};
+}
+
+std::unique_ptr<JKBuilder> make_callback_jk(std::function<void(const Matrix*, int, Matrix*, Matrix*)> fn, std::size_t nbf) {
+  return std::make_unique<CallbackJK>(std::move(fn), nbf);
 }
 
 std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* aux, const Options& opt,

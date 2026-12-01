@@ -196,9 +196,12 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
    only; `set_basis_directory` races with `load_basis`; under the second-order solver `level_shift`, `damping`
    and the DIIS options are ignored silently; `electric_field`/`point_charges` created before `set_ecp` use Z
    instead of the effective charge.
-8. **Not implemented**, with what BITE already offers for it: density-fitted nuclear gradients
-   (`coulomb_3c_gradient`, `coulomb_2c_gradient`; the exact four-index gradient exists, `SCF::gradient`,
-   `src/scf/gradient.cpp`, `XC::gradient`, user guide section 11), ROHF gradients, second derivatives, X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
+8. **Not implemented**, with what BITE already offers for it: nuclear gradients of ROHF, of a run with a
+   perturbation, of a linearly dependent orbital or auxiliary basis, and of density-fitted exchange whose tensor
+   is not in core (the exact four-index and the density-fitted RI-J / RI-K gradients exist: `SCF::gradient`,
+   `dusk_nuclear_gradient`, `src/scf/gradient.cpp`, `XC::gradient`, user guide section 11; BITE calls
+   `coulomb_4c_gradient`, `coulomb_3c_gradient`, `coulomb_2c_gradient`, `DerivEngine::coulomb` for (mu nu|P),
+   `coulomb_2c_deriv`), second derivatives, X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
    functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
    part), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
    (`find_package(dusk)`).

@@ -208,7 +208,8 @@ printf("E = %.10f\n", r.energy);
 dusk_destroy(s);
 ```
 
-Matrices come out through `dusk_get_matrix` (row-major, explicit buffer lengths). `examples/c_api_demo.c` is a
+Matrices come out through `dusk_get_matrix` (row-major, explicit buffer lengths), the nuclear gradient of the last
+run through `dusk_nuclear_gradient` (section 11). `examples/c_api_demo.c` is a
 complete program. DUSK is a static library only, so languages that load shared libraries at run time (Python
 ctypes) cannot use it yet.
 
@@ -233,14 +234,48 @@ dusk::Matrix g0 = scf.gradient(r, /*grid_response=*/false);
 | Covered | Not covered: `gradient` throws |
 |---|---|
 | RHF, UHF | ROHF / ROKS |
-| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | density fitting: any run that used an auxiliary basis (RI-J, RI-K) |
-| exact four-index integrals (`JKMethod::Direct`, `Stored`) | perturbations with a non-zero strength (fields, point charges, your own terms) |
-| effective core potentials | a basis whose linear dependencies were projected out (`nmo < nbf`) |
+| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | perturbations with a non-zero strength (fields, point charges, your own terms) |
+| exact four-index integrals (`JKMethod::Direct`, `Stored`) | a basis whose linear dependencies were projected out (`nmo < nbf`) |
+| density fitting (`JKMethod::RI`, an auxiliary basis): RI-J, RI-K, short-range RI-K | density fitting with a linearly dependent auxiliary basis (directions of the fitting metric dropped) |
+| effective core potentials | density-fitted exchange whose fitted tensor did not fit `Options::memory_mb` |
 | | a run that did not converge; second derivatives; gradients of MP2 and coupled cluster |
 
 An unsupported case throws (`std::invalid_argument`, `std::logic_error` when `run()` is missing or stale,
-`std::runtime_error` when the SCF did not converge); it never returns an approximate gradient. The C interface has
-no gradient function yet.
+`std::runtime_error` when the SCF did not converge); it never returns an approximate gradient.
+
+From C: `dusk_nuclear_gradient(scf, grid_response, out, nout)` after `dusk_run` writes the same numbers into
+`out[3 * natom]` (`[atom][x y z]`, hartree/bohr). A case the table excludes returns `DUSK_ERR_FAILED` with the
+reason in `dusk_last_error()`, a missing run `DUSK_ERR_NO_RESULT`; nothing is written then.
+
+**Density fitting.** With an auxiliary basis (`scf.set_aux_basis(...)`, section 5) the gradient is the exact
+derivative of the density-fitted energy: the three-index integrals (mu nu|P) and the metric (P|Q) are both
+differentiated, so the auxiliary functions move with their atoms and nothing is neglected. It therefore agrees with
+finite differences of the density-fitted energy as closely as the exact gradient does with the exact energy, and
+it differs from the exact-integral gradient by the fitting error. Measured with def2-SVP and
+def2-universal-jkfit (`tests/test_gradient.cpp`; water, H2S, CH3, HI with ECP), largest values in hartree/bohr:
+
+| | against finite differences | against pyscf 2.15.1, same auxiliary basis | density-fitted minus exact gradient |
+|---|---|---|---|
+| RI-J (LDA, PBE, TPSS) | 5.5e-10 | 3.9e-10 | 2.4e-6 (water) to 1.2e-4 (H2S) |
+| RI-JK (RHF, UHF, B3LYP) | 9.0e-10 | 5.9e-10 | 3.4e-6 (water B3LYP) to 8.0e-5 (H2S) |
+| short-range RI-K (wB97X) | 3.9e-10 | 1.1e-7, see below | 3.0e-6 |
+
+The pyscf column for DFT compares the difference between the density-fitted and the exact-integral gradient of each
+program, in which the quadrature error cancels. The short-range exchange of a range-separated hybrid is fitted with
+erfc(omega r)/r in the integrals and in the metric, as in the energy. pyscf does the same for a functional with
+short-range exchange only (HSE06: agreement 1.7e-9); for wB97X it fits the full-range and the long-range (erf)
+exchange instead, a different approximation of the same energy, hence 1.1e-7.
+
+HSE06 has no finite-difference figure: its energy is not smooth enough for one, with exact integrals as well. On
+water the analytic gradient minus the five-point finite difference along one direction is 3.0e-6, -3.0e-6 and
+9.0e-6 hartree/bohr at steps of 0.01, 0.005 and 0.0025 bohr, the pattern of noise of about 1e-8 hartree in the
+energy (cause not established), while the analytic gradient agrees with pyscf's to 8e-8 on grid level 5. The
+other functionals tested (LDA, PBE, B3LYP, TPSS, r2SCAN, wB97X) agree with their finite differences to 3e-9.
+
+Density-fitted exchange keeps a three-index intermediate of nocc x nbf x naux doubles while the gradient is
+computed and needs the fitted tensor of the run in memory (`gradient` throws when the tensor did not fit
+`Options::memory_mb`). RI-J alone has no such limit. The three-index derivative integrals of the exchange part
+are computed shell block by shell block without further screening; its speed on large molecules is not measured.
 
 **Convergence.** The formula assumes a stationary energy, so the error of the gradient is of the order of the
 orbital gradient the SCF leaves behind, not its square as for the energy. Use `Convergence::tight()` or tighter

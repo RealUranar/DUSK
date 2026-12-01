@@ -341,14 +341,310 @@ Vec mp2_amplitudes(const Vec& K, const Vec& eo, const Vec& ev) {
   return t;
 }
 
+// ---- open shell (stage 5b): UHF reference, spin orbitals ----
+// Localised active occupied spin orbitals I, J, K: alpha (o[0]) then beta (o[1]), each spin localised on its own.
+// Virtual spin orbitals A, B, C: canonical alpha (v[0]) then beta (v[1]). Full-molecule MP2 in the localised spin
+// orbitals: G [I][A][J][B] = <IJ||AB>, T [I][J][A][B] the canonical amplitudes turned to the localised orbitals,
+// e_IJ = 1/4 sum_AB G_IAJB T_IJAB. Virtual density of I from its strong pairs: D(I) = 1/2 sum_J sum_C T_IJAC T_IJBC
+// (summed over I: the spin-orbital MP2 virtual density); it has an alpha and a beta block, each diagonalised on its
+// own: alpha and beta LNOs of I. Cluster of I: the strong spin orbitals of both spins (semicanonical per spin) and
+// the LNOs of both spins (semicanonical per spin); cluster spin orbitals occupied alpha, occupied beta, virtual alpha,
+// virtual beta (the order of cc.cpp). Energies of I: first occupied index turned back to I (row c of the occupied
+// rotation, zero on the other spin):
+//   E_I = sum_JAB (sum_K c_K <KJ||AB>) (1/4 sum_K c_K t_KJAB + 1/2 (sum_K c_K t_KA) t_JB),
+// and (T) with triples_central of cc.cpp. Without truncation the E_I add up to canonical UMP2 / UCCSD / (T).
+struct SpinOrbital {
+  int spin;
+  std::size_t idx;  // index within its spin block
+};
+
+// (pr|qs) with pr of spin s1 and qs of spin s2, from the cluster integrals gaa / gbb [p][r][q][s] (n_s^4) and
+// gab [p][r][q][s] (alpha pr, beta qs; n0^2 n1^2).
+struct SpinIntegrals {
+  std::size_t n[2] = {0, 0};
+  Vec g[3];  // aa, bb, ab
+  double operator()(int s1, int s2, std::size_t p, std::size_t r, std::size_t q, std::size_t s) const {
+    if (s1 == s2) {
+      const std::size_t m = n[s1];
+      return g[s1][((p * m + r) * m + q) * m + s];
+    }
+    if (s1 == 0) return g[2][((p * n[0] + r) * n[1] + q) * n[1] + s];
+    return g[2][((q * n[0] + s) * n[1] + p) * n[1] + r];
+  }
+};
+
+SpinIntegrals spin_integrals(const Vec& ao, std::size_t nbf, const Matrix& C0, const Matrix& C1) {
+  SpinIntegrals si;
+  si.n[0] = C0.cols, si.n[1] = C1.cols;
+  if (C0.cols) si.g[0] = transform_eri(ao, nbf, C0, C0, C0, C0);
+  if (C1.cols) si.g[1] = transform_eri(ao, nbf, C1, C1, C1, C1);
+  if (C0.cols && C1.cols) si.g[2] = transform_eri(ao, nbf, C0, C0, C1, C1);
+  return si;
+}
+
+LocalCorrelationResult local_correlation_open_shell(SCF& scf, const Result& hf, const LocalCorrelationOptions& opt) {
+  const Wavefunction& w = hf.wfn;
+  if (opt.domain_threshold > 0)
+    throw std::invalid_argument("local_correlation: domains (domain_threshold > 0) are not implemented for open-shell references");
+  if (opt.density) throw std::invalid_argument("local_correlation: density is not implemented for open-shell references");
+  if (opt.aux_basis) throw std::invalid_argument("local_correlation: aux_basis is not implemented for open-shell references");
+  const int nfc = opt.frozen_core;
+  if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("local_correlation: bad number of frozen core orbitals");
+  const std::size_t nmo = w.nmo, nbf = w.nbf, fc = static_cast<std::size_t>(nfc);
+  const std::size_t nocc[2] = {static_cast<std::size_t>(w.nalpha), static_cast<std::size_t>(w.nbeta)};
+  std::size_t o[2], v[2];
+  for (int s = 0; s < 2; ++s) o[s] = nocc[s] - fc, v[s] = nmo - nocc[s];
+  const std::size_t O = o[0] + o[1], NV = v[0] + v[1];
+  if (O == 0 || NV == 0) throw std::invalid_argument("local_correlation: no correlated electrons or no virtual orbitals");
+
+  LocalCorrelationResult res;
+  res.e_hf = hf.energy;
+  res.nvir = static_cast<int>(NV);
+  Matrix U[2], CL[2], CV[2], Focc[2];
+  Vec ev[2];
+  std::vector<SpinOrbital> occ, vir;
+  for (int s = 0; s < 2; ++s) {
+    CV[s] = columns(w.C[s], nocc[s], v[s]);
+    ev[s].assign(w.eps[s].begin() + nocc[s], w.eps[s].begin() + nmo);
+    for (std::size_t k = 0; k < o[s]; ++k) occ.push_back({s, k});
+    if (o[s] == 0) continue;
+    LocalizedOrbitals L = localize_occupied(scf, hf, {.method = opt.localization, .frozen_core = nfc, .spin = s});
+    U[s] = L.U;
+    CL[s] = columns(L.C, fc, o[s]);
+    Focc[s] = Matrix(o[s], o[s]);  // U^T diag(eps) U
+    for (std::size_t i = 0; i < o[s]; ++i)
+      for (std::size_t j = 0; j < o[s]; ++j)
+        for (std::size_t k = 0; k < o[s]; ++k) Focc[s](i, j) += U[s](k, i) * w.eps[s][fc + k] * U[s](k, j);
+    (s == 0 ? res.orbitals : res.orbitals_beta) = std::move(L);
+  }
+  for (int s = 0; s < 2; ++s)
+    for (std::size_t a = 0; a < v[s]; ++a) vir.push_back({s, a});
+  for (const SpinOrbital& p : occ) res.lmo_spin.push_back(p.spin);
+
+  // full-molecule MP2 in the localised spin orbitals
+  // shortcut: the full-molecule AO integrals (nbf^4) are held for the whole run and transformed per cluster, upgrade with density fitting (stage 5c)
+  const Vec ao = ao_eri(scf.basis());
+  Vec G(O * NV * O * NV), T(O * O * NV * NV);  // [I][A][J][B], [I][J][A][B]
+  {
+    Timer tm("local_mp2_full");
+    Matrix CO[2];
+    for (int s = 0; s < 2; ++s) CO[s] = columns(w.C[s], fc, o[s]);
+    // (ia|jb) over the canonical occupied and virtual orbitals of each spin, through the cluster helper (orbitals
+    // ordered occupied then virtual per spin)
+    Matrix Cf[2];
+    for (int s = 0; s < 2; ++s) {
+      Cf[s] = Matrix(nbf, o[s] + v[s]);
+      for (std::size_t r = 0; r < nbf; ++r) {
+        for (std::size_t k = 0; k < o[s]; ++k) Cf[s](r, k) = CO[s](r, k);
+        for (std::size_t a = 0; a < v[s]; ++a) Cf[s](r, o[s] + a) = CV[s](r, a);
+      }
+    }
+    const SpinIntegrals si = spin_integrals(ao, nbf, Cf[0], Cf[1]);
+    auto e_occ = [&](const SpinOrbital& p) { return w.eps[p.spin][fc + p.idx]; };
+    auto e_vir = [&](const SpinOrbital& p) { return w.eps[p.spin][nocc[p.spin] + p.idx]; };
+    for (std::size_t I = 0; I < O; ++I)
+      for (std::size_t A = 0; A < NV; ++A)
+        for (std::size_t J = 0; J < O; ++J)
+          for (std::size_t B = 0; B < NV; ++B) {
+            const SpinOrbital &i = occ[I], &a = vir[A], &j = occ[J], &b = vir[B];
+            double x = 0;
+            if (i.spin == a.spin && j.spin == b.spin) x += si(i.spin, j.spin, i.idx, o[a.spin] + a.idx, j.idx, o[b.spin] + b.idx);
+            if (i.spin == b.spin && j.spin == a.spin) x -= si(i.spin, j.spin, i.idx, o[b.spin] + b.idx, j.idx, o[a.spin] + a.idx);
+            G[((I * NV + A) * O + J) * NV + B] = x;
+            T[((I * O + J) * NV + A) * NV + B] = x / (e_occ(i) + e_occ(j) - e_vir(a) - e_vir(b));
+          }
+    Matrix Uf(O, O);  // block diagonal
+    for (std::size_t I = 0; I < O; ++I)
+      for (std::size_t J = 0; J < O; ++J)
+        if (occ[I].spin == occ[J].spin) Uf(I, J) = U[occ[I].spin](occ[I].idx, occ[J].idx);
+    rotate_first(T, Uf);
+    rotate_middle(T, Uf, NV * NV);
+    rotate_first(G, Uf);
+    rotate_middle(G, Uf, NV);
+  }
+  res.pair_energies = Matrix(O, O);
+  for (std::size_t I = 0; I < O; ++I)
+    for (std::size_t J = 0; J < O; ++J) {
+      double s = 0;
+      for (std::size_t A = 0; A < NV; ++A)
+        for (std::size_t B = 0; B < NV; ++B) s += G[((I * NV + A) * O + J) * NV + B] * T[((I * O + J) * NV + A) * NV + B];
+      res.pair_energies(I, J) = 0.25 * s;
+      res.e_mp2_full += 0.25 * s;
+    }
+
+  const std::size_t natom = scf.molecule().atoms.size();
+  res.e_mp2_lmo.assign(O, 0.0), res.n_lno.assign(O, 0), res.n_occ.assign(O, 0), res.n_bf.assign(O, 0), res.n_atoms.assign(O, 0);
+  res.n_aux.assign(O, 0);
+  if (opt.ccsd) res.e_ccsd_lmo.assign(O, 0.0);
+  if (opt.triples) res.e_triples_lmo.assign(O, 0.0);
+  for (std::size_t I = 0; I < O; ++I) {
+    Timer tm("local_cluster");
+    const int sI = occ[I].spin;
+    Idx S[2];  // strong partners per spin (indices within the spin block, ascending)
+    for (std::size_t J = 0; J < O; ++J)
+      if (J == I || opt.pair_threshold <= 0 || std::abs(res.pair_energies(I, J) + res.pair_energies(J, I)) >= opt.pair_threshold)
+        S[occ[J].spin].push_back(occ[J].idx);
+    const std::size_t nos[2] = {S[0].size(), S[1].size()}, no = nos[0] + nos[1];
+    res.n_occ[I] = static_cast<int>(no);
+
+    // virtual density of I and its LNOs per spin
+    Matrix D(NV, NV);
+    {
+      Matrix TIJ(NV, NV);
+      for (std::size_t J = 0; J < O; ++J) {
+        const Idx& Sj = S[occ[J].spin];
+        if (std::find(Sj.begin(), Sj.end(), occ[J].idx) == Sj.end()) continue;
+        std::copy(&T[(I * O + J) * NV * NV], &T[(I * O + J + 1) * NV * NV], TIJ.a.begin());
+        la::axpy(D, 0.5, la::gemm(TIJ, false, TIJ, true));
+      }
+    }
+    Matrix Csv[2];
+    Vec el[2];
+    for (int s = 0; s < 2; ++s) {
+      const std::size_t off = s == 0 ? 0 : v[0];
+      if (v[s] == 0) {
+        Csv[s] = Matrix(nbf, 0);
+        continue;
+      }
+      Matrix Ds(v[s], v[s]);
+      for (std::size_t a = 0; a < v[s]; ++a)
+        for (std::size_t b = 0; b < v[s]; ++b) Ds(a, b) = D(off + a, off + b);
+      Vec occn;
+      const Matrix N = la::eigh(Ds, occn);
+      Idx keep;
+      for (std::size_t a = v[s]; a-- > 0;)
+        if (opt.lno_threshold <= 0 || std::abs(occn[a]) >= opt.lno_threshold) keep.push_back(a);
+      if (keep.empty()) {
+        Csv[s] = Matrix(nbf, 0);
+        continue;
+      }
+      Matrix Q = pick_columns(N, keep);
+      const std::size_t m = keep.size();
+      Matrix Fq(m, m);
+      for (std::size_t a = 0; a < m; ++a)
+        for (std::size_t b = 0; b < m; ++b)
+          for (std::size_t c = 0; c < v[s]; ++c) Fq(a, b) += Q(c, a) * ev[s][c] * Q(c, b);
+      Q = la::gemm(Q, false, la::eigh(Fq, el[s]), false);
+      Csv[s] = la::gemm(CV[s], false, Q, false);
+    }
+    const std::size_t nvs[2] = {Csv[0].cols, Csv[1].cols}, nv = nvs[0] + nvs[1];
+    res.n_lno[I] = static_cast<int>(nv);
+    res.n_bf[I] = static_cast<int>(nbf), res.n_atoms[I] = static_cast<int>(natom);
+    if (nv == 0) continue;
+
+    // semicanonical occupied per spin; c = row of I's position
+    Matrix Vs[2];
+    Vec eo[2];
+    Matrix Cc[2];
+    for (int s = 0; s < 2; ++s) {
+      Matrix Cso(nbf, 0);
+      if (nos[s]) {
+        Vs[s] = la::eigh(sub_matrix(Focc[s], S[s], S[s]), eo[s]);
+        Cso = la::gemm(pick_columns(CL[s], S[s]), false, Vs[s], false);
+      }
+      Cc[s] = Matrix(nbf, nos[s] + nvs[s]);
+      for (std::size_t r = 0; r < nbf; ++r) {
+        for (std::size_t k = 0; k < nos[s]; ++k) Cc[s](r, k) = Cso(r, k);
+        for (std::size_t a = 0; a < nvs[s]; ++a) Cc[s](r, nos[s] + a) = Csv[s](r, a);
+      }
+    }
+    const std::size_t pos = static_cast<std::size_t>(std::find(S[sI].begin(), S[sI].end(), occ[I].idx) - S[sI].begin());
+    const std::size_t n = no + nv;
+    std::vector<SpinOrbital> cl(n);  // cluster spin orbital -> (spin, column of Cc[spin])
+    Vec eps_c(n), central(no, 0.0);
+    {
+      std::size_t p = 0;
+      for (int s = 0; s < 2; ++s)
+        for (std::size_t k = 0; k < nos[s]; ++k, ++p) {
+          cl[p] = {s, k}, eps_c[p] = eo[s][k];
+          if (s == sI) central[p] = Vs[s](pos, k);
+        }
+      for (int s = 0; s < 2; ++s)
+        for (std::size_t a = 0; a < nvs[s]; ++a, ++p) cl[p] = {s, nos[s] + a}, eps_c[p] = el[s][a];
+    }
+    Vec Gc(n * n * n * n);  // <pq||rs>
+    {
+      const SpinIntegrals si = spin_integrals(ao, nbf, Cc[0], Cc[1]);
+      for (std::size_t p = 0; p < n; ++p)
+        for (std::size_t q = 0; q < n; ++q)
+          for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t s = 0; s < n; ++s) {
+              double x = 0;
+              if (cl[p].spin == cl[r].spin && cl[q].spin == cl[s].spin) x += si(cl[p].spin, cl[q].spin, cl[p].idx, cl[r].idx, cl[q].idx, cl[s].idx);
+              if (cl[p].spin == cl[s].spin && cl[q].spin == cl[r].spin) x -= si(cl[p].spin, cl[q].spin, cl[p].idx, cl[s].idx, cl[q].idx, cl[r].idx);
+              Gc[((p * n + q) * n + r) * n + s] = x;
+            }
+    }
+    // E_I from t1 [k][a], t2 [k][j][a][b] (see above)
+    const std::size_t vv = nv * nv;
+    Vec Gr(no * vv, 0.0);  // sum_K c_K <KJ||AB>
+    for (std::size_t k = 0; k < no; ++k) {
+      if (central[k] == 0.0) continue;
+      for (std::size_t j = 0; j < no; ++j)
+        for (std::size_t a = 0; a < nv; ++a)
+          for (std::size_t b = 0; b < nv; ++b) Gr[(j * nv + a) * nv + b] += central[k] * Gc[((k * n + j) * n + no + a) * n + no + b];
+    }
+    auto central_energy_so = [&](const Vec& t1, const Vec& t2) {
+      Vec t1r(nv, 0.0);
+      double e = 0;
+      if (!t1.empty())
+        for (std::size_t k = 0; k < no; ++k)
+          for (std::size_t a = 0; a < nv; ++a) t1r[a] += central[k] * t1[k * nv + a];
+      for (std::size_t j = 0; j < no; ++j)
+        for (std::size_t a = 0; a < nv; ++a)
+          for (std::size_t b = 0; b < nv; ++b) {
+            double t2r = 0;
+            for (std::size_t k = 0; k < no; ++k) t2r += central[k] * t2[((k * no + j) * nv + a) * nv + b];
+            double x = 0.25 * t2r;
+            if (!t1.empty()) x += 0.5 * t1r[a] * t1[j * nv + b];
+            e += Gr[(j * nv + a) * nv + b] * x;
+          }
+      return e;
+    };
+    {
+      Vec t2(no * no * vv);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t j = 0; j < no; ++j)
+          for (std::size_t a = 0; a < nv; ++a)
+            for (std::size_t b = 0; b < nv; ++b)
+              t2[((k * no + j) * nv + a) * nv + b] =
+                  Gc[((k * n + j) * n + no + a) * n + no + b] / (eps_c[k] + eps_c[j] - eps_c[no + a] - eps_c[no + b]);
+      res.e_mp2_lmo[I] = central_energy_so({}, t2);
+      res.e_mp2 += res.e_mp2_lmo[I];
+    }
+    if (!opt.ccsd) continue;
+    Matrix foo(no, no), fvv(nv, nv);
+    for (std::size_t k = 0; k < no; ++k) foo(k, k) = eps_c[k];
+    for (std::size_t a = 0; a < nv; ++a) fvv(a, a) = eps_c[no + a];
+    CCOptions co;
+    co.conv_energy = opt.conv_energy, co.conv_residual = opt.conv_residual, co.max_iter = opt.max_iter;
+    co.triples = opt.triples, co.density = false;
+    const ccdetail::SpinOrbitalAmplitudes cs = ccdetail::ccsd_spin_orbital_amplitudes(Gc, no, nv, foo, fvv, co, &central);
+    res.e_ccsd_lmo[I] = central_energy_so(cs.t1, cs.t2);
+    res.e_ccsd += res.e_ccsd_lmo[I];
+    if (opt.triples) {
+      res.e_triples_lmo[I] = cs.e_triples_central;
+      res.e_triples += cs.e_triples_central;
+    }
+  }
+  if (opt.ccsd) res.e_ccsd_corrected = res.e_ccsd + (res.e_mp2_full - res.e_mp2);
+  return res;
+}
+
 }  // namespace
 
 LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const LocalCorrelationOptions& opt) {
   const Wavefunction& w = hf.wfn;
   if (scf.options().method != "hf") throw std::invalid_argument("local_correlation: the reference must be Hartree-Fock");
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("local_correlation: the reference must use exact integrals, not RI");
+  if (opt.triples && !opt.ccsd) throw std::invalid_argument("local_correlation: triples needs ccsd");
+  if (w.unrestricted && !w.restricted_open && opt.open_shell) {
+    if (!hf.converged) throw std::invalid_argument("local_correlation: the SCF did not converge");
+    return local_correlation_open_shell(scf, hf, opt);
+  }
   if (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta)
-    throw std::invalid_argument("local_correlation: only restricted closed-shell references are supported (open shell: not yet)");
+    throw std::invalid_argument(opt.open_shell ? "local_correlation: open_shell needs an unrestricted (UHF) reference; restricted open-shell is not supported"
+                                               : "local_correlation: only restricted closed-shell references are supported (open shell: set open_shell for a UHF reference)");
   if (!hf.converged) throw std::invalid_argument("local_correlation: the SCF did not converge");
   const std::size_t nmo = w.nmo, nocc = static_cast<std::size_t>(w.nalpha), nbf = w.nbf;
   if (opt.frozen_core < 0 || static_cast<std::size_t>(opt.frozen_core) >= nocc)

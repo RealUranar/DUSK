@@ -415,6 +415,132 @@ TEST_CASE("local: unrelaxed local MP2 and CCSD densities without truncation equa
   CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1, .aux_basis = &aux, .density = true}), std::invalid_argument);
 }
 
+// Stage 5b: open shell (UHF). Per-spin localisation leaves each spin density unchanged; without truncation the local
+// spin-orbital MP2 / CCSD / (T) energies equal the canonical UHF ones of dusk::mp2 / dusk::cc (OH, def2-SVP, one
+// frozen core orbital per spin); then one truncated setting (printed) and the refused combinations.
+namespace {
+Molecule hydroxyl() { return make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2); }
+
+struct CanonicalUHF {
+  double mp2, ccsd, t;
+};
+CanonicalUHF canonical_uhf(SCF& scf, const Result& hf, int nfc) {
+  CanonicalUHF c{};
+  c.mp2 = mp2(scf, hf, {.frozen_core = nfc, .relaxed = false}).e_corr;
+  const CCResult r = cc(scf, hf, {.frozen_core = nfc, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = true, .density = false});
+  c.ccsd = r.e_ccsd_corr, c.t = r.e_triples;
+  return c;
+}
+LocalCorrelationOptions uhf_options(int nfc, double lno, Localization loc = Localization::PipekMezey) {
+  return {.frozen_core = nfc, .localization = loc, .lno_threshold = lno, .ccsd = true, .triples = true, .open_shell = true,
+          .conv_residual = 1e-11, .conv_energy = 1e-13};
+}
+void print_uhf(const char* label, const LocalCorrelationResult& r, const CanonicalUHF& ref) {
+  double nl = 0, no = 0;
+  for (std::size_t i = 0; i < r.n_lno.size(); ++i) nl += r.n_lno[i], no += r.n_occ[i];
+  std::printf("local PRINT open shell %s: %zu clusters, occ %.1f, LNOs %.1f of %d; MP2 full %.2e, MP2 %.2e, CCSD %.2e, CCSD+MP2corr %.2e, "
+              "(T) %.2e, CCSD(T)+MP2corr %.2e Eh (local - canonical; canonical CCSD %.10f, (T) %.10f)\n",
+              label, r.n_lno.size(), no / r.n_lno.size(), nl / r.n_lno.size(), r.nvir, r.e_mp2_full - ref.mp2, r.e_mp2 - ref.mp2,
+              r.e_ccsd - ref.ccsd, r.e_ccsd_corrected - ref.ccsd, r.e_triples - ref.t, r.e_ccsd_corrected + r.e_triples - ref.ccsd - ref.t,
+              ref.ccsd, ref.t);
+}
+}  // namespace
+
+TEST_CASE("local: open-shell local MP2 / CCSD / (T) without truncation reproduce canonical UHF, OH") {
+  const Molecule mol = hydroxyl();
+  SCF scf(mol, load_basis(mol, "def2-svp"), [] {
+    Options o = scf_options();
+    o.reference = Reference::Unrestricted;
+    return o;
+  }());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const Wavefunction& w = hf.wfn;
+  for (int s = 0; s < 2; ++s) {  // per-spin localisation: a rotation within the occupied orbitals of that spin
+    const LocalizedOrbitals l = localize_occupied(scf, hf, {.frozen_core = 1, .spin = s});
+    const int nocc = s == 0 ? w.nalpha : w.nbeta;
+    double dd = 0;
+    for (std::size_t m = 0; m < w.nbf; ++m)
+      for (std::size_t n = 0; n < w.nbf; ++n) {
+        double d = 0;
+        for (int i = 0; i < nocc; ++i) d += l.C(m, i) * l.C(n, i);
+        dd = std::max(dd, std::abs(d - w.D[s](m, n)));
+      }
+    std::printf("local PRINT OH spin %d: Pipek-Mezey F %.10f (canonical %.10f), density %.1e\n", s, l.functional, l.functional_canonical, dd);
+    CHECK(l.converged);
+    CHECK(dd < kRotationTol);
+    CHECK(l.functional >= l.functional_canonical);
+  }
+  const CanonicalUHF ref = canonical_uhf(scf, hf, 1);
+  // Pipek-Mezey only: Foster-Boys of the OH alpha orbitals does not reach conv = 1e-12 (F still rises by about 2e-11 per
+  // sweep after 2000 sweeps, a nearly flat direction around the bond axis); Boys is anchored on CH3 (slow case)
+  {
+    const LocalCorrelationResult r = local_correlation(scf, hf, uhf_options(1, 0.0));
+    print_uhf("OH PM lno 0", r, ref);
+    REQUIRE(r.lmo_spin.size() == 7);
+    CHECK(r.lmo_spin[3] == 0);
+    CHECK(r.lmo_spin[4] == 1);
+    double pairs = 0;
+    for (double e : r.pair_energies.a) pairs += e;
+    CHECK(std::abs(pairs - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_mp2_full - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+    CHECK(std::abs(r.e_triples - ref.t) < kAnchorTol);
+  }
+  print_uhf("OH PM lno 1e-5", local_correlation(scf, hf, uhf_options(1, 1e-5)), ref);
+  // refused: UHF without open_shell (as before), open shell with domains or density, per-spin localisation of RHF
+  CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1}), std::invalid_argument);
+  LocalCorrelationOptions o = uhf_options(1, 0.0);
+  o.domain_threshold = 1e-3;
+  CHECK_THROWS_AS(local_correlation(scf, hf, o), std::invalid_argument);
+  o = uhf_options(1, 0.0);
+  o.density = true;
+  CHECK_THROWS_AS(local_correlation(scf, hf, o), std::invalid_argument);
+  CHECK_THROWS_AS(localize_occupied(scf, hf, {.frozen_core = 1, .spin = 2}), std::invalid_argument);
+  const Molecule wmol = from_file("water.xyz");
+  SCF rhf(wmol, load_basis(wmol, "sto-3g"), scf_options());
+  const Result rr = rhf.run();
+  REQUIRE(rr.converged);
+  CHECK_THROWS_AS(localize_occupied(rhf, rr, {.spin = 0}), std::invalid_argument);
+}
+
+// Stage 5b, truncation: CH3 (UHF doublet, def2-SVP, one frozen core orbital per spin), LNO thresholds fixed before the
+// first run; errors against canonical UHF MP2 / CCSD / (T) printed, the zero-threshold anchor asserted.
+TEST_CASE("slow-local: open-shell truncation, CH3") {
+  const Molecule mol = methyl();
+  SCF scf(mol, load_basis(mol, "def2-svp"), [] {
+    Options o = scf_options();
+    o.reference = Reference::Unrestricted;
+    return o;
+  }());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CanonicalUHF ref = canonical_uhf(scf, hf, 1);
+  for (double lno : {0.0, 1e-4, 1e-5, 1e-6, 1e-7}) {
+    const LocalCorrelationResult r = local_correlation(scf, hf, uhf_options(1, lno));
+    char label[64];
+    std::snprintf(label, sizeof label, "CH3 PM lno %.0e", lno);
+    print_uhf(label, r, ref);
+    CHECK(std::abs(r.e_mp2_full - ref.mp2) < kAnchorTol);
+    if (lno == 0) {
+      CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+      CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+      CHECK(std::abs(r.e_triples - ref.t) < kAnchorTol);
+    }
+  }
+  LocalCorrelationOptions o = uhf_options(1, 1e-6);
+  o.pair_threshold = 1e-5;
+  print_uhf("CH3 PM lno 1e-6 pair 1e-5", local_correlation(scf, hf, o), ref);
+  {
+    const LocalCorrelationResult r = local_correlation(scf, hf, uhf_options(1, 0.0, Localization::Boys));
+    print_uhf("CH3 Boys lno 0", r, ref);
+    CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+    CHECK(std::abs(r.e_triples - ref.t) < kAnchorTol);
+  }
+}
+
 // Stage 5a on the water dimer: anchor through both cluster paths (asserted), then truncated settings (printed; fixed
 // before the first run).
 TEST_CASE("slow-local: unrelaxed local densities, water dimer") {

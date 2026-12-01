@@ -89,18 +89,25 @@ void rotate(Matrix& M, std::size_t s, std::size_t t, double c, double sn) {
 
 LocalizedOrbitals localize_occupied(SCF& scf, const Result& hf, const LocalizeOptions& opt) {
   const Wavefunction& w = hf.wfn;
-  if (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta)
-    throw std::invalid_argument("localize_occupied: only restricted closed-shell references are supported (open shell: not yet)");
+  if (opt.spin < 0) {
+    if (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta)
+      throw std::invalid_argument("localize_occupied: only restricted closed-shell references are supported without LocalizeOptions::spin "
+                                  "(set spin = 0 or 1 for an unrestricted reference)");
+  } else if (opt.spin > 1 || !w.unrestricted) {
+    throw std::invalid_argument("localize_occupied: spin = 0 / 1 needs an unrestricted reference (and nothing else than 0 or 1)");
+  }
   if (!hf.converged) throw std::invalid_argument("localize_occupied: the SCF did not converge");
-  const int nocc = w.nalpha, nfc = opt.frozen_core;
+  const int s = opt.spin < 0 ? 0 : opt.spin;
+  const int nocc = s == 0 ? w.nalpha : w.nbeta, nfc = opt.frozen_core;
   if (nfc < 0 || nfc >= nocc) throw std::invalid_argument("localize_occupied: bad number of frozen core orbitals");
   const std::size_t nbf = w.nbf, na = static_cast<std::size_t>(nocc - nfc);
   const Molecule& mol = scf.molecule();
   const bite::Basis& basis = scf.basis();
+  const Matrix& C0 = w.C[s];
 
   Matrix Ca(nbf, na);
   for (std::size_t m = 0; m < nbf; ++m)
-    for (std::size_t i = 0; i < na; ++i) Ca(m, i) = w.C[0](m, nfc + i);
+    for (std::size_t i = 0; i < na; ++i) Ca(m, i) = C0(m, nfc + i);
 
   const std::vector<double> r1 = bite::multipole(basis, kOrigin, 1);  // x, y, z
   const std::vector<int> atom = function_atoms(basis, mol);
@@ -153,7 +160,7 @@ LocalizedOrbitals localize_occupied(SCF& scf, const Result& hf, const LocalizeOp
   const Matrix L = la::gemm(Ca, false, U, false);
   out.C = Matrix(nbf, static_cast<std::size_t>(nocc));
   for (std::size_t m = 0; m < nbf; ++m) {
-    for (int i = 0; i < nfc; ++i) out.C(m, i) = w.C[0](m, i);
+    for (int i = 0; i < nfc; ++i) out.C(m, i) = C0(m, i);
     for (std::size_t i = 0; i < na; ++i) out.C(m, nfc + i) = L(m, i);
   }
 

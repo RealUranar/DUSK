@@ -45,6 +45,9 @@ struct LocalizeOptions {
   int frozen_core = 0;        ///< lowest canonical occupied orbitals left out (kept canonical, not rotated)
   double conv = 1e-12;        ///< a sweep converges when no 2x2 rotation raises the functional by more than conv * max(1, F)
   int max_sweeps = 2000;      ///< Jacobi sweeps over all orbital pairs
+  /// -1 (default): restricted closed-shell reference only, as before. 0 / 1: the alpha / beta occupied orbitals of an
+  /// unrestricted reference (frozen_core counts per spin); any other reference then throws.
+  int spin = -1;
 };
 
 struct LocalizedOrbitals {
@@ -99,6 +102,10 @@ struct LocalCorrelationOptions {
   /// localised orbital (docs/HANDOVER.md, "Local correlation", stage 5); without truncation the sum is the canonical
   /// unrelaxed density of dusk::mp2 / dusk::cc.
   bool density = false;
+  /// Accept an unrestricted (UHF) reference (stage 5b): alpha and beta occupied orbitals localised separately, one
+  /// cluster per localised spin orbital, spin-orbital MP2 / CCSD / (T) in it. false (default): a UHF reference throws as
+  /// before. Not with domain_threshold > 0 or density (std::invalid_argument).
+  bool open_shell = false;
   double conv_residual = 1e-10; ///< largest residual element of the cluster CCSD
   double conv_energy = 1e-11;   ///< CCSD energy change between iterations
   int max_iter = 200;
@@ -128,6 +135,13 @@ struct LocalCorrelationResult {
   /// Only with LocalCorrelationOptions::density: AO spin densities (index 0 alpha, 1 beta, equal here) of HF plus the
   /// summed cluster shares of the unrelaxed MP2 / CCSD correlation density; D_ccsd empty without ccsd.
   std::array<Matrix, 2> D_mp2, D_ccsd;
+  /// Open shell (LocalCorrelationOptions::open_shell with a UHF reference): the per-orbital vectors above and
+  /// pair_energies run over the localised active spin orbitals, alpha first, then beta; lmo_spin gives the spin of
+  /// each (empty for a closed-shell reference). `orbitals` then holds the alpha ones, orbitals_beta the beta ones;
+  /// n_lno counts the LNOs of both spins and nvir all virtual spin orbitals. Pair energies are spin-orbital ones,
+  /// e_IJ = 1/4 sum_AB <IJ||AB> t_IJ^AB, so pair_threshold compares |e_IJ + e_JI| of spin-orbital pairs.
+  std::vector<int> lmo_spin;
+  LocalizedOrbitals orbitals_beta;
 };
 
 /// Closed-shell local MP2 (and CCSD) as described at the top of this file. `hf` must be a converged restricted

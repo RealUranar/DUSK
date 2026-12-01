@@ -188,15 +188,15 @@ double scan_against_cold_diis(const ScanCase& c, const std::vector<double>& stre
 }  // namespace
 
 // ---- def2-TZVP with ECP, lanthanides ------------------------------------------------------------------------------
-TEST_CASE("reference: pyscf, def2-TZVP with ECP (HI: RHF exact, RHF RI-JK, PBE) and a lanthanide (Yb atom RHF def2-SVP)") {
-  const int n = compare_pyscf([](const std::string& id) { return starts(id, "hi_tzvp") || id == "yb_svp_hf"; });
-  CHECK(n == 4);
+TEST_CASE("reference: pyscf, def2-TZVP with ECP (HI: RHF exact, RHF RI-JK) and a lanthanide (Yb atom RHF def2-SVP)") {
+  const int n = compare_pyscf([](const std::string& id) { return id == "hi_tzvp_hf" || id == "hi_tzvp_hf_ri" || id == "yb_svp_hf"; });
+  CHECK(n == 3);
 }
-TEST_CASE("slow-reference: pyscf, def2-TZVP with ECP (AgH, AuH) and lanthanides (Yb PBE, Gd3+ octet UHF, LuF RHF)") {
+TEST_CASE("slow-reference: pyscf, def2-TZVP with ECP (HI PBE, AgH, AuH) and lanthanides (Yb PBE, Gd3+ octet UHF, LuF RHF)") {
   const int n = compare_pyscf([](const std::string& id) {
-    return id == "agh_tzvp_hf" || id == "auh_tzvp_hf" || id == "yb_svp_pbe" || id == "gd3_svp_uhf" || id == "luf_svp_hf";
+    return id == "hi_tzvp_pbe" || id == "agh_tzvp_hf" || id == "auh_tzvp_hf" || id == "yb_svp_pbe" || id == "gd3_svp_uhf" || id == "luf_svp_hf";
   });
-  CHECK(n == 5);
+  CHECK(n == 6);
 }
 
 // ---- I2 PBE: the +3.8e-5 Eh against occ ------------------------------------------------------------------------------

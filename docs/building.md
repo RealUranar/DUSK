@@ -27,7 +27,7 @@ BITE and DUSK with it. It needs bash, curl and a BITE checkout.
 
 ```bash
 git clone https://github.com/RealUranar/DUSK.git dusk
-git clone https://github.com/RealUranar/BITE.git bite        # private for now: needs access
+git clone https://github.com/RealUranar/BITE.git bite
 cd dusk
 tools/build.sh toolchain ~/dusk-tools ../bite   # once: clang, CMake, Ninja, MKL + Intel OpenMP into ~/dusk-tools
 tools/build.sh bite      ~/dusk-tools ../bite   # BITE into extern/bite (again after every BITE update)

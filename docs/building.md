@@ -1,6 +1,6 @@
 # Building DUSK
 
-DUSK is a static C++20 library. It builds in two steps: first the integral library BITE, installed into
+DUSK is a C++20 library (static by default; a shared build exports the C interface, see below). It builds in two steps: first the integral library BITE, installed into
 `extern/bite` inside the DUSK checkout, then DUSK itself. libxc (the functionals) is downloaded and built by
 DUSK's CMake on the first configure, unless a parent project already provides it.
 
@@ -113,6 +113,8 @@ copied next to them; your own programs need it next to the `.exe` or on the `PAT
 |---|---|---|
 | `DUSK_BUILD_TESTS` | ON at top level, OFF as a subproject | the doctest suite and its ctest entries |
 | `DUSK_BUILD_PROGRAMS` | ON at top level, OFF as a subproject | example and benchmark programs |
+| `DUSK_SHARED` | `BUILD_SHARED_LIBS`, else OFF | shared library exporting only the C interface (`include/dusk/dusk.h`); tests and programs off by default, they use the C++ API |
+| `DUSK_INSTALL` | ON at top level | install rules and the `dusk` package config |
 | `DUSK_WITH_LIBXC` | ON | libxc 6.2.2 via FetchContent. Keep it ON: the DFT sources include libxc unconditionally, a build without it is not supported |
 | `DUSK_BITE_PREFIX` | `extern/bite` | where BITE was installed |
 | `DUSK_ENV_PREFIX` | (development machine path) | prefix holding MKL's CMake package (`lib/cmake/mkl`, Windows `Library/lib/cmake/mkl`) |
@@ -144,7 +146,34 @@ installs that directory and calls `dusk::set_basis_directory()` (or sets the `DU
 variable) before loading a basis. Tested on Linux; not yet on Windows and macOS.
 
 Against an installed BITE instead: build DUSK as above with `-DDUSK_BITE_PREFIX=<install>` and
-`add_subdirectory(dusk)`. DUSK has no install rules of its own yet (no `find_package(dusk)`).
+`add_subdirectory(dusk)`.
+
+## Install and `find_package(dusk)`
+
+```bash
+cmake --install build/release --prefix /opt/dusk
+```
+
+installs `include/dusk/`, `lib/libdusk.a` (and `lib/libxc.a`, which the static DUSK needs; it is exported as
+`dusk::xc` and pulled in by `dusk::dusk`), `share/dusk/basis/*.gbs` and `lib/cmake/dusk/` (`duskConfig.cmake`,
+version file, targets). A consumer:
+
+```cmake
+find_package(dusk CONFIG REQUIRED)       # CMAKE_PREFIX_PATH: the DUSK prefix and BITE's prefix (and MKL_DIR if MKL moved)
+target_link_libraries(myapp PRIVATE dusk::dusk)
+target_compile_definitions(myapp PRIVATE BASIS_DIR="${dusk_BASIS_DIR}")   # <prefix>/share/dusk/basis
+```
+
+The library's built-in basis directory is the source tree it was built from, which an installed copy does not
+have: call `dusk::set_basis_directory(BASIS_DIR)` (or set the `DUSK_BASIS_DIR` environment variable) first.
+`tests/install_check` is a complete consumer (water RHF/STO-3G against the reference energy).
+
+## Shared library (C interface)
+
+`-DDUSK_SHARED=ON` (or `BUILD_SHARED_LIBS=ON`) builds `libdusk.so` with hidden symbol visibility, position-independent
+code (also for libxc), and BITE and libxc linked inside. Only the C functions of `dusk.h` (`DUSK_API`) are exported;
+the C++ API has no export annotations and is not usable from the shared library. Use it from Python with `ctypes`:
+`ctypes.CDLL("libdusk.so")`. BITE is a static library and must itself be built position independent.
 
 ## Tests
 

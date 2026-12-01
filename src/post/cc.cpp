@@ -54,13 +54,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int Fmi = ad({{c.foo, 1}, {ei("ie,me->mi", t1, c.fov), 0.5}, {ei("ne,mnie->mi", t1, c.ooov), 1},
                       {ei("inef,mnef->mi", taut, c.oovv), 0.5}});
   const int Fme = ad({{c.fov, 1}, {ei("nf,mnef->me", t1, c.oovv), 1}});
+  const bool ref = tn::reference_kernels;
   const int Wmnij = [&] {
     const int X = ei("je,mnie->mnij", t1, c.ooov);
-    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), 0.25}});
+    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), ref ? 0.25 : 0.5}});
   }();
-  const int Wabef = [&] {
-    const int Y = ei("mb,amef->abef", t1, c.vovv);
-    return ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+  // 1/2 sum_ef tau_ijef W_abef. First version (ref): W_abef as a v^4 intermediate. Now its parts meet tau one by one:
+  // <ab||ef> in one o^2 v^4 dgemm, the t1 part through sum_ef tau_ijef <am||ef> (o^3 v^3), and the tau part is the
+  // same number as the tau part of W_mnij, which therefore counts twice above. Nothing of size v^4 is built or
+  // differentiated.
+  const int ladder = [&] {
+    if (ref) {
+      const int Y = ei("mb,amef->abef", t1, c.vovv);
+      const int Wabef = ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+      return ei("ijef,abef->ijab", tau, Wabef, 0.5);
+    }
+    const int N = ei("mb,amij->ijab", t1, ei("ijef,amef->amij", tau, c.vovv));
+    return ad({{ei("ijef,abef->ijab", tau, c.vvvv), 0.5}, {N, -0.5}, {pm("ijab->ijba", N), 0.5}});
   }();
   const int Wmbej = [&] {
     const int Z = ad({{ei("jf,nb->jnfb", t1, t1), 1}, {t2, 0.5}});
@@ -82,7 +92,7 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int B2 = ad({{B1, 1}, {pm("ijab->ijba", B1), -1}});
   const int C0 = ei("ie,abej->ijab", t1, c.vvvo), D0 = ei("ma,mbij->ijab", t1, c.ovoo);
   r.Om2 = ad({{c.oovv, 1}, {A1, 1}, {pm("ijab->ijba", A1), -1}, {A2, -1}, {pm("ijab->jiab", A2), 1},
-              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ei("ijef,abef->ijab", tau, Wabef), 0.5}, {B2, 1},
+              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ladder, 1}, {B2, 1},
               {C0, 1}, {pm("ijab->jiab", C0), -1}, {D0, -1}, {pm("ijab->ijba", D0), 1}});
 
   r.E = ad({{ei("ia,ia->", c.fov, t1), 1}, {ei("ijab,ijab->", c.oovv, t2), 0.25},

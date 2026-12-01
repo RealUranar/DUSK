@@ -136,6 +136,22 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against spin-orbital: energies within 3e-13 Eh, density elements within 9e-13 (water, CH3F, with and without a
   frozen core); new kernels against the first ones: identical to the printed 14 digits.
   One larger closed-shell run: CH3F def2-TZVP (80 functions) 5.7 s, 878 MB.
+- The water row checked stage by stage (2026-12-01, a second sitting: 5 alternating runs of the three variants of
+  `dusk_post`, median and min-max in seconds, iteration counts in brackets; the stages are its `s_cc_<stage>` output):
+  | stage | first version (`old`) | spin orbitals, new kernels (`so`) | closed shell (`new`) |
+  |---|---|---|---|
+  | integrals (AO, transformation, blocks) | 0.39 (0.38-0.48) | 0.38 (0.38-0.42) | 0.058 (0.054-0.067) |
+  | CCSD iterations | 19.1 (18.5-19.6) [17] | 2.41 (2.34-2.49) [17] | 0.078 (0.076-0.095) [16] |
+  | (T) | 0.77 (0.76-0.79) | 0.78 (0.77-0.80) | 0.012 (0.011-0.013) |
+  | Lambda iterations | 20.8 (20.4-20.9) [14] | 2.51 (2.48-2.55) [14] | 0.098 (0.088-0.104) [15] |
+  | density (assembly after the last Lambda pass) | < 0.001 | < 0.001 | < 0.001 |
+  | whole call | 41.1 (40.6-41.4) | 6.09 (6.05-6.23) | 0.250 (0.234-0.267) |
+  The three variants do the same work to the same thresholds: E_CCSD,c agrees within 4e-12 Eh, (T) within 3e-13 Eh,
+  each density has the electron count to 5e-15 and the dipole -0.82573734 a.u. (difference 1e-10). So the factor of
+  about 165 is like for like; it is 6.7 from the kernels, the ladder and the integral blocks at unchanged equations
+  times 24 from the closed-shell equations, and every stage gains (integrals 7, an amplitude or Lambda iteration 230,
+  (T) 65). `old` is the first version's algorithm inside today's binary; main's own code (b7ad75b with timers) took
+  40.6 s and 3425 MB in the log of the first sitting.
 - NOT done for speed: (a) MP2 beyond the integral blocks: in the ethane run above the transformation and the AO
   integrals are 66 % of the time, the plain loops (Lagrangian, Z-vector, density) the rest; the transformation waits
   for BITE's whole-tensor `mo_eri`. (b) Spin-blocked equations for UHF: amplitudes t1 (alpha, beta) and t2 (aa, bb,

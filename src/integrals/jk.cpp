@@ -61,11 +61,10 @@ std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* 
                                    double omega) {
   const JKMethod m = resolve_jk_method(basis, aux != nullptr, opt, omega);
   if (m == JKMethod::RI && !aux) throw std::invalid_argument("JKMethod::RI needs an auxiliary basis: call SCF::set_aux_basis");
-  // shortcut: single-precision B only through the environment (DUSK_RI_SINGLE=1), for measuring its error;
-  // make it an option if it is ever enabled by default
+  // single-precision B: Options::ri_single_precision; the environment variable DUSK_RI_SINGLE (any value) also switches it on
   if (m == JKMethod::RI)
     return std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega),
-                                       std::getenv("DUSK_RI_SINGLE") != nullptr);
+                                       opt.ri_single_precision || std::getenv("DUSK_RI_SINGLE") != nullptr);
   // shortcut: only the 1/r tensor goes to Options::eri_file; give the range-separated one a file of its own when needed
   if (m == JKMethod::Stored && !opt.eri_file.empty() && omega == 0) {
     try {

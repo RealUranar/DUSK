@@ -189,7 +189,8 @@ int dusk_options_default(dusk_options* out) {
                                nullptr, d.warm_start_second_order, 0, d.stability_check, d.confirm_convergence, d.soscf,
                                d.soscf_start, d.second_order_start, d.rescues, d.level_shift_off, d.damping_off,
                                d.broken_symmetry, d.check_hessian, d.full_rebuild_drop, d.convergence.gradient_norm,
-                               d.convergence.commutator_ao, d.damping_eases};
+                               d.convergence.commutator_ao, d.damping_eases,
+                               0, d.ri_single_precision};
     return 0;
   });
 }
@@ -243,6 +244,7 @@ int dusk_set_options(dusk_scf* scf, const dusk_options* opt) {
     m.check_hessian = c.check_hessian != 0;
     m.full_rebuild_drop = c.full_rebuild_drop;
     m.damping_eases = c.damping_eases != 0;
+    m.ri_single_precision = c.ri_single_precision != 0;
     target = std::move(m);
     return 0;
   });

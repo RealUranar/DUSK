@@ -2,8 +2,11 @@
 
 #include "core/blas.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 
 namespace dusk::la {
 namespace {
@@ -45,9 +48,14 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
 Matrix eigh(Matrix A, std::vector<double>& w) {
   const int n = (int)A.rows;
   w.assign(n, 0.0);
+  // LAPACK does not report a NaN or Inf in the input (dsyevd can return NaN eigenvalues with info = 0): one O(n^2) pass,
+  // against the O(n^3) solve, rejects it
+  const double* a = A.data();
+  for (std::size_t i = 0, N = (std::size_t)n * (std::size_t)n; i < N; ++i)
+    if (!std::isfinite(a[i])) throw std::runtime_error("eigh: the matrix has a NaN or infinite element");
   const Serial serial((std::size_t)n);
-  if (blas::syevd('V', n, A.data(), w.data()) != 0)
-    throw std::runtime_error("dsyevd failed");
+  if (const int info = blas::syevd('V', n, A.data(), w.data()); info != 0)
+    throw std::runtime_error("eigh: dsyevd failed, info = " + std::to_string(info));
   return A;
 }
 

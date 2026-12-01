@@ -127,6 +127,10 @@ struct Options {
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.
   std::string eri_file;
+  /// JKMethod::RI: keep the three-index tensor B in single precision (half the memory; relative rounding 6e-8 per element,
+  /// energy error about 1e-6 Eh, water PBE 1.4e-6 Eh); J and K accumulate in double. The environment variable
+  /// DUSK_RI_SINGLE (any value) switches it on as well and overrides a false here. Off by default.
+  bool ri_single_precision = false;
   int threads = 0;                 ///< 0 = OpenMP default
   int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
 };

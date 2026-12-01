@@ -60,7 +60,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
   the SmallBasis guess a basis object instead of the name.
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
-  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level or threads.
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level or threads.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
   `SCF::set_iteration_callback` sees every iteration (energy, change, commutator, second order, per-term E_p).
   `Result::fock_builds` / `response_builds` count the J/K builds of one run. `warm_start_second_order` (default off) sends a
@@ -68,6 +68,8 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   test_interface.cpp and the XCW A/B), because TRAH's diagonal preconditioner needs ~10 response builds per step.
 - `eri_file` (JKMethod::Stored, also when Auto picks it): load if bite accepts the file for this basis, geometry and threshold,
   else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable.
+- `ri_single_precision` (JKMethod::RI, default false): the tensor B in float, J and K accumulate in double; water PBE energy +1.4e-6 Eh.
+  The environment variable `DUSK_RI_SINGLE` (any value) switches it on too and overrides a false option.
 - Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()`, `nosphera2()` presets). `max_iterations` >= 1.
   `gradient_norm` / `commutator_ao` switch to NoSpherA2's measures (norm of the occupied-virtual Fock block, 2 |F_vo| restricted,
   sqrt of the summed squares of both spins unrestricted; max |FDS - SDF| in the AO basis); the commutator measure then also drives

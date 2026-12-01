@@ -220,7 +220,7 @@ TEST_CASE("gradient: DFT against finite differences with the grid response (LDA,
     const Matrix g = gradient(j);
     CHECK(std::abs(fd_check(std::string("water ") + m + "/def2-SVP, grid 1", j, g, 1)) < 2e-7);
     const double fs = force_sum(g), fs0 = force_sum(gradient(j, false));
-    MESSAGE("water ", m, " grid 1: |sum of forces| with grid response ", fs, ", without ", fs0);
+    MESSAGE("water ", std::string(m), " grid 1:|sum of forces| with grid response ", fs, ", without ", fs0);
     CHECK(fs < 1e-8);
   }
 }
@@ -319,7 +319,7 @@ TEST_CASE("slow-gradient: DFT against finite differences (hybrids, range separat
     const Matrix g = gradient(c.j);
     CHECK(std::abs(fd_check(std::string(c.what) + "/def2-SVP, grid 2", c.j, g, 1)) < 3e-7);
     const double fs = force_sum(g);
-    MESSAGE(c.what, ": |sum of forces| with grid response ", fs);
+    MESSAGE(std::string(c.what), ": |sum of forces| with grid response ", fs);
     CHECK(fs < 1e-8);
   }
 }

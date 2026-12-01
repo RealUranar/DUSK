@@ -202,6 +202,36 @@ c.e_ccsd; c.e_triples; c.e_total; c.D;      // CCSD, (T), CCSD(T), unrelaxed CCS
 These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
 (CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.
 
+### Atomic charges without an SCF (EEQ)
+
+```cpp
+#include <dusk/eeq.hpp>
+
+std::vector<double> q = dusk::eeq_charges(mol);            // fractional charges (e), sum = mol.charge
+std::vector<double> cn = dusk::eeq_coordination_numbers(mol);
+```
+
+Electronegativity-equilibration charges of the D4 model (Caldeweyher et al., J. Chem. Phys. 150, 154122 (2019)): four
+parameters per element, Z = 1..103 (`std::invalid_argument` otherwise), non-periodic, coordinates in bohr like everywhere
+else. Cheap (one small linear solve), independent of any basis set. Parameter source and licence: `data/eeq/README.md`.
+
+### Dispersion energy (D4)
+
+```cpp
+#include <dusk/d4.hpp>
+
+dusk::D4Parameters p = dusk::d4_parameters("pbe0");   // published values; or {s6, s8, a1, a2, s9} yourself
+dusk::D4Result r = dusk::d4_dispersion(mol, p);        // r.energy = r.e2 + r.e3 (Eh); r.c6, r.charges, r.cn
+double e_int = dusk::d4_dispersion(ab, p).energy - dusk::d4_dispersion(a, p).energy - dusk::d4_dispersion(b, p).energy;
+```
+
+DFT-D4 of Caldeweyher et al. (J. Chem. Phys. 150, 154122 (2019)) with EEQ charges (`eeq_charges`), rational damping and the
+Axilrod-Teller-Muto three-body term (`s9`, set it to 0 for the two-body energy only). `d4_parameters` knows the published
+`bj-eeq-atm` parameters of about 120 functionals (case-insensitive: `pbe`, `pbe0`, `b3lyp`, `tpss`, `r2scan`, `wb97x`, `hf`,
+`blyp`, ...) and throws `std::invalid_argument` for an unknown name. Z = 1..103, non-periodic, energy only (no gradients
+yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
+the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
+licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
 ## 9. Output
 
 ```cpp

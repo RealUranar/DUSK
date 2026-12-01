@@ -5,6 +5,16 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Local correlation, stage 5 (issue #10): (a) `LocalCorrelationOptions::density` (default off): unrelaxed local MP2
+  and CCSD one-particle densities for closed shell (`r.D_mp2`, `r.D_ccsd`); without truncation equal to the densities
+  of `dusk::mp2` / `dusk::cc` (largest element 4e-16 water, 7e-16 water dimer; dipole 1.4e-14 au), electron count
+  exact. (b) `LocalCorrelationOptions::open_shell` (default off) with `LocalizeOptions::spin` (default -1 = closed
+  shell only): UHF references, spin-orbital clusters, MP2 / CCSD / (T); without truncation equal to canonical UHF
+  within 1.4e-16 Eh (OH, CH3). (c) `aux_basis` for the open-shell path and `DFCorrelationOptions::open_shell`
+  (fitted UHF MP2 / CCSD / (T), within 5.2e-11 Eh of pyscf, `tools/gen_df_uhf_refs.py`, `tests/ref/df_uhf_pyscf.txt`).
+  Unsupported combinations (density with aux_basis or open shell, open shell with domains) throw. `dusk::cc` gives
+  the same numbers as before (its spin-orbital and closed-shell solvers were split into callable pieces). Tests
+  "local: unrelaxed ...", "local: open-shell ...", "local: density-fitted open-shell ..." and four "slow-local: ...".
 - Local correlation, stage 4 (issue #10): density fitting. New `dusk::df_correlation` (`include/dusk/df_corr.hpp`):
   closed-shell RI-MP2, DF-CCSD and DF-(T) energies on an exact-integral RHF, against pyscf 2.15.1 with the same
   auxiliary basis file within 2.4e-11 Eh (`tools/gen_df_refs.py`, `tests/ref/df_corr_pyscf.txt`).

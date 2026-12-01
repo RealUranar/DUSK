@@ -108,6 +108,25 @@ scf.set_aux_basis(dusk::load_basis(mol, "def2-universal-jkfit"));
 scf.set_aux_basis(dusk::auto_aux(mol, scf.basis()));   // or one generated from the orbital basis (AutoAux)
 ```
 
+### External J/K builder
+
+`SCF::set_jk_builder` replaces DUSK's J/K builders (Fock matrices and second-order Hessian products) by a host function, e.g. a GPU
+Fock build. The contract is the comment at `dusk::JKCallback` in `include/dusk/scf.hpp`; in short:
+
+```cpp
+scf.set_jk_builder([&](const dusk::Matrix* D, int nd, dusk::Matrix* J, dusk::Matrix* K) {
+  // nd = 1 (RHF: D[0] = alpha density) or 2 (UHF: alpha, beta); D[s] symmetric, nbf x nbf row-major
+  // J[s](m,n) = sum (mn|lk) D[s](l,k),  K[s](m,n) = sum (ml|nk) D[s](l,k): no 1/2, no hybrid fraction
+  // J, K: nd preallocated zero matrices to overwrite; K == nullptr: not needed (pure DFT)
+});
+```
+
+D is a density DIFFERENCE with `incremental_fock` (default) and the trial density change in second-order products, so the builder
+must be linear in D. Called from the thread that calls `run()`, one call at a time. `run()` throws `std::invalid_argument` for
+`jk = RI` and for range-separated functionals (wB97X); `jk`, `eri_file` and the auxiliary basis are then unused for J/K. The SAD
+and SmallBasis guesses and MP2/CC keep DUSK's own integrals. Unlike the sketch in issue #5 it takes arrays `J`, `K` (an
+unrestricted build needs two of each). Not in the C interface yet (follow-up).
+
 ## 6. Effective core potentials
 
 ```cpp

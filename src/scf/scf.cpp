@@ -140,6 +140,7 @@ struct SCF::Impl {
   std::optional<Wavefunction> start;
   std::optional<bite::Basis> aux, guess_basis;
   std::function<void(const IterationInfo&)> on_iteration;
+  JKCallback jk_hook;  // SCF::set_jk_builder; the FockModel is made with it, set_jk_builder drops the model
   Trah::Memory trah_memory;  // the preconditioner's J/K part of the Hessian, carried to the next run of a scan
 
   std::vector<bite::EcpCenter> ecp;
@@ -225,7 +226,7 @@ Result SCF::Impl::run() {
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
-    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf);
+    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf, jk_hook);
     fock_key = model_key();
   }
   FockModel& model = *fock;
@@ -881,6 +882,10 @@ Options& SCF::options() { return impl_->opt; }
 void SCF::set_aux_basis(bite::Basis aux) {
   impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
   impl_->aux = std::move(aux);
+}
+void SCF::set_jk_builder(JKCallback jk) {
+  impl_->fock.reset();  // the model holds the builder
+  impl_->jk_hook = std::move(jk);
 }
 void SCF::set_guess_basis(bite::Basis guess_basis) { impl_->guess_basis = std::move(guess_basis); }
 void SCF::set_iteration_callback(std::function<void(const IterationInfo&)> f) { impl_->on_iteration = std::move(f); }

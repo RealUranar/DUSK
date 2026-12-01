@@ -104,6 +104,29 @@ struct IterationInfo {
   bool confirmation = false;     ///< the confirmation iteration (Options::confirm_convergence)
 };
 
+/// Host-supplied Coulomb/exchange build, see SCF::set_jk_builder. Called as jk(D, nd, J, K):
+///  - D: nd densities, each nbf x nbf row-major (Matrix::a[i * cols + j]), always SYMMETRIC (DUSK's own response
+///    densities C_o kappa C_v^T + transpose are symmetric too, so no non-symmetric density ever arrives). They are
+///    SPIN densities exactly as DUSK holds them: nd = 1 (Reference::Restricted): D[0] is the ALPHA density, half the
+///    total; nd = 2 (Unrestricted, ROHF): D[0] alpha, D[1] beta. Never more than 2 per call.
+///  - For each s < nd the host computes, with no factor 1/2, no sign change and no hybrid fraction (DUSK scales and
+///    combines them itself, including the factor 2 of the restricted case):
+///        J[s](m,n) = sum_{l,k} (m n|l k) D[s](l,k)       K[s](m,n) = sum_{l,k} (m l|n k) D[s](l,k)
+///    with (m n|l k) the plain 1/r repulsion integral over DUSK's basis functions (bite order, spherical).
+///  - J and K are arrays of nd matrices. K == nullptr: exchange is not needed (pure DFT), do not compute it. The
+///    output matrices are preallocated nbf x nbf and zero; the host overwrites them (J and K of a symmetric D are
+///    symmetric) and must not resize them.
+///  - D is the density DUSK needs built, which is not always the current density: with Options::incremental_fock
+///    (default) the SCF Fock builds pass the DIFFERENCE to the previous build's density (entries may be negative or
+///    tiny, the matrix may even be zero) and DUSK accumulates; the second-order solver's products pass the symmetric
+///    trial density change. The builder must therefore be linear in D (any exact J/K is). Screening that depends on
+///    D is the host's business. Options::incremental_fock = false gives full densities in the SCF Fock builds
+///    (response products are density changes regardless).
+///  - Called synchronously from the thread that called SCF::run(), outside any OpenMP parallel region, one call at a
+///    time; the host may use its own threads or a GPU. D, J and K are valid during the call only. An exception
+///    propagates out of run().
+using JKCallback = std::function<void(const Matrix* D, int nd, Matrix* J, Matrix* K)>;
+
 class SCF {
  public:
   SCF(Molecule mol, bite::Basis basis, Options options = {});
@@ -123,6 +146,18 @@ class SCF {
   void set_guess(const Wavefunction& wfn);
   /// Basis of the Guess::SmallBasis calculation, instead of loading Options::guess_basis by name.
   void set_guess_basis(bite::Basis guess_basis);
+  /// Use `jk` for every Coulomb/exchange build of the SCF instead of DUSK's own builders: the Fock matrices of all
+  /// iterations and the second-order solver's and stability check's Hessian-vector products. The contract is at
+  /// JKCallback. An empty function restores DUSK's builders. Takes effect at the next run().
+  /// DEVIATION FROM ISSUE #5: the callback takes arrays (`Matrix* J`, `Matrix* K`, nd matrices each) instead of single
+  /// matrices, since an unrestricted build needs two J and two K. All densities DUSK passes are symmetric, so no
+  /// non-symmetric exchange is needed.
+  /// While it is set, Options::jk, eri_file and the auxiliary basis are not used for J/K. Refused with
+  /// std::invalid_argument at run(): Options::jk == RI (DUSK's own density fitting) and functionals with
+  /// range-separated exact exchange (wB97X, ...), which need a long-range K the callback cannot give. Hybrids such
+  /// as B3LYP work: K is requested and DUSK applies the exchange fraction. Not routed through it: the SAD and
+  /// SmallBasis initial-guess densities (atomic / small-basis DUSK calculations) and the correlated methods (MP2, CC).
+  void set_jk_builder(JKCallback jk);
   /// Called after every Fock build of run(), before the convergence test; an empty function removes it.
   void set_iteration_callback(std::function<void(const IterationInfo&)> f);
 

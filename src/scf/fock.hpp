@@ -24,7 +24,7 @@ struct Term {
 class FockModel {
  public:
   FockModel(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
-            const Matrix& H, const std::vector<Term>& terms, bool unrestricted);
+            const Matrix& H, const std::vector<Term>& terms, bool unrestricted, JKCallback external_jk = {});
 
   /// Fock matrices and total energy (nuclear repulsion included) at D. J/K from D minus the density of the
   /// previous build unless `full`. Without `with_terms` the perturbations are left out (initial guesses).

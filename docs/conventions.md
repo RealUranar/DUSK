@@ -62,6 +62,9 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
   `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level or threads.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
+  `SCF::set_jk_builder(JKCallback)` replaces all J/K builds by a host function (contract at `JKCallback`, `include/dusk/scf.hpp`:
+  symmetric spin densities, difference densities with `incremental_fock`, K == nullptr when not needed); refused for `jk = RI` and
+  range-separated functionals.
   `SCF::set_iteration_callback` sees every iteration (energy, change, commutator, second order, per-term E_p).
   `Result::fock_builds` / `response_builds` count the J/K builds of one run. `warm_start_second_order` (default off) sends a
   warm-started run under `second_order = Auto` straight to TRAH; measured, it costs more J/K builds than DIIS (see

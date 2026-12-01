@@ -867,3 +867,119 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
   CHECK(max_diff(b3.K, ri_occ.K) < 1e-10);
   CHECK(max_diff(b3.K, exact.K) > 1e-6);
 }
+
+// ---- SCF::set_jk_builder (issue #5): the host callback is DUSK's own exact builder behind the public contract ----
+
+namespace {
+
+struct HookStats {
+  int calls = 0, k_calls = 0, max_nd = 0;
+};
+
+// Callback that forwards to DUSK's integral-direct builder (the reference path) and counts its calls
+JKCallback exact_hook(const bite::Basis& basis, const Options& opt, HookStats& st) {
+  std::shared_ptr<JKBuilder> jk = make_jk(basis, nullptr, opt);
+  return [jk, &st](const Matrix* D, int nd, Matrix* J, Matrix* K) {
+    ++st.calls;
+    st.max_nd = std::max(st.max_nd, nd);
+    if (K) ++st.k_calls;
+    std::vector<Matrix> d(D, D + nd), j, k;
+    jk->build(d, &j, K ? &k : nullptr);
+    for (int s = 0; s < nd; ++s) {
+      J[s] = j[s];
+      if (K) K[s] = k[s];
+    }
+  };
+}
+
+// Run with and without the hook; the energies agree to 1e-9 Eh in the same number of iterations
+HookStats hook_vs_plain(const Molecule& mol, const char* basis_name, Options o, bool expect_response = false) {
+  o.jk = JKMethod::Direct;
+  const bite::Basis basis = load_basis(mol, basis_name);
+  SCF plain(mol, basis, o);
+  const Result r0 = plain.run();
+  HookStats st;
+  SCF hooked(mol, basis, o);
+  hooked.set_jk_builder(exact_hook(basis, o, st));
+  const Result r1 = hooked.run();
+  MESSAGE("hook: E ", r1.energy, ", E - E(plain) ", r1.energy - r0.energy, ", iterations ", r1.iterations, " / ", r0.iterations,
+          ", callback calls ", st.calls);
+  CHECK(r0.converged);
+  CHECK(r1.converged);
+  CHECK(std::abs(r1.energy - r0.energy) <= 1e-9);
+  CHECK(r1.iterations == r0.iterations);
+  CHECK(st.calls > 0);
+  CHECK(st.calls >= r1.fock_builds + r1.response_builds);
+  if (expect_response) CHECK(r1.response_builds > 0);
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE("jk: external J/K builder, RHF water STO-3G: same energy and iterations, one density per call") {
+  const HookStats st = hook_vs_plain(water(), "sto-3g", tight());
+  CHECK(st.max_nd == 1);
+}
+
+TEST_CASE("jk: external J/K builder, UHF methyl STO-3G: two densities per call") {
+  const HookStats st = hook_vs_plain(methyl(), "sto-3g", tight(true));
+  CHECK(st.max_nd == 2);
+}
+
+TEST_CASE("jk: external J/K builder, B3LYP water RKS: K requested for the hybrid, J-only never") {
+  Options o = tight();
+  o.method = "b3lyp";
+  o.grid_level = 1;
+  const HookStats st = hook_vs_plain(water(), "sto-3g", o);
+  CHECK(st.k_calls == st.calls);
+}
+
+TEST_CASE("jk: external J/K builder, PBE water RKS: K is not requested") {
+  Options o = tight();
+  o.method = "pbe";
+  o.grid_level = 1;
+  const HookStats st = hook_vs_plain(water(), "sto-3g", o);
+  CHECK(st.k_calls == 0);
+}
+
+TEST_CASE("jk: external J/K builder, second-order solver (RHF and UHF): response products go through the hook") {
+  Options o = tight();
+  o.second_order = SecondOrder::On;
+  hook_vs_plain(water(), "sto-3g", o, true);
+  Options u = tight(true);
+  u.second_order = SecondOrder::On;
+  hook_vs_plain(methyl(), "sto-3g", u, true);
+}
+
+TEST_CASE("jk: external J/K builder is refused for range-separated exchange and for RI, and can be removed") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "sto-3g");
+  HookStats st;
+  {
+    Options o = tight();
+    o.method = "wb97x";
+    o.grid_level = 1;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, o, st));
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  }
+  {
+    Options o = tight();
+    Options oh = tight();
+    oh.jk = JKMethod::Direct;
+    o.jk = JKMethod::RI;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, oh, st));
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  }
+  CHECK(st.calls == 0);
+  {  // an empty function restores DUSK's builders
+    Options o = tight();
+    o.jk = JKMethod::Direct;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, o, st));
+    scf.set_jk_builder({});
+    CHECK(scf.run().converged);
+    CHECK(st.calls == 0);
+  }
+}

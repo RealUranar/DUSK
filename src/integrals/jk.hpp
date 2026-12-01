@@ -1,6 +1,7 @@
 // Internal: one-electron matrices and the Coulomb/exchange builders on top of bite.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -39,5 +40,10 @@ class JKBuilder {
 /// (range-separated exchange); a builder for omega != 0 is always integral-direct.
 std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
                                    double omega = 0.0);
+
+/// Adapter for the host callback of SCF::set_jk_builder (contract: JKCallback in dusk/scf.hpp). Never prefers orbitals,
+/// so incremental builds and difference densities arrive as described there. Throws std::invalid_argument for more
+/// than two densities, std::runtime_error if the callback resizes an output.
+std::unique_ptr<JKBuilder> make_callback_jk(std::function<void(const Matrix*, int, Matrix*, Matrix*)> fn, std::size_t nbf);
 
 }  // namespace dusk

@@ -305,6 +305,34 @@ Axilrod-Teller-Muto three-body term (`s9`, set it to 0 for the two-body energy o
 yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
 the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
 licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
+
+### Polarisation energy of a pair of molecules (CE model)
+
+The polarisation term of the CrystalExplorer interaction-energy model, from the wavefunctions of the two
+separate molecules:
+
+```cpp
+#include <dusk/ce.hpp>
+
+dusk::SCF scf_a(mol_a, basis_a), scf_b(mol_b, basis_b);          // each monomer on its own, same frame
+dusk::Result ra = scf_a.run(), rb = scf_b.run();
+dusk::CEPolarisation p = dusk::ce_polarisation(mol_a, basis_a, ra.wfn.total_density(),
+                                               mol_b, basis_b, rb.wfn.total_density());
+p.energy;                 // Eh; p.energy_a, p.energy_b: the two halves; p.field_a, p.field_b: fields at the atoms
+
+auto F = dusk::molecular_field(mol_a, basis_a, ra.wfn.total_density(), {{0.0, 0.0, 5.0}});   // field at any point
+```
+
+`E_pol = -1/2 sum_i alpha_i |F(R_i)|^2` over the atoms of A in the electric field of B's nuclei and electrons,
+plus the same for B in the field of A (atomic units). The result is not multiplied by the model's fitted factor
+(`k_pol` = 0.740 for CE-B3LYP, 0.651 for CE-HF; Mackenzie et al., IUCrJ 4, 575 (2017)): do that yourself.
+The `alpha_i` are the model's polarisabilities of isolated atoms, and of the ion when a monomer is a single
+charged atom (Na+, Cl-, ...). The built-in table covers H, Li-F, Na-Ca, Br, Rb, Sr, I, Cs, Ba; `data/ce/README.md`
+gives the source of every value and says which ones still have to be compared with the original table
+(H). For other elements, or other values, pass one polarisability per atom as the last two arguments;
+without them an element that is missing throws `std::invalid_argument`. Any density works (HF, DFT, MP2, CC):
+pass the total AO density.
+
 ## 9. Output
 
 ```cpp

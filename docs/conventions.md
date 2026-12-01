@@ -96,7 +96,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
     necessarily in the lowest solution, and after two follows it may end on a saddle that is reported
     (`lowest_hessian_eigenvalue` < 0) and not followed. A further `run()` of the same object goes on from there with two
     follows of its own. Measured 2026-12-01 (issue #20, Linux, MKL, UHF/def2-SVP, pyscf 2.15.1 with its internal
-    stability analysis followed from 8 starts as the reference):
+    stability analysis followed from 8 starts as the reference, `tools/pyscf_stability_refs.py`):
     N2 at 2.2 A has the stationary points -108.1167004867 (spin-symmetric, eigenvalue -0.84), -108.4645005764 (<S^2> 1.990,
     saddle, -0.493), -108.5407345819 (2.876, eigenvalue -7e-7), the minima -108.5453106422 (2.859, +0.0128) and
     -108.5536859839 (2.795, pyscf only), and the lowest solution -108.6643743014 (2.894, +0.587). With

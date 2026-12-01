@@ -624,8 +624,9 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   CHECK(std::isfinite(r.lowest_hessian_eigenvalue));
   MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", fix10(r.energy));
   CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.35 Eh)
-  // pyscf 2.15.1 (UHF, newton, internal stability followed from 8 starts): lowest solution -108.6643743014 (<S^2> 2.8937);
-  // local minima -108.5536859839 (2.7948) and -108.5453106422 (2.8586). No UHF determinant lies below the first.
+  // pyscf 2.15.1 (tools/pyscf_stability_refs.py n2: UHF, newton, internal stability followed from 8 starts): lowest
+  // solution -108.6643743014 (<S^2> 2.8937); local minima -108.5536859839 (2.7948) and -108.5453106422 (2.8586). None of
+  // the 8 starts found a solution below the first; the check below fails if DUSK does.
   const double e_lowest = -108.6643743014;
   CHECK(r.energy > e_lowest - 1e-6);
   // A further run() of the same object starts from the orbitals and has two follows of its own: the way on from a
@@ -668,7 +669,8 @@ TEST_CASE("slow-solver: TiO triplet, core guess without ADIIS ends on a saddle; 
   // Issue #20: -923.0223076397 (<S^2> 2.0387) is a saddle point of the UHF energy (lowest Hessian eigenvalue -0.083),
   // not a second state: DIIS converges on it from the core guess when ADIIS is off. No rescue starts, the energy never
   // rises 1 Eh above its lowest. pyscf 2.15.1 from its 1e guess ends on saddles as well (-923.0343, -922.9894) and
-  // reaches -923.0939506922 (<S^2> 2.09233) after one stability follow; so do minao, atom and huckel directly.
+  // reaches -923.0939506922 (<S^2> 2.09233) after one stability follow; so do minao, atom and huckel directly
+  // (tools/pyscf_stability_refs.py tio).
   const Molecule tio = make_mol({{22, {0, 0, 0}}, {8, {0, 0, 1.620}}}, 0, 3);
   const double e_pyscf = -923.0939506922;
   Options o = tight(true);

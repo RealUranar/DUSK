@@ -214,7 +214,7 @@ ctypes) cannot use it yet.
 
 ## 11. occ input files
 
-An SCF input written for [occ](https://github.com/peterspackman/occ) (`occ scf input.toml`) runs through DUSK:
+A TOML input file written for an SCF with [occ](https://github.com/peterspackman/occ) runs through DUSK:
 
 ```cpp
 #include <dusk/occ_input.hpp>

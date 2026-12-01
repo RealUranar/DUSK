@@ -1,0 +1,217 @@
+// Localised occupied orbitals and local (cluster-in-molecule, local natural orbital) MP2 / CCSD, issue #10 stage 1.
+// Anchors: localisation is a rotation within the occupied space (density unchanged), its functional agrees with
+// pyscf 2.15.1 (tools/gen_local_refs.py; the orbitals themselves are not compared); without truncation
+// (lno_threshold = 0) the local energies equal the canonical MP2 and CCSD ones.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#include "doctest.h"
+
+#include "common.hpp"
+#include "dusk/cc.hpp"
+#include "dusk/local.hpp"
+#include "dusk/mp2.hpp"
+
+using namespace dusk;
+using namespace testing_dusk;
+
+namespace {
+
+// tolerances, fixed before any DUSK number was seen
+constexpr double kRotationTol = 1e-12;   // orthogonality of U, density and Fock trace unchanged
+constexpr double kPyscfTol = 1e-6;       // localisation functional and spread sum against pyscf (different SCF codes)
+constexpr double kAnchorTol = 1e-9;      // Eh, untruncated local energy minus canonical
+
+// pyscf 2.15.1, def2-SVP RHF, valence orbitals (tools/gen_local_refs.py output, 2026-12-01): its "+stability" lines,
+// the same from the canonical and the atomic start. pyscf's optimiser alone stopped at saddle points (water Boys
+// 1.1795, PM 2.8655; dimer Boys 63.316 / 64.447, PM 5.8921): the first comparison failed on that, a Jacobi sweep in
+// numpy started from pyscf's orbitals climbed to DUSK's values, and pyscf's own stability step reaches them too.
+struct PyscfLoc {
+  double boys, boys_spread, pm;
+};
+constexpr PyscfLoc kWater{2.5813822173, 6.7112409206, 3.0439264753};
+constexpr PyscfLoc kDimer{65.7146243023, 13.5109822137, 6.0615758032};
+constexpr PyscfLoc kEthane{33.4477772539, 17.3421284376, 3.6456309176};
+
+Molecule from_file(const char* name) { return read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/" + name, 0, 1); }
+
+Options scf_options() {
+  Options o = tight(false);
+  o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+  return o;
+}
+
+double sum(const std::vector<double>& v) {
+  double s = 0;
+  for (double x : v) s += x;
+  return s;
+}
+
+void check_localisation(SCF& scf, const Result& hf, Localization method, int nfc, const PyscfLoc& ref, const char* label) {
+  const LocalizedOrbitals l = localize_occupied(scf, hf, {.method = method, .frozen_core = nfc});
+  const Wavefunction& w = hf.wfn;
+  const std::size_t nbf = w.nbf, nocc = static_cast<std::size_t>(w.nalpha), na = l.U.rows;
+  CHECK(l.converged);
+  double orth = 0;  // U^T U - 1
+  for (std::size_t i = 0; i < na; ++i)
+    for (std::size_t j = 0; j < na; ++j) {
+      double s = 0;
+      for (std::size_t k = 0; k < na; ++k) s += l.U(k, i) * l.U(k, j);
+      orth = std::max(orth, std::abs(s - (i == j ? 1.0 : 0.0)));
+    }
+  double dd = 0;  // alpha density from the localised orbitals minus the SCF one
+  for (std::size_t m = 0; m < nbf; ++m)
+    for (std::size_t n = 0; n < nbf; ++n) {
+      double d = 0;
+      for (std::size_t i = 0; i < nocc; ++i) d += l.C(m, i) * l.C(n, i);
+      dd = std::max(dd, std::abs(d - w.D[0](m, n)));
+    }
+  double trF = 0;  // trace of the Fock matrix over the localised active orbitals = sum of the active eigenvalues
+  for (std::size_t i = 0; i < na; ++i)
+    for (std::size_t m = 0; m < nbf; ++m)
+      for (std::size_t n = 0; n < nbf; ++n) trF += l.C(m, nfc + i) * w.F[0](m, n) * l.C(n, nfc + i);
+  double treps = 0;
+  for (std::size_t i = nfc; i < nocc; ++i) treps += w.eps[0][i];
+  double qmax = 0;  // Mulliken charges of each orbital sum to 1
+  for (const auto& q : l.charges) qmax = std::max(qmax, std::abs(sum(q) - 1.0));
+  const bool boys = method == Localization::Boys;
+  const double fref = boys ? ref.boys : ref.pm;
+  std::printf("local PRINT %s %s: F %.10f (canonical %.10f, pyscf %.10f, diff %.2e), spread sum %.10f, sweeps %d; "
+              "|U^T U - 1| %.1e, density %.1e, Fock trace %.1e\n",
+              label, boys ? "Boys" : "Pipek-Mezey", l.functional, l.functional_canonical, fref, l.functional - fref, sum(l.spread),
+              l.sweeps, orth, dd, std::abs(trF - treps));
+  CHECK(orth < kRotationTol);
+  CHECK(dd < kRotationTol);
+  // relative: a sum of nbf^2 products of size 1-20 Eh (the absolute 1e-12 first used failed at 1.0e-12 for the dimer)
+  CHECK(std::abs(trF - treps) < kRotationTol * std::abs(treps));
+  CHECK(qmax < kRotationTol);
+  CHECK(l.functional >= l.functional_canonical);
+  CHECK(std::abs(l.functional - fref) < kPyscfTol);
+  if (boys) CHECK(std::abs(sum(l.spread) - ref.boys_spread) < kPyscfTol);
+}
+
+struct Canonical {
+  double mp2, ccsd;
+};
+
+Canonical canonical(SCF& scf, const Result& hf, int nfc, bool with_ccsd) {
+  Canonical c{};
+  c.mp2 = mp2(scf, hf, {.frozen_core = nfc, .relaxed = false}).e_corr;
+  if (with_ccsd)
+    c.ccsd = cc(scf, hf, {.frozen_core = nfc, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples = false, .density = false})
+                 .e_ccsd_corr;
+  return c;
+}
+
+LocalCorrelationResult run_local(SCF& scf, const Result& hf, int nfc, Localization loc, double thr, bool ccsd) {
+  return local_correlation(scf, hf, {.frozen_core = nfc, .localization = loc, .lno_threshold = thr, .ccsd = ccsd,
+                                     .conv_residual = 1e-11, .conv_energy = 1e-13});
+}
+
+void check_anchor(SCF& scf, const Result& hf, int nfc, bool ccsd, const char* label) {
+  const Canonical ref = canonical(scf, hf, nfc, ccsd);
+  for (Localization loc : {Localization::PipekMezey, Localization::Boys}) {
+    const LocalCorrelationResult r = run_local(scf, hf, nfc, loc, 0.0, ccsd);
+    for (int n : r.n_lno) CHECK(n == r.nvir);
+    std::printf("local PRINT anchor %s %s: MP2 canonical %.12f, local full %.2e, LNO sum %.2e", label,
+                loc == Localization::Boys ? "Boys" : "PM", ref.mp2, r.e_mp2_full - ref.mp2, r.e_mp2 - ref.mp2);
+    if (ccsd) std::printf("; CCSD canonical %.12f, LNO sum %.2e", ref.ccsd, r.e_ccsd - ref.ccsd);
+    std::printf("\n");
+    CHECK(std::abs(r.e_mp2_full - ref.mp2) < kAnchorTol);
+    CHECK(std::abs(r.e_mp2 - ref.mp2) < kAnchorTol);
+    if (ccsd) CHECK(std::abs(r.e_ccsd - ref.ccsd) < kAnchorTol);
+  }
+}
+
+// Truncation table: recovered fraction of the canonical correlation energy against the LNO threshold. Printed, not
+// asserted (no thresholds were tuned on these numbers).
+void truncation_table(SCF& scf, const Result& hf, int nfc, const char* label) {
+  const Canonical ref = canonical(scf, hf, nfc, true);
+  for (double thr : {1e-4, 1e-5, 1e-6, 1e-7, 1e-8}) {
+    const LocalCorrelationResult r = run_local(scf, hf, nfc, Localization::PipekMezey, thr, true);
+    const int nmin = *std::min_element(r.n_lno.begin(), r.n_lno.end()), nmax = *std::max_element(r.n_lno.begin(), r.n_lno.end());
+    double nav = 0;
+    for (int n : r.n_lno) nav += n;
+    nav /= r.n_lno.size();
+    std::printf("local PRINT table %s thr %.0e: LNOs per LMO %.1f (%d-%d of %d); MP2 %.4f %%; CCSD %.4f %% (err %.2e), "
+                "with MP2 correction %.4f %% (err %.2e)\n",
+                label, thr, nav, nmin, nmax, r.nvir, 100 * r.e_mp2 / ref.mp2, 100 * r.e_ccsd / ref.ccsd, r.e_ccsd - ref.ccsd,
+                100 * r.e_ccsd_corrected / ref.ccsd, r.e_ccsd_corrected - ref.ccsd);
+    CHECK(std::abs(r.e_mp2_full - ref.mp2) < kAnchorTol);
+  }
+}
+
+}  // namespace
+
+TEST_CASE("local: localisation leaves the SCF unchanged and matches pyscf, water") {
+  const Molecule mol = from_file("water.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  check_localisation(scf, hf, Localization::Boys, 1, kWater, "water");
+  check_localisation(scf, hf, Localization::PipekMezey, 1, kWater, "water");
+}
+
+TEST_CASE("local: localisation of the water dimer matches pyscf") {
+  const Molecule mol = from_file("water_dimer.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  check_localisation(scf, hf, Localization::PipekMezey, 2, kDimer, "water dimer");
+  check_localisation(scf, hf, Localization::Boys, 2, kDimer, "water dimer");
+}
+
+TEST_CASE("local: untruncated LNO-MP2 and LNO-CCSD reproduce canonical MP2 and CCSD, water") {
+  const Molecule mol = from_file("water.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  check_anchor(scf, hf, 1, true, "water");
+}
+
+TEST_CASE("local: unsupported references are refused") {
+  SCF scf(methyl(), load_basis(methyl(), "sto-3g"), tight(true));  // UHF doublet
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  CHECK_THROWS_AS(localize_occupied(scf, r), std::invalid_argument);
+  CHECK_THROWS_AS(local_correlation(scf, r), std::invalid_argument);
+  const Molecule mol = from_file("water.xyz");
+  SCF dft(mol, load_basis(mol, "sto-3g"), [] {
+    Options o = tight(false);
+    o.method = "pbe";
+    return o;
+  }());
+  const Result k = dft.run();
+  REQUIRE(k.converged);
+  CHECK_NOTHROW(localize_occupied(dft, k));  // localisation works for any closed-shell determinant
+  CHECK_THROWS_AS(local_correlation(dft, k), std::invalid_argument);
+}
+
+TEST_CASE("slow-local: localisation of ethane matches pyscf") {
+  const Molecule mol = from_file("ethane.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  check_localisation(scf, hf, Localization::PipekMezey, 2, kEthane, "ethane");
+  check_localisation(scf, hf, Localization::Boys, 2, kEthane, "ethane");
+}
+
+TEST_CASE("slow-local: untruncated anchors and LNO truncation, water dimer and water") {
+  {
+    const Molecule mol = from_file("water_dimer.xyz");
+    SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    check_anchor(scf, hf, 2, true, "water dimer");
+    truncation_table(scf, hf, 2, "water dimer");
+  }
+  {
+    const Molecule mol = from_file("water.xyz");
+    SCF scf(mol, load_basis(mol, "def2-svp"), scf_options());
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    truncation_table(scf, hf, 1, "water");
+  }
+}

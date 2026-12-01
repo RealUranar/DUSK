@@ -4,7 +4,7 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## NEXT (2026-12-01 late): issues, then the open owner decisions
+## NEXT (2026-12-01 late): the open owner decisions
 
 Done 2026-12-01 late: #35, #34, #12 merged into `main` (in that order, conflicts resolved by hand: the XC constructor
 takes `radial_points` then `nl_grid_level`; the model key has both; user guide: occ input is section 11, gradients 12)
@@ -21,8 +21,8 @@ old install: a fresh build directory needs `-DDUSK_BITE_PREFIX=D:/Claude_SCF/ext
 Left from the review (notes, not fixes): a `Result` has no run stamp (gradient accepts a result of another geometry
 or method); the per-stage re-timing of `Downloads\CHECK_issue-12_timing.md` was not done; VV10 open shell untested.
 
-Next: issues: close #35 (SCAN-L/r2SCAN-L have no SCF reference) and #34 (RI/ROHF gradients and C entry open: new
-issue or keep open - ask); #12 stays open (UHF spin blocking; `mo_eri` waits for BITE PR #32). Held, do not merge:
+Issues (2026-12-01, Lukas's word): #35 closed, #34 commented and kept open (RI and ROHF gradients, C API entry,
+no run stamp on `Result`), #12 stays open (UHF spin blocking; `mo_eri` waits for BITE PR #32). Held, do not merge:
 `issue-7-ce-polarisation` (polarisabilities B, N, O typed from memory).
 
 Open owner decisions (in the issue comments): #17 widened 150-atom tolerance, #18 near-linear-dependence safeguard,

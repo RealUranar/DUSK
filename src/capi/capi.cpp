@@ -328,6 +328,18 @@ int dusk_get_matrix(const dusk_scf* scf, dusk_quantity what, int spin, double* o
   });
 }
 
+int dusk_nuclear_gradient(dusk_scf* scf, int grid_response, double* out, size_t nout) {
+  return guard([&] {
+    auto& h = need(scf);
+    const dusk::Result& r = result_of(h);
+    const size_t n = 3 * h.scf->molecule().atoms.size();
+    if (!out || nout < n) throw Status{DUSK_ERR_BUFFER_TOO_SMALL, "buffer too small: need " + std::to_string(n) + " doubles"};
+    const dusk::Matrix g = h.scf->gradient(r, grid_response != 0);  // throws before anything is written
+    std::copy(g.a.begin(), g.a.end(), out);
+    return 0;
+  });
+}
+
 ptrdiff_t dusk_add_callback(dusk_scf* scf, dusk_callback_fn fn, void* user, double strength) {
   return add_cb(scf, fn, nullptr, user, strength);
 }

@@ -1,4 +1,4 @@
-/* dusk C API demo (compiled as C): water RHF/def2-SVP, then a callback perturbation. */
+/* dusk C API demo (compiled as C): water RHF/def2-SVP and its nuclear gradient, then a callback perturbation. */
 #include <stdio.h>
 
 #include "dusk/dusk.h"
@@ -31,9 +31,12 @@ int main(void) {
   r.struct_size = sizeof r;
   int rc = 1;
   ptrdiff_t p;
+  double g[9]; /* dE/dR, [atom][x y z] */
   if (check(dusk_set_options(scf, &opt), "set_options") < 0) goto done;
   if (check(dusk_run(scf, &r), "run") < 0) goto done;
   printf("RHF/def2-SVP     E = %.10f  (%d iterations, converged %d)\n", r.energy, r.iterations, r.converged);
+  if (check(dusk_nuclear_gradient(scf, 1, g, 9), "nuclear_gradient") < 0) goto done;
+  printf("                 dE/dz(O) = %.8f hartree/bohr\n", g[2]);
 
   p = dusk_add_callback(scf, quadratic, NULL, 0.01);
   if (check((int)p, "add_callback") < 0) goto done;

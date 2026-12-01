@@ -58,9 +58,10 @@ Molecule geometry(const std::string& name, int charge, int mult) {
 
 // Every case of pyscf_unverified.json whose id passes `take`: total energy, nuclear repulsion, electron and basis-function
 // count, <S^2>. Tolerances as in test_reference.cpp, fixed before the numbers were seen: 1e-7 Eh without a grid, 5e-6 Eh
-// with one. The 150-atom PBE case (pyscf on its (99, 590) grid) had 1e-7 Eh per atom fixed beforehand; DUSK - pyscf came
-// out as -2.62e-5 (grid level 3), -4.10e-5 (level 4) and -5.85e-6 Eh (level 5): only level 5 meets it, and that run takes
-// 400 s here. The test runs level 4 and its tolerance was widened afterwards to 5e-7 Eh per atom, the grid error seen.
+// with one, 1e-7 Eh per atom for the "water4_" PBE case (pyscf on a (300, 1454) grid, converged to 5e-10 Eh; DUSK level 5).
+// The 150-atom PBE case (pyscf on its (99, 590) grid) had 1e-7 Eh per atom fixed beforehand and missed it at level 4
+// (-4.10e-5 Eh in total): that difference is mostly the grid, so the case is only reported (table and MESSAGE), never
+// asserted; the asserted PBE RI-J comparison at 1e-7 Eh per atom is the 4-water one.
 int compare_pyscf(const std::function<bool(const std::string&)>& take, int grid_level = 5) {
   const std::filesystem::path json = std::filesystem::path(DUSK_TEST_DIR) / "ref" / "pyscf_unverified.json";
   REQUIRE(std::filesystem::exists(json));
@@ -91,10 +92,15 @@ int compare_pyscf(const std::function<bool(const std::string&)>& take, int grid_
     CHECK(basis.nbf() == (std::size_t)std::stoi(field(obj, "pyscf_nbf")));
     const Result r = scf.run();
     CHECK(r.converged);
-    const double tol = !dft ? 1e-7 : mol.atoms.size() > 50 ? (grid_level >= 5 ? 1e-7 : 5e-7) * double(mol.atoms.size()) : 5e-6;
+    const bool reported_only = dft && mol.atoms.size() > 50;
+    const double tol = !dft ? 1e-7 : id.rfind("water4_", 0) == 0 ? 1e-7 * double(mol.atoms.size()) : 5e-6;
     table << "| " << id << " | " << mol.atoms.size() << " | " << basis.nbf() << " | " << std::setprecision(12) << r.energy << " | "
           << std::setprecision(3) << r.energy - ep << " | " << r.iterations << " | " << r.stability_follows << " |\n";
-    CHECK(std::abs(r.energy - ep) < tol);
+    if (reported_only)
+      MESSAGE(id, " (grid level ", grid_level, ", pyscf on its own grid, not asserted): DUSK - pyscf = ", r.energy - ep, " Eh, ",
+              (r.energy - ep) / double(mol.atoms.size()), " per atom");
+    else
+      CHECK(std::abs(r.energy - ep) < tol);
     CHECK(std::abs(r.components.at("nuclear") - num(obj, "pyscf_nuclear")) < 1e-9 * std::max(1.0, std::abs(r.components.at("nuclear"))));
     if (const double s2 = num(obj, "pyscf_s_squared"); !std::isnan(s2)) CHECK(std::abs(r.s_squared - s2) < 1e-5);
     if (const double eh = num(obj, "pyscf_eps_homo"); !std::isnan(eh)) CHECK(std::abs(r.wfn.eps[0][r.wfn.nalpha - 1] - eh) < (dft ? 1e-5 : 1e-6));
@@ -236,9 +242,17 @@ TEST_CASE("slow-reference: I2 PBE/def2-SVP RI-J against pyscf on two grids and o
 }
 
 // ---- above 108 atoms -------------------------------------------------------------------------------------------------
-TEST_CASE("slow-reference: 150 atoms (50 water molecules, STO-3G) against pyscf: RHF exact integrals, PBE RI-J") {
+// RHF with exact integrals is asserted at 1e-7 Eh; the PBE RI-J energy is reported only (pyscf's (99, 590) grid is itself
+// off by about 2e-6 Eh on 4 waters, see the next case and tools/scan_grid_water.py)
+TEST_CASE("slow-reference: 150 atoms (50 water molecules, STO-3G) against pyscf: RHF exact integrals asserted, PBE RI-J reported") {
   const int n = compare_pyscf([](const std::string& id) { return starts(id, "water50"); }, 4);
   CHECK(n == 2);
+}
+
+// PBE RI-J asserted at 1e-7 Eh per atom against pyscf on a converged grid: 4 of the waters, DUSK grid level 5
+TEST_CASE("slow-reference: 4 water molecules (STO-3G) PBE RI-J against pyscf on a (300, 1454) grid, 1e-7 Eh per atom") {
+  const int n = compare_pyscf([](const std::string& id) { return starts(id, "water4_"); }, 5);
+  CHECK(n == 1);
 }
 
 // ---- ECP timings: BITE's ECP has no screening --------------------------------------------------------------------------

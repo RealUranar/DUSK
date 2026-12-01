@@ -12,7 +12,8 @@ Cases:
 * lanthanides, def2-SVP, ECP28MWB with the 4f shell in the valence space: Yb atom (4f14 6s2, RHF and PBE),
   Gd3+ (4f7, octet, UHF), LuF (RHF)
 * I2 PBE with RI-J (the +3.8e-5 Eh against occ), on two pyscf grids
-* 50 water molecules (150 atoms), STO-3G: RHF with exact integrals and PBE with RI-J
+* 50 water molecules (150 atoms), STO-3G: RHF with exact integrals and PBE with RI-J (pyscf on its (99, 590) grid, only
+  reported); 4 of those waters, PBE with RI-J on a (300, 1454) grid, asserted at grid level 5
 """
 import argparse
 import json
@@ -48,12 +49,16 @@ CASES = [
     C("i2_svp_pbe_ri_grid2", "i2", "def2-svp", "pbe", ri=True, slow=True, grid=(300, 1454)),
     C("water50_sto3g_hf", "water50", "sto-3g", slow=True),
     C("water50_sto3g_pbe_ri", "water50", "sto-3g", "pbe", ri=True, slow=True, grid=(99, 590)),
+    # the asserted grid-converged PBE RI-J case: 4 waters, pyscf grid converged to 2e-9 Eh (tools/scan_grid_water.py)
+    C("water4_sto3g_pbe_ri", "water4", "sto-3g", "pbe", ri=True, slow=True, grid=(300, 1454)),
 ]
 
 
 def atoms_angstrom(name):
     if name == "water50":
         return water50()
+    if name == "water4":  # the first four molecules of water50.xyz
+        return water50()[:12]
     if name in GEOM:
         return GEOM[name]
     lines = (ROOT / "tests" / "ref" / "geom" / f"{name}.xyz").read_text().splitlines()
@@ -168,6 +173,9 @@ def main():
     Path(a.out).write_text(json.dumps({"pyscf": pyscf.__version__, "cases": cases}, indent=1) + "\n")
     # the 150-atom geometry as a file, for the test
     xyz = water50()
+    (ROOT / "tests" / "ref" / "geom" / "water4.xyz").write_text(
+        "12\n4 water molecules, the first of water50.xyz (tools/gen_pyscf_unverified_refs.py)\n"
+        + "".join(f"{s:2s} {p[0]:16.10f} {p[1]:16.10f} {p[2]:16.10f}\n" for s, p in xyz[:12]))
     (ROOT / "tests" / "ref" / "geom" / "water50.xyz").write_text(
         f"{len(xyz)}\n50 water molecules on a 5 x 5 x 2 lattice (tools/gen_pyscf_unverified_refs.py)\n"
         + "".join(f"{s:2s} {p[0]:16.10f} {p[1]:16.10f} {p[2]:16.10f}\n" for s, p in xyz))

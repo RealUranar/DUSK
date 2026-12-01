@@ -245,6 +245,24 @@
    "pyscf_nelectron": 500,
    "pyscf_nbf": 350,
    "pyscf_eps_homo": -0.0012719850276513567
+  },
+  {
+   "id": "water4_sto3g_pbe_ri",
+   "xyz": "water4",
+   "basis": "sto-3g",
+   "method": "pbe",
+   "reference": "rhf",
+   "charge": 0,
+   "multiplicity": 1,
+   "slow": true,
+   "jk": "ri",
+   "grid_radial": 300,
+   "grid_angular": 1454,
+   "pyscf_energy": -300.89865655781813,
+   "pyscf_nuclear": 107.57722739914476,
+   "pyscf_nelectron": 40,
+   "pyscf_nbf": 28,
+   "pyscf_eps_homo": -0.05447312596084919
   }
  ]
 }

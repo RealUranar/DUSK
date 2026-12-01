@@ -17,6 +17,8 @@
 #include "guess/small_basis.hpp"
 #include "scf/diis.hpp"
 #include "scf/fock.hpp"
+#include "scf/gradient.hpp"
+#include "integrals/jk_builders.hpp"
 #include "scf/rohf.hpp"
 #include "scf/soscf.hpp"
 #include "scf/timers.hpp"
@@ -913,6 +915,32 @@ Result SCF::run() {
   Result r = impl_->run();
   last_timers() = impl_->timers;  // copy for scf_last_timers(); the public header stays unchanged
   return r;
+}
+Matrix SCF::gradient(const Result& r, bool grid_response) {
+  Impl& I = *impl_;
+  const auto unsupported = [](const std::string& what) { throw std::invalid_argument("SCF::gradient: " + what); };
+  if (!I.fock || I.fock_key != I.model_key() || I.opt.integral_threshold != I.h_threshold)
+    throw std::logic_error("SCF::gradient: call run() first, and do not change the method, integral or grid options after it");
+  const Wavefunction& wf = r.wfn;
+  const std::size_t n = I.basis.nbf();
+  const int ns = wf.unrestricted ? 2 : 1;
+  if (wf.nbf != n || wf.nalpha != I.nalpha || wf.nbeta != I.nbeta || wf.unrestricted != (I.opt.reference != Reference::Restricted))
+    unsupported("the Result does not belong to this SCF object");
+  for (int s = 0; s < ns; ++s)
+    if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
+  if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented");
+  if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
+  if (wf.nmo != n)
+    unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");
+  for (const Term& t : I.terms)
+    if (t.strength != 0) unsupported("perturbations (fields, point charges, constraints) are not differentiated; set their strength to 0");
+  const double omega = I.fock->exchange_short() != 0 ? -I.fock->exchange_omega() : 0.0;
+  if (resolve_jk_method(I.basis, bool(I.aux), I.opt) == JKMethod::RI ||
+      (omega != 0 && resolve_jk_method(I.basis, bool(I.aux), I.opt, omega) == JKMethod::RI))
+    unsupported("density-fitted (RI) J/K gradients are not implemented; run without an auxiliary basis (JKMethod::Direct or Stored)");
+  const TimerScope scope(I.timers);
+  Timer tm("gradient");
+  return scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);
 }
 const TimerTable& scf_last_timers() { return last_timers(); }
 const Molecule& SCF::molecule() const { return impl_->mol; }

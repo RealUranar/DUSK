@@ -201,10 +201,23 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
    functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
    part), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
    (`find_package(dusk)`).
-9. **Not verified**: def2-TZVP ECP numerics (only the data conversion was checked), a full SCF on a lanthanide,
-   the meaning of the Molden `[Pseudo]` field as written, I2 PBE (+3.8e-5 vs occ, unexplained), unrestricted
-   and density-fitted scans with the new second-order preconditioner, meta-GGA response other than r2SCAN,
-   anything above 108 atoms, ECP timings (the bench binary never attaches an ECP; BITE's ECP has no screening).
+9. **Formerly not verified** (issue #17, checked 2026-12-01 in `tests/test_unverified.cpp` and
+   `tests/test_convergence.cpp`, references in `tests/ref/pyscf_unverified.json` from pyscf 2.15.1):
+   - def2-TZVP with ECP: HI, AgH, AuH RHF within 4e-12 Eh of pyscf (its own copy of the ECP), HI PBE 3e-8.
+   - Lanthanides (def2-SVP): Yb RHF, Gd3+ octet UHF, LuF RHF within 1.2e-11 Eh, Yb PBE 1.4e-7. pyscf has no
+     def2 ECP for La-Lu, so it got DUSK's ECP data: the integrals and the SCF are checked, the data are not.
+   - Molden `[Pseudo]`: written as "symbol index Z-ncore", which is what the Molden2AIM documentation gives.
+     Not read back by Molden or any other program.
+   - I2 PBE: DUSK at grid level 5 is 2e-8 Eh from pyscf (300, 1454); occ is 3.8e-5 from both. occ's number is
+     the one that is off (probably its grid; occ was not rerun).
+   - Unrestricted and density-fitted scans with the second-order warm start: within 4e-13 Eh of cold DIIS runs.
+   - Meta-GGA response: TPSS, SCAN, M06-L, TPSSh, r2SCAN, restricted and unrestricted, 1e-8 or better against
+     finite differences.
+   - 150 atoms (50 water molecules, STO-3G): RHF 1.5e-10 Eh from pyscf. PBE RI-J against pyscf (99, 590):
+     -2.6e-5 / -4.1e-5 / -5.9e-6 Eh at grid levels 3 / 4 / 5, i.e. up to 2.7e-7 Eh per atom of grid error.
+     Nothing larger and no basis larger than STO-3G at this size was run.
+   - ECP timings: one iodine centre in up to 49 water molecules (1207 functions): 1.0 s for the ECP matrix
+     against 0.39 s for S + T + V, 0.35 % of the elements above 1e-12. Many ECP centres were not timed.
 10. **SCAN on the grid** (found 2026-11-29, `docs/crosscheck.md`): water/def2-SVP SCAN is -76.3273727 in DUSK
    (grid levels 4 and 5 agree to 7e-7 Eh), -76.3273498 in pyscf on its two largest grids, -76.3273610 in ORCA
    on a fine grid: 2.3e-5 Eh apart, no reference. A radial grid denser than level 5 would tell whether DUSK's

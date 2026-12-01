@@ -261,7 +261,8 @@ def2-universal-jkfit (`tests/test_gradient.cpp`; water, H2S, CH3, HI with ECP), 
 | short-range RI-K (wB97X) | 3.9e-10 | 1.1e-7, see below | 3.0e-6 |
 
 The pyscf column for DFT compares the difference between the density-fitted and the exact-integral gradient of each
-program, in which the quadrature error cancels. The short-range exchange of a range-separated hybrid is fitted with
+program, in which the quadrature error cancels (grid level 3; 7e-9 on level 1, and 6e-8 to 8e-8 for the gradients
+themselves on level 5). The short-range exchange of a range-separated hybrid is fitted with
 erfc(omega r)/r in the integrals and in the metric, as in the energy. pyscf does the same for a functional with
 short-range exchange only (HSE06: agreement 1.7e-9); for wB97X it fits the full-range and the long-range (erf)
 exchange instead, a different approximation of the same energy, hence 1.1e-7.

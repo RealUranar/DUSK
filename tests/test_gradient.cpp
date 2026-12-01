@@ -189,7 +189,6 @@ Matrix check_pyscf(const std::string& id, const Job& j, double tol, double tol_s
 // the DFT quadrature cancels. Returns max |fitted - exact| of DUSK.
 struct RIDev {
   double fd = 0, pyscf = 0, sum = 0, exact = 0;
-  double fd_signed = 0;  // analytic - finite difference
 };
 RIDev check_ri(const std::string& what, const std::string& id, const Job& ri, bool correction = true, bool fd = true) {
   REQUIRE(!ri.aux.empty());
@@ -200,12 +199,13 @@ RIDev check_ri(const std::string& what, const std::string& id, const Job& ri, bo
   const Matrix g = gradient(ri);
   RIDev d;
   d.sum = force_sum(g);
-  if (fd) d.fd_signed = fd_check(what, ri, g, 1), d.fd = std::abs(d.fd_signed);
+  if (fd) d.fd = std::abs(fd_check(what, ri, g, 1));
   const Matrix ge = gradient(ex);
-  const std::vector<double>&pr = pyscf(id + "_ri" + gr), &pe = pyscf(id + gr);
-  for (std::size_t i = 0; i < g.a.size(); ++i) {
-    d.exact = std::max(d.exact, std::abs(g.a[i] - ge.a[i]));
-    d.pyscf = std::max(d.pyscf, std::abs(correction ? (g.a[i] - ge.a[i]) - (pr[i] - pe[i]) : g.a[i] - pr[i]));
+  for (std::size_t i = 0; i < g.a.size(); ++i) d.exact = std::max(d.exact, std::abs(g.a[i] - ge.a[i]));
+  if (!id.empty()) {  // an empty id: no pyscf reference
+    const std::vector<double>&pr = pyscf(id + "_ri" + gr), &pe = pyscf(id + gr);
+    for (std::size_t i = 0; i < g.a.size(); ++i)
+      d.pyscf = std::max(d.pyscf, std::abs(correction ? (g.a[i] - ge.a[i]) - (pr[i] - pe[i]) : g.a[i] - pr[i]));
   }
   MESSAGE(what, ": |analytic - finite difference| = ", d.fd, ", max |DUSK - pyscf| ", std::string(correction ? "(fitted - exact) " : ""),
           "= ", d.pyscf, ", max |fitted - exact| = ", d.exact, " Eh/bohr, |sum of forces| = ", d.sum);
@@ -303,42 +303,46 @@ TEST_CASE("slow-gradient: RI-JK against pyscf and finite differences (TZVP, H2S,
   CHECK(cov < 1e-8);
 }
 
-TEST_CASE("slow-gradient: range-separated RI-K (HSE06, wB97X) against pyscf and finite differences") {
-  // HSE06 has short-range exchange only: pyscf fits it with erfc(omega r)/r in integrals and metric, as DUSK does
-  // HSE06 itself: DUSK's analytic gradient and the finite difference of its energy differ by 3e-6 to 4e-6 Eh/bohr with
-  // EXACT integrals already (measured here, not understood; the other functionals agree to 1e-9). The density-fitted
-  // part is therefore checked on the difference to the exact-integral run, in which that deviation cancels.
+TEST_CASE("slow-gradient: range-separated RI-K (wB97X, HSE06) against finite differences and pyscf") {
+  // wB97X has full-range and short-range exchange. DUSK fits K(1/r) and K(erfc), pyscf K(1/r) and K(erf): two different
+  // approximations of the same exchange, so the programs differ by a fitting error; the finite difference decides
+  const RIDev w = check_ri("water RI-JK wB97X/def2-SVP, grid 3", "water_svp_wb97x", {water_d(), "def2-svp", gopt("wb97x", false, 3), false, kAux});
+  CHECK(w.fd < 2e-8);
+  CHECK(w.pyscf < 1e-5);
+  CHECK(w.sum < 1e-8);
+  CHECK(w.exact < 1e-3);
+  const RIDev u = check_ri("CH3 RI-JK UKS wB97X/def2-SVP, grid 3", "", {ch3_d(), "def2-svp", gopt("wb97x", true, 3), false, kAux});
+  CHECK(u.fd < 2e-8);
+  CHECK(u.sum < 1e-8);
+  CHECK(u.exact < 1e-3);
+  // HSE06 has short-range exchange only: pyscf fits it with erfc(omega r)/r in integrals and metric, as DUSK does.
+  // No finite-difference check: the HSE06 ENERGY is not smooth enough for one, with exact integrals already (water,
+  // analytic - finite difference 3.0e-6, -3.0e-6, 9.0e-6 at steps 0.01, 0.005, 0.0025: sign changes and growth with a
+  // smaller step are noise of about 1e-8 Eh in the energy, not an error of the gradient, which agrees with pyscf's)
   for (bool uks : {false, true}) {
-    const std::string what = uks ? "CH3 UKS HSE06/def2-SVP, grid 3" : "water HSE06/def2-SVP, grid 3";
+    const std::string what = uks ? "CH3 UKS HSE06/def2-SVP" : "water HSE06/def2-SVP";
+    const std::string id = uks ? "ch3_svp_hse06_uks" : "water_svp_hse06";
     const Job j{uks ? ch3_d() : water_d(), "def2-svp", gopt("hyb_gga_xc_hse06", uks, 3), false, kAux};
-    const RIDev d = check_ri(what + ", RI-JK", uks ? "ch3_svp_hse06_uks" : "water_svp_hse06", j);
-    Job ex = j;
-    ex.aux.clear();
-    const Matrix ge = gradient(ex);
-    const double fe = fd_check(what + ", exact integrals", ex, ge, 1);
-    MESSAGE(what, ": analytic - finite difference, density-fitted ", d.fd_signed, ", exact integrals ", fe, ", difference ",
-            d.fd_signed - fe);
-    CHECK(std::abs(d.fd_signed - fe) < 5e-8);
+    const RIDev d = check_ri(what + ", grid 3, RI-JK", id, j, true, false);
     CHECK(d.pyscf < 2e-8);
     CHECK(d.sum < 1e-8);
     CHECK(d.exact < 1e-3);
-    if (!uks) {  // what the exact-integral deviation depends on: the step of the finite difference, and pyscf on grid 5
-      const double f2 = fd_check(what + ", exact integrals, h = 0.01", ex, ge, 1, 1e-2);
-      const double f3 = fd_check(what + ", exact integrals, h = 0.0025", ex, ge, 1, 2.5e-3);
-      Job e5 = ex, r5 = j;
-      e5.opt.grid_level = r5.opt.grid_level = 5;
-      MESSAGE("water HSE06 exact integrals: analytic - finite difference at h = 0.01, 0.005, 0.0025: ", f2, ", ", fe, ", ", f3,
-              "; grid 5 max |DUSK - pyscf|: exact integrals ", max_diff(gradient(e5), pyscf("water_svp_hse06_gr1")),
-              ", density-fitted ", max_diff(gradient(r5), pyscf("water_svp_hse06_ri_gr1")));
+    Job e5 = j, r5 = j;
+    e5.aux.clear();
+    e5.opt.grid_level = r5.opt.grid_level = 5;
+    const double de = max_diff(gradient(e5), pyscf(id + "_gr1")), dr = max_diff(gradient(r5), pyscf(id + "_ri_gr1"));
+    MESSAGE(what, ", grid 5: max |DUSK - pyscf| with exact integrals ", de, ", density-fitted ", dr);
+    CHECK(de < 1e-6);
+    CHECK(dr < 1e-6);
+    if (!uks) {
+      Job ex = j;
+      ex.aux.clear();
+      const Matrix ge = gradient(ex);
+      const double f1 = fd_check(what + ", exact integrals, h = 0.01", ex, ge, 1, 1e-2), f2 = fd_check(what + ", exact integrals, h = 0.005", ex, ge, 1),
+                   f3 = fd_check(what + ", exact integrals, h = 0.0025", ex, ge, 1, 2.5e-3);
+      MESSAGE("water HSE06 with exact integrals: analytic - finite difference at h = 0.01, 0.005, 0.0025: ", f1, ", ", f2, ", ", f3);
     }
   }
-  // wB97X has full-range and short-range exchange. DUSK fits K(1/r) and K(erfc), pyscf K(1/r) and K(erf): two different
-  // approximations of the same exchange, so the programs differ by a fitting error; the finite difference decides
-  const RIDev d = check_ri("water RI-JK wB97X/def2-SVP, grid 3", "water_svp_wb97x", {water_d(), "def2-svp", gopt("wb97x", false, 3), false, kAux});
-  CHECK(d.fd < 3e-7);
-  CHECK(d.pyscf < 1e-3);
-  CHECK(d.sum < 1e-8);
-  CHECK(d.exact < 1e-3);
 }
 
 TEST_CASE("gradient: RHF against pyscf (water, H2S with d functions, water def2-TZVP with f)") {

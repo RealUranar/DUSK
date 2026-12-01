@@ -74,7 +74,9 @@ molecules, tested, no tuning:
    licence. Known: occ is GPL-3, dftd4 LGPL-3. Candidates to check FIRST, licences from memory and not verified:
    grimme-lab's `multicharge` (EEQ) and `tad-dftd4` / `tad-multicharge`, thought to be Apache-2.0. Record source,
    commit and licence next to the tables. No code is copied from occ; it is the numerical reference.
-5. Local (cluster-in-molecule) CCSD: not in the basic round.
+5. Local (cluster-in-molecule) CCSD: not in the basic round. Stage 1 of 6 on branch `issue-10-local-cc`
+   (localisation, LNO-MP2/CCSD without occupied domains, exact at zero threshold); stages in `docs/HANDOVER.md`,
+   "Local correlation".
 6. Optional, later: a reader for occ-style .toml input; exceptions inside OpenMP regions; `set_basis_directory`
    racing with `load_basis` (open work item 7 in the handover).
 

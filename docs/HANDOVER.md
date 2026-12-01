@@ -184,6 +184,69 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
   15/15 (run by the agent that wrote the code); macOS not run with these.
 
+## Local correlation (issue #10, branch `issue-10-local-cc`, stage 1 of 6)
+
+Scheme: the issue asks for "local (cluster-in-molecule) CCSD", so the route is cluster-in-molecule (CIM) with local
+natural orbitals (LNO), not DLPNO: Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002); Li, Piecuch, Gour, Li, J. Chem.
+Phys. 131, 114109 (2009); Rolik, Kallay, J. Chem. Phys. 135, 104111 (2011). Its advantage here: every cluster is an
+ordinary closed-shell CCSD in a small orbital set, so the existing solver (`cc_rhf.cpp`) does the work; no PNO
+residual with pair-specific virtual spaces is needed. Localisation: Foster-Boys (Rev. Mod. Phys. 32, 300 (1960)) and
+Pipek-Mezey (J. Chem. Phys. 90, 4916 (1989)) by Jacobi sweeps. Local MP2 equations in non-canonical occupied
+orbitals: Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986). Nothing copied from other programs.
+
+Stage 1 (done; `include/dusk/local.hpp`, `src/post/localize.cpp`, `src/post/local_corr.cpp`, `tests/test_local.cpp`):
+- `localize_occupied`: rotation within the active occupied space (frozen core kept canonical). Tests: U orthogonal,
+  density and Fock trace unchanged to 1e-12, functional >= canonical, functional and Boys spread sum against pyscf
+  2.15.1 (`tools/gen_local_refs.py`) within 4.8e-9 for water, water dimer (fast) and ethane (slow), def2-SVP, both
+  methods. pyscf's optimiser alone stops at saddle points from symmetric starts (water Boys F 1.18 instead of 2.58);
+  its own stability step (`stability(return_status=True)`, repeated) reaches DUSK's values, which are the references.
+- `local_correlation`: iterative local MP2 for all pairs in localised occupied / canonical virtual orbitals; for each
+  localised orbital i the virtual density from its pairs D(i) = sum_j sym(T_ij^T (2 T_ij - T_ij^T) + T_ij (...)^T)
+  (sum_i D(i) = the MP2 virtual density), its eigenvectors with |occupation| >= `lno_threshold` (semicanonicalised)
+  are the LNOs of i; MP2 and optionally CCSD in (all active occupied, semicanonical) + (LNOs of i); E_i =
+  sum_j sum_ab (2 (ia|jb) - (ib|ja)) tau_ij^ab with i fixed (amplitudes rotated back to the localised basis);
+  E = sum_i E_i; `e_ccsd_corrected` adds E_MP2(all) - E_MP2(LNO).
+- Anchors (lno_threshold = 0, both localisations): water def2-SVP fc 1: MP2 7.4e-13, CCSD 2.8e-17 Eh from `dusk::mp2`
+  / `dusk::cc`; water dimer fc 2: MP2 4.0e-13, CCSD 5.0e-16 Eh.
+- Truncation (Pipek-Mezey, def2-SVP, % of the canonical correlation energy; thresholds fixed before the run, printed by
+  "slow-local: ..." and not asserted). Water dimer (8 localised orbitals, 38 virtuals):
+
+  | lno_threshold | LNOs per orbital (min-max) | MP2 | CCSD | CCSD + MP2 correction |
+  |---|---|---|---|---|
+  | 1e-4 | 12.2 (11-13) | 98.051 % | 98.227 % | 100.091 % |
+  | 1e-5 | 19.0 (16-22) | 99.757 % | 99.789 % | 100.021 % |
+  | 1e-6 | 26.5 (23-33) | 99.977 % | 99.983 % | 100.005 % |
+  | 1e-7 | 32.4 (29-37) | 99.9986 % | 100.0001 % | 100.0014 % |
+  | 1e-8 | 36.2 (34-38) | 99.9999 % | 100.0002 % | 100.0003 % |
+
+  Water (4 orbitals, 19 virtuals): 1e-4 12.2 LNOs, MP2 98.55 %, CCSD 98.71 %, corrected 100.09 %; 1e-5 17.0, 99.92 %,
+  99.93 %, 100.013 %; from 1e-6 on all 19 are kept. The MP2 correction overshoots in both (CCSD loses less than MP2 in
+  the same LNO space), at 1e-7 and 1e-8 it makes the dimer worse. Too small to say anything about larger molecules.
+- Cost: no occupied domains, so one canonical-sized calculation per occupied orbital, AO integrals nbf^4 in memory
+  and transformed once per cluster: slower than `dusk::cc`. All "local" + "slow-local" cases: 16 s on 2 threads.
+
+Next stages (each with its anchor; "BITE main" = e74ca0e):
+2. Cluster construction (occupied domains, pair prescreening): per orbital i the strong pairs j (MP2 pair energies
+   from a cheap estimate, then the LMP2 ones), cluster occupied set = i + strong partners, occupied LNOs; LMP2
+   amplitudes for the prescreening computed in a domain of projected atomic orbitals (PAOs, from S and the occupied
+   density) instead of all canonical virtuals. Anchor: all thresholds 0 and domains = whole molecule give stage 1's
+   numbers (= canonical) to 1e-10; then error vs threshold on a chain (water hexamer, alkanes C4-C8). BITE main
+   suffices (overlap, `coulomb_4c` / shell quartets).
+3. Integrals: replace the nbf^4 AO tensor by density fitting (3-index (ia|P) per cluster, local fitting domains).
+   Needs a canonical DF-MP2/DF-CCSD in DUSK first as the anchor (local with all aux functions and domains = whole
+   molecule equals it to 1e-10; DF error itself against pyscf DF-MP2/DF-CCSD with the same aux basis to 1e-9).
+   BITE main has the 2- and 3-centre Coulomb integrals DUSK's RI-JK already uses; no request needed.
+4. PNO-CCSD residuals: not needed on the CIM route (each cluster calls the closed-shell solver). Only if a DLPNO
+   variant is wanted later: pair-specific virtual spaces, PNO overlap matrices in the residual; anchor = canonical
+   CCSD at zero thresholds, as here.
+5. (T): per-cluster (T) in the semicanonical cluster orbitals with the triples energy partitioned to the central
+   orbital (needs W/V or the triples amplitudes rotated to the localised basis for one index); anchor: zero
+   thresholds = canonical (T) from `dusk::cc` to 1e-9. BITE main suffices.
+6. Open shell: UHF-based (localise alpha and beta separately), clusters through a spin-unrestricted CCSD callable on
+   any orbital set (cc.cpp or the spin-blocked UHF code); anchor: zero thresholds = canonical UCCSD. Densities (what
+   NoSpherA2 ultimately uses) are a further step: per-cluster Lambda and density assembled by central orbital; anchor
+   again the canonical density at zero thresholds.
+
 ## What is verified (numbers are differences DUSK minus reference)
 
 - Against pyscf and ORCA (53 cases, `docs/crosscheck.md`, asserted by the test "reference: pyscf and ORCA ..."):

@@ -275,6 +275,26 @@ much more for the same size (CH3, 49 functions: 9.5 s, 1.5 GB). `CCOptions::spin
 spin-orbital equations on a restricted reference too; it exists as a cross-check. The closed-shell (T) uses
 `Options::threads`. Densities are AO spin densities, both spins stored.
 
+### Localised orbitals and local correlation (first stage, issue #10)
+
+```cpp
+#include <dusk/local.hpp>
+
+dusk::LocalizedOrbitals l = dusk::localize_occupied(scf, hf, {.method = dusk::Localization::Boys, .frozen_core = 1});
+l.C;  l.U;  l.functional;  l.centroid;  l.spread;  l.charges;   // frozen core first (canonical), then the localised orbitals
+
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, hf, {.frozen_core = 1, .lno_threshold = 1e-6, .ccsd = true});
+r.e_mp2;  r.e_ccsd;  r.e_ccsd_corrected;  r.n_lno;               // correlation energies (no e_hf added)
+```
+
+Localisation (Foster-Boys or Pipek-Mezey with Mulliken charges) works on any closed-shell restricted result. The local
+correlation is cluster-in-molecule with local natural orbitals: one MP2 (and CCSD) calculation per localised orbital
+in the space of all active occupied orbitals plus that orbital's natural orbitals with occupation >= `lno_threshold`.
+`lno_threshold = 0` reproduces canonical MP2 and CCSD exactly (that is what the tests check). There are no occupied
+domains yet, so this is NOT faster than `dusk::cc`: it costs one canonical-sized calculation per occupied orbital and
+is only meant for small molecules until the later stages (`docs/HANDOVER.md`, "Local correlation"). Closed-shell RHF
+with exact integrals only; open shell, DFT and RI references throw `std::invalid_argument`. No (T), no densities.
+
 ### Atomic charges without an SCF (EEQ)
 
 ```cpp

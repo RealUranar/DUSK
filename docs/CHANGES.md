@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- Local correlation, first stage (issue #10, branch `issue-10-local-cc`): `dusk::localize_occupied` (Foster-Boys,
+  Pipek-Mezey) and `dusk::local_correlation` (closed-shell cluster-in-molecule MP2 / CCSD with local natural orbitals,
+  `include/dusk/local.hpp`). New functions only; `dusk::mp2` and `dusk::cc` give the same numbers as before (the
+  closed-shell CCSD solver was split into callable pieces). Without truncation the local energies equal canonical MP2
+  and CCSD within 7.4e-13 Eh. No occupied domains yet: slower than canonical, small molecules only. Tests "local: ..."
+  (suite `local`) and "slow-local: ...".
 - Fixes from the review of #34, #35, #12 when merging them: `SCF::gradient` throws after `set_jk_builder` (it would
   differentiate DUSK's exact integrals, not the host's J/K) and for VV10 and laplacian functionals (their terms are not
   in `XC::gradient`); `dusk::cc` on an RHF reference with `triples_density` or `frozen_orbital_perturbation` runs the

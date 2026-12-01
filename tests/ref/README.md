@@ -70,3 +70,10 @@ One flat JSON object per case; a program that failed leaves `<program>_error` an
 pyscf: DUSK's own `data/basis/*.gbs`, libxc names, grid (150, 974) unpruned ((400, 1454) for SCAN), conv_tol 1e-11.
 ORCA: VeryTightSCF, DefGrid3 with AngularGrid 7 and IntAcc 8, libxc's constants for PBE and PBE0 (ORCA's own are rounded).
 A case with `pyscf_note` or `orca_note` is reported by the test, not asserted (SCAN; ORCA's RI-JK of wB97X). Results: `docs/crosscheck.md`.
+
+## CCSD(T) density (`cc_t_density.inc`, 6 cases, 2026-12-01)
+Written by `tools/gen_cc_t_refs.py` (pyscf 2.15.1; its docstring gives the definition of the density) BEFORE the DUSK code existed; included
+as C++ initialisers by `tests/test_cc_t_density.cpp`. Tolerances fixed with the file: energies 1e-7 Eh, dipole 1e-6 a.u., natural occupation
+numbers and MO-basis density elements 1e-6, electron count 1e-9, symmetry 1e-12, finite-difference derivative of the energy 1e-6 a.u.
+pyscf's RHF program (`ccsd_t_lambda_slow`, `ccsd_t_rdm_slow`) and UHF program (`uccsd_t_lambda`, `uccsd_t_rdm`) agree with each other
+on water to 3.4e-11 (density elements and (T) energy).

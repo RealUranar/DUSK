@@ -15,7 +15,8 @@ f49f70d (GitHub's branch has moved on: 9711118 at 2026-12-01 night). Closed: #35
 
 Lukas's decisions per open issue (2026-12-01):
 - #3 (T) density: work is under way elsewhere, expected in the next zip. Do not start it here.
-- #4 MPn: references are in; AutoCI unrelaxed density is the target (what NoSpherA2 reads). Implementation next.
+- #4 MPn: DONE 2026-12-01, `dusk::mpn` (`include/dusk/mpn.hpp`), see "Correlated methods". NoSpherA2 can now accept `mp3`,
+  `mp4(sdq)`, `mp4` (not passed on yet).
 - #10 CIM-CCSD: keep open, last of the NoSpherA2 list.
 - #12 CC speed: wait for BITE `mo_eri` on BITE `main` before the MO-integral work.
 - #22 CI: later; BITE is public, no deploy key needed. #36 (new): BITE as a git submodule; also holds the
@@ -140,6 +141,13 @@ listed there. Branch sides are less complete (`scf.cpp` 667 of 734, `trah.cpp` 3
 Basic versions for NoSpherA2 (list and order: `docs/TODO.md`, first section): everything in memory, plain loops
 or one gemm, small molecules only; RHF and UHF references with exact integrals (DFT, RI and ROHF are refused).
 - `dusk::mp2` (`include/dusk/mp2.hpp`): energy, unrelaxed and relaxed (Z-vector) density, frozen core.
+- `dusk::mpn` (`include/dusk/mpn.hpp`, `src/post/mpn.cpp`, issue #4): MP3, MP4(SDQ), MP4 energies and ORCA AutoCI's
+  unrelaxed density, spin orbitals, RHF/UHF, frozen core. How ORCA's density was pinned down (prototype scripts in
+  `/home/lukas/agent-work/dusk/2026-12-01_mpn/proto` on the cluster, ORCA runs in `../gen/orca_mpn_runs`): oo/vv blocks =
+  dE_MPn/df at fixed orbitals (MP3: ov block zero, natural occupations 8e-9); MP4(SDQ)/MP4 add an ov block, fitted
+  against ORCA's MO-basis density after mapping its AO order to pyscf's (residual 6e-11): 1/2 sum_me u_imae s_me and, for
+  MP4, 1/8 sum u_ijab t3_ijkabc (u, s second-order doubles and singles). Only water and OH checked; a molecule where
+  these terms are larger would test them harder. Test "mpn: ..." (`tests/test_mpn.cpp`).
 - `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. Restricted reference: closed-shell
   spin-adapted equations (`src/post/cc_rhf.cpp`); unrestricted: spin-orbital equations (`src/post/cc.cpp`). In both
   the Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).

@@ -227,7 +227,7 @@ for (const auto& p : points) std::printf("%8.4f %18.10f\n", p.strength, p.result
 
 `examples/field_scan.cpp` is a complete program around this.
 
-## 8. Correlated methods (MP2, CCSD, CCSD(T))
+## 8. Correlated methods (MP2, MP3, MP4, CCSD, CCSD(T))
 
 On a converged Hartree-Fock result with exact integrals (not RI), RHF or UHF:
 
@@ -275,6 +275,31 @@ def2-TZVP (43 and 80 basis functions, 2 threads). An unrestricted reference runs
 much more for the same size (CH3, 49 functions: 9.5 s, 1.5 GB). `CCOptions::spin_adapted = false` runs the
 spin-orbital equations on a restricted reference too; it exists as a cross-check. The closed-shell (T) uses
 `Options::threads`. Densities are AO spin densities, both spins stored.
+
+### MP3, MP4(SDQ), MP4
+
+```cpp
+#include <dusk/mpn.hpp>
+
+dusk::MPnResult r = dusk::mpn(scf, hf, {.method = dusk::MPnMethod::MP4, .frozen_core = 1});
+r.e2; r.e3; r.e4_sdq; r.e4_t; r.e_corr; r.e_total; r.D;   // MPnMethod::MP3, MP4SDQ, MP4; r.D the unrelaxed density
+```
+
+Same requirements as `mp2` and `cc` (converged HF, exact integrals, RHF or UHF). `e4_sdq` is the fourth-order singles,
+doubles and quadruples energy, `e4_t` the fourth-order triples (only for `MP4`); `e_corr = e2 + e3 + e4_sdq + e4_t`.
+`MPnOptions::density = false` gives the energies only.
+
+The density is the "unrelaxed" density of ORCA's AutoCI (`%autoci density unrelaxed end`), which is what NoSpherA2
+reads for these methods: its occupied-occupied and virtual-virtual blocks are the derivative of the MPn energy with
+respect to the Fock matrix with the orbitals held fixed (no orbital response, like the CC densities above); the
+occupied-virtual block is zero for MP3, and for MP4(SDQ) and MP4 holds two small fourth-order terms that ORCA adds
+(formulae at the top of `src/post/mpn.cpp`; they were identified by fitting ORCA's density, they are not a derivative
+of the energy). Frozen-core orbitals keep occupation 1. Against ORCA 6.1.1 (water RHF with and without frozen core,
+OH UHF, def2-SVP; test "mpn: ..."): energies within 3e-8 Eh, dipole within 8e-7 a.u., natural occupations within
+1e-8. The dipole is not the derivative of the MPn energy in a real electric field.
+
+Spin-orbital equations for RHF and UHF, all MO integrals in memory and, for MP4, the connected triples of all
+occupied triples (o^3 v^3 / 6 numbers in spin orbitals): small molecules only. No speed work yet.
 
 ### Atomic charges without an SCF (EEQ)
 

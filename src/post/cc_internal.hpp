@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "dusk/cc.hpp"
+#include "post/tape.hpp"
 
 namespace dusk {
 
@@ -15,6 +16,31 @@ namespace dusk {
 CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt);
 
 namespace ccdetail {
+
+/// Active spin orbitals (occupied alpha, occupied beta, virtual alpha, virtual beta; the lowest `nfc` of each spin
+/// left out) and the blocks of <pq||rs> over them, named by their o/v pattern. Checks the reference (`who` names
+/// the caller in the messages); the SCF convergence is the caller's check. In cc.cpp.
+struct SpinOrbital {
+  int spin, mo;
+};
+struct SOIntegrals {
+  std::vector<SpinOrbital> so;
+  std::size_t no = 0, nv = 0;
+  tn::Tensor oovv, ooov, ovvv, vovv, vvvv, ovvo, oovo, ovov, vvvo, ovoo, oooo;
+};
+SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who);
+
+/// Derivatives of the (T) energy: with respect to the amplitudes (every element taken as independent, as the tape
+/// does), to f_ia and to the diagonal Fock elements of the denominator.
+struct TriplesGrad {
+  tn::Tensor t1, t2, fov;
+  std::vector<double> eo, ev;
+};
+/// (T) energy of canonical spin orbitals (formulae in cc.cpp). With `t3`: the connected triples t_ijk^abc of every
+/// i<j<k (in that loop order), each over all abc.
+double triples_energy(const tn::Tensor& t1, const tn::Tensor& t2, const tn::Tensor& gvovv, const tn::Tensor& govoo,
+                      const tn::Tensor& goovv, const tn::Tensor& fov, const std::vector<double>& eo,
+                      const std::vector<double>& ev, TriplesGrad* grad = nullptr, std::vector<std::vector<double>>* t3 = nullptr);
 
 // Pulay DIIS on flat vectors; the error vector is the Jacobi step.
 struct Diis {

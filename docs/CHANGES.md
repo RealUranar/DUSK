@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- MP3, MP4(SDQ) and MP4 (issue #4, branch `issue-4-mpn`): `dusk::mpn` (`include/dusk/mpn.hpp`) gives the energies and
+  the unrelaxed one-particle density as ORCA's AutoCI defines it (what NoSpherA2 reads for `mp3`, `mp4(sdq)`, `mp4`),
+  RHF and UHF, with frozen core. Test "mpn: ..." against `tests/ref/orca_mpn.json` (ORCA 6.1.1, water RHF with and without
+  frozen core, OH UHF, def2-SVP): energies within 3e-8 Eh, dipole within 8e-7 a.u., natural occupations within 1e-8.
+  Internal: the spin-orbital integral setup and `triples_energy` of `cc.cpp` are shared through `cc_internal.hpp`.
+
 - Warning for a nearly singular overlap matrix (issue #18, no numerical change): when the smallest overlap eigenvalue kept by
   `Options::linear_dependence` is below 1e-6, `Result::near_linear_dependence` is set (value in
   `Result::smallest_overlap_eigenvalue`), one line is printed at `verbosity` >= 1 and, if the SCF then does not converge, a

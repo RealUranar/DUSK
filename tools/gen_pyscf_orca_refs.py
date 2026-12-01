@@ -38,6 +38,8 @@ HYBRID = {"hf", "b3lyp", "b3lyp5", "pbe0", "wb97x"}
 ORCA_BASIS = {"def2-svp": "def2-SVP", "def2-tzvp": "def2-TZVP", "cc-pvtz": "cc-pVTZ"}
 GEOM = {"o2": [("O", (0, 0, 0)), ("O", (0, 0, 1.208))]}  # angstrom; everything else is a file in tests/ref/geom
 PYSCF_GRID = (150, 974)
+# cases that took more than ~2 s at 2 threads (issue #21) are asserted by the slow-reference test case, not the fast one
+SLOW_XC = ("tpss", "scan", "r2scan")
 
 
 def C(id, xyz, basis, method="hf", ref="rhf", ri=False, charge=0, mult=1, slow=False, orca=True, field=None, charges=None,
@@ -69,19 +71,19 @@ CASES = [
     C("alanine_svp_hf_ri", "alanine", "def2-svp", ri=True, slow=True),
     # DFT with exact J (and exact K for hybrids): every functional alias on water
     # ("lda" = Slater + libxc's vwn_3 has no ORCA keyword: ORCA's "VWN3" is 0.195 Eh away, it is tried as vwn_rpa below)
-    *[C(f"water_svp_{m}", "water", "def2-svp", m, orca=m != "lda", grid=(400, 1454) if m == "scan" else PYSCF_GRID,
+    *[C(f"water_svp_{m}", "water", "def2-svp", m, orca=m != "lda", grid=(400, 1454) if m == "scan" else PYSCF_GRID, slow=m in SLOW_XC,
         pyscf_note=SCAN_NOTE if m == "scan" else "", orca_note=SCAN_NOTE if m == "scan" else "") for m in XC],
     C("water_svp_vwnrpa", "water", "def2-svp", "lda_x,lda_c_vwn_rpa"),
-    C("ch3f_tzvp_pbe", "ch3f", "def2-tzvp", "pbe"),
-    C("ch3_svp_pbe_uks", "ch3", "def2-svp", "pbe", ref="uhf", mult=2), C("ch3_svp_b3lyp_uks", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2),
-    C("ch3_svp_r2scan_uks", "ch3", "def2-svp", "r2scan", ref="uhf", mult=2),
-    C("nh3cat_svp_pbe0_uks", "nh3_cation", "def2-svp", "pbe0", ref="uhf", charge=1, mult=2),
+    C("ch3f_tzvp_pbe", "ch3f", "def2-tzvp", "pbe", slow=True),
+    C("ch3_svp_pbe_uks", "ch3", "def2-svp", "pbe", ref="uhf", mult=2, slow=True), C("ch3_svp_b3lyp_uks", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2, slow=True),
+    C("ch3_svp_r2scan_uks", "ch3", "def2-svp", "r2scan", ref="uhf", mult=2, slow=True),
+    C("nh3cat_svp_pbe0_uks", "nh3_cation", "def2-svp", "pbe0", ref="uhf", charge=1, mult=2, slow=True),
     C("o2_svp_pbe_uks", "o2", "def2-svp", "pbe", ref="uhf", mult=3),
     # DFT with density fitting: RI-J for pure functionals, RI-JK for hybrids
     C("water_svp_pbe_ri", "water", "def2-svp", "pbe", ri=True), C("water_svp_b3lyp_ri", "water", "def2-svp", "b3lyp", ri=True),
-    C("water_svp_wb97x_ri", "water", "def2-svp", "wb97x", ri=True, orca_note=RSH_RI_NOTE), C("water_svp_r2scan_ri", "water", "def2-svp", "r2scan", ri=True),
-    C("ch3_svp_b3lyp_uks_ri", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2, ri=True),
-    C("ethane_svp_tpss_ri", "ethane", "def2-svp", "tpss", ri=True),
+    C("water_svp_wb97x_ri", "water", "def2-svp", "wb97x", ri=True, orca_note=RSH_RI_NOTE), C("water_svp_r2scan_ri", "water", "def2-svp", "r2scan", ri=True, slow=True),
+    C("ch3_svp_b3lyp_uks_ri", "ch3", "def2-svp", "b3lyp", ref="uhf", mult=2, ri=True, slow=True),
+    C("ethane_svp_tpss_ri", "ethane", "def2-svp", "tpss", ri=True, slow=True),
     C("alanine_svp_pbe_ri", "alanine", "def2-svp", "pbe", ri=True, slow=True),
     C("alanine_svp_b3lyp_ri", "alanine", "def2-svp", "b3lyp", ri=True, slow=True),
     # effective core potentials (def2 ECP on I and Ag)

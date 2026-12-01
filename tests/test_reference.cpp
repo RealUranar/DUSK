@@ -89,12 +89,17 @@ void compare_pyscf_orca(bool slow) {
   std::stringstream ss;
   ss << in.rdbuf();
   const std::string text = ss.str();
-  int n_pyscf = 0, n_orca = 0;
+  int n_pyscf = 0, n_orca = 0, n_run = 0, n_fast = 0, n_slow = 0, n_ids = 0;
   std::ostringstream table;
   table << "\n| case | DUSK - pyscf | DUSK - ORCA | |dipole - pyscf| | iterations |\n|---|---|---|---|---|\n";
   for (std::size_t b = text.find('{', text.find("\"cases\"")); b != std::string::npos; b = text.find('{', b + 1)) {
     const std::string obj = text.substr(b, text.find('}', b) - b + 1);
-    if ((field(obj, "slow").rfind("true", 0) == 0) != slow) continue;
+    const std::string flag = field(obj, "slow");
+    n_ids += !field(obj, "id").empty();
+    n_slow += flag.rfind("true", 0) == 0;
+    n_fast += flag.rfind("false", 0) == 0;
+    if ((flag.rfind("true", 0) == 0) != slow) continue;
+    ++n_run;
     const std::string id = field(obj, "id"), method = field(obj, "method"), ref = field(obj, "reference");
     const bool ri = field(obj, "jk") == "ri", ecp = field(obj, "ecp").rfind("true", 0) == 0, dft = method != "hf";
     const Molecule mol = field(obj, "xyz") == "o2" ? testing_dusk::make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3)
@@ -174,8 +179,12 @@ void compare_pyscf_orca(bool slow) {
   }
   MESSAGE("asserted against pyscf: ", n_pyscf, " cases, against ORCA: ", n_orca, table.str());
   CHECK(n_pyscf > 0);
+  // every case of the file runs in exactly one of the two test cases: a case without a boolean "slow" cannot fall through
+  CHECK(n_fast + n_slow == n_ids);
+  CHECK(n_run == (slow ? n_slow : n_fast));
+  MESSAGE("cases in the file: ", n_ids, " (fast ", n_fast, ", slow ", n_slow, "); run here: ", n_run);
 }
 }  // namespace
 
 TEST_CASE("reference: pyscf and ORCA (pyscf_orca.json): HF and DFT, exact and RI, ECP, field, point charges") { compare_pyscf_orca(false); }
-TEST_CASE("slow-reference: pyscf and ORCA (pyscf_orca.json), alanine") { compare_pyscf_orca(true); }
+TEST_CASE("slow-reference: pyscf and ORCA (pyscf_orca.json), alanine and the cases that take more than ~2 s") { compare_pyscf_orca(true); }

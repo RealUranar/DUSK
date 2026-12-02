@@ -590,25 +590,31 @@ g(0, 2);                                             // dE/dz of the first atom
 dusk::Matrix g0 = scf.gradient(r, /*grid_response=*/false);
 ```
 
-`r` must be the result of the last `run()` of the same `SCF` object, with no option changed in between.
+`r` must be the result of the last `run()` of the same `SCF` object, with no option, ECP, auxiliary basis or
+perturbation strength changed and no perturbation added in between. This is checked: every `run()` writes a run stamp
+(`Result::run_stamp`, a number no other `run()` in the process gets), and `gradient` refuses a `Result` with another
+stamp (`std::invalid_argument`, message "... run stamp ..."): the `Result` of another `SCF` object, for instance at
+another geometry with the same basis, of an earlier `run()`, of a `run()` that threw, or one made by hand. A copy of the
+last `Result` is accepted. In a geometry loop, keep each step's `SCF` object and `Result` together.
 
 | Covered | Not covered: `gradient` throws |
 |---|---|
-| RHF, UHF | ROHF / ROKS |
+| RHF, UHF | ROHF / ROKS (`Reference::RestrictedOpen` is experimental; use `Reference::Unrestricted`) |
 | LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | perturbations with a non-zero strength (fields, point charges, your own terms) |
 | exact four-index integrals (`JKMethod::Direct`, `Stored`) | a basis whose linear dependencies were projected out (`nmo < nbf`) |
 | density fitting (`JKMethod::RI`, an auxiliary basis): RI-J, RI-K, short-range RI-K | density fitting with a linearly dependent auxiliary basis (directions of the fitting metric dropped) |
 | effective core potentials | density-fitted exchange whose fitted tensor did not fit `Options::memory_mb` |
 | | VV10 functionals (`wb97x-v`, ...) and functionals of the density laplacian (`scan-l`, ...) |
 | | a run with `set_jk_builder` (the host's J/K are not differentiated) |
-| | a run that did not converge; second derivatives; gradients of MP2 and coupled cluster |
+| | a run that did not converge; a `Result` that is not the last `run()`'s (run stamp); second derivatives; gradients of MP2 and coupled cluster |
 
 An unsupported case throws (`std::invalid_argument`, `std::logic_error` when `run()` is missing or stale,
 `std::runtime_error` when the SCF did not converge); it never returns an approximate gradient.
 
 From C: `dusk_nuclear_gradient(scf, grid_response, out, nout)` after `dusk_run` writes the same numbers into
 `out[3 * natom]` (`[atom][x y z]`, hartree/bohr). A case the table excludes returns `DUSK_ERR_FAILED` with the
-reason in `dusk_last_error()`, a missing run `DUSK_ERR_NO_RESULT`; nothing is written then.
+reason in `dusk_last_error()`, a missing run `DUSK_ERR_NO_RESULT`; nothing is written then. A perturbation strength
+changed with `dusk_set_strength` after `dusk_run` is refused the same way until the next `dusk_run`.
 
 **Density fitting.** With an auxiliary basis (`scf.set_aux_basis(...)`, section 5) the gradient is the exact
 derivative of the density-fitted energy: the three-index integrals (mu nu|P) and the metric (P|Q) are both

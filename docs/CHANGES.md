@@ -3,6 +3,18 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-02
+
+- New `Result::run_stamp` (`std::uint64_t`): a number every `run()` sets, different for every `run()` of every `SCF`
+  object in the process (0 = not returned by `run()`). `SCF::gradient` and `dusk_nuclear_gradient` now refuse a
+  `Result` that is not the one of the same object's last `run()` (`std::invalid_argument` naming the run stamp; before,
+  only the basis size, electron counts and reference were compared, so the `Result` of another geometry in the same
+  basis, or of an earlier run with another method, was differentiated silently), and a run after which a perturbation
+  was added or its strength changed (`std::logic_error`; before, the strengths at the time of the `gradient` call were
+  checked, not those of the run). The ROHF refusal now says why. Tests "gradient: the run stamp accepts the last run's
+  Result only", "gradient: unsupported combinations throw", "capi: dusk_nuclear_gradient ..." [issue #34, branch
+  issue-34-rohf-stamp]. ROHF / ROKS gradients are still not implemented (see `docs/HANDOVER.md`).
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

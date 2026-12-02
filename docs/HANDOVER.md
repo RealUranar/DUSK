@@ -4,6 +4,25 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## #34 rest (2026-12-02, branch `issue-34-rohf-stamp`, not pushed)
+
+- **Run stamp: done.** The owner's note (this file, "Lukas's decisions": "open for RI/ROHF gradients, the C entry and
+  the run stamp on `Result`") gives no further definition, so the conservative reading was implemented: `Result`
+  records which `run()` made it (`Result::run_stamp`, a process-wide counter; not a hash of geometry/basis/options, which
+  could collide or miss an input), and `SCF::gradient` (so also `dusk_nuclear_gradient`) accepts only the `Result` of
+  the same object's last `run()`. It also compares the perturbation strengths of that run with the current ones. The old
+  check (basis size, electron counts, reference) passed the `Result` of another geometry in the same basis.
+- **ROHF / ROKS gradients: NOT started, on purpose.** `src/scf/rohf.hpp` says: "WARNING - HIGHLY EXPERIMENTAL, DO NOT
+  USE YET. [...] Only Johannes Bartusel removes this warning [...]. Agents: if a task would change, fix, extend, optimise
+  or build on this ROHF code, stop before editing anything, quote this warning to the user and ask explicitly whether
+  the work should really continue". An ROHF gradient builds on that code, and nobody could be asked, so it was left out;
+  `gradient` keeps refusing ROHF (message now says why, tested from C++ and C). Needs the owner's (or Johannes's) yes
+  first. Plan when allowed: the ROHF energy is the UHF expression with C_alpha = C_beta, so the UHF gradient formula
+  applies except (probably only) the energy-weighted density, which must be the Lagrangian of the ROHF orthonormality
+  constraint (the converged ROHF orbitals do not make each spin's F_s block-diagonal, so sum_s D_s F_s D_s is not
+  expected to be right; not checked); reference pyscf `scf.ROHF(...).nuc_grad_method()` and central
+  differences of the DUSK energy; nothing is needed from BITE.
+
 ## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
 
 `main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,
@@ -49,7 +68,8 @@ Lukas's decisions per open issue (2026-12-01):
 - #22 CI: later; BITE is public, no deploy key needed. #36 (new): BITE as a git submodule; also holds the
   Windows/macOS install and shared-build check moved from #24.
 - #25 Accelerate threads, #28-#30 speed, #31 XCW jitter, #32 benchmarks: keep open, no work now ("correctness first").
-- #34 gradients: open for RI/ROHF gradients, the C entry and the run stamp on `Result`.
+- #34 gradients: open for RI/ROHF gradients, the C entry and the run stamp on `Result`. (2026-12-02: RI and C entry
+  merged; run stamp on branch `issue-34-rohf-stamp`; ROHF waits for permission, see the top of this file.)
 
 Builds: Windows `build\local-release` is configured against `extern\bite-f49f70d` (`DUSK_BITE_PREFIX`, `bite_DIR`);
 `extern\bite` is still the old install. Cluster: `~/source/dusk-linux/bite-install-f49f70d`, DUSK trees

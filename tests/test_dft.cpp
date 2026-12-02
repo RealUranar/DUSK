@@ -457,6 +457,48 @@ TEST_CASE("dft: XC response to a zero density change is exactly zero (meta-GGA s
   CHECK_THROWS_AS(xc.response(D1, D2, dV), std::invalid_argument);  // dD and D differ in spin count
 }
 
+// Issue #37: the SCF's first step takes the meta-GGA kernel as a secant over D +- 0.1 step. Meta-GGA: response() with a
+// secant is the central difference of evaluate() at D +- secant dD; LDA/GGA (libxc fxc) ignore it; < 0 is refused.
+TEST_CASE("dft: XC response with a secant length (meta-GGA) and without effect for LDA/GGA") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::size_t n = r.wfn.D[0].rows;
+  Matrix dd(n, n);
+  std::mt19937 rng(3);
+  std::uniform_real_distribution<double> u(-1e-2, 1e-2);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j <= i; ++j) dd(i, j) = dd(j, i) = u(rng);
+  const double t = 0.1;
+  for (const char* method : {"r2scan", "pbe", "lda"}) {
+    CAPTURE(method);
+    dft::XC xc(mol, basis, method, 2, 1, 0);
+    const std::vector<Matrix> D{r.wfn.D[0]}, dD{dd};
+    std::vector<Matrix> local, sec, Vp, Vm;
+    xc.response(D, dD, local);
+    xc.response(D, dD, sec, t);
+    if (std::string(method) == "r2scan") {
+      std::vector<Matrix> Dp = D, Dm = D;
+      la::axpy(Dp[0], t, dd), la::axpy(Dm[0], -t, dd);
+      xc.evaluate(Dp, Vp);
+      xc.evaluate(Dm, Vm);
+      Matrix fd = Vp[0];
+      la::axpy(fd, -1.0, Vm[0]);
+      for (double& v : fd.a) v /= 2 * t;
+      la::axpy(fd, -1.0, sec[0]);
+      CHECK(la::maxabs(fd) < 1e-12);
+      la::axpy(local[0], -1.0, sec[0]);
+      CHECK(la::maxabs(local[0]) > 0.0);  // a different difference length is a different number
+    } else {
+      la::axpy(local[0], -1.0, sec[0]);
+      CHECK(la::maxabs(local[0]) == 0.0);
+    }
+    CHECK_THROWS_AS(xc.response(D, dD, sec, -1.0), std::invalid_argument);
+  }
+}
+
 // ---- VV10 non-local correlation and laplacian-dependent meta-GGAs ----
 
 namespace {

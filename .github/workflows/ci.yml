@@ -137,12 +137,9 @@ jobs:
         id: build
         run: |
           PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -z
-          # shortcut: diagnostic for the Windows ccache misses, remove once ccache hits there
-          [ "$RUNNER_OS" != Windows ] || export CCACHE_LOGFILE="$(pwd -W)/ccache.log"
           here=$(pwd -W 2>/dev/null || pwd)   # D:/... on Windows, for cmake
           CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_LIBXC=$here/.deps/libxc-$LIBXC_VERSION" bash tools/build.sh dusk .toolchain --no-test
           PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -sv
-          [ ! -f ccache.log ] || { grep -i "unsupported" ccache.log | cut -d" " -f3- | sort | uniq -c | head -5; grep -m1 "Command line" ccache.log; }
 
       - name: Save compiler output
         if: always() && steps.build.outcome != 'skipped'

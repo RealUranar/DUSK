@@ -80,7 +80,8 @@ dusk() {
   if command -v ccache > /dev/null; then
     tc_args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
     # clang-cl: debug information in the object files, a shared .pdb cannot be cached
-    [ $os != windows ] || tc_args+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded)
+    [ $os != windows ] || tc_args+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+                                    "-DCMAKE_USER_MAKE_RULES_OVERRIDE=$src/tools/clang-cl-showincludes.cmake")
   fi
   # shellcheck disable=SC2086
   cmake -S "$src" -B "$B" "${tc_args[@]}" "-DDUSK_ENV_PREFIX=$root/env" ${CMAKE_ARGS:-}

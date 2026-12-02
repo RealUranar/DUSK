@@ -3,6 +3,13 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-02
+
+- No code change: the ~1e-8 Eh noise of HSE06 energies along a geometry scan (found with the #34 gradients) is libxc's
+  `gga_x_wpbeh`, whose reduced-gradient scaling jumps at s = 1; pyscf shows it too (water def2-SVP, quartic-fit RMS
+  residual DUSK 4.5e-9 Eh, pyscf 2.3e-8 Eh; PBE0 and wB97X 1e-13). Analysis and a reproducer for a libxc issue in
+  `docs/HANDOVER.md` [branch issue-hse06-noise].
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

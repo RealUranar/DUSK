@@ -21,8 +21,30 @@ UHF CC, #3 relaxed CCSD/CCSD(T) density, #10 local correlation (stages 1-5); one
 localisation test now compares the Fock trace with the canonical-orbital trace instead of sum(eps) (the old check
 measured SCF convergence, 7.3e-12; now 4e-14, tolerance unchanged). Linux/MKL, BITE 78931c4, 16 threads: full suite
 21/22 before the test fix, the failing case passes after it (tree `~/source/dusk-linux/dusk-main-merge1202`).
-Windows and macOS not run. Open from the archive: HSE06 energy noise ~1e-8 Eh (cause unknown); Foster-Boys does not
+Windows and macOS not run. Open from the archive: HSE06 energy noise ~1e-8 Eh (cause found in libxc, see the
+next paragraph); Foster-Boys does not
 converge on OH alpha orbitals; local CCSD density error 1.1e-3 a.u. in the dipole when truncated.
+
+HSE06 ENERGY NOISE (2026-12-02, branch `issue-hse06-noise`, docs only): the cause is libxc, not DUSK and not BITE.
+libxc's `gga_x_wpbeh` (both components of `hyb_gga_xc_hse06`/`hse03`/`hse12`...) rescales the reduced gradient with
+`s_scaling_2` (maple/scaling.mpl): s for s < 1, s - ln(1 + e^(s - 8.572844)) from s = 1 on, a step of 5.1e-4 in s
+at s = 1 and so a step in e_xc at every grid point whose s crosses 1 when atoms move. Same code in libxc 6.2.2 (DUSK)
+and pyscf 2.15.1's libxc 7. Measured on water def2-SVP (gradient-test geometry), 11 energies over +-0.01 bohr along one
+fixed direction, RMS residual of a quartic fit (quadratic fits are dominated by the cubic term, 5.5e-8, for every
+functional): DUSK grid 3: HSE06 4.5e-9, PBE0 3.6e-13, wB97X 1.0e-13, PBE 4.2e-13; HSE06 with tighter SCF
+(1e-12 Eh) 4.5e-9, integral_threshold 1e-20 4.5e-9 (energies identical to 1e-12), grid 5 4.1e-9; semilocal only
+(`gga_x_wpbeh,gga_c_pbe`, no exact exchange at all) 8.2e-9. pyscf grid 3: HSE06 2.3e-8, PBE0 3.4e-13, wB97X 6.8e-13,
+so pyscf is not smooth either. Decisive: on pyscf's converged HSE06 densities, re-evaluating the semilocal part with the
+gradient scaled so that libxc sees the continuous H(s) = s - ln(1 + e^(s - smax)) below s = 1 too takes the residual from
+2.3e-8 to 2.9e-12 (it also moves the energy by 4.2e-4 Eh; 210 grid points within |s - 1| < 0.01). Decision: no change
+in DUSK. A local patch of libxc or a DUSK-side input transform would make DUSK's HSE06 differ from every libxc-based
+program by ~4e-4 Eh and break the pyscf references; finite-difference checks of HSE gradients stay impossible until libxc
+changes. Request for a libxc upstream issue (gitlab.com/libxc/libxc; not BITE): `xc_gga_exc` of `hyb_gga_xc_hse06`,
+unpolarised, rho = 0.1, sigma = 8.247848175956364e-02 (s = 1 - 1e-10) gives exc = -0.3367043432037167, sigma =
+8.247848179255506e-02 (s = 1 + 1e-10) gives -0.3366709980100140: a step of 3.3e-5 Eh where gga_x_pbe steps -1.9e-11.
+Expected: continuous (e.g. the Henderson form s - ln(1 + e^(s - smax)) for all s, or s_scaling_3). Scripts (outside the
+repo): `D:\Claude_Integration\DUSK\scripts\hse_*.py`, `hse_dusk_exp.sh`, `test_zz_hse_exp.cpp`. The comment in the
+HSE06 case of `tests/test_gradient.cpp` ("not smooth enough") could name this cause when that file is next touched.
 
 IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
 `/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
@@ -729,6 +751,8 @@ lists them all.
   with `%method XMuePBE 0.2195149727645171 CBetaPBE 0.06672455060314922 end`. ORCA's `VWN3` is libxc's
   `lda_c_vwn_rpa`. ORCA's DefGrid3 leaves 2.8e-5 Eh for r2SCAN on water (AngularGrid 7, IntAcc 8: 1.5e-7).
   ORCA's RI-JK for wB97X is 3.3e-5 Eh from DUSK and pyscf, cause not established.
+- libxc's HSE functionals (`gga_x_wpbeh`) are discontinuous at reduced gradient s = 1 (`s_scaling_2`): HSE06
+  energies carry ~1e-8 Eh noise along a geometry scan in DUSK and in pyscf alike (details in NEXT above).
 - NoSpherA2's `gen_auto_aux` uses `gaussian_int(2l+2)`, which makes the effective exponent constant; DUSK's port
   uses `2l+3`. Flagged as a possible NoSpherA2 bug, not checked against the AutoAux paper.
 - occ and BITE order spherical functions identically (m = -l..l, p as y z x): no index or sign map is needed

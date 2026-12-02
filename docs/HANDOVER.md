@@ -168,13 +168,15 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   MP4, 1/8 sum u_ijab t3_ijkabc (u, s second-order doubles and singles). Only water and OH checked; a molecule where
   these terms are larger would test them harder. Test "mpn: ..." (`tests/test_mpn.cpp`).
 - `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. Restricted reference: closed-shell
-  spin-adapted equations (`src/post/cc_rhf.cpp`); unrestricted: spin-orbital equations (`src/post/cc.cpp`). In both
-  the Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
+  spin-adapted equations (`src/post/cc_rhf.cpp`); unrestricted: the spin-orbital equations evaluated per spin block
+  (`src/post/cc_uhf.cpp`); `CCOptions::spin_adapted = false`: the spin-orbital equations on full spin-orbital tensors
+  for either reference (`src/post/cc.cpp`, the reference of the tests). In all three the Lambda equations are the
+  reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #3, 2026-12-01): dE_(T)/dt as a constant source in
   the Lambda equations, dE_(T)/df (denominator diagonal, f_ia) added to the density; both typed by hand in
   `triples_energy` (`src/post/cc.cpp`), not on the tape. Definition of pyscf's `make_rdm1` (no off-diagonal
-  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core (an RHF job with `triples_density` or
-  `frozen_orbital_perturbation` runs the spin-orbital path: the closed-shell one has neither).
+  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core (an RHF or UHF job with `triples_density`
+  or `frozen_orbital_perturbation` runs the spin-orbital path: the closed-shell and spin-blocked ones have neither).
   Against pyscf 2.15.1 (`tests/ref/cc_t_density.inc`; water def2-SVP/SVPD, OH, CH3): energies within 8e-12 Eh, MO
   density elements 6e-11, natural occupations 2e-11, dipole 2.3e-10 a.u. Against central differences of the CCSD(T)
   energy for an operator added after the SCF at fixed orbitals (`CCOptions::frozen_orbital_perturbation`): 3e-9
@@ -199,13 +201,59 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against spin-orbital: energies within 3e-13 Eh, density elements within 9e-13 (water, CH3F, with and without a
   frozen core); new kernels against the first ones: identical to the printed 14 digits.
   One larger closed-shell run: CH3F def2-TZVP (80 functions) 5.7 s, 878 MB.
+- The water row checked stage by stage (2026-12-01, a second sitting: 5 alternating runs of the three variants of
+  `dusk_post`, median and min-max in seconds, iteration counts in brackets; the stages are its `s_cc_<stage>` output):
+  | stage | first version (`old`) | spin orbitals, new kernels (`so`) | closed shell (`new`) |
+  |---|---|---|---|
+  | integrals (AO, transformation, blocks) | 0.39 (0.38-0.48) | 0.38 (0.38-0.42) | 0.058 (0.054-0.067) |
+  | CCSD iterations | 19.1 (18.5-19.6) [17] | 2.41 (2.34-2.49) [17] | 0.078 (0.076-0.095) [16] |
+  | (T) | 0.77 (0.76-0.79) | 0.78 (0.77-0.80) | 0.012 (0.011-0.013) |
+  | Lambda iterations | 20.8 (20.4-20.9) [14] | 2.51 (2.48-2.55) [14] | 0.098 (0.088-0.104) [15] |
+  | density (assembly after the last Lambda pass) | < 0.001 | < 0.001 | < 0.001 |
+  | whole call | 41.1 (40.6-41.4) | 6.09 (6.05-6.23) | 0.250 (0.234-0.267) |
+  The three variants do the same work to the same thresholds: E_CCSD,c agrees within 4e-12 Eh, (T) within 3e-13 Eh,
+  each density has the electron count to 5e-15 and the dipole -0.82573734 a.u. (difference 1e-10). So the factor of
+  about 165 is like for like; it is 6.7 from the kernels, the ladder and the integral blocks at unchanged equations
+  times 24 from the closed-shell equations, and every stage gains (integrals 7, an amplitude or Lambda iteration 230,
+  (T) 65). `old` is the first version's algorithm inside today's binary; main's own code (b7ad75b with timers) took
+  40.6 s and 3425 MB in the log of the first sitting.
+- Spin blocks for an unrestricted reference (`src/post/cc_uhf.cpp`, 2026-12-01, after the table above): amplitudes
+  t1 (a, b) and t2 (aaaa, bbbb, abab), antisymmetrised integrals per spin pattern (v^4: aaaa, bbbb, abab), CCSD, (T),
+  Lambda and density. The equations were not typed again: the class `Blocks` takes the einsum chain of the
+  spin-orbital residual (a copy of the one in `cc.cpp`) and records, for each block of the result, the products of
+  the operand blocks on the tape; antisymmetric index pairs keep one spin order, a contracted antisymmetric pair
+  counts its (alpha, beta) part twice, so the o^2 v^4 ladder is three dgemm calls. Lambda and density are the same
+  reverse pass; (T) is the spin-orbital formula per spin class (aaa, bbb, aab, abb), one occupied triple per OpenMP
+  task. CH3 def2-TZVP, UHF, CCSD(T) + Lambda + density, 5 alternating runs, median (min-max):
+  | stage | spin orbitals (`spin_adapted = false`) | spin blocks (default) |
+  |---|---|---|
+  | integrals | 0.93 s (0.90-0.95) | 0.36 s (0.35-0.37) |
+  | CCSD, 19 iterations | 3.94 s (3.84-3.99) | 0.58 s (0.57-0.59) |
+  | (T) | 1.04 s (1.00-1.05) | 0.067 s (0.064-0.084) |
+  | Lambda, 15 iterations | 3.84 s (3.77-3.87) | 0.54 s (0.53-0.55) |
+  | whole call | 9.75 s (9.60-9.85) | 1.55 s (1.54-1.57) |
+  | peak memory | 1505 MB | 317 MB |
+  One run each with a frozen core: 6.4 s / 1410 MB and 1.18 s / 299 MB. Against the spin-orbital path (OH, CH3, NH3+,
+  quartet N, def2-SVP, with and without a frozen core, tightly converged): E_CCSD,c within 9e-14 Eh, (T) within
+  2e-15 Eh, density elements within 6e-13. Against pyscf 2.15.1 (OH and CH3, frozen 0 and 1): E_CCSD,c and (T) within
+  5e-11 Eh, dipole within 5e-9 a.u. (CH3 x component 6e-8: pyscf's own value of a dipole that is zero by symmetry).
+  Tests "cc: spin-blocked equations ..." and "slow-cc: spin-blocked equations ...".
+  What is left in the 1.55 s: 0.36 s permutations and 0.5 s small dgemm calls (the chain is ordered for
+  spin-orbital tensors, and blocks derived from integrals by a permutation are made again in every iteration),
+  0.26 s AO integrals and transformation.
+- MERGE NOTE: main meanwhile has `CCOptions::triples_density` and `frozen_orbital_perturbation` in the spin-orbital
+  path of `cc.cpp`. Neither `cc_rhf.cpp` nor `cc_uhf.cpp` knows them: when the branches meet, the two dispatch lines
+  at the top of `cc()` must send calls with either option to the spin-orbital path (add
+  `&& !opt.triples_density && !opt.frozen_orbital_perturbation` to both conditions), and the residual in `cc.cpp`
+  stays the reference. Done in the merge of main e253998 (branch `issue-12-uhf-blocks-main`): one dispatch condition
+  for both fast paths; test "cc: a UHF job with triples_density or frozen_orbital_perturbation is not run on the
+  spin-blocked path". Changes of this work to existing functions: `cc()` in `cc.cpp` (one dispatch line, five stage
+  timers), `cc_closed_shell()` (one timer), `Tape::add` in `tape.hpp` (body moved to the new `Tape::sum`, which
+  takes a vector), `main` of `bench/bench_post.cpp`.
 - NOT done for speed: (a) MP2 beyond the integral blocks: in the ethane run above the transformation and the AO
   integrals are 66 % of the time, the plain loops (Lagrangian, Z-vector, density) the rest; the transformation waits
-  for BITE's whole-tensor `mo_eri`. (b) Spin-blocked equations for UHF: amplitudes t1 (alpha, beta) and t2 (aa, bb,
-  ab), integrals per spin pair, the equations of pyscf's `uccsd.py` / `uintermediates.py` typed as einsum chains like
-  `cc_rhf.cpp`; Lambda and the density then come from the same tape. Expected: the o^2 v^4 term falls from 64 to
-  about 3 times its closed-shell size, the stored vvvv block from 16 to 3 blocks. (c) Cache-blocked permutations,
-  buffer reuse between iterations, integral-direct or density-fitted vvvv.
+  for BITE's whole-tensor `mo_eri`. (b) Cache-blocked permutations, buffer reuse between iterations, integral-direct
+  or density-fitted vvvv, contraction orders chosen for the spin blocks.
 - Verified against pyscf 2.15.1 (water, CH3, OH, def2-SVP): MP2 totals to 10 decimals, CCSD and (T) within
   4e-11 Eh, dipole of the CCSD density within 3e-9 a.u.; relaxed MP2 density and (for HeH+) the CCSD density
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label

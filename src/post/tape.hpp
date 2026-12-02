@@ -265,7 +265,9 @@ struct Tape {
     return o;
   }
   int perm(const std::string& spec, int a, double alpha = 1.0) { return ein(spec, a, -1, alpha); }
-  int add(std::initializer_list<std::pair<int, double>> terms) {
+  int add(std::initializer_list<std::pair<int, double>> terms) { return sum(std::vector<std::pair<int, double>>(terms)); }
+  /// add() for a list made at run time (at least one term)
+  int sum(const std::vector<std::pair<int, double>>& terms) {
     Timer tm("tn_add");
     Tensor c;
     if (reference_kernels) {
@@ -288,7 +290,7 @@ struct Tape {
       }
     }
     const int o = leaf(std::move(c), true);
-    ops.push_back({"", -1, -1, o, 1.0, std::vector<std::pair<int, double>>(terms)});
+    ops.push_back({"", -1, -1, o, 1.0, terms});
     return o;
   }
 

@@ -337,6 +337,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   }
 
   // ---- density: dL/df_pq at the converged t and lam is the spin-summed gamma_pq (T.g holds it from the last pass) ----
+  Timer tm_density("cc_density");
   Matrix M(n, n);
   {
     const Tensor &goo = T.g[c.foo], &gvv = T.g[c.fvv], &gov = T.g[c.fov], &gvo = T.g[c.f1];

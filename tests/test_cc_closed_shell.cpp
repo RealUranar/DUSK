@@ -62,6 +62,8 @@ TEST_CASE("slow-cc: closed-shell equations reproduce the spin-orbital ones, wate
   compare_paths(from_file("ch3f.xyz"), "def2-svp", 2);
 }
 
+// An unrestricted reference: spin_adapted selects the spin-blocked path, see test_cc_spin_blocked.cpp.
+
 // The closed-shell path has neither option: with spin_adapted left on, an RHF job must still honour them (it once
 // returned the plain CCSD density and ignored the perturbation).
 TEST_CASE("cc: an RHF job with triples_density or frozen_orbital_perturbation is not run on the closed-shell path") {

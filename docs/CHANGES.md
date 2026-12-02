@@ -5,6 +5,14 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-01
 
+- `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file
+  `src/post/cc_uhf.cpp`; `CCOptions::spin_adapted`, default true, now selects it; false gives the spin-orbital path as
+  before). Same CCSD and (T) energies and density (within 9e-14 Eh, 2e-15 Eh and 6e-13 against the spin-orbital path),
+  CH3 def2-TZVP CCSD(T) + density 9.75 s -> 1.55 s and 1.5 GB -> 0.3 GB. Tests "cc: spin-blocked equations ..."
+  (also "slow-cc: ..."); the test "cc: spin_adapted has no effect on an unrestricted reference" is gone
+  [issue #12, branch issue-12-uhf-blocks]. A UHF job with `triples_density` or `frozen_orbital_perturbation` still
+  runs the spin-orbital path (test "cc: a UHF job with triples_density or frozen_orbital_perturbation is not run on
+  the spin-blocked path").
 - MP3, MP4(SDQ) and MP4 (issue #4, branch `issue-4-mpn`): `dusk::mpn` (`include/dusk/mpn.hpp`) gives the energies and
   the unrelaxed one-particle density as ORCA's AutoCI defines it (what NoSpherA2 reads for `mp3`, `mp4(sdq)`, `mp4`),
   RHF and UHF, with frozen core. Test "mpn: ..." against `tests/ref/orca_mpn.json` (ORCA 6.1.1, water RHF with and without

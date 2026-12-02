@@ -262,8 +262,8 @@ this is not the orbital-relaxed density, and its dipole is not the derivative of
 electric field (that derivative also contains the response of the Hartree-Fock orbitals). It is the derivative for a
 one-electron operator that is added after the SCF with the orbitals kept
 (`CCOptions::frozen_orbital_perturbation`, a symmetric AO matrix; this is how the tests check the density by finite
-differences). RHF and UHF, with or without frozen core (on an RHF reference it runs the spin-orbital equations,
-as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
+differences). RHF and UHF, with or without frozen core (on either reference it runs the spin-orbital equations on
+full spin-orbital tensors, as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
 `triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
 products per occupied triple than the (T) energy alone, and the Lambda equations are those of the CCSD density with a
 constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
@@ -271,10 +271,11 @@ almost all of it CCSD and Lambda).
 
 All MO integrals are kept in memory (nmo^4 numbers), so these are for small molecules. A restricted reference runs
 closed-shell coupled-cluster equations: CCSD(T) with the density takes 0.2 s for water and 6 s for CH3F in
-def2-TZVP (43 and 80 basis functions, 2 threads). An unrestricted reference runs spin-orbital equations and costs
-much more for the same size (CH3, 49 functions: 9.5 s, 1.5 GB). `CCOptions::spin_adapted = false` runs the
-spin-orbital equations on a restricted reference too; it exists as a cross-check. The closed-shell (T) uses
-`Options::threads`. Densities are AO spin densities, both spins stored.
+def2-TZVP (43 and 80 basis functions, 2 threads). An unrestricted reference runs the equations per spin block and
+costs several times more for the same size (CH3, 49 functions: 1.6 s, 0.3 GB). `CCOptions::spin_adapted = false`
+runs the spin-orbital equations on full spin-orbital tensors for either reference (CH3: 9.8 s, 1.5 GB); it exists
+as a cross-check. (T) uses `Options::threads` on both default paths. Densities are AO spin densities, both spins
+stored.
 
 ### MP3, MP4(SDQ), MP4
 

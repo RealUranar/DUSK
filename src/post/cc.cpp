@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -306,10 +307,12 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     }
   }
 
-  // the closed-shell path has no (T) density and no frozen-orbital perturbation: such RHF jobs take the spin orbitals
-  if (!w.unrestricted && opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation)
-    return cc_closed_shell(scf, hf, opt);
+  // the closed-shell and the spin-blocked paths have no (T) density and no frozen-orbital perturbation: such jobs take
+  // the spin orbitals
+  if (opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation)
+    return w.unrestricted ? cc_spin_blocked(scf, hf, opt) : cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
+  std::optional<Timer> tm_integrals(std::in_place, "cc_integrals");  // the stage names of cc_rhf.cpp and cc_uhf.cpp
   ccdetail::SOIntegrals ints = ccdetail::so_integrals(scf, w, nfc, "cc");
   const int nocc[2] = {w.nalpha, w.nbeta};
   const auto& so = ints.so;
@@ -341,6 +344,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   c.vovv = T.leaf(std::move(ints.vovv), false), c.vvvv = T.leaf(std::move(ints.vvvv), false), c.ovvo = T.leaf(std::move(ints.ovvo), false);
   c.oovo = T.leaf(std::move(ints.oovo), false), c.ovov = T.leaf(std::move(ints.ovov), false), c.vvvo = T.leaf(std::move(ints.vvvo), false);
   c.ovoo = T.leaf(std::move(ints.ovoo), false), c.oooo = T.leaf(std::move(ints.oooo), false);
+  tm_integrals.reset();
   const std::size_t base = T.v.size();
 
   Vec D1(no * nv), D2(no * no * nv * nv);
@@ -363,6 +367,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   int a1 = 0, a2 = 0;
   Res out{};
   {
+    Timer tm("cc_amplitudes");
     Diis diis;
     double eprev = 0;
     bool ok = false;
@@ -392,6 +397,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
 
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
   if (opt.triples) {
+    Timer tm("cc_triples");
     Vec eo(no), ev(nv);
     for (std::size_t i = 0; i < no; ++i) eo[i] = fock(i, i);
     for (std::size_t a = 0; a < nv; ++a) ev[a] = fock(no + a, no + a);
@@ -406,6 +412,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   const int vl1 = T.leaf(l1, false), vl2 = T.leaf(l2, false);
   const int L = T.add({{out.E, 1}, {T.ein("ia,ia->", vl1, out.Om1), 1}, {T.ein("ijab,ijab->", vl2, out.Om2), 0.25}});
   {
+    Timer tm("cc_lambda");
     Diis diis;
     bool ok = false;
     for (int it = 1; it <= opt.max_iter; ++it) {
@@ -438,6 +445,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   }
 
   // ---- density: gamma_pq = dL/df_pq at the converged t and lam (T.g holds it from the last backward pass) ----
+  Timer tm_density("cc_density");
   Matrix gam(nso, nso);
   {
     const Tensor &goo = T.g[c.foo], &gvv = T.g[c.fvv], &gov = T.g[c.fov], &gvo = T.g[c.f1];

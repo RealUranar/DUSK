@@ -1,8 +1,9 @@
 name: CI
 
-# Manual trigger only until the CI work is taken up (docs/TODO.md): the jobs have never run and need the
-# secret BITE_DEPLOY_KEY. Then add back:  push: { branches: [main] }  and  pull_request:
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -11,71 +12,151 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write   # deleting superseded ccache entries
 
 env:
-  # The BITE commit DUSK is built against. BITE keeps no backward compatibility: read its
-  # docs/breaking-changes.md before moving this forward. A new value rebuilds the cached toolchain and BITE.
-  BITE_REF: eb8e903b463d43f494b1cfd9dc01fcdeaaa3ce2a
+  # The BITE commit DUSK is built against (branch codex/open-issues). BITE keeps no backward compatibility: read
+  # its docs/breaking-changes.md before moving this forward. A new value rebuilds the cached BITE install.
+  BITE_REF: 78931c4fb666752568225555a36058821685984e
+  LIBXC_VERSION: 6.2.2   # must match the FetchContent URL in CMakeLists.txt
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 1G
 
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, os: windows-2025 }
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: macos, os: macos-15 }   # Apple silicon
+          - { name: linux (clang 22, MKL), os: ubuntu-24.04 }
+          - { name: macos (Apple clang, Accelerate), os: macos-15 }   # arm64
+          - { name: windows (clang-cl, MKL), os: windows-2025 }
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      # compilers, MKL / OpenBLAS (.toolchain) and the installed BITE (extern/bite): rebuilt only when BITE_REF,
-      # the environment files or the build script change
-      - name: Cache toolchain and BITE
-        id: deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            .toolchain
-            extern/bite
-          key: deps-${{ matrix.os }}-${{ env.BITE_REF }}-${{ hashFiles('tools/env/*.yaml', 'tools/build.sh') }}
-
-      # BITE is a private repository: BITE_DEPLOY_KEY is the private half of a read-only deploy key of RealUranar/BITE
       - name: BITE source
-        if: steps.deps.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: RealUranar/BITE
           ref: ${{ env.BITE_REF }}
-          ssh-key: ${{ secrets.BITE_DEPLOY_KEY }}
           path: bite-src
 
       - name: Visual Studio environment (MSVC STL and Windows SDK for clang-cl)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Toolchain and BITE
-        if: steps.deps.outputs.cache-hit != 'true'
-        run: |
-          bash tools/build.sh toolchain .toolchain bite-src
-          bash tools/build.sh bite .toolchain bite-src
+      - name: Homebrew packages
+        if: runner.os == 'macOS'
+        run: brew install ninja libomp ccache
 
-      # object files of libxc and DUSK; a new entry per commit, restored from the latest one
-      - name: Cache compiler output
+      # micromamba prefixes: clang, ninja, ccache (.toolchain/llvm), MKL + Intel OpenMP (.toolchain/env). The
+      # environment files do not pin MKL: bump the v2 to pick up a newer one.
+      # restore + save as separate steps: a cache is kept as soon as it is built, even if a later step fails
+      - name: Restore toolchain
+        id: toolchain
+        if: runner.os != 'macOS'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .toolchain
+            !.toolchain/root
+          key: toolchain-v2-${{ matrix.os }}-${{ hashFiles('tools/env/*.yaml', 'bite-src/environment*.yaml') }}
+
+      - name: Toolchain
+        if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
+        run: bash tools/build.sh toolchain .toolchain bite-src
+
+      - name: Save toolchain
+        if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .toolchain
+            !.toolchain/root
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
+
+      - name: Compiler id
+        id: cc
+        run: |
+          case "$RUNNER_OS" in
+            Linux)   v=$(.toolchain/llvm/bin/x86_64-conda-linux-gnu-clang --version | head -1) ;;
+            macOS)   v=$(/usr/bin/clang --version | head -1) ;;
+            Windows) v=$(.toolchain/llvm/Library/bin/clang-cl.exe --version | head -1) ;;
+          esac
+          echo "$v"
+          echo "id=$(echo "$v" | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore BITE install
+        id: bite
+        uses: actions/cache/restore@v4
+        with:
+          path: extern/bite
+          key: bite-${{ matrix.os }}-${{ env.BITE_REF }}-${{ steps.cc.outputs.id }}-${{ hashFiles('tools/build.sh') }}
+
+      - name: BITE
+        if: steps.bite.outputs.cache-hit != 'true'
+        run: bash tools/build.sh bite .toolchain bite-src
+
+      - name: Save BITE install
+        if: steps.bite.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: extern/bite
+          key: ${{ steps.bite.outputs.cache-primary-key }}
+
+      # the libxc tarball (gitlab), handed to FetchContent; its objects come from ccache
+      - name: Cache libxc source
+        id: libxc
         uses: actions/cache@v4
         with:
-          path: .ccache
-          key: ccache-${{ matrix.os }}-${{ github.sha }}
-          restore-keys: ccache-${{ matrix.os }}-
+          path: .deps/libxc-${{ env.LIBXC_VERSION }}
+          key: libxc-${{ env.LIBXC_VERSION }}
 
-      - name: Build and test (fast label)
+      - name: libxc source
+        if: steps.libxc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .deps
+          curl -fsSL "https://gitlab.com/libxc/libxc/-/archive/$LIBXC_VERSION/libxc-$LIBXC_VERSION.tar.gz" | tar -xz -C .deps --exclude="libxc-$LIBXC_VERSION/ChangeLog" --exclude="libxc-$LIBXC_VERSION/README"   # doc symlinks: tar cannot create them on Windows
+
+      # object files of libxc and DUSK: a new entry per commit, restored from the latest one
+      - name: Restore compiler output
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ steps.cc.outputs.id }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-${{ steps.cc.outputs.id }}-
+
+      - name: Build
+        id: build
+        run: |
+          PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -z
+          here=$(pwd -W 2>/dev/null || pwd)   # D:/... on Windows, for cmake
+          CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_LIBXC=$here/.deps/libxc-$LIBXC_VERSION" bash tools/build.sh dusk .toolchain --no-test
+          PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -sv
+
+      - name: Save compiler output
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      # one ccache entry per OS and branch: GitHub would otherwise keep one per commit until they go unused for 7 days
+      - name: Delete superseded compiler output
+        if: always() && steps.build.outcome != 'skipped'
         env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-          CCACHE_MAXSIZE: 500M
-        run: bash tools/build.sh dusk .toolchain -L fast
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.ccache.outputs.cache-primary-key }}
+          PREFIX: ccache-${{ matrix.os }}-
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json id,key --jq ".[] | select(.key != env.KEEP) | .id" | xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY" || true
+
+      - name: Test (fast label)
+        run: ctest --test-dir build/release --no-tests=error --output-on-failure --timeout 1800 -L fast

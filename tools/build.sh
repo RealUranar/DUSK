@@ -4,9 +4,12 @@
 #
 #   tools/build.sh toolchain <root> <BITE checkout>   micromamba prefixes, nothing system-wide:
 #                                                       <root>/llvm  clang, OpenMP header, cmake, ninja, ccache
-#                                                       <root>/env   static MKL + Intel OpenMP (macOS: none, Accelerate)
+#                                                       <root>/env   static MKL + Intel OpenMP
+#                                                     macOS: nothing; Apple clang, Accelerate and Homebrew's
+#                                                       libomp (brew install cmake ninja libomp [ccache])
 #   tools/build.sh bite <root> <BITE checkout>        build BITE without its tests, install into extern/bite
-#   tools/build.sh dusk <root> [ctest arguments]      configure, build, test (e.g. -L fast; none = all tests)
+#   tools/build.sh dusk <root> [ctest arguments]      configure, build, test (e.g. -L fast; none = all tests;
+#                                                       --no-test = build only)
 #
 # Environment: JOBS (parallel compile jobs, default: ninja's), BUILD_DIR (build/release), CMAKE_ARGS (extra
 # configure arguments for DUSK, split on spaces), BITE_CMAKE_ARGS (the same for the `bite` step, e.g.
@@ -19,13 +22,17 @@ src=$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))
 shift 2
 case "$(uname -s)" in
   Linux)  os=linux;   plat=linux-64;  mm=bin/micromamba ;;
-  Darwin) os=macos;   plat=osx-arm64; mm=bin/micromamba ;;
+  Darwin) os=macos;   plat=osx-arm64; mm=bin/micromamba ;;   # micromamba unused on macOS
   *)      os=windows; plat=win-64;    mm=Library/bin/micromamba.exe ;;
 esac
 M=$root/bootstrap/$mm
 export MAMBA_ROOT_PREFIX=$root/root
 
 toolchain() {
+  if [ $os = macos ]; then
+    [ -d "$(brew --prefix libomp 2>/dev/null)" ] || { echo 'macOS: brew install cmake ninja libomp' >&2; exit 1; }
+    return
+  fi
   local bite=$1 llvm=$src/tools/env/llvm-$plat.yaml
   [ $os != windows ] || llvm=$bite/environment-llvm-win.yaml
   mkdir -p "$root/bootstrap"
@@ -35,7 +42,7 @@ toolchain() {
     [ $os != windows ] || "$M" install -y -q -p "$root/llvm" -c conda-forge ccache
   fi
   # MKL and Intel OpenMP in their own prefix, as BITE does it: llvm-openmp installs a libiomp5 of its own
-  [ $os = macos ] || [ -d "$root/env/conda-meta" ] || "$M" create -y -q -p "$root/env" -f "$bite/environment.yaml"
+  [ -d "$root/env/conda-meta" ] || "$M" create -y -q -p "$root/env" -f "$bite/environment.yaml"
 }
 
 # compilers on PATH and in CC/CXX; tc_args = configure arguments common to BITE and DUSK
@@ -51,9 +58,8 @@ use_toolchain() {
       export CC=$root/llvm/bin/x86_64-conda-linux-gnu-clang CXX=$root/llvm/bin/x86_64-conda-linux-gnu-clang++
       unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS ;;
     macos)
-      set +u; eval "$("$M" shell hook -s bash)"; micromamba activate "$root/llvm"; set -u
-      # conda's default compile flags (-O2, -march, fortify ...) are not ours; its LDFLAGS stay (rpath to libc++, libomp)
-      unset CFLAGS CXXFLAGS CPPFLAGS ;;
+      export CC=/usr/bin/clang CXX=/usr/bin/clang++
+      tc_args+=("-DOpenMP_ROOT=$(brew --prefix libomp)") ;;
   esac
 }
 
@@ -74,15 +80,16 @@ dusk() {
   if command -v ccache > /dev/null; then
     tc_args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
     # clang-cl: debug information in the object files, a shared .pdb cannot be cached
-    [ $os != windows ] || tc_args+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded)
+    [ $os != windows ] || tc_args+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+                                    "-DCMAKE_USER_MAKE_RULES_OVERRIDE=$src/tools/clang-cl-showincludes.cmake")
   fi
   # shellcheck disable=SC2086
   cmake -S "$src" -B "$B" "${tc_args[@]}" "-DDUSK_ENV_PREFIX=$root/env" ${CMAKE_ARGS:-}
   cmake --build "$B" ${JOBS:+-j "$JOBS"}
-  ctest --test-dir "$B" --no-tests=error --output-on-failure --timeout 1800 ${1+"$@"}
+  [ "${1-}" = --no-test ] || ctest --test-dir "$B" --no-tests=error --output-on-failure --timeout 1800 ${1+"$@"}
 }
 
 case $cmd in
   toolchain | bite | dusk) $cmd ${1+"$@"} ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

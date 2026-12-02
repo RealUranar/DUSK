@@ -74,6 +74,15 @@ class RIBuilder final : public JKBuilder {
   /// Z in core, and thread_bytes(). Within Options::memory_mb unless even the smallest batch and one column of Z do not fit.
   std::size_t estimated_bytes() const;
 
+  // For the nuclear gradient (src/scf/gradient.cpp)
+  /// The fitter: metric, its factorisation and the operator (options().exec.omega) the builder was made for.
+  const bite::DensityFitter& fitter() const { return fitter_; }
+  /// The significant shell pairs, the ones B has rows for (every other pair is an exact zero of the fitted integrals).
+  std::vector<bite::ShellPair> pairs() const;
+  /// b[(i r + j) naux + Q] = sum_{mu nu} W(mu, i) W(nu, j) B[mu nu][Q] for the r columns of W (nbf x r), from the tensor
+  /// the energy was built with; r^2 naux doubles. Needs the tensor in core (std::logic_error otherwise).
+  void fitted_pairs(const Matrix& W, std::vector<double>& b);
+
   /// For every target function mu, the B rows (mu nu) of a batch of shell pairs and their nu (both triangles).
   struct Rows {
     std::vector<std::size_t> ptr, row;

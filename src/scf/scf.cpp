@@ -976,10 +976,6 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
     unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");
   for (const Term& t : I.terms)
     if (t.strength != 0) unsupported("perturbations (fields, point charges, constraints) are not differentiated; set their strength to 0");
-  const double omega = I.fock->exchange_short() != 0 ? -I.fock->exchange_omega() : 0.0;
-  if (resolve_jk_method(I.basis, bool(I.aux), I.opt) == JKMethod::RI ||
-      (omega != 0 && resolve_jk_method(I.basis, bool(I.aux), I.opt, omega) == JKMethod::RI))
-    unsupported("density-fitted (RI) J/K gradients are not implemented; run without an auxiliary basis (JKMethod::Direct or Stored)");
   const TimerScope scope(I.timers);
   Timer tm("gradient");
   return scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);

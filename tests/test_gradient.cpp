@@ -52,11 +52,14 @@ struct Job {
   std::string basis;
   Options opt;
   bool ecp = false;
+  std::string aux;  // auxiliary basis of density fitting; empty: exact four-index integrals
 };
+const char* const kAux = "def2-universal-jkfit";
 
 SCF make(const Job& j) {
   SCF scf(j.mol, load_basis(j.mol, j.basis), j.opt);
   if (j.ecp) scf.set_ecp(load_ecp(j.mol, j.basis));
+  if (!j.aux.empty()) scf.set_aux_basis(load_basis(j.mol, j.aux));
   return scf;
 }
 
@@ -181,7 +184,167 @@ Matrix check_pyscf(const std::string& id, const Job& j, double tol, double tol_s
   return g;
 }
 
+// A density-fitted gradient: against finite differences of the density-fitted energy (the decisive check, it does not
+// depend on another program's fitting conventions), the sum of forces, and pyscf with the same auxiliary basis. With
+// `correction` the pyscf comparison is that of (density-fitted - exact) gradients on both sides, in which the error of
+// the DFT quadrature cancels. Returns max |fitted - exact| of DUSK.
+struct RIDev {
+  double fd = 0, pyscf = 0, sum = 0, exact = 0;
+};
+RIDev check_ri(const std::string& what, const std::string& id, const Job& ri, bool correction = true, bool fd = true) {
+  REQUIRE(!ri.aux.empty());
+  Job ex = ri;
+  ex.aux.clear();
+  const bool dft = ri.opt.method != "hf";
+  const std::string gr = dft ? "_gr1" : "";
+  const Matrix g = gradient(ri);
+  RIDev d;
+  d.sum = force_sum(g);
+  if (fd) d.fd = std::abs(fd_check(what, ri, g, 1));
+  const Matrix ge = gradient(ex);
+  for (std::size_t i = 0; i < g.a.size(); ++i) d.exact = std::max(d.exact, std::abs(g.a[i] - ge.a[i]));
+  if (!id.empty()) {  // an empty id: no pyscf reference
+    const std::vector<double>&pr = pyscf(id + "_ri" + gr), &pe = pyscf(id + gr);
+    for (std::size_t i = 0; i < g.a.size(); ++i)
+      d.pyscf = std::max(d.pyscf, std::abs(correction ? (g.a[i] - ge.a[i]) - (pr[i] - pe[i]) : g.a[i] - pr[i]));
+  }
+  MESSAGE(what, ": |analytic - finite difference| = ", d.fd, ", max |DUSK - pyscf| ", std::string(correction ? "(fitted - exact) " : ""),
+          "= ", d.pyscf, ", max |fitted - exact| = ", d.exact, " Eh/bohr, |sum of forces| = ", d.sum);
+  return d;
+}
+
 }  // namespace
+
+TEST_CASE("gradient: RI-J (water PBE) against finite differences and pyscf") {
+  // grid 1 for the finite difference: with the grid response the gradient is the derivative of the energy on any grid
+  const RIDev a = check_ri("water RI-J PBE/def2-SVP, grid 1", "water_svp_pbe", {water_d(), "def2-svp", gopt("pbe", false, 1), false, kAux});
+  CHECK(a.fd < 5e-8);
+  CHECK(a.pyscf < 2e-7);  // the cancellation of the quadrature error is less complete on grid 1 (measured 7e-9)
+  CHECK(a.sum < 1e-8);
+  CHECK(a.exact > 1e-7);  // the fitted gradient is not the exact one ...
+  CHECK(a.exact < 1e-3);  // ... but close
+}
+
+TEST_CASE("slow-gradient: RI-J against pyscf and finite differences (LDA, TPSS, H2S, UKS, ECP, tensor not in core)") {
+  struct C {
+    const char *what, *id;
+    Job j;
+  };
+  const std::vector<C> cases = {
+      {"water RI-J LDA", "water_svp_lda", {water_d(), "def2-svp", gopt("lda", false, 3), false, kAux}},
+      {"water RI-J PBE", "water_svp_pbe", {water_d(), "def2-svp", gopt("pbe", false, 3), false, kAux}},
+      {"water RI-J TPSS", "water_svp_tpss", {water_d(), "def2-svp", gopt("tpss", false, 3), false, kAux}},
+      {"H2S RI-J PBE", "h2s_svp_pbe", {h2s_d(), "def2-svp", gopt("pbe", false, 3), false, kAux}},
+      {"CH3 RI-J UKS PBE", "ch3_svp_pbe_uks", {ch3_d(), "def2-svp", gopt("pbe", true, 3), false, kAux}},
+      {"HI RI-J PBE with ECP", "hi_svp_pbe", {hi_d(), "def2-svp", gopt("pbe", false, 3), true, kAux}},
+  };
+  for (const C& c : cases) {
+    const RIDev d = check_ri(std::string(c.what) + "/def2-SVP, grid 3", c.id, c.j);
+    CHECK(d.fd < 5e-8);
+    CHECK(d.pyscf < 2e-8);
+    CHECK(d.sum < 1e-8);
+    CHECK(d.exact < 1e-3);
+  }
+  {  // the pyscf gradient itself, on the grid level the size of pyscf's
+    const Job j{water_d(), "def2-svp", gopt("pbe", false, 5), false, kAux};
+    const double dev = max_diff(gradient(j), pyscf("water_svp_pbe_ri_gr1"));
+    MESSAGE("water RI-J PBE/def2-SVP, grid 5: max |DUSK - pyscf| = ", dev);
+    CHECK(dev < 3e-6);
+  }
+  {  // a memory budget the fitted tensor does not fit: J comes from the fitter, the gradient is the same
+    Job j{water_d(), "def2-svp", gopt("pbe", false, 2), false, kAux};
+    const Matrix g = gradient(j);
+    j.opt.memory_mb = 0.2;
+    const Matrix gd = gradient(j);
+    const double dev = max_diff(gd, g.a);
+    MESSAGE("water RI-J PBE: max |gradient, tensor not in core - in core| = ", dev);
+    CHECK(dev < 1e-8);
+  }
+}
+
+TEST_CASE("gradient: RI-JK (water RHF, methyl UHF) against pyscf and finite differences") {
+  const Job w{water_d(), "def2-svp", gopt(), false, kAux};
+  const RIDev a = check_ri("water RI-JK RHF/def2-SVP", "water_svp_hf", w, false);
+  CHECK(a.fd < 5e-8);
+  CHECK(a.pyscf < 5e-8);
+  CHECK(a.sum < 1e-9);
+  CHECK(a.exact > 1e-7);
+  CHECK(a.exact < 1e-3);
+  CHECK(torque(w.mol, gradient(w)) < 1e-8);
+  const RIDev b = check_ri("CH3 RI-JK UHF/def2-SVP", "ch3_svp_uhf", {ch3_d(), "def2-svp", gopt("hf", true), false, kAux}, false, false);
+  CHECK(b.pyscf < 5e-8);
+  CHECK(b.sum < 1e-9);
+}
+
+TEST_CASE("slow-gradient: RI-JK against pyscf and finite differences (TZVP, H2S, UHF, ECP, B3LYP, UKS)") {
+  struct C {
+    const char *what, *id;
+    Job j;
+    bool correction;
+    double tol;
+  };
+  const std::vector<C> cases = {
+      {"water RI-JK RHF/def2-TZVP", "water_tzvp_hf", {water_d(), "def2-tzvp", gopt(), false, kAux}, false, 2e-8},
+      {"H2S RI-JK RHF/def2-SVP", "h2s_svp_hf", {h2s_d(), "def2-svp", gopt(), false, kAux}, false, 2e-8},
+      {"CH3 RI-JK UHF/def2-SVP", "ch3_svp_uhf", {ch3_d(), "def2-svp", gopt("hf", true), false, kAux}, false, 2e-8},
+      {"HI RI-JK RHF/def2-SVP with ECP", "hi_svp_hf", {hi_d(), "def2-svp", gopt(), true, kAux}, false, 2e-8},
+      {"water RI-JK B3LYP/def2-SVP, grid 3", "water_svp_b3lyp", {water_d(), "def2-svp", gopt("b3lyp", false, 3), false, kAux}, true, 2e-8},
+      {"CH3 RI-JK UKS B3LYP/def2-SVP, grid 3", "ch3_svp_b3lyp_uks", {ch3_d(), "def2-svp", gopt("b3lyp", true, 3), false, kAux}, true, 2e-8},
+  };
+  for (const C& c : cases) {
+    const RIDev d = check_ri(c.what, c.id, c.j, c.correction);
+    CHECK(d.fd < c.tol);
+    CHECK(d.pyscf < c.tol);
+    CHECK(d.sum < 1e-8);
+    CHECK(d.exact < 1e-3);
+  }
+  const Job w{water_d(), "def2-svp", gopt(), false, kAux};
+  const double cov = covariance_error(w, gradient(w));
+  MESSAGE("water RI-JK RHF/def2-SVP: max |g(QR + t) - Q g(R)| = ", cov);
+  CHECK(cov < 1e-8);
+}
+
+TEST_CASE("slow-gradient: range-separated RI-K (wB97X, HSE06) against finite differences and pyscf") {
+  // wB97X has full-range and short-range exchange. DUSK fits K(1/r) and K(erfc), pyscf K(1/r) and K(erf): two different
+  // approximations of the same exchange, so the programs differ by a fitting error; the finite difference decides
+  const RIDev w = check_ri("water RI-JK wB97X/def2-SVP, grid 3", "water_svp_wb97x", {water_d(), "def2-svp", gopt("wb97x", false, 3), false, kAux});
+  CHECK(w.fd < 2e-8);
+  CHECK(w.pyscf < 1e-5);
+  CHECK(w.sum < 1e-8);
+  CHECK(w.exact < 1e-3);
+  const RIDev u = check_ri("CH3 RI-JK UKS wB97X/def2-SVP, grid 3", "", {ch3_d(), "def2-svp", gopt("wb97x", true, 3), false, kAux});
+  CHECK(u.fd < 2e-8);
+  CHECK(u.sum < 1e-8);
+  CHECK(u.exact < 1e-3);
+  // HSE06 has short-range exchange only: pyscf fits it with erfc(omega r)/r in integrals and metric, as DUSK does.
+  // No finite-difference check: the HSE06 ENERGY is not smooth enough for one, with exact integrals already (water,
+  // analytic - finite difference 3.0e-6, -3.0e-6, 9.0e-6 at steps 0.01, 0.005, 0.0025: sign changes and growth with a
+  // smaller step are noise of about 1e-8 Eh in the energy, not an error of the gradient, which agrees with pyscf's)
+  for (bool uks : {false, true}) {
+    const std::string what = uks ? "CH3 UKS HSE06/def2-SVP" : "water HSE06/def2-SVP";
+    const std::string id = uks ? "ch3_svp_hse06_uks" : "water_svp_hse06";
+    const Job j{uks ? ch3_d() : water_d(), "def2-svp", gopt("hyb_gga_xc_hse06", uks, 3), false, kAux};
+    const RIDev d = check_ri(what + ", grid 3, RI-JK", id, j, true, false);
+    CHECK(d.pyscf < 2e-8);
+    CHECK(d.sum < 1e-8);
+    CHECK(d.exact < 1e-3);
+    Job e5 = j, r5 = j;
+    e5.aux.clear();
+    e5.opt.grid_level = r5.opt.grid_level = 5;
+    const double de = max_diff(gradient(e5), pyscf(id + "_gr1")), dr = max_diff(gradient(r5), pyscf(id + "_ri_gr1"));
+    MESSAGE(what, ", grid 5: max |DUSK - pyscf| with exact integrals ", de, ", density-fitted ", dr);
+    CHECK(de < 1e-6);
+    CHECK(dr < 1e-6);
+    if (!uks) {
+      Job ex = j;
+      ex.aux.clear();
+      const Matrix ge = gradient(ex);
+      const double f1 = fd_check(what + ", exact integrals, h = 0.01", ex, ge, 1, 1e-2), f2 = fd_check(what + ", exact integrals, h = 0.005", ex, ge, 1),
+                   f3 = fd_check(what + ", exact integrals, h = 0.0025", ex, ge, 1, 2.5e-3);
+      MESSAGE("water HSE06 with exact integrals: analytic - finite difference at h = 0.01, 0.005, 0.0025: ", f1, ", ", f2, ", ", f3);
+    }
+  }
+}
 
 TEST_CASE("gradient: RHF against pyscf (water, H2S with d functions, water def2-TZVP with f)") {
   const Matrix g = check_pyscf("water_svp_hf", {water_d(), "def2-svp", gopt()}, 2e-8, 1e-9);
@@ -247,11 +410,16 @@ TEST_CASE("gradient: unsupported combinations throw") {
     scf.options().grid_level = 2;  // an option the model was built for changed
     CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
   }
-  {  // density fitting
-    SCF scf(mol, load_basis(mol, "sto-3g"), gopt());
-    scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+  {  // density-fitted exchange with a memory budget the fitted tensor does not fit; fine with the tensor in memory
+    Options o = gopt();
+    o.memory_mb = 0.01;
+    SCF scf(mol, load_basis(mol, "sto-3g"), o);
+    scf.set_aux_basis(load_basis(mol, kAux));
     const Result r = scf.run();
     CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+    scf.options().memory_mb = 100;
+    const Result r1 = scf.run();
+    CHECK_NOTHROW(scf.gradient(r1));
   }
   {  // a perturbation with a strength; fine again at strength 0
     SCF scf(mol, load_basis(mol, "sto-3g"), gopt());

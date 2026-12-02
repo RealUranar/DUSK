@@ -50,6 +50,9 @@ class FockModel {
   double exchange_full() const { return ax_; }
   double exchange_short() const { return bx_; }
   double exchange_omega() const { return xc_ ? xc_->functional().omega : 0.0; }
+  /// The builders of J and K(1/r), and of K(erfc(omega r)/r) (null without short-range exchange)
+  JKBuilder* jk() { return jk_.get(); }
+  JKBuilder* jk_short() { return jk_sr_.get(); }
 
   int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
   int responses_df = 0;           ///< of responses, those with the density-fitting builders of Options::hessian_df

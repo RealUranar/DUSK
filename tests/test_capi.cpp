@@ -672,3 +672,58 @@ TEST_CASE("capi: output files and guess from: NULL path, no result, unwritable p
   // a handle that has run is a valid guess source for a run in the same basis
   CHECK(dusk_set_guess_from(g.p, h.p) == 0);
 }
+
+TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted PBE) and checks its arguments") {
+  const Molecule mol = make_mol({{8, {0, 0, 0.117790}}, {1, {0.05, 0.755453, -0.471161}}, {1, {0, -0.80, -0.45}}});
+  const char* const aux = "def2-universal-jkfit";
+  double g[9];
+  auto untouched = [&] { return std::all_of(g, g + 9, [](double x) { return x == 7.0; }); };
+  for (int ri = 0; ri < 2; ++ri) {
+    Handle h{create(mol, "def2-svp", ri ? aux : nullptr)};
+    REQUIRE(h.p);
+    dusk_options o = tight_c(false);
+    Options oc = tight();
+    if (ri) o.method = "pbe", o.grid_level = 1, oc.method = "pbe", oc.grid_level = 1;
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    std::fill(g, g + 9, 7.0);
+    CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_NO_RESULT);
+    REQUIRE(dusk_run(h.p, nullptr) == 0);
+    CHECK(dusk_nuclear_gradient(h.p, 1, g, 8) == DUSK_ERR_BUFFER_TOO_SMALL);
+    CHECK(dusk_nuclear_gradient(h.p, 1, nullptr, 9) == DUSK_ERR_BUFFER_TOO_SMALL);
+    CHECK(untouched());
+    SCF scf(mol, load_basis(mol, "def2-svp"), oc);
+    if (ri) scf.set_aux_basis(load_basis(mol, aux));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    for (int gr = 1; gr >= 0; --gr) {
+      REQUIRE(dusk_nuclear_gradient(h.p, gr, g, 9) == 0);
+      const double dev = max_diff(g, scf.gradient(r, gr != 0).a);
+      CAPTURE(ri);
+      CAPTURE(gr);
+      CHECK(dev < 1e-10);
+    }
+    CHECK(std::abs(g[1]) > 1e-3);  // a gradient, not zeros
+  }
+  std::fill(g, g + 9, 7.0);
+  CHECK(dusk_nuclear_gradient(nullptr, 1, g, 9) == DUSK_ERR_INVALID_ARGUMENT);
+  {  // a case SCF::gradient refuses: the reason comes back as the message
+    Handle h{create(water(), "sto-3g")};
+    REQUIRE(h.p);
+    const double field[3] = {0.0, 0.0, 0.01};
+    REQUIRE(dusk_add_electric_field(h.p, field, nullptr, 1.0) == 0);
+    REQUIRE(dusk_run(h.p, nullptr) == 0);
+    CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_FAILED);
+    CHECK(std::string(dusk_last_error()).find("perturbation") != std::string::npos);
+  }
+  {  // a run that did not converge
+    Handle h{create(water(), "sto-3g")};
+    REQUIRE(h.p);
+    dusk_options o = tight_c(false);
+    o.max_iterations = 1;
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    REQUIRE(dusk_run(h.p, nullptr) == DUSK_NOT_CONVERGED);
+    CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_FAILED);
+    CHECK(std::string(dusk_last_error()).find("converge") != std::string::npos);
+  }
+  CHECK(untouched());
+}

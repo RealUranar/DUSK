@@ -7,6 +7,10 @@ Comparable with DUSK because: the geometries below are the ones of the test file
 constant and given to pyscf in bohr); pyscf reads DUSK's own data/basis/*.gbs (def2 ECP on iodine: pyscf's built-in
 def2-svp ECP); functionals by the libxc names of src/dft/xc.cpp; DFT on an unpruned (150, 974) grid on every atom
 with small_rho_cutoff = 0. DFT cases come twice: grid_response False (_gr0, pyscf's default) and True (_gr1).
+Density fitting (ids with _ri): mf.density_fit with DUSK's data/basis/def2-universal-jkfit.gbs as the auxiliary basis for J
+and K, pyscf's gradient with the auxiliary-basis response (its default). pyscf fits a range-separated hybrid with both
+full-range and long-range exchange (wB97X) as K(1/r) and K(erf), DUSK as K(1/r) and K(erfc): those two agree to the
+fitting error only; a functional with short-range exchange alone (HSE06) is fitted with erfc by both.
 """
 import argparse
 import sys
@@ -38,6 +42,30 @@ CASES = [
     ("ch3_svp_b3lyp_uks", "ch3", "def2-svp", "b3lyp", True, 2),
     ("hi_svp_pbe", "hi", "def2-svp", "pbe", False, 1),
 ]
+AUX = "def2-universal-jkfit"
+RI_CASES = [  # the same, density-fitted
+    ("water_svp_lda_ri", "water", "def2-svp", "lda", False, 1),
+    ("water_svp_pbe_ri", "water", "def2-svp", "pbe", False, 1),
+    ("water_svp_tpss_ri", "water", "def2-svp", "tpss", False, 1),
+    ("h2s_svp_pbe_ri", "h2s", "def2-svp", "pbe", False, 1),
+    ("ch3_svp_pbe_uks_ri", "ch3", "def2-svp", "pbe", True, 2),
+    ("hi_svp_pbe_ri", "hi", "def2-svp", "pbe", False, 1),
+    ("water_svp_hf_ri", "water", "def2-svp", "hf", False, 1),
+    ("water_tzvp_hf_ri", "water", "def2-tzvp", "hf", False, 1),
+    ("h2s_svp_hf_ri", "h2s", "def2-svp", "hf", False, 1),
+    ("ch3_svp_uhf_ri", "ch3", "def2-svp", "hf", True, 2),
+    ("hi_svp_hf_ri", "hi", "def2-svp", "hf", False, 1),
+    ("water_svp_b3lyp_ri", "water", "def2-svp", "b3lyp", False, 1),
+    ("ch3_svp_b3lyp_uks_ri", "ch3", "def2-svp", "b3lyp", True, 2),
+    ("water_svp_wb97x_ri", "water", "def2-svp", "wb97x", False, 1),
+    ("water_svp_hse06_ri", "water", "def2-svp", "hyb_gga_xc_hse06", False, 1),
+    ("ch3_svp_hse06_uks_ri", "ch3", "def2-svp", "hyb_gga_xc_hse06", True, 2),
+]
+# exact-integral partners of density-fitted cases that CASES does not hold
+CASES += [
+    ("water_svp_hse06", "water", "def2-svp", "hyb_gga_xc_hse06", False, 1),
+    ("ch3_svp_hse06_uks", "ch3", "def2-svp", "hyb_gga_xc_hse06", True, 2),
+]
 
 
 def run(case, threads, grid=(150, 974)):
@@ -52,10 +80,13 @@ def run(case, threads, grid=(150, 974)):
         mf = (scf.UHF if uhf else scf.RHF)(mol)
     else:
         mf = (dft.UKS if uhf else dft.RKS)(mol)
-        mf.xc = XC[method].upper()
+        mf.xc = XC.get(method, method).upper()
         mf.grids.atom_grid, mf.grids.prune, mf.small_rho_cutoff = grid, None, 0
         if grid != (150, 974):
-            cid += "_g%dx%d" % grid
+            name_grid = "_g%dx%d" % grid
+            cid = cid[:-3] + name_grid + "_ri" if cid.endswith("_ri") else cid + name_grid
+    if cid.endswith("_ri"):
+        mf = mf.density_fit(auxbasis={s: gbs(AUX, s) for s in syms})
     mf.conv_tol, mf.conv_tol_grad, mf.direct_scf_tol, mf.max_cycle = 1e-12, 1e-9, 1e-14, 200
     mf.kernel()
     if not mf.converged:
@@ -75,6 +106,6 @@ if __name__ == "__main__":
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--grid", default="150,974", help="radial,angular points per atom (grid convergence study)")
     a = ap.parse_args()
-    for c in CASES:
+    for c in CASES + RI_CASES:
         if a.only in c[0]:
             run(c, a.threads, tuple(int(x) for x in a.grid.split(",")))

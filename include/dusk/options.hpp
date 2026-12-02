@@ -151,7 +151,9 @@ struct Options {
   /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
   int nl_grid_level = 0;
   /// The memory limit of this process (all threads), MB: stored integrals, the RI tensor and its per-thread buffers, the
-  /// XC AO cache. Nothing fails for lack of it: what does not fit is kept on disk (spill) or recomputed.
+  /// integral-direct J/K buffers, the XC AO cache. The SCF never fails for lack of it: what does not fit is kept on disk
+  /// (spill) or recomputed. Not yet covered: the RI gradient (throws when its tensor does not fit) and post-HF (ignores
+  /// the limit); docs/conventions.md, "Threads, memory and scratch".
   double memory_mb = 8000;
   /// Directory for scratch files (data that does not fit memory_mb, see spill); empty = the current working directory.
   /// Files are named dusk-<pid>-<n>.tmp and deleted when no longer needed. On a cluster, point it at node-local disk.

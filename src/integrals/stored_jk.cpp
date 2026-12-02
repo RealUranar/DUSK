@@ -72,28 +72,29 @@ StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::file
 
 StoredJK::~StoredJK() = default;
 
-SpilledJK::SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::unique_ptr<JKBuilder> direct)
-    : direct_(std::move(direct)), spill_(opt.spill), verbosity_(opt.verbosity) {
+SpilledJK::SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::size_t bytes,
+                     std::unique_ptr<JKBuilder> direct)
+    : direct_(std::move(direct)), meter_(opt.spill, opt.verbosity, "stored integrals") {
   const bite::ExecOptions e = exec(opt, omega);
-  const std::size_t need = bite::StoredJK::bytes_needed(basis, e);
-  const std::size_t buffer = std::max(bite::StoredJK::min_stream_buffer_bytes(basis, e), std::min(budget(opt) / 4 * 3, need));
+  const std::size_t buffer = std::max(bite::StoredJK::min_stream_buffer_bytes(basis, e), std::min(budget(opt) / 4 * 3, bytes));
   try {
     if (!opt.eri_file.empty() && omega == 0) {
-      file_ = opt.eri_file;
+      file_ = std::filesystem::path(std::u8string(opt.eri_file.begin(), opt.eri_file.end()));
       try {
         stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, false, omega);
       } catch (const std::runtime_error& err) {  // missing, stale or corrupt: bite says why
-        if (verbosity_ >= 1) std::printf("     %s; computing the integrals\n", err.what());
+        if (opt.verbosity >= 1) std::printf("     %s; computing the integrals\n", err.what());
+        require_free_space(file_.parent_path(), bytes);
         stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, true, omega);
       }
     } else {
-      scratch_ = std::make_unique<ScratchName>(opt.scratch_dir, need);
+      scratch_ = std::make_unique<ScratchName>(opt.scratch_dir, bytes);
       file_ = scratch_->path();
       stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, true, omega);
     }
-    if (verbosity_ >= 1)
+    if (opt.verbosity >= 1)
       std::printf("     stored integrals (%zu MB) exceed memory_mb: kept in %s, read back with a %zu MB buffer\n",
-                  need >> 20, file_.string().c_str(), buffer >> 20);
+                  bytes >> 20, file_.string().c_str(), buffer >> 20);
   } catch (const std::runtime_error& err) {
     drop(err.what());
   }
@@ -102,7 +103,7 @@ SpilledJK::SpilledJK(const bite::Basis& basis, const Options& opt, double omega,
 SpilledJK::~SpilledJK() = default;
 
 void SpilledJK::drop(const std::string& why) {
-  if (verbosity_ >= 1) std::printf("     stored integrals: integral-direct J/K from now on (%s)\n", why.c_str());
+  if (!why.empty()) meter_.drop(why);  // empty: the meter dropped itself and said why
   stored_.reset();
   scratch_.reset();  // removes a scratch file; Options::eri_file stays
 }
@@ -110,22 +111,20 @@ void SpilledJK::drop(const std::string& why) {
 void SpilledJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
   if (stored_) {
     try {
-      using clock = std::chrono::steady_clock;
-      const auto t0 = clock::now();
+      const auto t0 = std::chrono::steady_clock::now();
       {
         Timer tm("stored_eri_stream");
         stored_->build(D, J, K);
       }
-      if (spill_ != Spill::Auto || measured_) return;
-      // the first build also integral-direct, on the same densities: the comparison of like with like
-      measured_ = true;
-      const double ts = std::chrono::duration<double>(clock::now() - t0).count();
-      std::vector<Matrix> Jd, Kd;
-      const auto t1 = clock::now();
-      direct_->build(D, J ? &Jd : nullptr, K ? &Kd : nullptr);
-      const double td = std::chrono::duration<double>(clock::now() - t1).count();
-      if (!keep_on_disk(spill_, td, ts))
-        drop("a build from disk took " + std::to_string(ts) + " s, integral-direct " + std::to_string(td) + " s");
+      const double ts = seconds_since(t0);
+      if (meter_.mode() != Spill::Auto) return;
+      if (meter_.t_compute() == 0) {  // the first build also integral-direct, on the same densities: like with like
+        std::vector<Matrix> Jd, Kd;
+        const auto t1 = std::chrono::steady_clock::now();
+        direct_->build(D, J ? &Jd : nullptr, K ? &Kd : nullptr);
+        meter_.compute(seconds_since(t1));
+      }
+      if (!meter_.read(ts)) drop("");
       return;
     } catch (const std::runtime_error& err) {  // a read error: this build and the rest integral-direct
       drop(err.what());

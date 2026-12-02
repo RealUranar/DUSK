@@ -14,7 +14,6 @@ four-centre integrals (`SpilledJK` on bite's streaming StoredJK; DUSK moved to B
   index (vvvv per a, ovvv per i, (T) per i), the MP2 CPHF from AO J/K builds instead of the n^4 integrals. BITE has
   what it needs since f3438fc: `mo_eri` and `mo_eri_half` (half-transformed block per bra shell, one integral pass;
   BITE #36, evaluated and closed as DUSK #45 on 2026-12-03: 1.8e-15 against the dense coulomb_4c transform).
-- `bite::build_jk` (integral-direct) keeps its own 4 GiB default `ExecOptions::buffer_bytes`, not tied to `memory_mb`.
 - RI gradient: throws when its Y does not fit (`src/scf/gradient.cpp:44`); batch or spill it.
 - A same-sitting cluster A/B of `spill` Never vs Always on gly15 HF RI with a small `memory_mb` and `scratch_dir` on
   node-local `/scratch`, to see where the measured rule lands on a real disk.

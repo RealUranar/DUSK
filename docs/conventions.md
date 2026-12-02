@@ -230,13 +230,15 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
 | post-HF (MP2, MPn, CC, DF/local correlation) | not checked | runs over the limit (to be changed: disk, after BITE #36) |
 
+| integral-direct J/K (`bite::build_jk` buffers) | 3/4 | fewer buffers alive at once (same results) |
+
 NOT counted: Fock/density matrices, the DIIS history (diis_size x 3 x spins x nbf^2 doubles).
 
 `spill` decides what happens to data that does not fit but could be kept on disk, in `scratch_dir` (empty = the current working
 directory; on a cluster point it at node-local disk, e.g. `$TMP_JOBDIR`). Files are `dusk-<pid>-<n>.tmp`, deleted when the builder
 goes. `Auto` (default) writes the data once while computing it, times the computation, times each read pass, and keeps the file
-while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `src/core/scratch.hpp`); the first time it does not, the data
-is recomputed for the rest of the builder's life. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
+while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `SpillMeter` in `src/core/scratch.hpp`, re-checked after
+every read); the first time it does not, the data is recomputed for the rest of the builder's life. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
 benchmarks). Less than size + 10 % free, a directory that does not exist, or a failed write or read: recomputed, one line at
 verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs.
 Users: RI-K's B (written by the first build, timed against its own computation) and the stored four-centre integrals

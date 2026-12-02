@@ -46,11 +46,13 @@ std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double
 /// StoredJK reads them back on every build with a buffer of 3/4 of memory_mb (at least one shell-quartet block). The file
 /// is Options::eri_file when one is given (omega 0; opened if valid, else written; never removed), else a scratch file
 /// (removed with the builder). Under Spill::Auto the first build is done both ways on the same densities, streamed and by
-/// `direct`, and timed; the file is kept while keep_on_disk(t_direct, t_streamed) holds, else it is dropped for good.
-/// Creating, opening or reading the file fails (no room, no directory, I/O): `direct` from then on, one line at verbosity 1.
+/// `direct`, and timed (SpillMeter: compute = that direct build); every later streamed build is checked against it again,
+/// so a file that drops out of the page cache goes back to `direct` after one slow build (the check is lenient for
+/// incremental builds, whose direct cost would be lower). A drop is for good. Creating, opening or reading the file fails
+/// (no room, no directory, I/O): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
 class SpilledJK final : public JKBuilder {
  public:
-  SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::unique_ptr<JKBuilder> direct);
+  SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::size_t bytes, std::unique_ptr<JKBuilder> direct);
   ~SpilledJK() override;
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   /// The integrals are read from disk (not dropped); for tests.
@@ -64,9 +66,7 @@ class SpilledJK final : public JKBuilder {
   std::unique_ptr<ScratchName> scratch_;  ///< owns (removes) a scratch file; null for Options::eri_file
   std::unique_ptr<StoredJK> stored_;
   std::filesystem::path file_;
-  Spill spill_;
-  int verbosity_;
-  bool measured_ = false;
+  SpillMeter meter_;
 };
 
 /// Density-fitted J and K (Coulomb metric), (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q], B = (mu nu|P) M^-1/2.
@@ -158,14 +158,10 @@ class RIBuilder final : public JKBuilder {
   void load_batch(std::size_t i, double& read_seconds, std::size_t& read_batches);
   void drop_disk(const std::string& why);
   bool open_disk();  ///< creates the scratch file if wanted and not there yet; false (and dropped) if it cannot
-  bool disk_wanted() const { return spill_ != Spill::Never && !disk_dropped_; }
-  Spill spill_;
   std::string scratch_dir_;
-  int verbosity_;
+  SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
-  double t_compute_ = 0, t_read_ = 0;
-  bool disk_dropped_ = false;
 
  public:
   /// All batches of B are on disk (direct path only); for tests.

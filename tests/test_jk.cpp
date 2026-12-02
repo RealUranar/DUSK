@@ -1090,6 +1090,23 @@ TEST_CASE("jk: ScratchFile round trip, deleted with the object, no room and a mi
   CHECK_FALSE(keep_on_disk(Spill::Auto, 1.0, 0.9));
   CHECK_FALSE(keep_on_disk(Spill::Never, 1.0, 0.0));
   CHECK(keep_on_disk(Spill::Always, 1.0, 100.0));
+
+  // SpillMeter: re-checked on every read, a drop is for good
+  SpillMeter m(Spill::Auto, 0, "test data");
+  CHECK(m.wanted());
+  m.compute(1.0);
+  CHECK(m.read(0.5));
+  CHECK(m.read(0.7));
+  CHECK_FALSE(m.read(0.9));  // the cache stopped holding the file
+  CHECK(m.dropped());
+  CHECK_FALSE(m.wanted());
+  CHECK_FALSE(m.read(0.1));  // no way back
+  SpillMeter always(Spill::Always, 0, "test data");
+  always.compute(1.0);
+  CHECK(always.read(50.0));
+  always.drop("a read error");
+  CHECK_FALSE(always.wanted());
+  CHECK_FALSE(SpillMeter(Spill::Never, 0, "test data").wanted());
 }
 
 TEST_CASE("jk: RI B on disk gives the in-core K and energy; many passes stay RI; no disk falls back to recomputing") {
@@ -1186,7 +1203,7 @@ TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept 
   {
     Options a = small;
     a.spill = Spill::Always;
-    SpilledJK s(basis, a, 0.0, direct_jk());
+    SpilledJK s(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
     REQUIRE(s.on_disk());
     file = s.file();
     CHECK(std::filesystem::exists(file));
@@ -1200,31 +1217,31 @@ TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept 
   CHECK_FALSE(std::filesystem::exists(file));
 
   // Options::eri_file: written by the first builder, kept, opened (not recomputed) by the second
-  const auto eri = std::filesystem::temp_directory_path() / "dusk_spilled_eri.bin";
+  const ScratchName reserved(std::filesystem::temp_directory_path().string(), 0);  // a unique name, removed at the end
+  const std::filesystem::path eri = reserved.path();
   std::filesystem::remove(eri);
   {
     Options a = small;
     a.spill = Spill::Always;
     a.eri_file = eri.string();
     {
-      SpilledJK s(basis, a, 0.0, direct_jk());
+      SpilledJK s(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
       REQUIRE(s.on_disk());
       CHECK(s.file() == eri);
       CHECK(identical(build(s, D).K, ref.K));
     }
     REQUIRE(std::filesystem::exists(eri));
     const auto written = std::filesystem::last_write_time(eri);
-    SpilledJK again(basis, a, 0.0, direct_jk());
+    SpilledJK again(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
     REQUIRE(again.on_disk());
     CHECK(std::filesystem::last_write_time(eri) == written);
     CHECK(identical(build(again, D).J, ref.J));
   }
-  std::filesystem::remove(eri);
 
   // Auto: kept or dropped by the timing of the first build; the result is right either way
   {
     Options a = small;
-    SpilledJK s(basis, a, 0.0, direct_jk());
+    SpilledJK s(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
     const Built b1 = build(s, D), b2 = build(s, D);
     MESSAGE("spill Auto after one timed build: ", std::string(s.on_disk() ? "kept on disk" : "dropped, integral-direct"));
     CHECK(max_diff(b1.K, direct.K) < 1e-10);
@@ -1236,7 +1253,7 @@ TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept 
     Options a = small;
     a.spill = Spill::Always;
     a.scratch_dir = "no/such/directory/dusk";
-    SpilledJK s(basis, a, 0.0, direct_jk());
+    SpilledJK s(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
     CHECK_FALSE(s.on_disk());
     CHECK(s.file().empty());
     const Built b = build(s, D);

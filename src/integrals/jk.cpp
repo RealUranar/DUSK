@@ -18,6 +18,9 @@ bite::ExecOptions exec(const Options& opt) {
   bite::ExecOptions e;
   e.nthreads = opt.threads;
   e.screening.threshold = opt.integral_threshold;
+  // bite::build_jk's accumulation buffers within the J/K share of the limit (3/4, as RI and stored); at least one buffer
+  // is always allowed and the results do not depend on it
+  e.buffer_bytes = static_cast<std::size_t>(0.75 * opt.memory_mb * 1048576.0);
   return e;
 }
 
@@ -101,14 +104,16 @@ std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* 
                                        opt.ri_single_precision || std::getenv("DUSK_RI_SINGLE") != nullptr);
   // stored integrals over memory_mb (explicit Stored, or Auto without an auxiliary basis): on disk (SpilledJK) unless
   // spill is Never, then integral-direct; never an error
-  if ((m == JKMethod::Stored || (m == JKMethod::Direct && opt.jk == JKMethod::Auto)) &&
-      static_cast<double>(stored_jk_bytes(basis, opt, omega)) > opt.memory_mb * 1048576.0) {
-    if (opt.spill != Spill::Never)
-      return std::make_unique<SpilledJK>(basis, opt, omega, std::make_unique<DirectJK>(basis, opt, omega));
-    if (m == JKMethod::Stored && opt.verbosity >= 1)
-      std::printf("     stored integrals need %zu MB, memory_mb is %g, spill is Never: integral-direct J/K\n",
-                  stored_jk_bytes(basis, opt, omega) >> 20, opt.memory_mb);
-    return std::make_unique<DirectJK>(basis, opt, omega);
+  if (m == JKMethod::Stored || (m == JKMethod::Direct && opt.jk == JKMethod::Auto)) {
+    const std::size_t bytes = stored_jk_bytes(basis, opt, omega);
+    if (static_cast<double>(bytes) > opt.memory_mb * 1048576.0) {
+      if (opt.spill != Spill::Never)
+        return std::make_unique<SpilledJK>(basis, opt, omega, bytes, std::make_unique<DirectJK>(basis, opt, omega));
+      if (m == JKMethod::Stored && opt.verbosity >= 1)
+        std::printf("     stored integrals need %zu MB, memory_mb is %g, spill is Never: integral-direct J/K\n", bytes >> 20,
+                    opt.memory_mb);
+      return std::make_unique<DirectJK>(basis, opt, omega);
+    }
   }
   // shortcut: only the 1/r tensor goes to Options::eri_file; give the range-separated one a file of its own when needed
   if (m == JKMethod::Stored && !opt.eri_file.empty() && omega == 0) {

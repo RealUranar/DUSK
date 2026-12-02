@@ -182,6 +182,19 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   energy for an operator added after the SCF at fixed orbitals (`CCOptions::frozen_orbital_perturbation`): 3e-9
   a.u. (water, OH). NOT compared with a field through the SCF: that derivative contains orbital response, which
   this density does not have. Linux only (WSL, MKL); tests "cc: ccsdt-density ..." and "slow-cc: ccsdt-density ...".
+- Orbital-relaxed CCSD and CCSD(T) density (`CCOptions::relaxed_density` -> `CCResult::D_relaxed`, issue #3 follow-up,
+  2026-12-01; `src/post/cc_relaxed.cpp`, equations in its header comment). `cc()` hands over dL/df and, from one more
+  reverse pass with the integral leaves switched on, dL/d<pq||rs> (plus the hand-typed (T) integral derivatives in
+  `triples_energy`); `cc_relaxed.cpp` builds the orbital gradient with one gemm, fixes the core-active rotations (and
+  for (T) the occupied-occupied and virtual-virtual ones: canonical orbitals) directly, solves the Z-vector equations
+  (same CG as `mp2.cpp`, a copy) and back-transforms. RHF and UHF, with and without frozen core. Check: dipole against
+  central differences of the total energy with the field in the SCF (h = 4e-3 and 2e-3, Richardson): water RHF and OH
+  UHF, def2-SVP, 0 and 1 frozen: largest difference 2.0e-9 a.u. (CCSD and CCSD(T)); STO-3G cases 1.5e-10; HeH+ (full
+  CI) relaxed = unrelaxed to 7e-14. The finite-field numbers themselves agree with pyscf 2.15.1 finite-field CCSD and
+  CCSD(T) energies to 2e-10 a.u. (water, script not in the repository). CH3 only runs through (dipole zero by symmetry).
+  Not covered: `frozen_orbital_perturbation` together with it (refused), degenerate orbitals with a non-stationary
+  (T) energy (refused), the C interface and the input readers (no key), any speed or memory work (two more dense
+  (2 nmo)^4 arrays). Tests "cc: relaxed-density ..." and "slow-cc: relaxed-density ...". Linux only (WSL, MKL).
 - `src/post/mo_integrals.*`: AO to MO transformation of BITE's `coulomb_4c`, all nmo^4 in memory.
 - Speed (issue #12, 2026-12-01; WSL, 2 threads at low priority, median of 5 alternating runs, min-max in brackets;
   CCSD + (T) + Lambda + density, no frozen core; program `bench/bench_post.cpp` = `dusk_post`):

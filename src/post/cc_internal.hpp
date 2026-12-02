@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "dusk/cc.hpp"
+#include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
 
 namespace dusk {
@@ -33,13 +34,17 @@ struct SOIntegrals {
   std::size_t no = 0, nv = 0;
   tn::Tensor oovv, ooov, ovvv, vovv, vvvv, ovvo, oovo, ovov, vvvo, ovoo, oooo;
 };
-SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who);
+/// With `keep_mo`: the all-MO integrals the blocks were built from are moved there (the relaxed density needs them).
+SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who, MOIntegrals* keep_mo = nullptr);
 
 /// Derivatives of the (T) energy: with respect to the amplitudes (every element taken as independent, as the tape
 /// does), to f_ia and to the diagonal Fock elements of the denominator.
 struct TriplesGrad {
   tn::Tensor t1, t2, fov;
   std::vector<double> eo, ev;
+  // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks
+  bool ints = false;
+  tn::Tensor gvovv, govoo, goovv;
 };
 /// (T) energy of canonical spin orbitals (formulae in cc.cpp). With `t3`: the connected triples t_ijk^abc of every
 /// i<j<k (in that loop order), each over all abc.

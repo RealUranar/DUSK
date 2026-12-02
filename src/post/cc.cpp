@@ -20,6 +20,7 @@
 
 #include "core/linalg.hpp"
 #include "post/cc_internal.hpp"
+#include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
 
@@ -150,6 +151,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   if (grad) {
     grad->t1 = tn::make(t1.dim), grad->t2 = tn::make(t2.dim), grad->fov = tn::make(t1.dim);
     grad->eo.assign(o, 0.0), grad->ev.assign(v, 0.0);
+    if (grad->ints) grad->gvovv = tn::make(gvovv.dim), grad->govoo = tn::make(govoo.dim), grad->goovv = tn::make(goovv.dim);
   }
   // P(a/bc) h = h(abc) - h(bac) - h(cba), added into `out` with weight w
   auto pabc = [&](const Vec& h, Vec& out, double w) {
@@ -221,12 +223,24 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
             grad->t1.d[x * v + a] += w * s1;
             grad->fov.d[x * v + a] += w * sf;
           }
+          if (grad->ints) {  // the same terms differentiated with respect to <ex||bc>, <ma||yz> and <yz||bc>
+            Matrix Tyz(v, v);
+            std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
+            const Matrix A2 = la::gemm(Tyz, true, Xm, false);    // [e][bc]: sum_a t_yz^ae X_abc
+            const Matrix B2 = la::gemm(Ti[x], false, Xm, true);  // [m][a]: sum_bc t_xm^bc X_abc
+            for (std::size_t e2 = 0; e2 < v; ++e2)
+              for (std::size_t bc = 0; bc < vv; ++bc) grad->gvovv.d[(e2 * o + x) * vv + bc] += w * A2(e2, bc);
+            for (std::size_t m = 0; m < o; ++m)
+              for (std::size_t a = 0; a < v; ++a) grad->govoo.d[((m * v + a) * o + y) * o + z] -= w * B2(m, a);
+            for (std::size_t a = 0; a < v; ++a)
+              for (std::size_t bc = 0; bc < vv; ++bc) grad->goovv.d[(y * o + z) * vv + bc] += w * Ym(a, bc) * t1.d[x * v + a];
+          }
         }
       }
   return e / 6.0;
 }
 
-SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who) {
+SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who, MOIntegrals* keep_mo) {
   if (scf.options().method != "hf") throw std::invalid_argument(std::string(who) + ": the reference must be Hartree-Fock");
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument(std::string(who) + ": the reference must use exact integrals, not RI");
   if (w.restricted_open) throw std::invalid_argument(std::string(who) + ": restricted open-shell references are not supported");
@@ -244,7 +258,7 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
   if (no == 0 || nv == 0) throw std::invalid_argument(std::string(who) + ": no correlated electrons or no virtual orbitals");
 
   // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
-  const MOIntegrals mo = mo_integrals(scf.basis(), w);
+  MOIntegrals mo = mo_integrals(scf.basis(), w);
   Vec G(nso * nso * nso * nso);
   for (std::size_t p = 0; p < nso; ++p)
     for (std::size_t q = 0; q < nso; ++q)
@@ -272,6 +286,7 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
   r.oovv = block("oovv"), r.ooov = block("ooov"), r.ovvv = block("ovvv"), r.vovv = block("vovv"), r.vvvv = block("vvvv");
   r.ovvo = block("ovvo"), r.oovo = block("oovo"), r.ovov = block("ovov"), r.vvvo = block("vvvo"), r.ovoo = block("ovoo");
   r.oooo = block("oooo");
+  if (keep_mo) *keep_mo = std::move(mo);
   return r;
 }
 
@@ -292,6 +307,9 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("cc: bad number of frozen core orbitals");
   if (opt.triples_density && !(opt.triples && opt.density))
     throw std::invalid_argument("cc: triples_density needs triples and density");
+  if (opt.relaxed_density && !opt.density) throw std::invalid_argument("cc: relaxed_density needs density");
+  if (opt.relaxed_density && opt.frozen_orbital_perturbation)
+    throw std::invalid_argument("cc: relaxed_density cannot be combined with frozen_orbital_perturbation");
   // V in the MO basis of each spin; the orbitals are not relaxed
   std::array<Matrix, 2> vmo;
   if (const Matrix* V = opt.frozen_orbital_perturbation) {
@@ -307,13 +325,14 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     }
   }
 
-  // the closed-shell and the spin-blocked paths have no (T) density and no frozen-orbital perturbation: such jobs take
-  // the spin orbitals
-  if (opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation)
+  // the closed-shell and the spin-blocked paths have no (T) density, no frozen-orbital perturbation and no relaxed
+  // density: such jobs take the spin orbitals
+  if (opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation && !opt.relaxed_density)
     return w.unrestricted ? cc_spin_blocked(scf, hf, opt) : cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
   std::optional<Timer> tm_integrals(std::in_place, "cc_integrals");  // the stage names of cc_rhf.cpp and cc_uhf.cpp
-  ccdetail::SOIntegrals ints = ccdetail::so_integrals(scf, w, nfc, "cc");
+  MOIntegrals mo;  // kept for the relaxed density only
+  ccdetail::SOIntegrals ints = ccdetail::so_integrals(scf, w, nfc, "cc", opt.relaxed_density ? &mo : nullptr);
   const int nocc[2] = {w.nalpha, w.nbeta};
   const auto& so = ints.so;
   const std::size_t no = ints.no, nv = ints.nv, nso = no + nv;
@@ -396,6 +415,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   res.e_total = res.e_ccsd;
 
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
+  tg.ints = opt.relaxed_density;
   if (opt.triples) {
     Timer tm("cc_triples");
     Vec eo(no), ev(nv);
@@ -473,6 +493,24 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
         if (so[p].spin == s && so[q].spin == s) M(so[p].mo, so[q].mo) += 0.5 * (gam(p, q) + gam(q, p));
     const Matrix& C = w.C[w.unrestricted ? s : 0];
     res.D[s] = la::gemm(la::gemm(C, false, M, false), false, C, true);
+  }
+
+  // ---- orbital-relaxed density (cc_relaxed.cpp): needs dL/d<pq||rs>, one more reverse pass with the integral leaves on ----
+  if (opt.relaxed_density) {
+    const std::pair<const char*, int> blocks[] = {{"oovv", c.oovv}, {"ooov", c.ooov}, {"ovvv", c.ovvv}, {"vovv", c.vovv},
+                                                  {"vvvv", c.vvvv}, {"ovvo", c.ovvo}, {"oovo", c.oovo}, {"ovov", c.ovov},
+                                                  {"vvvo", c.vvvo}, {"ovoo", c.ovoo}, {"oooo", c.oooo}};
+    for (const auto& [types, var] : blocks) T.nograd[var] = 0;
+    T.backward(L);
+    ccrelax::Input in;
+    in.w = &w, in.mo = &mo, in.nfc = nfc, in.no = no, in.gam = &gam;
+    for (const auto& p : so) in.spin.push_back(p.spin), in.orb.push_back(p.mo);
+    for (const auto& [types, var] : blocks) in.gamma2.push_back({types, &T.g[var]});
+    if (opt.triples_density) {
+      in.gamma2.push_back({"vovv", &tg.gvovv}), in.gamma2.push_back({"ovoo", &tg.govoo}), in.gamma2.push_back({"oovv", &tg.goovv});
+      in.canonical = true;
+    }
+    res.D_relaxed = ccrelax::relaxed_density(in);
   }
   return res;
 }

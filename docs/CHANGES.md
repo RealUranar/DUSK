@@ -13,6 +13,10 @@ covers it. Commits and branches in brackets.
   [issue #12, branch issue-12-uhf-blocks]. A UHF job with `triples_density` or `frozen_orbital_perturbation` still
   runs the spin-orbital path (test "cc: a UHF job with triples_density or frozen_orbital_perturbation is not run on
   the spin-blocked path").
+- New: orbital-relaxed CCSD and CCSD(T) one-particle density, `CCOptions::relaxed_density` -> `CCResult::D_relaxed`
+  (issue #3). Its dipole is the finite-field derivative of the CCSD / CCSD(T) energy (2e-9 a.u., water RHF and OH UHF,
+  with and without frozen core). Nothing changes without the option. Tests "cc: relaxed-density ..." and
+  "slow-cc: relaxed-density ..." [issue-3-relaxed-density].
 - MP3, MP4(SDQ) and MP4 (issue #4, branch `issue-4-mpn`): `dusk::mpn` (`include/dusk/mpn.hpp`) gives the energies and
   the unrelaxed one-particle density as ORCA's AutoCI defines it (what NoSpherA2 reads for `mp3`, `mp4(sdq)`, `mp4`),
   RHF and UHF, with frozen core. Test "mpn: ..." against `tests/ref/orca_mpn.json` (ORCA 6.1.1, water RHF with and without

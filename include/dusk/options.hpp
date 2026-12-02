@@ -23,7 +23,9 @@ enum class SecondOrder {
 
 /// All five must hold for convergence (the criteria of NoSpherA2's SCF_solver).
 struct Convergence {
-  double energy = 1e-7;       ///< |E_n - E_n-1|, hartree
+  /// |E_n - E_n-1|, hartree. A value below the resolution of the energy (1000 x machine epsilon x |E|) is met at that
+  /// resolution once the other four hold: Result::energy_resolution_limited
+  double energy = 1e-7;
   double commutator = 1e-6;   ///< max |FDS - SDF| in the orthogonal basis (DIIS error)
   double gradient = 7e-5;     ///< max occupied-virtual Fock element
   double density_rms = 1e-6;  ///< RMS change of the density matrix

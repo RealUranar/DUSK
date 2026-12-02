@@ -4,6 +4,23 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, not merged, not pushed)
+
+`bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the
+resolution of E. Reproduced with bench_post's options (2 threads, WSL, BITE main e74ca0e): commutator 1e-10 at it 21,
+1e-13 from it 36 (second order from 35), but |dE| scattered between 2e-13 and 2.0e-11 Eh until iteration 83, where it
+was 0.0 by chance; on the cluster (23 threads) not within 100. No oscillation, no guess / DIIS / level-shift problem;
+the UHF singlet of the same run converged by the same chance. pyscf 2.15.1 RHF same geometry: -321.566884417453 Eh
+(conv_tol 1e-12, 15 cycles; default 1e-9: 11 cycles).
+Decision (mine, nobody to ask): not a looser threshold in bench_post but a rule in the SCF: when the energy threshold is
+below 1000 x machine epsilon x |E| (measured scatter: up to 280 of these units), |dE| at or below that resolution counts
+as met, only once the commutator, gradient and both density criteria hold (they are never relaxed). Not silent:
+`Result::energy_resolution_limited` and a verbosity-1 note. Alanine RHF now 24 iterations, 1.2e-11 Eh from pyscf;
+bench_post energies within 6.5e-12 Eh of the old rule (water SVP/TZVP RHF, TZVP UHF triplet, alanine RHF/UHF).
+Also probably this: `bench/bench_local.cpp` says "the tests' tighter setting did not converge for C6H14" (energy 1e-13):
+not rerun. Not done: the UHF CCSD(T) timeout of the same benchmark (separate), C API (`dusk.h`) does not expose the
+new flag, Windows/macOS not built.
+
 ## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
 
 `main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,

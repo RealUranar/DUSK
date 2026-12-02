@@ -91,6 +91,11 @@ struct Result {
   double smallest_overlap_eigenvalue = 0.0;
   bool near_linear_dependence = false;
   Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
+  /// The run converged with |dE| >= Convergence::energy: that threshold is below the resolution of the total energy
+  /// (1000 x machine epsilon x |E|, 7.1e-11 Eh for |E| = 321.6 Eh), where |dE| scatters from rounding alone once the
+  /// density is converged (#38). Then the energy criterion counts as met when |dE| is at most that resolution and the
+  /// other four criteria are met (they are never relaxed); printed at verbosity >= 1. false for every other run.
+  bool energy_resolution_limited = false;
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;
   int stability_follows = 0;     ///< saddle points followed downhill (Options::stability_check)

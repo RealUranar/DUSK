@@ -282,6 +282,9 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
 
 ## Local correlation (issue #10, branch `issue-10-local-cc`, stages 1-5 done)
 
+On 2026-12-02 (branch `issue-10-local-cc-main` = that work merged with `main`): the Foster-Boys saddle point on OH
+fixed and the CCSD density truncation error analysed (inherent; experimental singles correction), both under stage 5.
+
 Scheme: the issue asks for "local (cluster-in-molecule) CCSD", so the route is cluster-in-molecule (CIM) with local
 natural orbitals (LNO), not DLPNO: Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002); Li, Piecuch, Gour, Li, J. Chem.
 Phys. 131, 114109 (2009); Rolik, Kallay, J. Chem. Phys. 135, 104111 (2011). Its advantage here: every cluster is an
@@ -486,9 +489,46 @@ densities with the HF part):
   Plainly: the CCSD occupied-virtual block (t1 and Lambda1 terms) converges far more slowly with the LNO threshold than
   the oo / vv blocks: the LNOs come from the MP2 pair density, which knows nothing about singles. The CCSD dipole is off
   by 1e-3 au at lno 1e-6, worse than the MP2 one; the dipole error is not monotonic in the threshold (1e-5 is closer
-  than 1e-6 on the dimer, by cancellation). Not done: an LNO space augmented for singles (e.g. natural orbitals of a
-  t1-like quantity), a (T) density, densities with `aux_basis` (refused: no canonical fitted density to anchor it),
-  open-shell densities (refused).
+  than 1e-6 on the dimer, by cancellation). Not done: a (T) density, densities with `aux_basis` (refused: no canonical
+  fitted density to anchor it), open-shell densities (refused).
+- Bug or truncation? (2026-12-02, branch `issue-10-local-cc-main`; water dimer def2-SVP, fc 2, Pipek-Mezey, no pair
+  / domain truncation; errors = local minus canonical `dusk::mp2` / `dusk::cc`; "ov" etc. = largest alpha-density
+  error in canonical MOs). Decision: INHERENT TRUNCATION ERROR, not a bug. Evidence:
+
+  | lno | LNOs | E MP2 err (Eh) | E CCSD err (Eh) | MP2 dipole err (au) | CCSD dipole err (au) | CCSD oo / ov / vv |
+  |---|---|---|---|---|---|---|
+  | 1e-4 | 12.25 | 7.9e-3 | 7.5e-3 | 4.8e-4 | 4.1e-3 | 4.3e-4 / 3.9e-3 / 2.4e-4 |
+  | 1e-5 | 19.0 | 9.8e-4 | 8.9e-4 | 4.7e-5 | 1.5e-3 | 8.7e-5 / 1.7e-3 / 5.7e-5 |
+  | 1e-6 | 26.5 | 9.3e-5 | 7.2e-5 | 7.8e-6 | 1.1e-3 | 2.3e-5 / 7.5e-4 / 1.5e-5 |
+  | 1e-7 | 32.4 | 5.5e-6 | -5.2e-7 | 7.8e-7 | 1.6e-4 | 4.4e-6 / 2.9e-4 / 5.9e-6 |
+  | 1e-8 | 36.25 | 4.3e-7 | -6.6e-7 | 2.5e-7 | 2.0e-5 | 1.1e-6 / 2.9e-5 / 8.0e-7 |
+
+  (1) The error is exactly zero without truncation (6.7e-16) and falls monotonically to zero with the threshold; the
+  oo / vv blocks of the CCSD density track the MP2 ones. (2) The unrelaxed MP2 density has no ov block at all, so "MP2
+  7.8e-6 au" is no like-for-like comparison: the ov block is what only CCSD has. (3) Split of the ov error at lno 1e-6
+  by Lagrangian term (each term's local sum minus its own untruncated sum; the partition is linear, so the terms add):
+  t1 term of E 4.2e-4 (dipole 4.1e-4), Lambda1 terms 3.4e-4 (7.0e-4), Lambda2 terms 7.3e-6 (4.5e-5): the singles,
+  not the doubles, and no term is doubly counted (each sums to its canonical value untruncated). (4) Adding the exact
+  canonical CCSD t1 direction of orbital i to its LNOs leaves the ov error at 3.9e-4 (dipole 9.8e-4): it is not the span
+  of t1_i but its value - t1_i in the cluster depends on the singles of the other orbitals and on pairs kl without i
+  (hole term of the T1 equation, singles-singles coupling), which the LNOs of i describe poorly. The energy needs only
+  the pairs ij, hence its fast convergence.
+  Remedies tried (dipole error at lno 1e-6 unless stated; the reference is 1.13e-3 au):
+  (a) LNOs of i plus the second-order singles direction of i: 9.3e-4, but worse at 1e-5 (2.0e-3) and 1e-7 (2.1e-4); not
+  kept. (b) Plus the singles directions of all cluster orbitals: 2.3e-4 at 33.75 LNOs, no better than plain lno 1e-7 at
+  the same size (32.4 LNOs, 1.6e-4); not kept. (c) Second-order singles correction (t1(2) whole molecule minus
+  cluster, factor 2): 1.08e-3; not kept. (d) Kept, opt-in (`LocalCorrelationOptions::density_singles_correction` ->
+  `D_ccsd_corrected`): the same with model singles that include the linear singles coupling (T1 equation with T2 =
+  MP2, terms linear in T1; `model_singles` in `src/post/local_corr.cpp`), factor 2 (t1 + Lambda1 at second order;
+  factor 1 gave 7.0e-4). Results (dipole / ov, D_ccsd -> D_ccsd_corrected): dimer lno 1e-6 1.13e-3 -> 2.8e-4 / 7.5e-4 ->
+  1.4e-4 (same with pair 1e-5 and domain 1e-3); 1e-7 1.55e-4 -> 4.2e-5 / 2.9e-4 -> 5.1e-5; but dimer 1e-5 / 1e-4 /
+  1e-2 6.8e-4 -> 9.5e-4 (ov 1.7e-3 -> 7.5e-4) and water (fc 1) lno 1e-5 2.0e-4 -> 1.2e-3 (max AO element 5.6e-4 ->
+  1.8e-3), water lno 1e-4 8.9e-3 -> 4.6e-3. So: 4 times better at the tight settings, worse at some loose ones;
+  experimental, off by default, `D_ccsd` unchanged. Untruncated it equals the canonical density (7.5e-15 water, 2.5e-14
+  dimer). The truncation error even with it stays 35-55 times the MP2 dipole error at the same threshold. Pinned in
+  "slow-local: unrelaxed local densities, water dimer": D_ccsd dipole < 1.25e-3 (lno 1e-6) and < 1.7e-4 (1e-7),
+  D_ccsd_corrected < 3.0e-4 and < 4.6e-5 (measured 1.13e-3, 1.55e-4, 2.76e-4, 4.19e-5). The practical advice for
+  densities stays: a tighter lno_threshold (1e-7 or below) than for energies.
 
 (b) Open shell (`LocalCorrelationOptions::open_shell`, `LocalizeOptions::spin`; results `lmo_spin`, `orbitals_beta`):
 - Decision: opt-in flags instead of accepting UHF automatically, because the existing test "local: unsupported

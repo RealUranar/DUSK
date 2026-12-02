@@ -106,6 +106,9 @@ struct LocalCorrelationOptions {
   /// localised orbital (docs/HANDOVER.md, "Local correlation", stage 5); without truncation the sum is the canonical
   /// unrelaxed density of dusk::mp2 / dusk::cc.
   bool density = false;
+  /// With density and ccsd: also LocalCorrelationResult::D_ccsd_corrected (experimental singles correction of the
+  /// occupied-virtual block, see there). Costs the o v^3 integrals (ia|bc) of the whole molecule. Ignored otherwise.
+  bool density_singles_correction = false;
   /// Accept an unrestricted (UHF) reference (stage 5b): alpha and beta occupied orbitals localised separately, one
   /// cluster per localised spin orbital, spin-orbital MP2 / CCSD / (T) in it. false (default): a UHF reference throws as
   /// before. With aux_basis every integral is fitted (no local fitting domains: open shell has no domains); zero
@@ -142,6 +145,14 @@ struct LocalCorrelationResult {
   /// Only with LocalCorrelationOptions::density: AO spin densities (index 0 alpha, 1 beta, equal here) of HF plus the
   /// summed cluster shares of the unrelaxed MP2 / CCSD correlation density; D_ccsd empty without ccsd.
   std::array<Matrix, 2> D_mp2, D_ccsd;
+  /// Only with LocalCorrelationOptions::density_singles_correction: D_ccsd plus a correction of its occupied-virtual
+  /// block for the truncated cluster spaces, in the spirit of e_ccsd_corrected: 2 sym(|i> s_i) with s_i the model singles
+  /// of the whole molecule (CCSD T1 equation with T2 = MP2 amplitudes, only the terms linear in T1; src/post/local_corr.cpp)
+  /// minus the same model singles of i's cluster, first occupied index turned to i. Equal to D_ccsd without truncation.
+  /// EXPERIMENTAL, not uniformly better (def2-SVP, dipole error against canonical CCSD in au, D_ccsd -> this): water
+  /// dimer lno 1e-6 1.13e-3 -> 2.8e-4, 1e-7 1.55e-4 -> 4.2e-5, but lno/pair/domain 1e-5/1e-4/1e-2 6.8e-4 -> 9.5e-4 and
+  /// water lno 1e-5 2.0e-4 -> 1.2e-3 (docs/HANDOVER.md, "Local correlation", stage 5a).
+  std::array<Matrix, 2> D_ccsd_corrected;
   /// Open shell (LocalCorrelationOptions::open_shell with a UHF reference): the per-orbital vectors above and
   /// pair_energies run over the localised active spin orbitals, alpha first, then beta; lmo_spin gives the spin of
   /// each (empty for a closed-shell reference). `orbitals` then holds the alpha ones, orbitals_beta the beta ones;

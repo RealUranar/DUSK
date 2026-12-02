@@ -388,32 +388,39 @@ TEST_CASE("local: unrelaxed local MP2 and CCSD densities without truncation equa
   const Matrix& S = scf.overlap();
   for (double dom : {0.0, 1e-30}) {
     const LocalCorrelationResult r = local_correlation(
-        scf, hf, {.frozen_core = 1, .lno_threshold = 0, .domain_threshold = dom, .ccsd = true, .density = true, .conv_residual = 1e-11,
-                  .conv_energy = 1e-13});
-    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D);
+        scf, hf, {.frozen_core = 1, .lno_threshold = 0, .domain_threshold = dom, .ccsd = true, .density = true, .density_singles_correction = true,
+                  .conv_residual = 1e-11, .conv_energy = 1e-13});
+    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D), dcc = max_dev(r.D_ccsd_corrected, c.D);
     const double mum = dipole_dev(dipole_of(mol, basis, r.D_mp2), mu_mp2), muc = dipole_dev(dipole_of(mol, basis, r.D_ccsd), mu_cc);
-    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10;
+    const double mucc = dipole_dev(dipole_of(mol, basis, r.D_ccsd_corrected), mu_cc);
+    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10, ncc = electrons(r.D_ccsd_corrected, S) - 10;
     std::printf("local PRINT density anchor water domain %.0e: MP2 max element %.2e, dipole %.2e, electrons %.2e; CCSD max element %.2e, "
-                "dipole %.2e, electrons %.2e (canonical dipole z MP2 %.8f, CCSD %.8f)\n",
-                dom, dm, mum, nm, dc, muc, nc, mu_mp2[2], mu_cc[2]);
+                "dipole %.2e, electrons %.2e; singles-corrected CCSD %.2e, %.2e, %.2e (canonical dipole z MP2 %.8f, CCSD %.8f)\n",
+                dom, dm, mum, nm, dc, muc, nc, dcc, mucc, ncc, mu_mp2[2], mu_cc[2]);
     CHECK(dm < kDensityTol);
     CHECK(dc < kDensityTol);
+    CHECK(dcc < kDensityTol);
     CHECK(mum < kDipoleTol);
     CHECK(muc < kDipoleTol);
+    CHECK(mucc < kDipoleTol);
     CHECK(std::abs(nm) < kCountTol);
     CHECK(std::abs(nc) < kCountTol);
+    CHECK(std::abs(ncc) < kCountTol);
   }
   // truncated (printed; the electron count is exact by construction: every cluster share is traceless)
   for (double lno : {1e-4, 1e-5}) {
     const LocalCorrelationResult r = local_correlation(
-        scf, hf, {.frozen_core = 1, .lno_threshold = lno, .ccsd = true, .density = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
-    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10;
+        scf, hf, {.frozen_core = 1, .lno_threshold = lno, .ccsd = true, .density = true, .density_singles_correction = true,
+                  .conv_residual = 1e-11, .conv_energy = 1e-13});
+    const double nm = electrons(r.D_mp2, S) - 10, nc = electrons(r.D_ccsd, S) - 10, ncc = electrons(r.D_ccsd_corrected, S) - 10;
     std::printf("local PRINT density water lno %.0e: MP2 max element %.2e, dipole z err %.2e; CCSD max element %.2e, dipole z err %.2e; "
-                "electrons %.1e / %.1e\n",
+                "singles-corrected CCSD %.2e, %.2e; electrons %.1e / %.1e / %.1e\n",
                 lno, max_dev(r.D_mp2, m.D_unrelaxed), dipole_of(mol, basis, r.D_mp2)[2] - mu_mp2[2], max_dev(r.D_ccsd, c.D),
-                dipole_of(mol, basis, r.D_ccsd)[2] - mu_cc[2], nm, nc);
+                dipole_of(mol, basis, r.D_ccsd)[2] - mu_cc[2], max_dev(r.D_ccsd_corrected, c.D),
+                dipole_of(mol, basis, r.D_ccsd_corrected)[2] - mu_cc[2], nm, nc, ncc);
     CHECK(std::abs(nm) < kCountTol);
     CHECK(std::abs(nc) < kCountTol);
+    CHECK(std::abs(ncc) < kCountTol);
   }
   const bite::Basis aux = load_basis(mol, "def2-svp-rifit");
   CHECK_THROWS_AS(local_correlation(scf, hf, {.frozen_core = 1, .aux_basis = &aux, .density = true}), std::invalid_argument);
@@ -654,27 +661,45 @@ TEST_CASE("slow-local: unrelaxed local densities, water dimer") {
     double lno, pair, domain;
   };
   for (const Setting s : {Setting{0, 0, 0}, Setting{0, 1e-30, 1e-30}, Setting{1e-6, 0, 0}, Setting{1e-6, 1e-5, 0}, Setting{1e-6, 1e-5, 1e-3},
-                          Setting{1e-5, 1e-4, 1e-2}}) {
+                          Setting{1e-5, 1e-4, 1e-2}, Setting{1e-7, 0, 0}}) {
     const LocalCorrelationResult r = local_correlation(
         scf, hf, {.frozen_core = 2, .lno_threshold = s.lno, .pair_threshold = s.pair, .domain_threshold = s.domain, .ccsd = true,
-                  .density = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
-    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D);
-    const auto mm = dipole_of(mol, basis, r.D_mp2), mc = dipole_of(mol, basis, r.D_ccsd);
-    const double nm = electrons(r.D_mp2, S) - 20, nc = electrons(r.D_ccsd, S) - 20;
+                  .density = true, .density_singles_correction = true, .conv_residual = 1e-11, .conv_energy = 1e-13});
+    const double dm = max_dev(r.D_mp2, m.D_unrelaxed), dc = max_dev(r.D_ccsd, c.D), dcc = max_dev(r.D_ccsd_corrected, c.D);
+    const auto mm = dipole_of(mol, basis, r.D_mp2), mc = dipole_of(mol, basis, r.D_ccsd), mcc = dipole_of(mol, basis, r.D_ccsd_corrected);
+    const double nm = electrons(r.D_mp2, S) - 20, nc = electrons(r.D_ccsd, S) - 20, ncc = electrons(r.D_ccsd_corrected, S) - 20;
     std::printf("local PRINT density water dimer lno %.0e pair %.0e domain %.0e: MP2 max element %.2e, dipole max err %.2e; CCSD max element "
-                "%.2e, dipole max err %.2e (canonical CCSD dipole %.6f %.6f %.6f); electrons %.1e / %.1e\n",
-                s.lno, s.pair, s.domain, dm, dipole_dev(mm, mu_mp2), dc, dipole_dev(mc, mu_cc), mu_cc[0], mu_cc[1], mu_cc[2], nm, nc);
+                "%.2e, dipole max err %.2e; singles-corrected CCSD %.2e, %.2e (canonical CCSD dipole %.6f %.6f %.6f); electrons %.1e / %.1e / "
+                "%.1e\n",
+                s.lno, s.pair, s.domain, dm, dipole_dev(mm, mu_mp2), dc, dipole_dev(mc, mu_cc), dcc, dipole_dev(mcc, mu_cc), mu_cc[0], mu_cc[1],
+                mu_cc[2], nm, nc, ncc);
     const auto bm = mo_block_dev(r.D_mp2[0], m.D_unrelaxed[0], S, hf.wfn.C[0], 10);
     const auto bc = mo_block_dev(r.D_ccsd[0], c.D[0], S, hf.wfn.C[0], 10);
-    std::printf("local PRINT   alpha density error in canonical MOs (oo / ov / vv): MP2 %.2e %.2e %.2e; CCSD %.2e %.2e %.2e\n", bm[0], bm[1],
-                bm[2], bc[0], bc[1], bc[2]);
+    const auto bcc = mo_block_dev(r.D_ccsd_corrected[0], c.D[0], S, hf.wfn.C[0], 10);
+    std::printf("local PRINT   alpha density error in canonical MOs (oo / ov / vv): MP2 %.2e %.2e %.2e; CCSD %.2e %.2e %.2e; corrected %.2e %.2e "
+                "%.2e\n",
+                bm[0], bm[1], bm[2], bc[0], bc[1], bc[2], bcc[0], bcc[1], bcc[2]);
     CHECK(std::abs(nm) < kCountTol);
     CHECK(std::abs(nc) < kCountTol);
+    CHECK(std::abs(ncc) < kCountTol);
     if (s.lno == 0) {
       CHECK(dm < kDensityTol);
       CHECK(dc < kDensityTol);
+      CHECK(dcc < kDensityTol);
       CHECK(dipole_dev(mm, mu_mp2) < kDipoleTol);
       CHECK(dipole_dev(mc, mu_cc) < kDipoleTol);
+      CHECK(dipole_dev(mcc, mu_cc) < kDipoleTol);
+    }
+    // Pinned (2026-12-02, bounds = measured value + about 10 %): the truncation error of the CCSD density sits in its ov
+    // block (t1 / Lambda1 terms) and falls with the threshold, dipole 1.13e-3 (lno 1e-6) and 1.55e-4 au (1e-7); the
+    // experimental singles correction measured 2.76e-4 and 4.19e-5 au there.
+    if (s.lno == 1e-6 && s.pair == 0) {
+      CHECK(dipole_dev(mc, mu_cc) < 1.25e-3);
+      CHECK(dipole_dev(mcc, mu_cc) < 3.0e-4);
+    }
+    if (s.lno == 1e-7) {
+      CHECK(dipole_dev(mc, mu_cc) < 1.7e-4);
+      CHECK(dipole_dev(mcc, mu_cc) < 4.6e-5);
     }
   }
 }

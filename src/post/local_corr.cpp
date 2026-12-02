@@ -25,6 +25,17 @@
 // Fock matrix restricted to d (the occupied-virtual block is neglected), then the cluster integrals come from the AO
 // integrals of the domain basis only. Li, Piecuch, Gour, Li, J. Chem. Phys. 131, 114109 (2009) build cluster orbitals
 // in an atom subset the same way in spirit; nothing was copied.
+// Singles correction of the CCSD density (option density_singles_correction -> D_ccsd_corrected, 2026-12-02;
+// experimental: better at tight thresholds, worse at some loose ones, numbers in local.hpp). Water dimer def2-SVP: the
+// occupied-virtual block of the truncated D_ccsd (its t1 and Lambda1 terms; the Lambda2 terms behave like MP2)
+// converges much more slowly with lno_threshold than the energy; the t1 of i in its cluster depends on the singles and pairs of the other orbitals,
+// which the LNOs of i describe poorly, and adding the exact t1 direction of i to its LNOs did not help (measured; see
+// docs/HANDOVER.md). Remedy in the spirit of the MP2 energy correction: a cheap model of the singles, the CCSD T1
+// equation with T2 = MP2 amplitudes kept to the terms linear in T1 (model_singles), solved once for the whole molecule
+// (turned to the localised orbitals: s_i) and once in each cluster (first index turned to i: s_i^cl, in the LNOs). At
+// second order the spin-summed ov block is t1 + Lambda1 / 2 with Lambda1 = 2 t1 (the factor 2 of E = 2 f_ia t_ia, as
+// Lambda2 = 2 t2 - t2^T for MP2), i.e. 2 t1, so D += 2 sym(|i> s_i - |i> s_i^cl) (AO, spin-summed; a factor 1 was also
+// measured: dimer lno 1e-6 dipole error 7.0e-4 au against 2.8e-4 au with 2). Without truncation s_i^cl = s_i.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -343,6 +354,60 @@ Vec mp2_amplitudes(const Vec& K, const Vec& eo, const Vec& ev) {
   return t;
 }
 
+// Model singles for the singles correction of the CCSD density (see the top of the file), [k][a] over active occupied
+// k and virtual a of one semicanonical (or canonical) orbital set: the closed-shell CCSD T1 equation (Hirata et al. 2004
+// in pyscf's rccsd form, see cc_rhf.cpp) with T2 fixed at the MP2 amplitudes t, kept to the terms linear in T1:
+//   (e_k - e_a) t_ka = sum_lcd (2 (ld|ac) - (lc|ad)) t_kl^cd - sum_lmc (2 (mc|lk) - (lc|mk)) t_lm^ac
+//                      + sum_lc (2 (lc|ka) - (lk|ac)) t_lc.
+// ovvv [l][d][a][c] = (ld|ac), ovoo [m][c][l][k] = (mc|lk), ovov [l][c][k][a] = (lc|ka), oovv [l][k][a][c] = (lk|ac),
+// t [k][l][c][d]. Solved by Jacobi iterations to 1e-12 (std::runtime_error after 200).
+Matrix model_singles(const Vec& ovvv, const Vec& ovoo, const Vec& ovov, const Vec& oovv, const Vec& t, const Vec& eo, const Vec& ev) {
+  const std::size_t o = eo.size(), v = ev.size(), ov = o * v;
+  Matrix W(o * v * v, v);  // [l c d][a] = 2 (ld|ac) - (lc|ad)
+  for (std::size_t l = 0; l < o; ++l)
+    for (std::size_t c = 0; c < v; ++c)
+      for (std::size_t d = 0; d < v; ++d)
+        for (std::size_t a = 0; a < v; ++a)
+          W((l * v + c) * v + d, a) = 2 * ovvv[((l * v + d) * v + a) * v + c] - ovvv[((l * v + c) * v + a) * v + d];
+  Matrix Tm;
+  Tm.rows = o, Tm.cols = o * v * v, Tm.a = t;
+  Matrix R = la::gemm(Tm, false, W, false);  // o x v, the T2-driven right-hand side
+  for (std::size_t k = 0; k < o; ++k)
+    for (std::size_t a = 0; a < v; ++a) {
+      double x = 0;
+      for (std::size_t l = 0; l < o; ++l)
+        for (std::size_t m = 0; m < o; ++m)
+          for (std::size_t c = 0; c < v; ++c)
+            x += (2 * ovoo[((m * v + c) * o + l) * o + k] - ovoo[((l * v + c) * o + m) * o + k]) * t[((l * o + m) * v + a) * v + c];
+      R(k, a) -= x;
+    }
+  Matrix A(ov, ov);  // [k a][l c] = 2 (lc|ka) - (lk|ac)
+  for (std::size_t k = 0; k < o; ++k)
+    for (std::size_t a = 0; a < v; ++a)
+      for (std::size_t l = 0; l < o; ++l)
+        for (std::size_t c = 0; c < v; ++c)
+          A(k * v + a, l * v + c) = 2 * ovov[((l * v + c) * o + k) * v + a] - oovv[((l * o + k) * v + a) * v + c];
+  Matrix s(ov, 1);
+  for (std::size_t k = 0; k < o; ++k)
+    for (std::size_t a = 0; a < v; ++a) s.a[k * v + a] = R(k, a) / (eo[k] - ev[a]);
+  for (int it = 0; it < 200; ++it) {
+    const Matrix As = la::gemm(A, false, s, false);
+    double dmax = 0;
+    for (std::size_t k = 0; k < o; ++k)
+      for (std::size_t a = 0; a < v; ++a) {
+        const double x = (R(k, a) + As.a[k * v + a]) / (eo[k] - ev[a]);
+        dmax = std::max(dmax, std::abs(x - s.a[k * v + a]));
+        s.a[k * v + a] = x;
+      }
+    if (dmax < 1e-12) {
+      Matrix out(o, v);
+      out.a = std::move(s.a);
+      return out;
+    }
+  }
+  throw std::runtime_error("local_correlation: the model singles of the density correction did not converge");
+}
+
 // ---- open shell (stage 5b): UHF reference, spin orbitals ----
 // Localised active occupied spin orbitals I, J, K: alpha (o[0]) then beta (o[1]), each spin localised on its own.
 // Virtual spin orbitals A, B, C: canonical alpha (v[0]) then beta (v[1]). Full-molecule MP2 in the localised spin
@@ -657,6 +722,10 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
   const bite::Basis* aux = opt.aux_basis;
   const Matrix Jm12 = aux ? df_metric_inv_sqrt(*aux) : Matrix();
   Vec Kcan;
+  // density_singles_correction: the model singles of the whole molecule for D_ccsd_corrected, turned to the
+  // localised orbitals (o x v; see "singles correction" at the top of the file)
+  const bool singles_corr = opt.density && opt.ccsd && opt.density_singles_correction;
+  Matrix singles;
   if (aux) {
     const Vec B = df_b_tensor(scf.basis(), *aux, CO, CV, Jm12);  // [k][a][P]
     const std::size_t naux = aux->nbf();
@@ -664,8 +733,18 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     M.rows = o * v, M.cols = naux, M.a = B;
     Kcan = std::move(la::gemm(M, false, M, true).a);
   } else {
-    // shortcut: the full-molecule AO integrals (nbf^4) are held once for (ia|jb); aux_basis avoids them
-    Kcan = transform_eri(ao_eri(scf.basis()), nbf, CO, CV, CO, CV);
+    // shortcut: the full-molecule AO integrals (nbf^4) are held once for (ia|jb) (with the density also for the
+    // (ia|bc), (ia|jk), (ij|ab) of the singles correction); aux_basis avoids them
+    Vec ao = ao_eri(scf.basis());
+    if (singles_corr) {
+      Timer ts("local_singles_full");
+      const Vec ovvv = transform_eri(ao, nbf, CO, CV, CV, CV), ovoo = transform_eri(ao, nbf, CO, CV, CO, CO);
+      const Vec oovv = transform_eri(ao, nbf, CO, CO, CV, CV);
+      Kcan = transform_eri(std::move(ao), nbf, CO, CV, CO, CV);
+      singles = la::gemm(U, true, model_singles(ovvv, ovoo, Kcan, oovv, mp2_amplitudes(Kcan, eoc, ev), eoc, ev), false);
+    } else {
+      Kcan = transform_eri(std::move(ao), nbf, CO, CV, CO, CV);
+    }
   }
   const Lmp2 full = full_lmp2(std::move(Kcan), eoc, ev, U);
   const Vec& K = full.K;
@@ -682,10 +761,11 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
   if (opt.ccsd) res.e_ccsd_lmo.assign(o, 0.0);
   if (opt.triples) res.e_triples_lmo.assign(o, 0.0);
   // stage 5a: the summed cluster shares of the spin-summed correlation densities (AO)
-  Matrix Dmp2, Dccsd;
+  Matrix Dmp2, Dccsd, Dsingles;  // Dsingles: the singles correction of D_ccsd_corrected
   if (opt.density) {
     Dmp2 = Matrix(nbf, nbf);
     if (opt.ccsd) Dccsd = Matrix(nbf, nbf);
+    if (singles_corr) Dsingles = Matrix(nbf, nbf);
   }
   for (std::size_t i = 0; i < o; ++i) {
     Timer tm("local_cluster");
@@ -788,11 +868,9 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
           for (std::size_t j = 0; j < no; ++j)
             for (std::size_t b = 0; b < m; ++b) Kc[((k * m + a) * no + j) * m + b] = g[((k * nc + no + a) * nc + j) * nc + no + b];
     }
-    {
-      const Vec t = mp2_amplitudes(Kc, eo, el);
-      res.e_mp2_lmo[i] = central_energy(Kc, t, V, I, no, m);
-      if (opt.density) add_share(Dmp2, Cc, mp2_central_density(t, V, I, no, m), cfuncs);
-    }
+    const Vec tmp2 = mp2_amplitudes(Kc, eo, el);
+    res.e_mp2_lmo[i] = central_energy(Kc, tmp2, V, I, no, m);
+    if (opt.density) add_share(Dmp2, Cc, mp2_central_density(tmp2, V, I, no, m), cfuncs);
     res.e_mp2 += res.e_mp2_lmo[i];
 
     if (!opt.ccsd) continue;
@@ -806,6 +884,39 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
     for (std::size_t k = 0; k < no; ++k) central[k] = V(I, k);
     const ccdetail::ClosedShellAmplitudes cs = ccdetail::ccsd_closed_shell_amplitudes(g, no, m, foo, fvv, co, &central, opt.density);
     if (opt.density) add_share(Dccsd, Cc, cs.gamma, cfuncs);
+    if (singles_corr) {
+      // model singles of the cluster (its MP2 amplitudes and integrals), first occupied index turned to the central
+      // orbital; the correction adds 2 sym(|i> s_i) of the whole molecule and removes the cluster's (top of the file)
+      Vec ovvv(no * m * m * m), ovoo(no * m * no * no), oovv(no * no * m * m);
+      for (std::size_t l = 0; l < no; ++l) {
+        for (std::size_t d = 0; d < m; ++d) {
+          for (std::size_t a = 0; a < m; ++a)
+            for (std::size_t c = 0; c < m; ++c) ovvv[((l * m + d) * m + a) * m + c] = g[((l * nc + no + d) * nc + no + a) * nc + no + c];
+          for (std::size_t k = 0; k < no; ++k)
+            for (std::size_t j = 0; j < no; ++j) ovoo[((l * m + d) * no + k) * no + j] = g[((l * nc + no + d) * nc + k) * nc + j];
+        }
+        for (std::size_t j = 0; j < no; ++j)
+          for (std::size_t a = 0; a < m; ++a)
+            for (std::size_t c = 0; c < m; ++c) oovv[((l * no + j) * m + a) * m + c] = g[((l * nc + j) * nc + no + a) * nc + no + c];
+      }
+      const Matrix Sc = model_singles(ovvv, ovoo, Kc, oovv, tmp2, eo, el);
+      Vec t1r(m, 0.0);
+      for (std::size_t k = 0; k < no; ++k)
+        for (std::size_t a = 0; a < m; ++a) t1r[a] += V(I, k) * Sc(k, a);
+      // AO vectors: whole molecule |i> = column i of CL and sum_a |a> s_ia; cluster sum_k V_Ik |k> and sum_a |a> t1r_a
+      Vec occ_c(nbf, 0.0), vir_c(nbf, 0.0), vir_f(nbf, 0.0);
+      for (std::size_t r = 0; r < nbf; ++r)
+        for (std::size_t a = 0; a < v; ++a) vir_f[r] += CV(r, a) * singles(i, a);
+      for (std::size_t r = 0; r < Cc.rows; ++r) {
+        double x = 0, y = 0;
+        for (std::size_t k = 0; k < no; ++k) x += Cc(r, k) * V(I, k);
+        for (std::size_t a = 0; a < m; ++a) y += Cc(r, no + a) * t1r[a];
+        occ_c[cfuncs.empty() ? r : cfuncs[r]] = x, vir_c[cfuncs.empty() ? r : cfuncs[r]] = y;
+      }
+      for (std::size_t r = 0; r < nbf; ++r)
+        for (std::size_t s = 0; s < nbf; ++s)
+          Dsingles(r, s) += 2 * (CL(r, i) * vir_f[s] + vir_f[r] * CL(s, i) - occ_c[r] * vir_c[s] - vir_c[r] * occ_c[s]);
+    }
     if (opt.triples) {
       res.e_triples_lmo[i] = cs.e_triples_central;
       res.e_triples += cs.e_triples_central;
@@ -829,7 +940,13 @@ LocalCorrelationResult local_correlation(SCF& scf, const Result& hf, const Local
       return std::array<Matrix, 2>{D, D};
     };
     res.D_mp2 = spin_density(Dmp2);
-    if (opt.ccsd) res.D_ccsd = spin_density(Dccsd);
+    if (opt.ccsd) {
+      res.D_ccsd = spin_density(Dccsd);
+      if (singles_corr) {
+        la::axpy(Dsingles, 1.0, Dccsd);
+        res.D_ccsd_corrected = spin_density(Dsingles);
+      }
+    }
   }
   return res;
 }

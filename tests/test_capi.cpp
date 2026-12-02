@@ -715,6 +715,35 @@ TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted
     CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_FAILED);
     CHECK(std::string(dusk_last_error()).find("perturbation") != std::string::npos);
   }
+  {  // run stamp: a strength changed after dusk_run is refused until the next run; ROHF is refused with its reason
+    Handle h{create(water(), "sto-3g")};
+    REQUIRE(h.p);
+    dusk_options o = tight_c(false);
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    const double field[3] = {0.0, 0.0, 0.01};
+    const ptrdiff_t p = dusk_add_electric_field(h.p, field, nullptr, 0.0);
+    REQUIRE(p >= 0);
+    REQUIRE(dusk_run(h.p, nullptr) == 0);
+    REQUIRE(dusk_set_strength(h.p, (size_t)p, 1.0) == 0);
+    CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_FAILED);
+    CHECK(std::string(dusk_last_error()).find("strength changed after run") != std::string::npos);
+    REQUIRE(dusk_set_strength(h.p, (size_t)p, 0.0) == 0);
+    REQUIRE(dusk_run(h.p, nullptr) == 0);
+    double g0[9];
+    CHECK(dusk_nuclear_gradient(h.p, 1, g0, 9) == 0);
+    CHECK(std::abs(g0[2]) > 1e-3);
+  }
+  {
+    Handle h{create(methyl(), "sto-3g")};
+    REQUIRE(h.p);
+    dusk_options o = tight_c(true);
+    o.reference = DUSK_RESTRICTED_OPEN;
+    REQUIRE(dusk_set_options(h.p, &o) == 0);
+    REQUIRE(dusk_run(h.p, nullptr) >= 0);  // the ROHF refusal comes before the convergence check
+    double g4[12];
+    CHECK(dusk_nuclear_gradient(h.p, 1, g4, 12) == DUSK_ERR_FAILED);
+    CHECK(std::string(dusk_last_error()).find("ROHF") != std::string::npos);
+  }
   {  // a run that did not converge
     Handle h{create(water(), "sto-3g")};
     REQUIRE(h.p);

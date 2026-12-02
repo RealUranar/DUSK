@@ -1,6 +1,8 @@
 #include "dusk/scf.hpp"
 
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -46,6 +48,12 @@ constexpr double kCheckHessianStart = 1e-2;
 // |E| = 321.6 Eh, 2 threads): with the density converged (commutator 1e-13) |dE| still scattered up to 2.0e-11 Eh
 // (280 of these units) between iterations; this resolution is 7.1e-11 Eh there.
 constexpr double kEnergyResolutionUlps = 1000;
+
+// Result::run_stamp: a process-wide counter, so that no two run() calls of any SCF objects share a stamp
+std::uint64_t next_run_stamp() {
+  static std::atomic<std::uint64_t> counter{0};
+  return ++counter;
+}
 
 Matrix occupied(const Matrix& C, int nocc) {
   Matrix Co(C.rows, nocc);
@@ -150,6 +158,10 @@ struct SCF::Impl {
   std::function<void(const IterationInfo&)> on_iteration;
   JKCallback jk_hook;  // SCF::set_jk_builder; the FockModel is made with it, set_jk_builder drops the model
   Trah::Memory trah_memory;  // the preconditioner's J/K part of the Hessian, carried to the next run of a scan
+  // Result::run_stamp of the last run() that returned (0: none, or the last run() threw), and the perturbation
+  // strengths it ran with; SCF::gradient compares both
+  std::uint64_t run_stamp = 0;
+  std::vector<double> run_strengths;
 
   std::vector<bite::EcpCenter> ecp;
   // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
@@ -221,6 +233,7 @@ struct SCF::Impl {
 
 Result SCF::Impl::run() {
   const TimerScope scope(timers);
+  run_stamp = 0;  // a run() that throws leaves no Result that SCF::gradient accepts
   validate(opt);
   if (opt.integral_threshold != h_threshold) init();
   if (opt.hessian_df && !hessian_aux) throw std::invalid_argument("Options::hessian_df needs an auxiliary basis: call SCF::set_hessian_aux_basis");
@@ -918,6 +931,9 @@ Result SCF::Impl::run() {
   wf.restricted_open = rohf;
   for (int s = 0; s < ns; ++s) wf.C[s] = C[s], wf.eps[s] = eps[s], wf.D[s] = D[s], wf.F[s] = F[s];
   start = wf;
+  r.run_stamp = run_stamp = next_run_stamp();
+  run_strengths.clear();
+  for (const Term& t : terms) run_strengths.push_back(t.strength);
   return r;
 }
 
@@ -978,6 +994,17 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   const auto unsupported = [](const std::string& what) { throw std::invalid_argument("SCF::gradient: " + what); };
   if (!I.fock || I.fock_key != I.model_key() || I.opt.integral_threshold != I.h_threshold)
     throw std::logic_error("SCF::gradient: call run() first, and do not change the method, integral or grid options after it");
+  // run stamp: only the Result of this object's last run() is differentiated with this object's integrals
+  if (r.run_stamp == 0 || r.run_stamp != I.run_stamp)
+    unsupported("the Result is not the one this SCF object's last run() returned (run stamp " + std::to_string(r.run_stamp) +
+                ", last run() " + std::to_string(I.run_stamp) + "; 0 = not returned by run()): a Result of another SCF "
+                "object or of an earlier run() would be differentiated with the wrong molecule, basis or method");
+  {
+    bool same = I.run_strengths.size() == I.terms.size();
+    for (std::size_t i = 0; same && i < I.terms.size(); ++i) same = I.terms[i].strength == I.run_strengths[i];
+    if (!same)
+      throw std::logic_error("SCF::gradient: a perturbation was added or its strength changed after run(); call run() again");
+  }
   const Wavefunction& wf = r.wfn;
   const std::size_t n = I.basis.nbf();
   const int ns = wf.unrestricted ? 2 : 1;
@@ -985,7 +1012,7 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
     unsupported("the Result does not belong to this SCF object");
   for (int s = 0; s < ns; ++s)
     if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
-  if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented");
+  if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented (Reference::RestrictedOpen is experimental); use Reference::Unrestricted");
   // the gradient differentiates DUSK's exact integrals, not what the host's builder computed
   if (I.jk_hook) unsupported("a run with set_jk_builder has no gradient (the host's J/K are not differentiated)");
   if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");

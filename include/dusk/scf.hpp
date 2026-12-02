@@ -11,6 +11,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -102,6 +103,11 @@ struct Result {
   int rescues = 0;               ///< rescues of a lost run (Options::rescues)
   /// |H v - FD| / |FD| of the Hessian check (Options::check_hessian); NaN when no second-order step was taken
   double hessian_check = std::numeric_limits<double>::quiet_NaN();
+  /// Run stamp: which run() made this Result. Different for every run() of every SCF object in the process (a counter,
+  /// not a hash of the inputs); 0 for a Result that run() did not return. SCF::gradient accepts only the Result whose
+  /// stamp is that of the same object's last run(), so the Result of another object (another geometry, basis or
+  /// method) or of an earlier run() is refused instead of being differentiated with the wrong integrals.
+  std::uint64_t run_stamp = 0;
   Wavefunction wfn;
 };
 
@@ -194,8 +200,10 @@ class SCF {
   /// energy, the response of the auxiliary basis included. Everything else throws instead of returning an
   /// approximate gradient: std::invalid_argument for ROHF, perturbations with a non-zero strength, a basis with
   /// projected-out linear dependencies (nmo < nbf), a linearly dependent auxiliary basis (dropped directions of the
-  /// fitting metric), density-fitted exchange whose fitted tensor did not fit Options::memory_mb; std::logic_error
-  /// when run() has not been called or an option that rebuilds the integrals or the grid changed since;
+  /// fitting metric), density-fitted exchange whose fitted tensor did not fit Options::memory_mb, and a Result whose
+  /// Result::run_stamp is not that of this object's last run() (a Result of another SCF object, of an earlier run(),
+  /// or one run() did not return); std::logic_error when run() has not been called, an option that rebuilds the
+  /// integrals or the grid changed since, or a perturbation was added or its strength changed since;
   /// std::runtime_error for a Result that did not converge.
   /// The gradient is exact for the converged energy only: its error is of the order of the orbital gradient left by
   /// the SCF, so converge with Convergence::tight() (water/def2-SVP RHF: 1e-8 Eh/bohr against finite differences).

@@ -185,7 +185,8 @@ DUSK_API int dusk_get_matrix(const dusk_scf* scf, dusk_quantity what, int spin, 
  * grid_response (DFT only, ignored for HF): nonzero also differentiates the quadrature (weights and points moving with
  * the atoms; the C++ default), 0 holds it fixed. Covered: RHF, UHF and Kohn-Sham, exact or density-fitted integrals,
  * with or without ECPs. DUSK_ERR_NO_RESULT without a finished run; DUSK_ERR_FAILED with the reason in dusk_last_error
- * for a run that did not converge, an option changed since the run, and every case SCF::gradient does not cover
+ * for a run that did not converge, an option, ECP or perturbation strength changed (or a perturbation added) since
+ * the run (the run stamp of dusk::Result: dusk_run again), and every case SCF::gradient does not cover
  * (ROHF, a perturbation with a non-zero strength, ...). Nothing is written on failure. */
 DUSK_API int dusk_nuclear_gradient(dusk_scf* scf, int grid_response, double* out, size_t nout);
 

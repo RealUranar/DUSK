@@ -357,7 +357,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
             Matrix Tyz(v, v);
             std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
             const Matrix A2 = la::gemm(Tyz, true, Xm, false);    // [e][bc]: sum_a t_yz^ae X_abc
-            const Matrix B2 = la::gemm(Ti[x], false, Xm, true);  // [m][a]: sum_bc t_xm^bc X_abc
+            const Matrix B2 = la::gemm(sl.Ti[x], false, Xm, true);  // [m][a]: sum_bc t_xm^bc X_abc
             for (std::size_t e2 = 0; e2 < v; ++e2)
               for (std::size_t bc = 0; bc < vv; ++bc) grad->gvovv.d[(e2 * o + x) * vv + bc] += w * A2(e2, bc);
             for (std::size_t m = 0; m < o; ++m)

@@ -189,7 +189,8 @@ class SCF {
 
   /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
   /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on
-  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, grid_radial_points, nl_grid_level, threads) changed in between.
+  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, grid_radial_points, nl_grid_level, threads,
+  /// scratch_dir, spill) changed in between.
   Result run();
 
   /// Analytic nuclear gradient dE/dR of the energy of `r` (the Result of this object's last run()): natom x 3,

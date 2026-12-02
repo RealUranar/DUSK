@@ -14,6 +14,7 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "core/scratch.hpp"
 #include "integrals/jk_builders.hpp"
 #include "dusk/autoaux.hpp"
 
@@ -357,6 +358,7 @@ TEST_CASE("jk: RI-K against exact K, symmetry, linearity, on SCF, difference and
     const Built j1 = build(*ri, {Dscf[2]});
     Options small = with(JKMethod::RI);
     small.memory_mb = 0.01;
+    small.spill = Spill::Never;  // the exact-K fallback of make_jk below (B on disk: test "jk: RI B on disk")
     RIBuilder direct_ri(basis, aux, small, 0.0);
     CHECK_FALSE(direct_ri.in_core());
     const Built j2 = build(direct_ri, {Dscf[2]});
@@ -867,6 +869,7 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
   // budget of 0.01 MB: one column of Z does not fit, rank 5 (orbitals) and rank 24 need far more than two passes
   Options osmall = o;
   osmall.memory_mb = 0.01;
+  osmall.spill = Spill::Never;  // B recomputed: the exact K takes over
   RIBuilder many(basis, aux, osmall, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
   REQUIRE_FALSE(many.in_core());
   Built b1, b2;
@@ -1039,4 +1042,113 @@ TEST_CASE("jk: RI memory_mb counts the per-thread buffers, same energy, estimate
     MESSAGE("E(unlimited) - E(limited) = ", e0 - e1);
     CHECK(std::abs(e0 - e1) < 1e-10);
   }
+}
+
+// ---- B on disk (Options::spill, scratch_dir): tolerances fixed before the first run, 1e-10 in K and in the energy ----
+TEST_CASE("jk: ScratchFile round trip, deleted with the object, no room and a missing directory throw; keep_on_disk") {
+  std::filesystem::path where;
+  {
+    ScratchFile f("", 1000);
+    where = f.path();
+    CHECK(std::filesystem::exists(where));
+    CHECK(where.parent_path() == std::filesystem::current_path());
+    const std::vector<double> a = {1.5, -2.25, 3.0}, b = {4.0, 5.0};
+    CHECK(f.append(a.data(), a.size()) == 0);
+    CHECK(f.append(b.data(), b.size()) == 3);
+    std::vector<double> x(2), y(3);
+    f.read(3, x.data(), 2);
+    f.read(0, y.data(), 3);
+    CHECK(x == b);
+    CHECK(y == a);
+    CHECK_THROWS_AS(f.read(4, x.data(), 2), std::runtime_error);  // beyond what was written
+  }
+  CHECK_FALSE(std::filesystem::exists(where));
+  CHECK_THROWS_AS(ScratchFile("no/such/directory/dusk", 8), std::runtime_error);
+  try {
+    ScratchFile f("", std::size_t(1) << 62);
+    FAIL("no exception");
+  } catch (const std::runtime_error& e) {
+    MESSAGE(std::string(e.what()));
+    CHECK(std::string(e.what()).find("MB needed") != std::string::npos);
+  }
+  CHECK(keep_on_disk(Spill::Auto, 1.0, 0.5));
+  CHECK(keep_on_disk(Spill::Auto, 1.0, 0.8));
+  CHECK_FALSE(keep_on_disk(Spill::Auto, 1.0, 0.9));
+  CHECK_FALSE(keep_on_disk(Spill::Never, 1.0, 0.0));
+  CHECK(keep_on_disk(Spill::Always, 1.0, 100.0));
+}
+
+TEST_CASE("jk: RI B on disk gives the in-core K and energy; many passes stay RI; no disk falls back to recomputing") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf();
+  SCF hf(mol, basis, with(JKMethod::Direct));
+  const Result r = hf.run();
+  REQUIRE(r.converged);
+  const std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha)};
+  const std::vector<Matrix> D = {la::gemm(C[0], false, C[0], true)};
+  const Options o = with(JKMethod::RI);
+  RIBuilder core(basis, aux, o, 0.0);
+  REQUIRE(core.in_core());
+  Built ref;
+  core.build_occ(C, D, &ref.J, &ref.K);
+  auto exact = [&] { return make_jk(basis, nullptr, with(JKMethod::Direct)); };
+
+  // B does not fit, one pass (six columns of Z): the first build writes B, the second reads it back
+  Options one = o;
+  one.memory_mb = (6.0 * 8.0 * n * na + RIBuilder::thread_buffer_bytes(n, na, 1, one.threads)) / 0.75 / 1048576.0;
+  one.spill = Spill::Always;
+  std::filesystem::path file;
+  {
+    RIBuilder disk(basis, aux, one, 0.0, exact());
+    REQUIRE_FALSE(disk.in_core());
+    Built b1, b2;
+    disk.build_occ(C, D, &b1.J, &b1.K);
+    REQUIRE(disk.on_disk());
+    file = disk.scratch_path();
+    CHECK(std::filesystem::exists(file));
+    disk.build_occ(C, D, &b2.J, &b2.K);
+    CHECK(disk.on_disk());
+    MESSAGE("B on disk: K - in-core K ", max_diff(b1.K, ref.K), ", file ", file.string());
+    CHECK(max_diff(b1.K, ref.K) < 1e-10);
+    CHECK(identical(b2.K, b1.K));  // read back what was computed: the same bits
+  }
+  CHECK_FALSE(std::filesystem::exists(file));
+
+  // many passes (0.01 MB): with B on disk RI-K stays RI (the exact K would differ by about 1e-3)
+  Options many = o;
+  many.memory_mb = 0.01;
+  many.spill = Spill::Always;
+  RIBuilder m(basis, aux, many, 0.0, exact());
+  Built bm;
+  m.build_occ(C, D, &bm.J, &bm.K);
+  CHECK(m.on_disk());
+  MESSAGE("many passes on disk: K - in-core K ", max_diff(bm.K, ref.K));
+  CHECK(max_diff(bm.K, ref.K) < 1e-10);
+
+  // Never, and a directory that does not exist: recomputed, the same K
+  for (const bool missing : {false, true}) {
+    Options x = one;
+    if (missing) x.scratch_dir = "no/such/directory/dusk";
+    else x.spill = Spill::Never;
+    RIBuilder rb(basis, aux, x, 0.0, exact());
+    Built b;
+    rb.build_occ(C, D, &b.J, &b.K);
+    rb.build_occ(C, D, &b.J, &b.K);
+    CHECK_FALSE(rb.on_disk());
+    CHECK(rb.scratch_path().empty());
+    CHECK(max_diff(b.K, ref.K) < 1e-10);
+  }
+
+  // the SCF energy with B on disk equals the one with B in core
+  auto energy = [&](const Options& opt) {
+    SCF scf(mol, basis, opt);
+    scf.set_aux_basis(aux);
+    const Result res = scf.run();
+    REQUIRE(res.converged);
+    return res.energy;
+  };
+  const double e0 = energy(o), e1 = energy(one);
+  MESSAGE("E(B in core) - E(B on disk) = ", e0 - e1);
+  CHECK(std::abs(e0 - e1) < 1e-10);
 }

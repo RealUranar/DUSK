@@ -756,3 +756,23 @@ TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted
   }
   CHECK(untouched());
 }
+
+TEST_CASE("capi: scratch_dir and spill are accepted, an invalid spill is rejected") {
+  dusk_options d;
+  REQUIRE(dusk_options_default(&d) == 0);
+  CHECK(d.spill == DUSK_SPILL_AUTO);
+  CHECK(d.scratch_dir == nullptr);
+  Handle h{create(water(), "sto-3g")};
+  REQUIRE(h.p);
+  dusk_options o = d;
+  o.verbosity = 0;
+  o.spill = DUSK_SPILL_ALWAYS;
+  o.scratch_dir = ".";
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  dusk_result r;
+  r.struct_size = sizeof r;
+  REQUIRE(dusk_run(h.p, &r) == 0);
+  CHECK(r.converged);
+  o.spill = 3;
+  CHECK(dusk_set_options(h.p, &o) < 0);
+}

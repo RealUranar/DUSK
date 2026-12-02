@@ -62,6 +62,7 @@ enum { DUSK_RESTRICTED = 0, DUSK_UNRESTRICTED = 1, DUSK_RESTRICTED_OPEN = 2 };
 enum { DUSK_JK_DIRECT = 0, DUSK_JK_STORED = 1, DUSK_JK_RI = 2, DUSK_JK_AUTO = 3 };
 enum { DUSK_GUESS_CORE = 0, DUSK_GUESS_SAD = 1, DUSK_GUESS_SMALL_BASIS = 2, DUSK_GUESS_READ = 3 };
 enum { DUSK_SECOND_ORDER_OFF = 0, DUSK_SECOND_ORDER_AUTO = 1, DUSK_SECOND_ORDER_ON = 2 };
+enum { DUSK_SPILL_AUTO = 0, DUSK_SPILL_NEVER = 1, DUSK_SPILL_ALWAYS = 2 };
 
 /* Mirrors dusk::Options (see options.hpp for the meaning of every field). struct_size is sizeof(dusk_options)
  * of the CALLER's header: set by dusk_options_default; an older caller with a smaller struct passes its smaller
@@ -102,6 +103,9 @@ typedef struct dusk_options {
   int damping_eases;                          /* Options::damping_eases */
   int reserved1;                              /* lies in the tail padding of the previous version: ignored */
   int ri_single_precision;                    /* Options::ri_single_precision */
+  int reserved2;                              /* lies in the tail padding of the previous version: ignored */
+  const char* scratch_dir;                    /* Options::scratch_dir; NULL = current directory; copied */
+  int spill;                                  /* Options::spill, DUSK_SPILL_* */
 } dusk_options;
 
 typedef struct dusk_result {

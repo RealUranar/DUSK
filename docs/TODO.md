@@ -4,6 +4,19 @@ Postponed work with a date and an owner. Longer-term open work is the list in `d
 Since 2026-11-30 every open item of this file and of that list is also a GitHub issue (RealUranar/DUSK #3 to #35;
 NoSpherA2's features are #3 to #11): close the issue when an item is done.
 
+## Memory limit without failures (Lukas, 2026-12-02; branch `claude/memory-limits-9fa714` did the first part)
+
+Rule: `memory_mb` never makes a run fail; data that does not fit goes to disk (`scratch_dir`) when reading it back is
+measured cheaper than recomputing it (`spill`, `keep_on_disk`), else it is recomputed. Done: RI-K's tensor B. Open:
+- Post-HF (MP2, MP3/MP4, CCSD, (T), DF and local correlation): hold everything in memory, nothing is checked. Plan: move
+  DUSK's BITE install forward to a version with `bite::mo_eri` (no AO nbf^4 tensor), then MO blocks on disk per first
+  index (vvvv per a, ovvv per i, (T) per i), the MP2 CPHF from AO J/K builds instead of the n^4 integrals. Needs BITE
+  #36 (half-transformed block per bra shell, one integral pass for an out-of-core transform).
+- Stored four-centre integrals larger than `memory_mb`: on disk once BITE #37 (StoredJK streamed from a file) exists.
+- RI gradient: throws when its Y does not fit (`src/scf/gradient.cpp:44`); batch or spill it.
+- A same-sitting cluster A/B of `spill` Never vs Always on gly15 HF RI with a small `memory_mb` and `scratch_dir` on
+  node-local `/scratch`, to see where the measured rule lands on a real disk.
+
 ## CI on GitHub (postponed by Lukas on 2026-11-28, planned for Monday 2026-11-30)
 
 State: `.github/workflows/ci.yml` (Windows, Linux, macOS; fast tests; toolchain, BITE and object files cached)

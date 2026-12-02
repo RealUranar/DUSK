@@ -8,6 +8,7 @@
 
 #include <bite/density_fitting.hpp>
 
+#include "core/scratch.hpp"
 #include "integrals/jk.hpp"
 
 namespace dusk {
@@ -43,7 +44,10 @@ std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double
 /// Options::memory_mb; otherwise integral-direct RI: B is recomputed every build in batches of shell pairs (J by the
 /// fitter's J-engine, K from the batches), K work as in core plus the B computation once per block of columns of Z
 /// that fits half the budget; when that needs more than two passes over the integrals, K comes from `exact` (an
-/// integral-direct builder for the same omega) if one was given.
+/// integral-direct builder for the same omega) if one was given. B on disk (Options::spill, scratch_dir): on the direct
+/// path the first pass writes the batches to a scratch file and later passes read them back, as long as reading is
+/// measured cheaper than computing (keep_on_disk); with B on disk the exact K takes over only when the passes read
+/// cost more than two computations of B. No room or a failed write: back to recomputing, with one line at verbosity 1.
 /// K for factors W of D (orbitals: D = C C^T; any symmetric D: eigenvectors V sqrt|lam|, split by sign):
 /// Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q] (one small dgemm per mu on its gathered rows, OpenMP over mu, sequential
 /// MKL), then K += +-Z Z^T (sequential dsyrk per column slice into per-thread K); cost 2 rank naux (B rows, both
@@ -116,6 +120,26 @@ class RIBuilder final : public JKBuilder {
   std::vector<float> B32_;
   std::vector<double> z_, buf_, kpriv_;  ///< kept between builds
   std::vector<std::vector<double>> work_;  ///< per thread gather buffers
+
+  // B on disk (direct path, Options::spill): the first pass over the batches writes them, later passes read them back
+  // while keep_on_disk holds; a drop is for good (no flapping). Seconds are per full pass over all batches.
+  void load_batch(std::size_t i, double& read_seconds, std::size_t& read_batches);
+  void drop_disk(const std::string& why);
+  bool open_disk();  ///< creates the scratch file if wanted and not there yet; false (and dropped) if it cannot
+  bool disk_wanted() const { return spill_ != Spill::Never && !disk_dropped_; }
+  Spill spill_;
+  std::string scratch_dir_;
+  int verbosity_;
+  std::unique_ptr<ScratchFile> disk_;
+  std::vector<std::size_t> offset_;  ///< per batch written, in doubles
+  double t_compute_ = 0, t_read_ = 0;
+  bool disk_dropped_ = false;
+
+ public:
+  /// All batches of B are on disk (direct path only); for tests.
+  bool on_disk() const { return disk_ && offset_.size() == batches_.size(); }
+  /// The scratch file holding B, empty when there is none; for tests.
+  std::filesystem::path scratch_path() const { return disk_ ? disk_->path() : std::filesystem::path(); }
 };
 
 /// The method make_jk will use: Auto resolved (Stored when bite's bytes_needed fits memory_mb), nothing else changed.

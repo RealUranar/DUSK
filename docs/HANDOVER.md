@@ -20,6 +20,25 @@ running. Its DUSK is `~/source/dusk-linux/dusk-bench-530aece`, a SYMLINK to `dus
 while a job uses it (on 2026-12-02 17:26-17:32 it briefly held the merge build; restored to c86917d and rebuilt, no DUSK run
 started in that window). The merge was tested in its own tree `dusk-merge1202b`.
 
+## Memory limit without failures, part 1: RI B on disk (2026-12-02, branch `claude/memory-limits-9fa714`)
+
+Lukas: `memory_mb` should never make a run fail; data that does not fit goes to disk when reading it back is cheaper than
+recomputing it, by a soft measured rule. `memory_mb` stays the one limit (per process; the benchmarks' "100 GB RI
+budget" is `memory_mb = 100000`). New: `Options::scratch_dir` (empty = current directory; the C API has it too) and
+`Options::spill` (Auto / Never / Always), `src/core/scratch.hpp` (`ScratchFile`, `keep_on_disk`: keep while a read pass
+costs at most 0.8 of the computation, a drop is for good). Used by RI-K's B on the direct path: the first build writes the
+batches, later builds read them; exact K only when the reads of all passes cost more than two computations of B. No room,
+no directory, a failed write or read: recomputed, one line at verbosity 1. Table of what each part does in
+`docs/conventions.md` "Threads, memory and scratch".
+Tests (tolerance fixed before the run): water def2-SVP, B on disk vs in core, K 2.5e-16, energy -7.1e-14 Eh (limit 1e-10);
+many passes stay RI on disk (1.3e-15); Never and a missing directory recompute; ScratchFile round trip, cleanup, no-room
+message; C API `spill` checked. Windows (BITE e74ca0e install) 21/21 fast; cluster head node see the commit message.
+Two tests that check the exact-K fallback now set `spill = Never`.
+Not done: post-HF (still runs over the limit), stored integrals beyond memory, the RI gradient's throw (all in
+`docs/TODO.md`, first section; BITE #36 and #37 filed for them); no cluster timing of the rule on a real disk yet.
+Found on the way: `extern/bite` (the default `DUSK_BITE_PREFIX` on Windows) is older than `main` needs (`src/dft/xc.cpp:191`
+does not compile against it); builds of `main` need `-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-e74ca0e`.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

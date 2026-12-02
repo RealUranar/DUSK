@@ -2,7 +2,9 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -162,7 +164,7 @@ RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Opt
       // the per-thread buffers come first; if they leave nothing, B is direct with one row per batch and one column of Z per pass
       budget_(std::max(0.0, 0.75 * opt.memory_mb * kMB - static_cast<double>(thread_bytes_))),
       temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
-      exact_(std::move(exact)) {
+      exact_(std::move(exact)), spill_(opt.spill), scratch_dir_(opt.scratch_dir), verbosity_(opt.verbosity) {
   Timer tm("ri_btensor");
   const auto pairs = bite::coulomb_3c_significant_pairs(basis, aux, fit_options(opt, omega).exec);
   std::size_t rows = 0;
@@ -326,19 +328,22 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
     // nbf * rank * naux * 8 bytes above it the integrals are done several times per build. Upgrade: Q-blocked B batches.
     const std::size_t nq = na - q0, rb = direct_columns(rtot);
     z_.resize(n * rb * nq);
+    double read_seconds = 0;
+    std::size_t read_batches = 0;
     for (std::size_t c0 = 0; c0 < rtot; c0 += rb) {
       const std::size_t c1 = std::min(rtot, c0 + rb);
       std::fill(z_.begin(), z_.begin() + n * (c1 - c0) * nq, 0.0);
-      for (const Batch& b : batches_) {
-        buf_.resize(b.nrow * na);
-        {
-          Timer tm("ri_btensor_direct");
-          fitter_.b_tensor_pairs(basis_, b.pairs, buf_.data());
-        }
+      for (std::size_t i = 0; i < batches_.size(); ++i) {
+        load_batch(i, read_seconds, read_batches);
         Timer tm("ri_k_dgemm");
-        half_transform(buf_.data(), na, b.rows, q0, nq, W.data() + c0, rtot, c1 - c0, z_.data(), nt, work_);
+        half_transform(buf_.data(), na, batches_[i].rows, q0, nq, W.data() + c0, rtot, c1 - c0, z_.data(), nt, work_);
       }
       contract(c0, c1, nq);
+    }
+    if (read_batches > 0 && disk_) {
+      t_read_ = read_seconds * static_cast<double>(batches_.size()) / static_cast<double>(read_batches);
+      if (!keep_on_disk(spill_, t_compute_, t_read_))
+        drop_disk("reading B took " + std::to_string(t_read_) + " s per pass, computing it " + std::to_string(t_compute_) + " s");
     }
   }
   {
@@ -357,6 +362,58 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
       for (std::size_t j = 0; j < i; ++j) k(i, j) = k(j, i);
 }
 
+void RIBuilder::load_batch(std::size_t i, double& read_seconds, std::size_t& read_batches) {
+  using clock = std::chrono::steady_clock;
+  const Batch& b = batches_[i];
+  const std::size_t na = fitter_.naux();
+  buf_.resize(b.nrow * na);
+  if (disk_ && i < offset_.size()) {
+    try {
+      Timer tm("ri_btensor_read");
+      const auto t0 = clock::now();
+      disk_->read(offset_[i], buf_.data(), buf_.size());
+      read_seconds += std::chrono::duration<double>(clock::now() - t0).count();
+      ++read_batches;
+      return;
+    } catch (const std::runtime_error& e) {
+      drop_disk(e.what());
+    }
+  }
+  const bool first = disk_wanted() && i == offset_.size();  // computed for the first time: timed and written
+  {
+    Timer tm("ri_btensor_direct");
+    const auto t0 = clock::now();
+    fitter_.b_tensor_pairs(basis_, b.pairs, buf_.data());
+    if (first) t_compute_ += std::chrono::duration<double>(clock::now() - t0).count();
+  }
+  if (!first || !open_disk()) return;
+  try {
+    Timer tm("ri_btensor_write");
+    offset_.push_back(disk_->append(buf_.data(), buf_.size()));
+  } catch (const std::runtime_error& e) {
+    drop_disk(e.what());
+  }
+}
+
+bool RIBuilder::open_disk() {
+  if (disk_ || !disk_wanted()) return disk_ != nullptr;
+  try {
+    std::size_t rows = 0;
+    for (const Batch& x : batches_) rows += x.nrow;
+    disk_ = std::make_unique<ScratchFile>(scratch_dir_, rows * fitter_.naux() * sizeof(double));
+  } catch (const std::runtime_error& e) {
+    drop_disk(e.what());
+  }
+  return disk_ != nullptr;
+}
+
+void RIBuilder::drop_disk(const std::string& why) {
+  if (verbosity_ >= 1) std::printf("     RI-K: B is recomputed from now on (%s)\n", why.c_str());
+  disk_.reset();
+  offset_.clear();
+  disk_dropped_ = true;
+}
+
 std::size_t RIBuilder::direct_columns(std::size_t r) const {
   const double z = 8.0 * basis_.nbf() * (fitter_.naux() - fitter_.info().ndropped);
   return std::clamp<std::size_t>(static_cast<std::size_t>(budget_ / 2 / z), 1, std::max<std::size_t>(r, 1));
@@ -367,7 +424,14 @@ bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, st
   // def2-SVP, 8 threads, K wall: 2 passes 0.72x [0.46, 0.98], 5 passes 1.42x [1.19, 1.74] the exact K); the
   // crossover is calibrated on that one system. Upgrade: Q-blocked B batches, so that one pass always suffices.
   constexpr std::size_t kMaxPasses = 2;
-  if (in_core() || !exact_ || (rank + direct_columns(rank) - 1) / direct_columns(rank) <= kMaxPasses) return false;
+  const std::size_t passes = (rank + direct_columns(rank) - 1) / direct_columns(rank);
+  if (in_core() || !exact_ || passes <= kMaxPasses) return false;
+  // B on disk: one computation, then reads. Keep RI while the passes read cost at most kMaxPasses computations (the
+  // same time budget as above); before the first read is measured, try it.
+  if (open_disk()) {
+    if (spill_ == Spill::Always || t_read_ == 0 || passes * t_read_ <= kMaxPasses * t_compute_) return false;
+    drop_disk("exact K is cheaper than " + std::to_string(passes) + " reads of B");
+  }
   Timer tm("exact_k");
   exact_->build(D, nullptr, &K);
   return true;

@@ -48,8 +48,10 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   - `Stored`: `bite::StoredJK`, the unique four-centre integrals in memory (about nbf^4/8 doubles, less with screening);
     throws `std::runtime_error` naming the megabytes when it does not fit `memory_mb`.
   - `RI`: density fitting in the Coulomb metric with the auxiliary basis from `SCF::set_aux_basis` (throws without one). B is held in
-    core when 8 * rows * naux bytes fit 3/4 of `memory_mb`, else it is recomputed every build (integral-direct RI), and K falls back to
-    exact four-centre K if that would need more than two passes over the integrals.
+    core when 8 * rows * naux bytes fit 3/4 of `memory_mb`, else integral-direct RI: B in batches, written to a scratch file by the
+    first build and read back by later ones while that is measured cheaper (`spill`, below), otherwise recomputed every build. K falls
+    back to exact four-centre K if recomputing would need more than two passes over the integrals (with B on disk: if the reads of
+    all passes cost more than two computations of B).
   - `Auto` (default): RI if an auxiliary basis was set, else Stored if `bite::StoredJK::bytes_needed` fits `memory_mb`, else
     Direct. Note: setting an auxiliary basis therefore switches an "exact" run to RI.
   - Range-separated exact exchange (wB97X) uses the same choice with its own operator (its own tensor / fitter).
@@ -60,7 +62,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
   the SmallBasis guess a basis object instead of the name.
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
-  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, nl_grid_level or threads.
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, nl_grid_level, threads, scratch_dir or spill.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
   `SCF::set_jk_builder(JKCallback)` replaces all J/K builds by a host function (contract at `JKCallback`, `include/dusk/scf.hpp`:
   symmetric spin densities, difference densities with `incremental_fock`, K == nullptr when not needed); refused for `jk = RI` and
@@ -208,13 +210,33 @@ start, every iteration with `diis_size = 1`); `save()`/`restore()` around trial 
 dD, F1) are symmetric, so a column-major host maps `Matrix::data()` directly, without a transpose or a copy. A scan keeps one
 SCF object: `set_strength(i, lambda)` then `run()`, warm-started, with the J/K builder, grid and TRAH memory kept.
 
-## Threads and memory
+## Threads, memory and scratch
 `threads` = 0 uses the OpenMP default, else that many threads in dusk's own regions and in bite calls. MKL calls inside the RI and
 XC regions are sequential per thread; the dense linear algebra of the SCF step (`la::`) uses MKL's own thread count. Results are
 bit-identical for a fixed thread count (RI-K since round 2: fixed work assignment and fold order) and agree to ~1e-12 Eh between
-1 and 8 threads (measured on ethane / methyl, RHF and UHF, HF and PBE0 with RI). `memory_mb` (default 8000) is the budget of the stored
-four-centre integrals and the RI tensor (3/4); the XC AO cache gets a quarter. NOT counted: the per-thread RI-K buffers
-(threads x spins x nbf^2 doubles), Fock/density matrices, the DIIS history (diis_size x 3 x spins x nbf^2 doubles).
+1 and 8 threads (measured on ethane / methyl, RHF and UHF, HF and PBE0 with RI).
+
+`memory_mb` (default 8000) is the one memory limit, per process (DUSK is one process; all threads share it). It is the
+old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. What each part does when its data does not fit:
+
+| part | share of `memory_mb` | when it does not fit |
+|---|---|---|
+| RI tensor B and the per-thread RI-K buffers | 3/4 (buffers first) | B on disk or recomputed per build (`spill`); exact K beyond two passes |
+| stored four-centre integrals (`Stored`, `Auto`) | all | `Auto`: Direct. Explicit `Stored`: `std::runtime_error` with the MB |
+| XC AO values on the grid | 1/4 | recomputed per build |
+| RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
+| post-HF (MP2, MPn, CC, DF/local correlation) | not checked | runs over the limit (to be changed: disk, after BITE #36) |
+
+NOT counted: Fock/density matrices, the DIIS history (diis_size x 3 x spins x nbf^2 doubles).
+
+`spill` decides what happens to data that does not fit but could be kept on disk, in `scratch_dir` (empty = the current working
+directory; on a cluster point it at node-local disk, e.g. `$TMP_JOBDIR`). Files are `dusk-<pid>-<n>.tmp`, deleted when the builder
+goes. `Auto` (default) writes the data once while computing it, times the computation, times each read pass, and keeps the file
+while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `src/core/scratch.hpp`); the first time it does not, the data
+is recomputed for the rest of the builder's life. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
+benchmarks). Less than size + 10 % free, a directory that does not exist, or a failed write or read: recomputed, one line at
+verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs. Today only RI-K's B uses
+it; the stored four-centre integrals (BITE #37) and post-HF (BITE #36) are next.
 Two `SCF` objects may live at once and run in two threads: timers and error messages are thread-local, nothing else is global except
 the basis directory (`set_basis_directory` is not synchronised).
 

@@ -15,6 +15,12 @@ enum class JKMethod {
   Auto     ///< RI if an auxiliary basis was given, else Stored if it fits the memory budget, else Direct
 };
 enum class Guess { Core, SAD, SmallBasis, Read };
+/// What a builder does with data that does not fit Options::memory_mb but could be kept on disk (in scratch_dir).
+enum class Spill {
+  Auto,    ///< write it once and read it back while reading is measured cheaper than recomputing (docs/conventions.md)
+  Never,   ///< recompute it every time
+  Always   ///< keep it on disk whenever there is room, however slow the disk
+};
 enum class SecondOrder {
   Off,
   Auto,  ///< switch to the trust-region augmented-Hessian solver when DIIS stalls or oscillates
@@ -144,7 +150,13 @@ struct Options {
   /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
   /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
   int nl_grid_level = 0;
-  double memory_mb = 8000;       ///< budget for stored integrals and the RI tensor
+  /// The memory limit of this process (all threads), MB: stored integrals, the RI tensor and its per-thread buffers, the
+  /// XC AO cache. Nothing fails for lack of it: what does not fit is kept on disk (spill) or recomputed.
+  double memory_mb = 8000;
+  /// Directory for scratch files (data that does not fit memory_mb, see spill); empty = the current working directory.
+  /// Files are named dusk-<pid>-<n>.tmp and deleted when no longer needed. On a cluster, point it at node-local disk.
+  std::string scratch_dir;
+  Spill spill = Spill::Auto;
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.

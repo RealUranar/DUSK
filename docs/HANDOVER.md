@@ -16,6 +16,13 @@ Open from it, not investigated (Lukas: issues only): #37 r2SCAN RI on alanine de
 #38 `bench_post` RHF alanine def2-SVP fails "SCF not converged" (UHF CCSD(T) timeout at 1500 s noted there).
 Not covered by the run: RI-J with exact K and analytic gradients (no bench entry).
 
+IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
+`/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
+`results/DONE` exists). 25 cases DUSK and ORCA, 20 occ (its RI wB97X gives HF-like energies: not run). All RI-JK,
+23 threads. Pilot alanine SVP PBE: occ -1.7e-6, ORCA -6.6e-5 Eh from DUSK (ORCA's XC; HF agrees to 1e-9; grid-
+independent). ORCA uses `B3LYP/G`; its peak RSS is one MPI rank. When done: add a comparison section to
+`docs/performance.md` with n, mean and 95 % CI per program, whole-process and SCF-only times.
+
 ## Before that (2026-12-01 night): issue walk-through with Lukas done
 
 `main` = `origin/main` (pushed). Tonight: #35, #34, #12 merged with the review fixes; #7 merged (B-F polarisabilities

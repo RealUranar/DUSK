@@ -1,3 +1,5 @@
+> Superseded in part: the newest cluster numbers (2026-12-01, DUSK 530aece, BITE 78931c4) are in `docs/performance.md`, section "Newest".
+
 # KS convergence defect and XC speed (2026-11-26)
 
 **Status: measured on a LOADED machine.** Other sessions compiled and benchmarked on all cores throughout (the "other

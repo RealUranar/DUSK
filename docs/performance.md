@@ -1,4 +1,172 @@
-# DUSK performance report (overnight run of 2026-11-26/27)
+# DUSK performance report
+
+The first section is the newest measurement (cluster, 2026-12-01). Below the line are the older reports, kept as they were written, each with its date and commit.
+
+## Newest: cluster timing of 2026-12-01 (DUSK 530aece, BITE 78931c4)
+
+### Setup
+
+- Slurm job 1995583, one exclusive AKL007 compute node (AKL043), 2.49 h in one sitting.
+- DUSK `main` at 530aece, BITE 78931c4 (head of the BITE branch `codex/open-issues`). RelWithDebInfo, clang, MKL, Intel OpenMP.
+- Driver `bench/bench_loop.py`: 79 cases, case order shuffled in every round, a fresh process per run. A case is converged at 5 or more runs and a 95 % t half-width of at most 2 % of the mean (at most 0.02 s for means under 1 s). A converged case leaves the later rounds.
+- 76 of 79 cases converged. The other three failed (see the anomalies below); they have no numbers.
+- Time in the tables: wall of the SCF run (`wall_run` of `dusk_bench`) for SCF cases, wall of the post step for post cases. Setup, basis and integral set-up are not in it.
+- SCF cases use `dusk_bench` with the default convergence, grid level 3, `memory_mb` 100000, def2-universal-jkfit for RI. 23 threads unless the table says otherwise.
+- n = number of runs, mean and 95 % half-width (Student t) over those n runs. Peak MB = largest peak working set over the runs.
+- Files: `bench/results/2026-12-01_cluster_bite-78931c4/` (`summary.md` is the driver's own table with energies and iterations, `times.csv` one line per run, `raw.csv` the full program line per run, `bench_loop.py` and `bench_full.sbatch` as run). How to repeat it: `bench/README.md`.
+- Ratios and speedups: a difference is quoted only when the 95 % intervals of the two means do not overlap, otherwise the table says "no difference". Uncertainties of ratios are propagated roughly, relative half-widths added in quadrature. That treats the two means as independent and ignores that a t half-width at n = 5 is itself uncertain.
+- One sitting, interleaved rounds, so the rows of one table can be compared with each other. They are not comparable with the Windows numbers below (other machine, other commit).
+
+### Results
+
+#### Table 1. RI-JK, 23 threads: molecule, basis, functional
+
+| molecule | basis | method | n | mean s | CI half-width s | peak MB | iterations |
+|---|---|---|---|---|---|---|---|
+| water | def2-svp | HF | 5 | 0.024 | 0.001 | 57 | 9 |
+| water | def2-svp | PBE | 5 | 0.050 | 0.001 | 102 | 7 |
+| water | def2-svp | B3LYP | 5 | 0.056 | 0.006 | 114 | 7 |
+| water | def2-svp | r2SCAN | 5 | 0.061 | 0.001 | 110 | 7 |
+| water | def2-svp | wB97X | 5 | 0.057 | 0.001 | 126 | 8 |
+| alanine | def2-svp | HF | 5 | 0.216 | 0.002 | 310 | 11 |
+| alanine | def2-svp | PBE | 5 | 0.531 | 0.006 | 666 | 16 |
+| alanine | def2-svp | B3LYP | 5 | 0.642 | 0.005 | 815 | 14 |
+| alanine | def2-svp | r2SCAN | 5 | 0.959 | 0.017 | 662 | 15 |
+| alanine | def2-svp | wB97X | 5 | 0.654 | 0.004 | 872 | 12 |
+| sucrose | def2-svp | HF | 5 | 5.848 | 0.051 | 2131 | 10 |
+| sucrose | def2-svp | PBE | 5 | 6.145 | 0.022 | 5024 | 12 |
+| sucrose | def2-svp | B3LYP | 5 | 10.412 | 0.023 | 5376 | 11 |
+| sucrose | def2-svp | r2SCAN | 5 | 13.219 | 0.029 | 5046 | 11 |
+| sucrose | def2-svp | wB97X | 5 | 16.141 | 0.084 | 7024 | 11 |
+| gly15 | def2-svp | HF | 5 | 93.466 | 0.780 | 7602 | 12 |
+| gly15 | def2-svp | PBE | 5 | 20.241 | 0.045 | 12590 | 14 |
+| gly15 | def2-svp | B3LYP | 5 | 99.989 | 0.388 | 13181 | 12 |
+| gly15 | def2-svp | r2SCAN | 5 | 29.345 | 0.081 | 12651 | 13 |
+| gly15 | def2-svp | wB97X | 5 | 200.2 | 0.767 | 19943 | 12 |
+| water | def2-tzvp | HF | 5 | 0.046 | 0.002 | 108 | 8 |
+| water | def2-tzvp | PBE | 5 | 0.077 | 0.003 | 147 | 7 |
+| water | def2-tzvp | B3LYP | 5 | 0.084 | 0.002 | 190 | 8 |
+| water | def2-tzvp | r2SCAN | 5 | 0.099 | 0.002 | 166 | 7 |
+| water | def2-tzvp | wB97X | 5 | 0.089 | 0.001 | 203 | 8 |
+| alanine | def2-tzvp | HF | 5 | 0.551 | 0.003 | 496 | 11 |
+| alanine | def2-tzvp | PBE | 5 | 1.417 | 0.009 | 1242 | 17 |
+| alanine | def2-tzvp | B3LYP | 5 | 1.625 | 0.009 | 1453 | 14 |
+| alanine | def2-tzvp | r2SCAN | 5 | 37.390 | 0.092 | 1365 | 9 |
+| alanine | def2-tzvp | wB97X | 5 | 1.681 | 0.004 | 1613 | 12 |
+| sucrose | def2-tzvp | HF | 5 | 21.786 | 0.069 | 5782 | 11 |
+| sucrose | def2-tzvp | PBE | 5 | 22.474 | 0.083 | 11391 | 13 |
+| sucrose | def2-tzvp | B3LYP | 5 | 37.589 | 0.322 | 11841 | 12 |
+| sucrose | def2-tzvp | r2SCAN | 5 | 48.231 | 0.118 | 11435 | 12 |
+| sucrose | def2-tzvp | wB97X | 5 | 57.171 | 0.277 | 16870 | 12 |
+
+#### Table 2. Direct, stored and RI, 23 threads (HF, PBE, B3LYP)
+
+`x direct` = time(direct) / time(this row), with the uncertainty propagated in quadrature from the two relative half-widths (a rough propagation). It is quoted only when the 95 % intervals of the two means do not overlap. RI rows use def2-universal-jkfit, so their energies differ from direct and stored by about 1e-4 to 1e-3 Eh (the RI error).
+
+| molecule | basis | method | JK | n | mean s | CI half-width s | peak MB | x direct |
+|---|---|---|---|---|---|---|---|---|
+| water | def2-svp | HF | direct | 5 | 0.025 | 0.000 | 12 | - |
+| water | def2-svp | HF | stored | 5 | 0.023 | 0.001 | 12 | 1.09 +- 0.05 |
+| water | def2-svp | HF | ri | 5 | 0.024 | 0.001 | 57 | no difference |
+| water | def2-svp | PBE | direct | 5 | 0.050 | 0.002 | 93 | - |
+| water | def2-svp | PBE | stored | 5 | 0.048 | 0.001 | 86 | no difference |
+| water | def2-svp | PBE | ri | 5 | 0.050 | 0.001 | 102 | no difference |
+| water | def2-svp | B3LYP | direct | 5 | 0.055 | 0.001 | 90 | - |
+| water | def2-svp | B3LYP | stored | 5 | 0.051 | 0.002 | 86 | 1.08 +- 0.05 |
+| water | def2-svp | B3LYP | ri | 5 | 0.056 | 0.006 | 114 | no difference |
+| water | def2-tzvp | HF | direct | 5 | 0.062 | 0.002 | 14 | - |
+| water | def2-tzvp | HF | stored | 5 | 0.045 | 0.002 | 18 | 1.38 +- 0.08 |
+| water | def2-tzvp | HF | ri | 5 | 0.046 | 0.002 | 108 | 1.35 +- 0.07 |
+| water | def2-tzvp | PBE | direct | 5 | 0.090 | 0.002 | 119 | - |
+| water | def2-tzvp | PBE | stored | 5 | 0.076 | 0.003 | 122 | 1.18 +- 0.05 |
+| water | def2-tzvp | PBE | ri | 5 | 0.077 | 0.003 | 147 | 1.17 +- 0.05 |
+| water | def2-tzvp | B3LYP | direct | 5 | 0.108 | 0.003 | 117 | - |
+| water | def2-tzvp | B3LYP | stored | 5 | 0.087 | 0.002 | 120 | 1.24 +- 0.04 |
+| water | def2-tzvp | B3LYP | ri | 5 | 0.084 | 0.002 | 190 | 1.29 +- 0.05 |
+| alanine | def2-svp | HF | direct | 19 | 0.920 | 0.020 | 45 | - |
+| alanine | def2-svp | HF | stored | 5 | 0.266 | 0.002 | 221 | 3.46 +- 0.08 |
+| alanine | def2-svp | HF | ri | 5 | 0.216 | 0.002 | 310 | 4.26 +- 0.10 |
+| alanine | def2-svp | PBE | direct | 6 | 1.504 | 0.029 | 566 | - |
+| alanine | def2-svp | PBE | stored | 5 | 0.634 | 0.008 | 716 | 2.37 +- 0.05 |
+| alanine | def2-svp | PBE | ri | 5 | 0.531 | 0.006 | 666 | 2.83 +- 0.06 |
+| alanine | def2-svp | B3LYP | direct | 5 | 1.516 | 0.018 | 561 | - |
+| alanine | def2-svp | B3LYP | stored | 5 | 0.686 | 0.003 | 723 | 2.21 +- 0.03 |
+| alanine | def2-svp | B3LYP | ri | 5 | 0.642 | 0.005 | 815 | 2.36 +- 0.03 |
+| alanine | def2-tzvp | HF | direct | 5 | 6.859 | 0.029 | 404 | - |
+| alanine | def2-tzvp | HF | stored | 5 | 1.757 | 0.022 | 2563 | 3.90 +- 0.05 |
+| alanine | def2-tzvp | HF | ri | 5 | 0.551 | 0.003 | 496 | 12.4 +- 0.1 |
+| alanine | def2-tzvp | PBE | direct | 5 | 9.436 | 0.121 | 1178 | - |
+| alanine | def2-tzvp | PBE | stored | 5 | 2.478 | 0.022 | 3557 | 3.81 +- 0.06 |
+| alanine | def2-tzvp | PBE | ri | 5 | 1.417 | 0.009 | 1242 | 6.66 +- 0.10 |
+| alanine | def2-tzvp | B3LYP | direct | 39 | 9.595 | 0.189 | 1120 | - |
+| alanine | def2-tzvp | B3LYP | stored | 5 | 2.971 | 0.036 | 3586 | 3.23 +- 0.07 |
+| alanine | def2-tzvp | B3LYP | ri | 5 | 1.625 | 0.009 | 1453 | 5.90 +- 0.12 |
+| sucrose | def2-svp | HF | direct | 5 | 36.459 | 0.635 | 1433 | - |
+| sucrose | def2-svp | HF | stored | 5 | 10.144 | 0.065 | 14886 | 3.59 +- 0.07 |
+| sucrose | def2-svp | HF | ri | 5 | 5.848 | 0.051 | 2131 | 6.23 +- 0.12 |
+| sucrose | def2-svp | PBE | direct | 5 | 40.442 | 0.549 | 3690 | - |
+| sucrose | def2-svp | PBE | stored | 5 | 11.828 | 0.071 | 18217 | 3.42 +- 0.05 |
+| sucrose | def2-svp | PBE | ri | 5 | 6.145 | 0.022 | 5024 | 6.58 +- 0.09 |
+| sucrose | def2-svp | B3LYP | direct | 5 | 44.009 | 0.771 | 3808 | - |
+| sucrose | def2-svp | B3LYP | stored | 5 | 14.519 | 0.124 | 18364 | 3.03 +- 0.06 |
+| sucrose | def2-svp | B3LYP | ri | 5 | 10.412 | 0.023 | 5376 | 4.23 +- 0.07 |
+
+#### Table 3. Thread scaling, sucrose def2-SVP, RI-JK
+
+Speedup = time(1 thread) / time(t); efficiency = speedup / t. Uncertainty by quadrature of the relative half-widths. Threads are set by OMP_NUM_THREADS and MKL_NUM_THREADS with OMP_PLACES=cores and OMP_PROC_BIND=close; the 23-thread rows are the ones of Table 1.
+
+| method | threads | n | mean s | CI half-width s | peak MB | speedup | efficiency |
+|---|---|---|---|---|---|---|---|
+| HF | 1 | 7 | 39.111 | 0.733 | 1668 | 1 | 1 |
+| HF | 8 | 5 | 7.691 | 0.055 | 1819 | 5.1 +- 0.1 | 0.64 +- 0.01 |
+| HF | 23 | 5 | 5.848 | 0.051 | 2131 | 6.7 +- 0.1 | 0.29 +- 0.01 |
+| HF | 46 | 6 | 5.100 | 0.087 | 2636 | 7.7 +- 0.2 | 0.17 +- 0.00 |
+| PBE | 1 | 5 | 50.719 | 0.191 | 4532 | 1 | 1 |
+| PBE | 8 | 5 | 8.784 | 0.140 | 4702 | 5.8 +- 0.1 | 0.72 +- 0.01 |
+| PBE | 23 | 5 | 6.145 | 0.022 | 5024 | 8.3 +- 0.0 | 0.36 +- 0.00 |
+| PBE | 46 | 5 | 4.526 | 0.011 | 5518 | 11.2 +- 0.1 | 0.24 +- 0.00 |
+
+#### Table 4. Post-HF, 23 threads
+
+Time is the wall of the post step (MP2 relaxed density, or CCSD + (T) + unrelaxed density), on a tightly converged HF reference. Water uses frozen core 0, alanine frozen core 5. `uhf3` = UHF triplet, `uhf1` = UHF closed-shell singlet.
+
+| molecule | basis | reference | method | n | mean s | CI half-width s | peak MB | result |
+|---|---|---|---|---|---|---|---|---|
+| water | def2-tzvp | rhf1 | MP2 | 5 | 0.105 | 0.002 | 132 | converged |
+| water | def2-tzvp | rhf1 | CCSD(T) | 5 | 0.356 | 0.003 | 178 | converged |
+| water | def2-tzvp | uhf3 | MP2 | 5 | 0.170 | 0.003 | 190 | converged |
+| water | def2-tzvp | uhf3 | CCSD(T) | 5 | 6.398 | 0.036 | 976 | converged |
+| alanine | def2-svp | rhf1 | MP2 | 0 | - | - | - | FAILED: rc=2 error: SCF not converged |
+| alanine | def2-svp | rhf1 | CCSD(T) | 0 | - | - | - | FAILED: rc=2 error: SCF not converged |
+| alanine | def2-svp | uhf1 | MP2 | 5 | 28.370 | 0.384 | 6665 | converged |
+| alanine | def2-svp | uhf1 | CCSD(T) | 0 | - | - | - | FAILED: timeout |
+
+### Anomalies seen in this run
+
+Observations only. None of them is explained.
+
+- alanine def2-TZVP r2SCAN RI: 37.390 s (n = 5, half-width 0.092 s, 9 iterations). PBE takes 1.417 s (17 iterations) and B3LYP 1.625 s (14 iterations) on the same molecule and basis. At def2-SVP r2SCAN is 0.959 s against 0.531 s for PBE. Water and sucrose r2SCAN at def2-TZVP do not show it (sucrose 48.2 s against 22.5 s PBE).
+- gly15 def2-SVP: HF RI 93.5 s, B3LYP RI 100.0 s and wB97X RI 200.2 s against PBE 20.2 s and r2SCAN 29.3 s. The cases with exact exchange are 4.6 to 9.9 times the PBE time; RI-K dominates their cost. Peak memory is 7.6 GB (HF) to 19.9 GB (wB97X).
+- `dusk_post` alanine def2-SVP RHF MP2 and RHF CCSD(T) failed with `rc=2 error: SCF not converged` (both cases, round 1 and round 2; a case that fails twice is dropped). Each failed after 1.4 to 1.5 s. The plain SCF case `scf alanine def2-svp hf ...` of the same molecule and basis converges in 11 iterations. Facts from `bench_loop.py` and `bench/bench_post.cpp`:
+  - `dusk_post` does not use the SCF cases' settings. It sets the convergence to `{1e-13, 1e-10, 1e-10, 1e-11, 1e-10}` (energy 1e-13; `Convergence::tight()` is `{1e-9, 1e-7, 7e-6, 1e-8, 1e-7}`) and `integral_threshold = 1e-14`. The SCF cases use the default convergence.
+  - `dusk_post` gives no auxiliary basis, so `Options::jk` stays `Auto` (Stored if the integrals fit in the memory budget, else Direct). The SCF cases above use RI, direct or stored by name.
+  - `max_iterations` is the default, 100. Verbosity is 0, so the iteration count of the failed runs is not in the output and the `raw.csv` lines of those runs are empty.
+  - The same call with `uhf` and multiplicity 1 (`post alanine def2-svp uhf1 mp2 fc5 r`) converged in all 5 runs, energy -321.5668844174 Eh, equal to the direct HF energy of the SCF case to 1e-10 (-321.5668844173).
+  - Water def2-TZVP RHF with the same settings converged (MP2 and CCSD(T) rows).
+  - A failure after 1.4 s means the SCF ended early; whether that was the iteration limit or another exit is not known from this run.
+- `dusk_post` alanine def2-SVP UHF (singlet) CCSD(T) hit the per-case timeout of 1500 s (`--run-timeout`, default 1500, not changed in `bench_full.sbatch`) in round 1 and round 2 and was dropped. The MP2 case of the same reference takes 28.4 s.
+- Two cases ran many more rounds than the rest: alanine def2-SVP HF direct (n = 19) and alanine def2-TZVP B3LYP direct (n = 39). Their half-widths (2.2 % and 2.0 % of the mean) stayed at the edge of the rule. Alanine def2-SVP PBE direct has n = 6.
+
+### Not covered by this run
+
+- RI-J with exact K (no case in `bench_loop.py`).
+- Analytic gradients (no bench entry).
+- ECP, grid levels other than 3, other molecules than water, alanine, sucrose and gly15, other thread counts than 1, 8, 23 and 46.
+- Comparison with occ: not part of this run (see the older sections).
+
+---
+
+# Older report: overnight run of 2026-11-26/27, Windows i9-13900 (DUSK e85d50d, BITE eb8e903)
 
 Written for the owner; all numbers come from `bench\results\2026-11-26_overnight.csv` (pass 1) and `2026-11-27_overnight2.csv` (pass 2),
 recomputed by `bench\analyse_overnight.py` (`python -I bench\analyse_overnight.py`, standard library only; it prints every table below).

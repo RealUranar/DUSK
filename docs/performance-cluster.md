@@ -1,3 +1,5 @@
+> Superseded in part: the newest cluster numbers (2026-12-01, DUSK 530aece, BITE 78931c4) are in `docs/performance.md`, section "Newest".
+
 # Timing on the AKL cluster, 2026-11-28
 
 One exclusive node (AKL034, 2 x 24 cores, 92 CPUs usable), Slurm job 1942113, 34 minutes, one sitting.

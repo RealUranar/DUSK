@@ -17,6 +17,38 @@ covers it. Commits and branches in brackets.
   (issue #3). Its dipole is the finite-field derivative of the CCSD / CCSD(T) energy (2e-9 a.u., water RHF and OH UHF,
   with and without frozen core). Nothing changes without the option. Tests "cc: relaxed-density ..." and
   "slow-cc: relaxed-density ..." [issue-3-relaxed-density].
+- Local correlation, stage 5 (issue #10): (a) `LocalCorrelationOptions::density` (default off): unrelaxed local MP2
+  and CCSD one-particle densities for closed shell (`r.D_mp2`, `r.D_ccsd`); without truncation equal to the densities
+  of `dusk::mp2` / `dusk::cc` (largest element 4e-16 water, 7e-16 water dimer; dipole 1.4e-14 au), electron count
+  exact. (b) `LocalCorrelationOptions::open_shell` (default off) with `LocalizeOptions::spin` (default -1 = closed
+  shell only): UHF references, spin-orbital clusters, MP2 / CCSD / (T); without truncation equal to canonical UHF
+  within 1.4e-16 Eh (OH, CH3). (c) `aux_basis` for the open-shell path and `DFCorrelationOptions::open_shell`
+  (fitted UHF MP2 / CCSD / (T), within 5.2e-11 Eh of pyscf, `tools/gen_df_uhf_refs.py`, `tests/ref/df_uhf_pyscf.txt`).
+  Unsupported combinations (density with aux_basis or open shell, open shell with domains) throw. `dusk::cc` gives
+  the same numbers as before (its spin-orbital and closed-shell solvers were split into callable pieces). Tests
+  "local: unrelaxed ...", "local: open-shell ...", "local: density-fitted open-shell ..." and four "slow-local: ...".
+- Local correlation, stage 4 (issue #10): density fitting. New `dusk::df_correlation` (`include/dusk/df_corr.hpp`):
+  closed-shell RI-MP2, DF-CCSD and DF-(T) energies on an exact-integral RHF, against pyscf 2.15.1 with the same
+  auxiliary basis file within 2.4e-11 Eh (`tools/gen_df_refs.py`, `tests/ref/df_corr_pyscf.txt`).
+  `LocalCorrelationOptions::aux_basis` fits the local calculation (local fitting domains with `domain_threshold`);
+  zero thresholds reproduce `df_correlation` within 2e-14 Eh. The full-molecule MP2 of `local_correlation` is now the
+  canonical MP2 turned to the localised orbitals (exact, non-iterative; its numbers change at the 1e-13 level).
+- Local correlation, stage 3 (issue #10): per-cluster (T) for `dusk::local_correlation`
+  (`LocalCorrelationOptions::triples`, result `e_triples`), partitioned to the central localised orbital; without
+  truncation equal to the canonical (T) within 8e-16 Eh. `dusk::cc`'s closed-shell (T) now builds W through a shared
+  function (same operations, same numbers; cc tests pass by name).
+- Local correlation, stage 2 (issue #10): cluster construction for `dusk::local_correlation` with strong-pair
+  selection (`LocalCorrelationOptions::pair_threshold`) and atomic domains for the cluster integrals
+  (`domain_threshold`), both off by default; cluster sizes in the result (`n_occ`, `n_bf`, `n_atoms`,
+  `pair_energies`). Zero thresholds reproduce canonical MP2 / CCSD within 6e-14 Eh. Size series on n-alkanes (C2-C6,
+  def2-SVP) in `docs/HANDOVER.md`: no speed-up over `dusk::cc` at these sizes. Bench program `dusk_local`
+  (`bench/bench_local.cpp`), alkane geometries `bench/geom/alkane_c*.xyz`.
+- Local correlation, first stage (issue #10, branch `issue-10-local-cc`): `dusk::localize_occupied` (Foster-Boys,
+  Pipek-Mezey) and `dusk::local_correlation` (closed-shell cluster-in-molecule MP2 / CCSD with local natural orbitals,
+  `include/dusk/local.hpp`). New functions only; `dusk::mp2` and `dusk::cc` give the same numbers as before (the
+  closed-shell CCSD solver was split into callable pieces). Without truncation the local energies equal canonical MP2
+  and CCSD within 7.4e-13 Eh. No occupied domains yet: slower than canonical, small molecules only. Tests "local: ..."
+  (suite `local`) and "slow-local: ...".
 - MP3, MP4(SDQ) and MP4 (issue #4, branch `issue-4-mpn`): `dusk::mpn` (`include/dusk/mpn.hpp`) gives the energies and
   the unrelaxed one-particle density as ORCA's AutoCI defines it (what NoSpherA2 reads for `mp3`, `mp4(sdq)`, `mp4`),
   RHF and UHF, with frozen core. Test "mpn: ..." against `tests/ref/orca_mpn.json` (ORCA 6.1.1, water RHF with and without

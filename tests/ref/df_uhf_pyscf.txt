@@ -1,0 +1,4 @@
+# pyscf 2.15.1, def2-SVP UHF doublets (exact), correlation fitted with data/basis/def2-svp-rifit.gbs, frozen core per spin
+# case nfc naux e_hf e_dfmp2 e_dfccsd e_dft e_mp2_exact e_ccsd_exact e_t_exact
+OH|1|62|-75.325108417978|-0.148428251266|-0.163329169243|-0.001755068748|-0.148506041791|-0.163282986299|-0.001754215403
+CH3|1|90|-39.532955446929|-0.126267066139|-0.148409486530|-0.002632590871|-0.126347696796|-0.148391631226|-0.002629035802

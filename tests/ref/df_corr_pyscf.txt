@@ -1,0 +1,4 @@
+# pyscf 2.15.1, def2-SVP RHF (exact), correlation fitted with data/basis/def2-svp-rifit.gbs
+# case nfc naux e_hf e_dfmp2 e_dfccsd e_dft e_mp2_exact e_ccsd_exact
+water|1|76|-75.960969833602|-0.201099986076|-0.210858717429|-0.002988762050|-0.201183882774|-0.210786910000
+water dimer|2|152|-151.931125123030|-0.404834493146|-0.423553350941|-0.006307270249|-0.404986638277|-0.423398893180

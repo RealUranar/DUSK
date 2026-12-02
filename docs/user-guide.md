@@ -310,6 +310,82 @@ runs the spin-orbital equations on full spin-orbital tensors for either referenc
 as a cross-check. (T) uses `Options::threads` on both default paths. Densities are AO spin densities, both spins
 stored.
 
+### Localised orbitals and local correlation (issue #10)
+
+```cpp
+#include <dusk/local.hpp>
+
+dusk::LocalizedOrbitals l = dusk::localize_occupied(scf, hf, {.method = dusk::Localization::Boys, .frozen_core = 1});
+l.C;  l.U;  l.functional;  l.centroid;  l.spread;  l.charges;   // frozen core first (canonical), then the localised orbitals
+
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, hf, {.frozen_core = 1, .lno_threshold = 1e-6, .ccsd = true});
+r.e_mp2;  r.e_ccsd;  r.e_ccsd_corrected;  r.n_lno;               // correlation energies (no e_hf added)
+```
+
+Localisation (Foster-Boys or Pipek-Mezey with Mulliken charges) works on any closed-shell restricted result. The local
+correlation is cluster-in-molecule with local natural orbitals: one MP2 (and CCSD) calculation per localised orbital
+in the space of all active occupied orbitals plus that orbital's natural orbitals with occupation >= `lno_threshold`.
+`lno_threshold = 0` reproduces canonical MP2 and CCSD exactly (that is what the tests check). Two cluster thresholds
+(both 0 = off by default): `pair_threshold` (Eh) keeps in the cluster of orbital i only the occupied orbitals j with
+local MP2 pair energy |e_ij + e_ji| above it (the weak pairs enter `e_ccsd_corrected` at the MP2 level);
+`domain_threshold` projects each cluster onto the basis functions of the atoms on which one of its occupied orbitals
+has a Mulliken population above it and computes the cluster integrals in that smaller basis. `r.n_occ`, `r.n_bf`,
+`r.n_atoms` report the cluster sizes. At the sizes this code can reach (n-alkanes up to C6, def2-SVP, exact four-index
+integrals) it is NOT faster than `dusk::cc` (tables in `docs/HANDOVER.md`, "Local correlation"). Hartree-Fock with
+exact integrals only; DFT and RI references throw `std::invalid_argument`. `triples = true` (with `ccsd`) adds a (T)
+per cluster, `r.e_triples` (not MP2-corrected); without truncation it equals the canonical (T).
+
+Unrelaxed densities (closed shell, exact integrals; `density = true`, default off):
+
+```cpp
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, hf, {.frozen_core = 1, .lno_threshold = 1e-6, .ccsd = true,
+                                                                   .density = true});
+r.D_mp2;  r.D_ccsd;   // AO spin densities (alpha, beta; equal), HF part included, like MP2Result::D_unrelaxed / CCResult::D
+```
+
+Each cluster contributes the derivative of its MP2 / CCSD Lagrangian with respect to the Fock matrix with the first
+occupied index of the Lagrange multipliers projected on its central localised orbital; the shares are added on top of
+the HF density. Without truncation the result is the canonical unrelaxed density of `dusk::mp2` / `dusk::cc` (tests:
+largest element 4e-16 (water) / 7e-16 (water dimer)); the electron count is exact also with truncation (every share is
+traceless). With truncation the occupied-virtual block of the CCSD density converges much more slowly with
+`lno_threshold` than the other blocks (water dimer, lno 1e-6: 7.5e-4 against 2e-5; dipole off by 1.1e-3 au), so CCSD
+dipoles need tight LNO thresholds. Not with `aux_basis` or open shell (`std::invalid_argument`). No (T) density.
+
+Open-shell (UHF) references (`open_shell = true`, default off; without it a UHF reference throws as before):
+
+```cpp
+dusk::LocalizedOrbitals la = dusk::localize_occupied(scf, uhf, {.frozen_core = 1, .spin = 0});   // alpha; .spin = 1: beta
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, uhf, {.frozen_core = 1, .lno_threshold = 1e-6, .ccsd = true,
+                                                                    .triples = true, .open_shell = true});
+r.lmo_spin;  r.orbitals;  r.orbitals_beta;   // per-cluster vectors run over the localised spin orbitals, alpha first
+```
+
+Alpha and beta occupied orbitals are localised separately; there is one cluster per localised spin orbital with the
+LNOs of both spins and the spin-orbital CCSD / (T) equations of `dusk::cc`. Without truncation it reproduces the
+canonical UHF MP2 / CCSD / (T) (tests: OH and CH3, def2-SVP, below 2e-16 Eh). Spin-orbital LNO occupations are
+smaller than the closed-shell ones, so the same `lno_threshold` keeps fewer LNOs (CH3, lno 1e-5: 29 of 49 per
+cluster, CCSD(T) with MP2 correction 0.3 mEh off). `aux_basis` works (all integrals fitted); `domain_threshold > 0` and
+`density` throw. Small molecules only: every cluster builds all of its antisymmetrised integrals ((2n)^4 memory).
+Foster-Boys did not converge for the alpha orbitals of OH (a nearly flat direction around the bond axis); Pipek-Mezey
+did.
+
+Density fitting of the correlation integrals (the reference stays an exact-integral RHF):
+
+```cpp
+#include <dusk/df_corr.hpp>
+
+bite::Basis aux = dusk::load_basis(mol, "def2-svp-rifit");
+dusk::DFCorrelationResult d = dusk::df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1, .ccsd = true, .triples = true});
+d.e_mp2;  d.e_ccsd;  d.e_triples;                                  // canonical RI-MP2, DF-CCSD, DF-(T)
+dusk::LocalCorrelationResult r = dusk::local_correlation(scf, hf, {.frozen_core = 1, .ccsd = true, .aux_basis = &aux});
+```
+
+`df_correlation` fits every (pq|rs) with the Coulomb metric; with the same auxiliary basis it gives pyscf's DF-MP2 /
+DF-CCSD / DF-(T) (tests: within 3e-11 Eh). Energies only; DF-CCSD still builds all n^4 fitted integrals.
+`LocalCorrelationOptions::aux_basis` fits the full-molecule (ia|jb) and every cluster; with `domain_threshold` a
+cluster is fitted with the auxiliary functions on its domain atoms only. Zero thresholds give `df_correlation`'s
+numbers. `DFCorrelationOptions::open_shell = true` accepts a UHF reference: fitted UMP2 and spin-orbital DF-CCSD /
+DF-(T) (against pyscf's dfump2 / dfuccsd with the same auxiliary basis: within 5.2e-11 Eh for OH and CH3).
 ### MP3, MP4(SDQ), MP4
 
 ```cpp

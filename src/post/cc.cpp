@@ -120,6 +120,171 @@ void unflat(const Vec& v, Tensor& a, Tensor& b) {
   std::copy(v.begin() + a.d.size(), v.end(), b.d.begin());
 }
 
+// The tape constants from the antisymmetrised <pq||rs> over nso spin orbitals (row-major nso^4, the first no of them
+// active occupied, the rest virtual) and the Fock blocks; f1 (the T1 source f_ai) is a copy of fov.
+Consts load_constants(Tape& T, const Vec& G, std::size_t nso, std::size_t no, Tensor foo, Tensor fvv, Tensor fov) {
+  const std::size_t nv = nso - no;
+  auto block = [&](const char* types) {
+    std::size_t off[4], dim[4];
+    for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? 0 : no, dim[k] = types[k] == 'o' ? no : nv;
+    Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
+    std::size_t idx = 0;
+    for (std::size_t p = 0; p < dim[0]; ++p)
+      for (std::size_t q = 0; q < dim[1]; ++q)
+        for (std::size_t r = 0; r < dim[2]; ++r)
+          for (std::size_t s = 0; s < dim[3]; ++s)
+            t.d[idx++] = G[(((off[0] + p) * nso + off[1] + q) * nso + off[2] + r) * nso + off[3] + s];
+    return t;
+  };
+  Consts c;
+  c.foo = T.leaf(std::move(foo));
+  c.fvv = T.leaf(std::move(fvv));
+  c.f1 = T.leaf(fov);  // f_ai = f_ia
+  c.fov = T.leaf(std::move(fov));
+  c.oovv = T.leaf(block("oovv"), false), c.ooov = T.leaf(block("ooov"), false), c.ovvv = T.leaf(block("ovvv"), false);
+  c.vovv = T.leaf(block("vovv"), false), c.vvvv = T.leaf(block("vvvv"), false), c.ovvo = T.leaf(block("ovvo"), false);
+  c.oovo = T.leaf(block("oovo"), false), c.ovov = T.leaf(block("ovov"), false), c.vvvo = T.leaf(block("vvvo"), false);
+  c.ovoo = T.leaf(block("ovoo"), false), c.oooo = T.leaf(block("oooo"), false);
+  return c;
+}
+
+struct Amplitudes {
+  Tensor t1, t2;
+  int a1 = 0, a2 = 0;  // their tape variables in the last recorded residual
+  Res out{};
+  double e = 0;
+  int iterations = 0;
+};
+
+// Jacobi + DIIS on the amplitude equations from t1 = 0, t2 = MP2 (D1, D2 the Jacobi denominators). The tape keeps the
+// last recorded residual.
+Amplitudes solve_amplitudes(Tape& T, const Consts& c, std::size_t base, const Vec& D1, const Vec& D2, std::size_t no,
+                            std::size_t nv, const CCOptions& opt) {
+  Timer tm("cc_amplitudes");  // stage timer of the spin-blocked work (#12)
+  Amplitudes r;
+  r.t1 = tn::make({no, nv}), r.t2 = T.v[c.oovv];
+  Tensor &t1 = r.t1, &t2 = r.t2;
+  for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
+  Diis diis;
+  double eprev = 0;
+  bool ok = false;
+  for (int it = 1; it <= opt.max_iter && !ok; ++it) {
+    T.reset(base);
+    r.a1 = T.leaf(t1), r.a2 = T.leaf(t2);
+    r.out = residual(T, c, r.a1, r.a2);
+    const double e = T.v[r.out.E].d[0];
+    const Tensor &O1 = T.v[r.out.Om1], &O2 = T.v[r.out.Om2];
+    r.iterations = it;
+    r.e = e;
+    if (std::max(max_abs(O1), max_abs(O2)) < opt.conv_residual && std::abs(e - eprev) < opt.conv_energy) {
+      ok = true;
+      break;
+    }
+    eprev = e;
+    Vec x = flat(t1, t2), err(x.size());
+    for (std::size_t m = 0; m < O1.d.size(); ++m) err[m] = O1.d[m] / D1[m];
+    for (std::size_t m = 0; m < O2.d.size(); ++m) err[O1.d.size() + m] = O2.d[m] / D2[m];
+    for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
+    unflat(diis.next(x, err), t1, t2);
+  }
+  if (!ok) throw std::runtime_error("cc: the CCSD amplitude equations did not converge");
+  return r;
+}
+
+// Slices of the (T) inputs, cut once: Vi[i] (v x v^2) = <ei||bc> [e][bc], Ti[i] (o x v^2) = t2 [i][m][bc],
+// Y[j o + k] (o x v) = <ma||jk> [m][a].
+struct TriplesSlices {
+  std::vector<Matrix> Vi, Ti, Y;
+};
+TriplesSlices triples_slices(const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, std::size_t o, std::size_t v) {
+  const std::size_t vv = v * v;
+  TriplesSlices s;
+  s.Vi.resize(o), s.Ti.resize(o), s.Y.resize(o * o);
+  for (std::size_t i = 0; i < o; ++i) {
+    s.Vi[i] = Matrix(v, vv);
+    for (std::size_t e = 0; e < v; ++e)
+      for (std::size_t bc = 0; bc < vv; ++bc) s.Vi[i](e, bc) = gvovv.d[(e * o + i) * vv + bc];
+    s.Ti[i] = Matrix(o, vv);
+    std::copy(t2.d.begin() + i * o * vv, t2.d.begin() + (i + 1) * o * vv, s.Ti[i].a.begin());
+  }
+  for (std::size_t j = 0; j < o; ++j)
+    for (std::size_t k = 0; k < o; ++k) {
+      s.Y[j * o + k] = Matrix(o, v);
+      for (std::size_t m = 0; m < o; ++m)
+        for (std::size_t a = 0; a < v; ++a) s.Y[j * o + k](m, a) = govoo.d[((m * v + a) * o + j) * o + k];
+    }
+  return s;
+}
+
+// C = D t_c (conn) and V = D t_d (disc) of the triple (i, j, k) of distinct occupied spin orbitals in this order, all
+// abc (formulae above triples_energy); h is scratch of v^3.
+void triples_cv(std::size_t i, std::size_t j, std::size_t k, const Tensor& t1, const Tensor& t2, const Tensor& goovv,
+                const Tensor& fov, const TriplesSlices& s, std::size_t o, std::size_t v, Vec& conn, Vec& disc, Vec& h) {
+  const std::size_t vv = v * v;
+  // P(a/bc) h = h(abc) - h(bac) - h(cba), added into `out` with weight w
+  auto pabc = [&](const Vec& x, Vec& out, double w) {
+    for (std::size_t a = 0; a < v; ++a)
+      for (std::size_t b = 0; b < v; ++b)
+        for (std::size_t c = 0; c < v; ++c)
+          out[(a * v + b) * v + c] += w * (x[(a * v + b) * v + c] - x[(b * v + a) * v + c] - x[(c * v + b) * v + a]);
+  };
+  std::fill(conn.begin(), conn.end(), 0.0);
+  std::fill(disc.begin(), disc.end(), 0.0);
+  const std::size_t perm[3][3] = {{i, j, k}, {j, i, k}, {k, j, i}};
+  for (int p = 0; p < 3; ++p) {
+    const std::size_t x = perm[p][0], y = perm[p][1], z = perm[p][2];
+    const double w = p == 0 ? 1.0 : -1.0;
+    Matrix Tyz(v, v);
+    std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
+    const Matrix h1 = la::gemm(Tyz, false, s.Vi[x], false);         // [a][bc]
+    const Matrix h2 = la::gemm(s.Ti[x], true, s.Y[y * o + z], false);  // [bc][a]
+    for (std::size_t a = 0; a < v; ++a)
+      for (std::size_t bc = 0; bc < vv; ++bc) h[a * vv + bc] = h1(a, bc) - h2(bc, a);
+    pabc(h, conn, w);
+    for (std::size_t a = 0; a < v; ++a)
+      for (std::size_t bc = 0; bc < vv; ++bc)
+        h[a * vv + bc] = t1.d[x * v + a] * goovv.d[(y * o + z) * vv + bc] + fov.d[x * v + a] * t2.d[(y * o + z) * vv + bc];
+    pabc(h, disc, w);
+  }
+}
+
+// (T) with the first occupied index turned to the spin orbital sum_i coef_i |i> (issue #10, local correlation):
+//   E_c = 1/36 sum_jk sum_abc (sum_i coef_i C_ijk^abc) (sum_i coef_i (C + V)_ijk^abc / d_ijk^abc),
+// the summand of triples_energy over all ordered (i, j, k); for the rows coef of an orthogonal matrix the E_c add up to
+// the canonical (T). Both factors are antisymmetric in (j, k): j < k only, counted twice. Diagonal Fock blocks.
+double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, const Tensor& goovv,
+                       const Tensor& fov, const Vec& eo, const Vec& ev, const Vec& coef) {
+  const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
+  const TriplesSlices s = triples_slices(t2, gvovv, govoo, o, v);
+  Vec conn(vvv), disc(vvv), h(vvv), Cr(vvv), Yr(vvv);
+  double e = 0;
+  for (std::size_t j = 0; j < o; ++j)
+    for (std::size_t k = j + 1; k < o; ++k) {
+      std::fill(Cr.begin(), Cr.end(), 0.0);
+      std::fill(Yr.begin(), Yr.end(), 0.0);
+      bool any = false;
+      for (std::size_t i = 0; i < o; ++i) {
+        const double ci = coef[i];
+        if (ci == 0.0 || i == j || i == k) continue;
+        any = true;
+        triples_cv(i, j, k, t1, t2, goovv, fov, s, o, v, conn, disc, h);
+        for (std::size_t a = 0; a < v; ++a)
+          for (std::size_t b = 0; b < v; ++b)
+            for (std::size_t c = 0; c < v; ++c) {
+              const std::size_t n = (a * v + b) * v + c;
+              const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[b] - ev[c];
+              Cr[n] += ci * conn[n];
+              Yr[n] += ci * (conn[n] + disc[n]) / d;
+            }
+      }
+      if (!any) continue;
+      double x = 0;
+      for (std::size_t n = 0; n < vvv; ++n) x += Cr[n] * Yr[n];
+      e += 2 * x;
+    }
+  return e / 36.0;
+}
+
 }  // namespace
 
 namespace ccdetail {
@@ -134,56 +299,21 @@ namespace ccdetail {
 double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, const Tensor& goovv,
                       const Tensor& fov, const Vec& eo, const Vec& ev, TriplesGrad* grad, std::vector<Vec>* t3) {
   const std::size_t o = eo.size(), v = ev.size(), vv = v * v;
-  std::vector<Matrix> Vi(o), Ti(o), Y(o * o);
-  for (std::size_t i = 0; i < o; ++i) {
-    Vi[i] = Matrix(v, vv);
-    for (std::size_t e = 0; e < v; ++e)
-      for (std::size_t bc = 0; bc < vv; ++bc) Vi[i](e, bc) = gvovv.d[(e * o + i) * vv + bc];
-    Ti[i] = Matrix(o, vv);
-    std::copy(t2.d.begin() + i * o * vv, t2.d.begin() + (i + 1) * o * vv, Ti[i].a.begin());
-  }
-  for (std::size_t j = 0; j < o; ++j)
-    for (std::size_t k = 0; k < o; ++k) {
-      Y[j * o + k] = Matrix(o, v);
-      for (std::size_t m = 0; m < o; ++m)
-        for (std::size_t a = 0; a < v; ++a) Y[j * o + k](m, a) = govoo.d[((m * v + a) * o + j) * o + k];
-    }
+  const TriplesSlices sl = triples_slices(t2, gvovv, govoo, o, v);
+  const std::vector<Matrix>& Vi = sl.Vi;
+  const std::vector<Matrix>& Y = sl.Y;
   if (grad) {
     grad->t1 = tn::make(t1.dim), grad->t2 = tn::make(t2.dim), grad->fov = tn::make(t1.dim);
     grad->eo.assign(o, 0.0), grad->ev.assign(v, 0.0);
     if (grad->ints) grad->gvovv = tn::make(gvovv.dim), grad->govoo = tn::make(govoo.dim), grad->goovv = tn::make(goovv.dim);
   }
-  // P(a/bc) h = h(abc) - h(bac) - h(cba), added into `out` with weight w
-  auto pabc = [&](const Vec& h, Vec& out, double w) {
-    for (std::size_t a = 0; a < v; ++a)
-      for (std::size_t b = 0; b < v; ++b)
-        for (std::size_t c = 0; c < v; ++c)
-          out[(a * v + b) * v + c] += w * (h[(a * v + b) * v + c] - h[(b * v + a) * v + c] - h[(c * v + b) * v + a]);
-  };
   Vec conn(v * v * v), disc(v * v * v), h(v * v * v);
   Matrix Xm(v, vv), Ym(v, vv);
   double e = 0;
   for (std::size_t i = 0; i < o; ++i)
     for (std::size_t j = i + 1; j < o; ++j)
       for (std::size_t k = j + 1; k < o; ++k) {
-        std::fill(conn.begin(), conn.end(), 0.0);
-        std::fill(disc.begin(), disc.end(), 0.0);
-        const std::size_t perm[3][3] = {{i, j, k}, {j, i, k}, {k, j, i}};
-        for (int p = 0; p < 3; ++p) {
-          const std::size_t x = perm[p][0], y = perm[p][1], z = perm[p][2];
-          const double w = p == 0 ? 1.0 : -1.0;
-          Matrix Tyz(v, v);
-          std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
-          const Matrix h1 = la::gemm(Tyz, false, Vi[x], false);       // [a][bc]
-          const Matrix h2 = la::gemm(Ti[x], true, Y[y * o + z], false);  // [bc][a]
-          for (std::size_t a = 0; a < v; ++a)
-            for (std::size_t bc = 0; bc < vv; ++bc) h[a * vv + bc] = h1(a, bc) - h2(bc, a);
-          pabc(h, conn, w);
-          for (std::size_t a = 0; a < v; ++a)
-            for (std::size_t bc = 0; bc < vv; ++bc)
-              h[a * vv + bc] = t1.d[x * v + a] * goovv.d[(y * o + z) * vv + bc] + fov.d[x * v + a] * t2.d[(y * o + z) * vv + bc];
-          pabc(h, disc, w);
-        }
+        triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h);
         if (t3) t3->emplace_back(v * v * v);
         double q = 0;  // sum_abc C (C + V) / d^2
         for (std::size_t a = 0; a < v; ++a) {
@@ -381,36 +511,12 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
       for (int i = 0; i < nocc[s]; ++i) res.e_hf += vmo[s](i, i);  // <HF|V|HF>, frozen core included
 
   // ---- amplitudes ----
-  Tensor t1 = tn::make({no, nv}), t2 = T.v[c.oovv];
-  for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
-  int a1 = 0, a2 = 0;
-  Res out{};
-  {
-    Timer tm("cc_amplitudes");
-    Diis diis;
-    double eprev = 0;
-    bool ok = false;
-    for (int it = 1; it <= opt.max_iter && !ok; ++it) {
-      T.reset(base);
-      a1 = T.leaf(t1), a2 = T.leaf(t2);
-      out = residual(T, c, a1, a2);
-      const double e = T.v[out.E].d[0];
-      const Tensor &O1 = T.v[out.Om1], &O2 = T.v[out.Om2];
-      res.iterations = it;
-      res.e_ccsd_corr = e;
-      if (std::max(max_abs(O1), max_abs(O2)) < opt.conv_residual && std::abs(e - eprev) < opt.conv_energy) {
-        ok = true;
-        break;
-      }
-      eprev = e;
-      Vec x = flat(t1, t2), err(x.size());
-      for (std::size_t m = 0; m < O1.d.size(); ++m) err[m] = O1.d[m] / D1[m];
-      for (std::size_t m = 0; m < O2.d.size(); ++m) err[O1.d.size() + m] = O2.d[m] / D2[m];
-      for (std::size_t m = 0; m < x.size(); ++m) x[m] += err[m];
-      unflat(diis.next(x, err), t1, t2);
-    }
-    if (!ok) throw std::runtime_error("cc: the CCSD amplitude equations did not converge");
-  }
+  Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
+  Tensor &t1 = amp.t1, &t2 = amp.t2;
+  const int a1 = amp.a1, a2 = amp.a2;
+  const Res out = amp.out;
+  res.iterations = amp.iterations;
+  res.e_ccsd_corr = amp.e;
   res.e_ccsd = res.e_hf + res.e_ccsd_corr;
   res.e_total = res.e_ccsd;
 
@@ -514,5 +620,49 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   }
   return res;
 }
+
+namespace ccdetail {
+
+SpinOrbitalAmplitudes ccsd_spin_orbital_amplitudes(const std::vector<double>& G, std::size_t no, std::size_t nv, const Matrix& foo,
+                                                   const Matrix& fvv, const CCOptions& opt, const std::vector<double>* central) {
+  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  const std::size_t n = no + nv;
+  if (G.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
+    throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
+  if (opt.triples) {
+    if (central && central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
+    for (const Matrix* F : {&foo, &fvv})
+      for (std::size_t p = 0; p < F->rows; ++p)
+        for (std::size_t q = 0; q < F->cols; ++q)
+          if (p != q && (*F)(p, q) != 0.0) throw std::invalid_argument("cc: partitioned (T) needs diagonal Fock blocks");
+  }
+  Tensor to = tn::make({no, no}), tv = tn::make({nv, nv});
+  to.d = foo.a, tv.d = fvv.a;
+  Vec eo(no), ev(nv);
+  for (std::size_t i = 0; i < no; ++i) eo[i] = foo(i, i);
+  for (std::size_t a = 0; a < nv; ++a) ev[a] = fvv(a, a);
+  Tape T;
+  const Consts c = load_constants(T, G, n, no, std::move(to), std::move(tv), tn::make({no, nv}));
+  const std::size_t base = T.v.size();
+  Vec D1(no * nv), D2(no * no * nv * nv);
+  for (std::size_t i = 0; i < no; ++i)
+    for (std::size_t a = 0; a < nv; ++a) {
+      D1[i * nv + a] = eo[i] - ev[a];
+      for (std::size_t j = 0; j < no; ++j)
+        for (std::size_t b = 0; b < nv; ++b) D2[((i * no + j) * nv + a) * nv + b] = eo[i] + eo[j] - ev[a] - ev[b];
+    }
+  Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
+  SpinOrbitalAmplitudes r;
+  if (opt.triples && central)
+    r.e_triples_central = triples_central(a.t1, a.t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, *central);
+  else if (opt.triples)
+    r.e_triples = triples_energy(a.t1, a.t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev);
+  r.t1 = std::move(a.t1.d), r.t2 = std::move(a.t2.d);
+  r.e = a.e;
+  r.iterations = a.iterations;
+  return r;
+}
+
+}  // namespace ccdetail
 
 }  // namespace dusk

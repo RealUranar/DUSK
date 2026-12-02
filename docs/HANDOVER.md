@@ -272,6 +272,294 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
   15/15 (run by the agent that wrote the code); macOS not run with these.
 
+## Local correlation (issue #10, branch `issue-10-local-cc`, stages 1-5 done)
+
+Scheme: the issue asks for "local (cluster-in-molecule) CCSD", so the route is cluster-in-molecule (CIM) with local
+natural orbitals (LNO), not DLPNO: Li, Ma, Jiang, J. Comput. Chem. 23, 237 (2002); Li, Piecuch, Gour, Li, J. Chem.
+Phys. 131, 114109 (2009); Rolik, Kallay, J. Chem. Phys. 135, 104111 (2011). Its advantage here: every cluster is an
+ordinary closed-shell CCSD in a small orbital set, so the existing solver (`cc_rhf.cpp`) does the work; no PNO
+residual with pair-specific virtual spaces is needed. Localisation: Foster-Boys (Rev. Mod. Phys. 32, 300 (1960)) and
+Pipek-Mezey (J. Chem. Phys. 90, 4916 (1989)) by Jacobi sweeps. Local MP2 equations in non-canonical occupied
+orbitals: Pulay, Saebo, Theor. Chim. Acta 69, 357 (1986). Nothing copied from other programs.
+
+Stage 1 (done; `include/dusk/local.hpp`, `src/post/localize.cpp`, `src/post/local_corr.cpp`, `tests/test_local.cpp`):
+- `localize_occupied`: rotation within the active occupied space (frozen core kept canonical). Tests: U orthogonal,
+  density and Fock trace unchanged to 1e-12, functional >= canonical, functional and Boys spread sum against pyscf
+  2.15.1 (`tools/gen_local_refs.py`) within 4.8e-9 for water, water dimer (fast) and ethane (slow), def2-SVP, both
+  methods. pyscf's optimiser alone stops at saddle points from symmetric starts (water Boys F 1.18 instead of 2.58);
+  its own stability step (`stability(return_status=True)`, repeated) reaches DUSK's values, which are the references.
+- `local_correlation`: iterative local MP2 for all pairs in localised occupied / canonical virtual orbitals; for each
+  localised orbital i the virtual density from its pairs D(i) = sum_j sym(T_ij^T (2 T_ij - T_ij^T) + T_ij (...)^T)
+  (sum_i D(i) = the MP2 virtual density), its eigenvectors with |occupation| >= `lno_threshold` (semicanonicalised)
+  are the LNOs of i; MP2 and optionally CCSD in (all active occupied, semicanonical) + (LNOs of i); E_i =
+  sum_j sum_ab (2 (ia|jb) - (ib|ja)) tau_ij^ab with i fixed (amplitudes rotated back to the localised basis);
+  E = sum_i E_i; `e_ccsd_corrected` adds E_MP2(all) - E_MP2(LNO).
+- Anchors (lno_threshold = 0, both localisations): water def2-SVP fc 1: MP2 7.4e-13, CCSD 2.8e-17 Eh from `dusk::mp2`
+  / `dusk::cc`; water dimer fc 2: MP2 4.0e-13, CCSD 5.0e-16 Eh.
+- Truncation (Pipek-Mezey, def2-SVP, % of the canonical correlation energy; thresholds fixed before the run, printed by
+  "slow-local: ..." and not asserted). Water dimer (8 localised orbitals, 38 virtuals):
+
+  | lno_threshold | LNOs per orbital (min-max) | MP2 | CCSD | CCSD + MP2 correction |
+  |---|---|---|---|---|
+  | 1e-4 | 12.2 (11-13) | 98.051 % | 98.227 % | 100.091 % |
+  | 1e-5 | 19.0 (16-22) | 99.757 % | 99.789 % | 100.021 % |
+  | 1e-6 | 26.5 (23-33) | 99.977 % | 99.983 % | 100.005 % |
+  | 1e-7 | 32.4 (29-37) | 99.9986 % | 100.0001 % | 100.0014 % |
+  | 1e-8 | 36.2 (34-38) | 99.9999 % | 100.0002 % | 100.0003 % |
+
+  Water (4 orbitals, 19 virtuals): 1e-4 12.2 LNOs, MP2 98.55 %, CCSD 98.71 %, corrected 100.09 %; 1e-5 17.0, 99.92 %,
+  99.93 %, 100.013 %; from 1e-6 on all 19 are kept. The MP2 correction overshoots in both (CCSD loses less than MP2 in
+  the same LNO space), at 1e-7 and 1e-8 it makes the dimer worse. Too small to say anything about larger molecules.
+- Cost: no occupied domains, so one canonical-sized calculation per occupied orbital, AO integrals nbf^4 in memory
+  and transformed once per cluster: slower than `dusk::cc`. All "local" + "slow-local" cases: 16 s on 2 threads.
+
+Stage 2 (done, 2026-12-01 night; options `pair_threshold`, `domain_threshold`, both default 0 = off = stage 1):
+- What it does: CIM-LNO cluster construction. Cluster of i = i + the localised orbitals j with |e_ij + e_ji| >=
+  `pair_threshold` (pair energies of the full local MP2, `r.pair_energies`); LNOs of i from those pairs only; occupied
+  and LNOs semicanonicalised; E_i taken with the first occupied index turned back to i. `domain_threshold` > 0: the
+  atoms on which an occupied orbital of the cluster has a Mulliken gross population >= the threshold form the domain;
+  the cluster orbitals are fitted in the basis functions of those atoms (least squares in S, Loewdin for the occupied,
+  canonical orthogonalisation for the virtual, directions below 1e-6 dropped), Fock blocks from the AO Fock matrix (the
+  occupied-virtual block is neglected), integrals from `coulomb_4c` of the sub-basis. The domain criterion first used
+  the LNOs too: on butane every atom carried >= 1e-2 of some LNO, the domain never shrank; changed to occupied only
+  (before any table below). No PAOs, no distant-pair prescreening: the full local MP2 is still canonical-cost.
+- Anchors (asserted): pair_threshold = domain_threshold = 1e-30 (every pair kept, the projection path run with all
+  atoms) and lno 0: water MP2 4.5e-15, CCSD 6.6e-15, corrected 5.9e-14 Eh; water dimer MP2 1.7e-14, CCSD 2.0e-14 Eh
+  from `dusk::mp2` / `dusk::cc`. The pair energies sum to canonical MP2 (water). Tests "local: cluster construction
+  ..." and "slow-local: strong pairs and atomic domains, water dimer".
+- Size series (n-alkanes all-trans, idealised geometry `bench/geom/gen_alkanes.py`, def2-SVP, frozen core = n,
+  Pipek-Mezey, program `dusk_local` = `bench/bench_local.cpp`; WSL, 2 threads at nice 19, one run each, SCF
+  {1e-11, 1e-8, 1e-8, 1e-9, 1e-8}; the three settings were fixed before the run, % of canonical CCSD correlation
+  energy, err = corrected - canonical; occ / LNO / bf = average (min-max) per cluster):
+
+  | alkane (nbf) | lno / pair / domain | occ per cluster | LNOs | bf per cluster | CCSD % | +MP2 corr. % | err (mEh) | local (s) | canonical (s) | peak MB local |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | C2 (58) | 1e-6 / 0 / 0 | 7.0 (7-7) | 43.6 (42-49) | 58 | 99.978 | 100.008 | -0.03 | 3.1 | 0.8 | 288 |
+  | C2 | 1e-6 / 1e-5 / 1e-3 | 7.0 | 43.6 | 58 | 99.978 | 100.008 | -0.03 | 3.2 | 0.8 | 289 |
+  | C2 | 1e-5 / 1e-4 / 1e-2 | 7.0 | 32.0 (31-38) | 58 | 99.758 | 100.114 | -0.39 | 1.5 | 0.8 | 262 |
+  | C3 (82) | 1e-6 / 0 / 0 | 10.0 | 54.6 (51-62) | 82 | 99.967 | 100.013 | -0.07 | 16.8 | 4.0 | 948 |
+  | C3 | 1e-6 / 1e-5 / 1e-3 | 10.0 | 54.6 | 82 | 99.967 | 100.013 | -0.07 | 16.7 | 4.0 | 948 |
+  | C3 | 1e-5 / 1e-4 / 1e-2 | 10.0 | 37.2 (35-44) | 82 | 99.675 | 100.148 | -0.73 | 7.7 | 4.0 | 830 |
+  | C4 (106) | 1e-6 / 0 / 0 | 13.0 | 62.4 (55-75) | 106 | 99.957 | 100.019 | -0.12 | 55.8 | 14.4 | 2415 |
+  | C4 | 1e-6 / 1e-5 / 1e-3 | 13.0 | 62.4 | 106 | 99.957 | 100.019 | -0.12 | 56.1 | 14.4 | 2424 |
+  | C4 | 1e-5 / 1e-4 / 1e-2 | 11.6 (10-13) | 39.5 (35-49) | 99.1 (91-106) | 99.543 | 100.196 | -1.27 | 19.7 | 14.4 | 2035 |
+  | C5 (130) | 1e-6 / 0 / 0 | 16.0 | 67.1 (57-83) | 130 | 99.947 | 100.025 | -0.20 | 153.3 | 41.7 | 5175 |
+  | C5 | 1e-6 / 1e-5 / 1e-3 | 15.0 (13-16) | 66.9 (55-83) | 130 | 99.943 | 100.026 | -0.21 | 145.6 | 41.7 | 5190 |
+  | C5 | 1e-5 / 1e-4 / 1e-2 | 12.6 (10-16) | 41.4 (35-53) | 115.0 (105-130) | 99.479 | 100.217 | -1.75 | 42.0 | 41.7 | 4244 |
+  | C6 (154) | 1e-5 / 1e-4 / 1e-2 | 13.3 (10-19) | 42.6 (35-56) | 125.9 (105-154) | - | - | - | 76.1 | not run | 7228 |
+  | C6 | 1e-6 / 1e-5 / 1e-3 | 16.4 (13-19) | 70.6 (55-91) | 150.8 (139-154) | - | - | - | 298.9 | not run | 8670 (!) |
+
+  Canonical C6 was not run: canonical CCSD needs about 11 GB there (5.45 GB at C5, nbf^4 scaling). C6 at
+  1e-6/0/0 was killed at 8.4 GB resident (a full-basis nbf^4 AO tensor per cluster); C6 at 1e-6/1e-5/1e-3 peaked at
+  8.7 GB, above the PC's budget (noted, not repeated).
+- Plainly: NO speed-up over canonical CCSD at any reachable size. At the loosest setting the local run equals the
+  canonical time at C5 (42.0 vs 41.7 s) with -1.75 mEh error; at the settings that keep 99.95 % it is 3.5 to 4 times
+  slower. The cluster sizes have not saturated by C6 (occupied 10-19, basis functions 105-154 of 154): butane to
+  hexane are too short for the 1e-4 Eh pairs and 1e-2 domains to cut much. Cost per cluster is dominated by the AO
+  integrals of the cluster basis and their N^5 transformation (C5 loose: 12.4 + 12.5 of 42 s) and the cluster CCSD.
+  The MP2 correction overshoots in every case (100.01 to 100.22 %), more with looser LNOs and longer chains.
+- Open: PAO-based prescreening of the full local MP2 (it is canonical MP2 cost and needs the nbf^4 AO tensor),
+  domains for the LNO construction, a better domain criterion than Mulliken populations (IAO/Boughton-Pulay), and
+  sizes where the clusters saturate (needs stage 4's density fitting to get past ~150 functions).
+
+Stage 3 (done; option `triples`, default off, needs `ccsd`; result `e_triples`, `e_triples_lmo`):
+- (T) of each cluster in its semicanonical orbitals with the first occupied index turned to the central localised
+  orbital: E_i = 1/3 sum_jk sum_abc (sum_k' V_ik' R_k'jk^abc)(sum_k' V_ik' Y_k'jk^abc), R and Y the two factors of
+  the closed-shell (T) summand of `triples()` (Rendell, Lee, Komornicki 1991), V the occupied semicanonical rotation
+  (`triples_central` in `src/post/cc_rhf.cpp`; the W construction is now one function shared with `triples()`). For
+  an orthogonal V the E_i add up to the canonical (T); the summand's symmetry under (j b)(k c) halves the work (j <= k).
+  The same partitioning as the CCSD energy; no claim that it is the partitioning of Kallay's LNO-CCSD(T).
+- Anchors (asserted): water (fc 1) 4.3e-19 Eh without domain, 7.9e-16 with the all-atom projection path; water dimer
+  (fc 2) 1.6e-17 Eh from `dusk::cc` (T). Tests "local: per-cluster (T) without truncation reproduces canonical (T),
+  water" (also refuses triples without ccsd) and "slow-local: per-cluster (T), water dimer". Water dimer with pair 1e-5:
+  lno 1e-5 / 1e-6 / 1e-7 -> (T) 95.22 / 99.06 / 99.91 %, CCSD(T) with MP2 correction 99.951 / 99.991 / 100.000 %.
+- Alkanes (same set-up as the stage-2 table, flag t; canonical = `dusk::cc` with (T); settings fixed before the run;
+  "corr. err" = e_ccsd_corrected + e_triples minus canonical CCSD(T) correlation; (T) not MP2-corrected):
+
+  | alkane | lno / pair / domain | (T) % | (T) err (mEh) | CCSD(T) corr. err (mEh) | local (s) | of it (T) | canonical (s) | of it (T) | peak MB local |
+  |---|---|---|---|---|---|---|---|---|---|
+  | C2 | 1e-6 / 1e-5 / 1e-3 | 99.29 | 0.059 | 0.033 | 3.7 | 0.8 | 0.9 | 0.07 | 293 |
+  | C2 | 1e-5 / 1e-4 / 1e-2 | 94.51 | 0.456 | 0.069 | 1.8 | 0.3 | 0.9 | 0.07 | 263 |
+  | C3 | 1e-6 / 1e-5 / 1e-3 | 98.94 | 0.140 | 0.075 | 25.0 | 8.5 | 4.8 | 0.8 | 957 |
+  | C3 | 1e-5 / 1e-4 / 1e-2 | 93.36 | 0.874 | 0.143 | 9.5 | 1.9 | 4.8 | 0.8 | 832 |
+  | C4 | 1e-6 / 1e-5 / 1e-3 | 98.69 | 0.237 | 0.114 | 98.7 | 43.6 | 19.2 | 4.9 | 2428 |
+  | C4 | 1e-5 / 1e-4 / 1e-2 | 92.11 | 1.424 | 0.151 | 26.0 | 6.5 | 19.2 | 4.9 | 2069 |
+  | C5 | 1e-6 / 1e-5 / 1e-3 | 98.43 | 0.360 | 0.151 | 277.3 | 134.2 | 62.6 | 21.0 | 5217 |
+  | C5 | 1e-5 / 1e-4 / 1e-2 | 91.57 | 1.934 | 0.187 | 56.3 | 15.0 | 62.6 | 21.0 | 4246 |
+
+  Canonical E_(T): C2 -0.008298, C3 -0.013157, C4 -0.018044, C5 -0.022952 Eh. The first run of this table (before
+  the j <= k symmetry) had the same energies and (T) times about twice as long (C5: 393 / 70 s total).
+- Plainly: the only case faster than canonical is C5 at the loose setting, 56 vs 63 s (1.1x), where the cluster (T)
+  recovers only 91.6 % of the (T) energy (-1.9 mEh) and the total is close (0.19 mEh) because that error and the
+  overshooting MP2 correction of CCSD cancel. At the tight setting (98.4 % of (T)) it is 4.4 times slower. The (T)
+  error grows with chain length at fixed settings; no MP2-like correction exists for it.
+
+Stage 4 (done; `dusk::df_correlation` in `include/dusk/df_corr.hpp`, option `LocalCorrelationOptions::aux_basis`):
+- DUSK had no density-fitted correlation path, so the anchor came first: `df_correlation` = RI-MP2, DF-CCSD, DF-(T)
+  energies on an exact-integral RHF (B = (pq|Q) J^-1/2 from BITE's `coulomb_3c` / `coulomb_2c`, J^-1/2 by eigh;
+  `src/post/df_ints.*`; DF-CCSD feeds the n^4 fitted integrals to the closed-shell solver). Against pyscf 2.15.1
+  (`tools/gen_df_refs.py`, DUSK's own `def2-svp-rifit.gbs` read by pyscf's Gaussian94 parser, output
+  `tests/ref/df_corr_pyscf.txt`), DUSK minus pyscf: water (fc 1, 76 aux) DF-MP2 -2.4e-11, DF-CCSD 4.2e-12, DF-(T)
+  -2.0e-12 Eh; water dimer (fc 2, 152 aux) 5.8e-12, -5.7e-12, 6.0e-13 Eh. Fitting error (DF minus exact MP2): water
+  8.4e-5, dimer 1.5e-4 Eh. The reference script was run three times: pyscf's SCF (1e-13) and then its dimer DF-CCSD
+  (50 cycles) did not converge, the settings were loosened (SCF 1e-12 / 1e-8, 200 cycles); the water values of the
+  second and third run differ from the first by 2e-11 (SCF tolerance), the stored ones are the third run's.
+- Local with fitting: the full-molecule (ia|jb) and every cluster fitted; with a domain the cluster uses the auxiliary
+  shells on its domain atoms with their own metric (local fitting domain). The full-molecule MP2 is now the canonical
+  MP2 turned to the localised orbitals (= the converged local MP2 of stages 1-3, without iterations or DIIS memory).
+- Anchors (asserted): zero thresholds with and without the all-atom projection path minus `df_correlation`: water
+  MP2 3.8e-15, CCSD 6.0e-15, (T) 7.7e-16; water dimer 1.4e-14, 1.9e-14, 3.0e-15 Eh. Tests "local: density-fitted MP2 /
+  CCSD / (T) match pyscf and the local ones reproduce them, water" and "slow-local: density-fitted correlation, water
+  dimer". The exact-integral anchors of stages 1-3 still pass (full local MP2 now 3e-15 from canonical).
+- Size series with fitting (def2-svp-rifit, otherwise as the stage-2 table, flags `td`; settings fixed before the run;
+  errors against canonical DF-CCSD(T) from `df_correlation`; the tight setting was stopped for C7-C10 by a watcher
+  because a run would take more than 10 minutes - C6 already took 490 s):
+
+  | alkane (nbf) | lno / pair / domain | occ | LNOs | bf | CCSD+MP2corr err (mEh) | (T) % | CCSD(T) err (mEh) | local (s) | s per cluster | canonical DF (s) | peak MB |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | C2 (58) | 1e-5 / 1e-4 / 1e-2 | 7.0 | 32.0 | 58 | -0.38 | 94.49 | 0.08 | 1.1 | 0.2 | 0.5 | 125 |
+  | C2 | 1e-6 / 1e-5 / 1e-3 | 7.0 | 43.6 | 58 | -0.03 | 99.29 | 0.03 | 3.1 | 0.4 | 0.5 | 233 |
+  | C3 (82) | 1e-5 / 1e-4 / 1e-2 | 10.0 | 37.2 | 82 | -0.72 | 93.34 | 0.16 | 6.1 | 0.6 | 3.2 | 292 |
+  | C3 | 1e-6 / 1e-5 / 1e-3 | 10.0 | 54.6 | 82 | -0.06 | 98.93 | 0.08 | 21.5 | 2.1 | 3.2 | 660 |
+  | C4 (106) | 1e-5 / 1e-4 / 1e-2 | 11.6 | 39.5 | 99.1 | -1.26 | 92.09 | 0.17 | 16.6 | 1.3 | 14.5 | 580 |
+  | C4 | 1e-6 / 1e-5 / 1e-3 | 13.0 | 62.4 | 106.0 | -0.12 | 98.68 | 0.12 | 82.8 | 6.4 | 14.5 | 1501 |
+  | C5 (130) | 1e-5 / 1e-4 / 1e-2 | 12.6 | 41.4 | 115.0 | -1.73 | 91.56 | 0.21 | 33.7 | 2.1 | 49.1 | 1000 |
+  | C5 | 1e-6 / 1e-5 / 1e-3 | 15.0 | 67.1 | 130.0 | -0.20 | 98.46 | 0.15 | 231.3 | 14.5 | 49.1 | 2517 |
+  | C6 (154) | 1e-5 / 1e-4 / 1e-2 | 13.3 | 42.6 | 125.9 | - | - | - | 54.8 | 2.9 | not run | 1552 |
+  | C6 | 1e-6 / 1e-5 / 1e-3 | 16.4 | 70.6 | 150.8 | - | - | - | 489.5 | 25.8 | not run | 3965 |
+  | C7 (178) | 1e-5 / 1e-4 / 1e-2 | 13.8 | 43.6 | 133.8 | - | - | - | 76.7 | 3.5 | - | 1958 |
+  | C8 (202) | 1e-5 / 1e-4 / 1e-2 | 14.2 | 44.4 | 139.8 | - | - | - | 97.4 | 3.9 | - | 2399 |
+  | C9 (226) | 1e-5 / 1e-4 / 1e-2 | 14.5 | 44.9 | 144.6 | - | - | - | 120.0 | 4.3 | - | 2968 |
+  | C10 (250) | 1e-5 / 1e-4 / 1e-2 | 14.7 | 45.4 | 148.4 | - | - | - | 141.2 | 4.6 | - | 3628 |
+
+  Canonical DF-CCSD(T) (s / peak MB): C2 0.5 / 227, C3 3.2 / 843, C4 14.5 / 2268, C5 49.1 / 5064; C6 would need about
+  9 GB (n^4 fitted integrals plus the solver's blocks) and was not run. Occ / LNO / bf are averages per cluster
+  (min-max in the raw output: occupied 10-19 from C6 on, LNOs 35-57, basis functions 105-200).
+- Plainly: with fitting the loose setting is faster than canonical from C5 on (33.7 vs 49.1 s, 1.5x, CCSD(T) error
+  0.21 mEh of which (T) alone is -1.9 mEh). From C6 to C10 the local time grows linearly, about 21-22 s per CH2, and
+  the cost per cluster flattens (2.9 -> 4.6 s; still rising because the domains grow to 200 functions). Canonical
+  DF-CCSD(T) at C10 was not measured; extrapolated with its C4-C5 growth it would be in the thousands of seconds, so
+  the cross-over is real at the loose setting, but only there. The tight setting (98.5 % of (T)) stays 4-5 times slower
+  than canonical up to C5 and has no measured cross-over. Accuracy beyond C5 is NOT verified (no canonical reference).
+  No default thresholds are proposed from this: the (T) recovery of the loose setting is too low.
+- Where the time goes (C10 loose, 141 s): cluster (T) 70 s, cluster CCSD about 60 s, fitted integrals 9 s, the
+  full-molecule MP2 0.6 s.
+- Open: distant pairs still enter the full-molecule MP2 (O(N^5), cheap at these sizes), the LNO
+  density per orbital is O(o v^3); `df_b_tensor` recomputes the 3c integrals per cluster; DF-CCSD with B directly (no
+  n^4); a local-fitting test with domains that actually exclude atoms has no anchor other than the trend.
+
+Stage 5 (done 2026-12-01, commits c19e810 (a), 2710c7b (b), d1b7914 (c); every new option defaults to off, existing
+behaviour and tests unchanged; all numbers below are DUSK local minus the named reference, def2-SVP):
+
+(a) Unrelaxed densities, closed shell (`LocalCorrelationOptions::density`; results `D_mp2`, `D_ccsd`, AO spin
+densities with the HF part):
+- Partition (decision): the density is dL/df of each cluster's Lagrangian L = E + lam . Omega (CCSD: the tape of
+  `cc_rhf.cpp`; MP2: lam = 2t - t^T, explicit formulae in `mp2_central_density`), with the FIRST OCCUPIED INDEX OF
+  lam (and of t1 in the 2 f_ia t_ia term of E) projected on the cluster's central localised orbital: lam_k... ->
+  c_k sum_k' c_k' lam_k'.... L is linear in lam, so the shares add up to the canonical density when nothing is
+  truncated. Each share's correlation part is traceless for any lam (Omega depends on f only through commutators, E
+  only through f_ov), so the electron count is exact also with truncation. Shares are taken to AO through the
+  cluster's semicanonical orbitals (domain basis embedded into the full one) and added to the HF density. This is
+  NOT the plan's "occupied rows turned back" (which has no partition of the vv block); not compared with any published
+  LNO density scheme.
+- Anchors (asserted, tolerances fixed before the run: element 1e-9, dipole 1e-8 au, electrons 1e-10): water (fc 1)
+  largest AO element MP2 1.1e-16 / CCSD 3.9e-16 against `dusk::mp2` (unrelaxed) / `dusk::cc` (CCSD density), with the
+  all-atom domain path 3.8e-15 / 1.1e-14; dipole 4.4e-16 / 5.6e-16 au (domain path 9e-15 / 4.4e-14); water dimer (fc
+  2) 4.4e-16 / 6.7e-16, domain path 1.4e-14 / 4.8e-14. Electron count within 7.5e-14 in every run, truncated included.
+- Truncation (printed): water lno 1e-4 / 1e-5: dipole z error MP2 -7.4e-4 / -6.4e-5 au, CCSD -8.9e-3 / -2.0e-4 au.
+  Water dimer (canonical CCSD dipole (1.0849, 0.0296, 0) au):
+
+  | lno / pair / domain | MP2 max element | MP2 dipole err (au) | CCSD max element | CCSD dipole err (au) | CCSD error in MOs oo / ov / vv |
+  |---|---|---|---|---|---|
+  | 1e-6 / 0 / 0 | 8.6e-6 | 7.8e-6 | 9.1e-4 | 1.1e-3 | 2.3e-5 / 7.5e-4 / 1.5e-5 |
+  | 1e-6 / 1e-5 / 1e-3 | 8.6e-6 | 7.8e-6 | 9.1e-4 | 1.1e-3 | same |
+  | 1e-5 / 1e-4 / 1e-2 | 3.4e-4 | 1.9e-4 | 1.8e-3 | 6.8e-4 | 1.8e-4 / 1.7e-3 / 1.1e-4 |
+
+  Plainly: the CCSD occupied-virtual block (t1 and Lambda1 terms) converges far more slowly with the LNO threshold than
+  the oo / vv blocks: the LNOs come from the MP2 pair density, which knows nothing about singles. The CCSD dipole is off
+  by 1e-3 au at lno 1e-6, worse than the MP2 one; the dipole error is not monotonic in the threshold (1e-5 is closer
+  than 1e-6 on the dimer, by cancellation). Not done: an LNO space augmented for singles (e.g. natural orbitals of a
+  t1-like quantity), a (T) density, densities with `aux_basis` (refused: no canonical fitted density to anchor it),
+  open-shell densities (refused).
+
+(b) Open shell (`LocalCorrelationOptions::open_shell`, `LocalizeOptions::spin`; results `lmo_spin`, `orbitals_beta`):
+- Decision: opt-in flags instead of accepting UHF automatically, because the existing test "local: unsupported
+  references are refused" asserts that a UHF reference throws; with the flags it still does.
+- Alpha and beta occupied localised separately; spin-orbital pair energies e_IJ = 1/4 sum <IJ||AB> t (pair_threshold
+  compares |e_IJ + e_JI| of spin-orbital pairs); D(I) = 1/2 sum_J sum_C T_IJAC T_IJBC split into its alpha and beta
+  blocks, each diagonalised: LNOs of both spins; cluster = strong spin orbitals of both spins + LNOs, semicanonical per
+  spin; cluster CCSD = the spin-orbital equations of `cc.cpp` made callable (`ccdetail::ccsd_spin_orbital_amplitudes`,
+  cc.cpp's constant loading / amplitude loop / (T) triple block factored out and shared with `cc()`); E_I with the
+  first occupied index turned back; (T) partitioned by a spin-orbital `triples_central` (1/36 sum_jk sum_abc of the
+  rotated C and (C+V)/d). Not the spin-blocked UHF equations of issue #12 (b): every cluster builds all of its
+  antisymmetrised integrals, (2n)^4 memory.
+- Anchors (asserted, 1e-9 Eh; canonical = `dusk::mp2` / `dusk::cc` on the same UHF, one frozen core orbital per
+  spin): OH Pipek-Mezey MP2 8.3e-17, CCSD -2.8e-17, (T) -1.5e-17 Eh; pair energies sum to UMP2; CH3 Pipek-Mezey
+  -5.6e-17 / -5.6e-17 / -1.4e-17, CH3 Foster-Boys -1.4e-16 / -1.4e-16 / -2.2e-17 Eh. Per-spin localisation leaves each
+  spin density unchanged (OH, 2.2e-16).
+- Truncation (printed, CH3, 7 clusters, 49 virtual spin orbitals; canonical CCSD -0.1483916312, (T) -0.0026290358 Eh;
+  "corr." = with the MP2 correction):
+
+  | lno | LNOs per cluster | MP2 err | CCSD err | CCSD corr. err | (T) err | CCSD(T) corr. err (Eh) |
+  |---|---|---|---|---|---|---|
+  | 1e-4 | 16.1 | 1.6e-2 | 1.4e-2 | -2.1e-3 | 2.0e-3 | -8.0e-5 |
+  | 1e-5 | 28.9 | 2.1e-3 | 1.7e-3 | -4.0e-4 | 7.0e-4 | 3.1e-4 |
+  | 1e-6 | 44.7 | 7.0e-5 | 1.1e-5 | -5.9e-5 | 6.5e-5 | 6.7e-6 |
+  | 1e-7 | 48.6 | 4.8e-7 | -1.5e-6 | -1.9e-6 | 4.3e-6 | 2.3e-6 |
+
+  OH lno 1e-5 (23 of 29): MP2 7.6e-4, CCSD corr. -4.3e-5, (T) 3.1e-4, CCSD(T) corr. 2.7e-4 Eh. The spin-orbital LNO
+  occupations are smaller than the closed-shell spin-summed ones, so the same lno_threshold keeps fewer LNOs (thresholds
+  of the two paths are not comparable). pair 1e-5 drops no pair on CH3: no truncated-pair case was measured.
+- Found, not fixed: Foster-Boys on the OH alpha orbitals does not converge (conv 1e-12): after 10 sweeps F rises by
+  about 1.9e-11 per sweep with gain_max about 6e-12 > 1e-12 F, still after 2000 sweeps (a nearly flat direction around
+  the bond axis); beta converges in 10 sweeps, Pipek-Mezey converges for both. The OH tests use Pipek-Mezey.
+- Refused (tests): UHF without open_shell, open_shell with domain_threshold > 0 or density, `spin` 0/1 on an RHF,
+  `spin` 2. Domains for open shell are not implemented.
+
+(c) Density fitting for open shell:
+- Anchor first: `DFCorrelationOptions::open_shell` (default off): fitted UMP2, and DF-UCCSD / DF-(T) with the
+  spin-orbital solver fed with fitted <pq||rs> (`src/post/spin_ints.hpp`). Against pyscf 2.15.1 `dfump2.DFUMP2`,
+  `dfuccsd.UCCSD` + `ccsd_t` with DUSK's def2-svp-rifit file (`tools/gen_df_uhf_refs.py` -> `tests/ref/df_uhf_pyscf.txt`,
+  one run; its exact UHF values equal DUSK's existing canonical ones to the printed digits): OH (62 aux) DF-UMP2
+  -4.8e-12, DF-UCCSD 3.9e-12, DF-(T) 9.3e-14 Eh; CH3 (90 aux) 5.2e-11, -6.9e-12, 1.3e-12 Eh. Fitting error (DF minus
+  exact UMP2): OH 7.8e-5, CH3 8.1e-5 Eh.
+- Local with `aux_basis` and open_shell: all integrals fitted with the whole auxiliary basis (no local fitting domains:
+  no domains in the open-shell path). Zero thresholds minus `df_correlation`: OH MP2 -5.6e-17, CCSD -1.4e-16, (T)
+  -5.5e-17 Eh; CH3 2.5e-16, -8.3e-17, -1.3e-16 Eh. Truncated (printed): lno 1e-5 gives the same errors as the exact path
+  within 3e-5 Eh (CH3 CCSD(T) corr. 3.2e-4 Eh).
+
+Tests: fast "local: unrelaxed local MP2 and CCSD densities without truncation equal the canonical ones, water",
+"local: open-shell local MP2 / CCSD / (T) without truncation reproduce canonical UHF, OH", "local: density-fitted
+open-shell correlation matches pyscf and the local one reproduces it, OH" (together 2.07-2.11 s wall, three repeats,
+each including process start and SCF); slow "slow-local: unrelaxed local densities, water dimer" (21 s, single run),
+"slow-local: open-shell truncation, CH3" (18 s, single run), "slow-local: density-fitted open-shell correlation, CH3".
+Not verified: anything larger than the water dimer (densities) or CH3 (open shell); open shell with truncated pairs;
+timings of the open-shell path against canonical (not measured: no claim of speed); ROHF references (refused).
+No BITE request came up.
+
+The plan as written after stage 1 (kept for reference; its numbering differs: its 2 = stage 2, 3 = stage 4, 5 =
+stage 3, 6 = stage 5 above; its 4 was not needed):
+2. Cluster construction (occupied domains, pair prescreening): per orbital i the strong pairs j (MP2 pair energies
+   from a cheap estimate, then the LMP2 ones), cluster occupied set = i + strong partners, occupied LNOs; LMP2
+   amplitudes for the prescreening computed in a domain of projected atomic orbitals (PAOs, from S and the occupied
+   density) instead of all canonical virtuals. Anchor: all thresholds 0 and domains = whole molecule give stage 1's
+   numbers (= canonical) to 1e-10; then error vs threshold on a chain (water hexamer, alkanes C4-C8). BITE main
+   suffices (overlap, `coulomb_4c` / shell quartets).
+3. Integrals: replace the nbf^4 AO tensor by density fitting (3-index (ia|P) per cluster, local fitting domains).
+   Needs a canonical DF-MP2/DF-CCSD in DUSK first as the anchor (local with all aux functions and domains = whole
+   molecule equals it to 1e-10; DF error itself against pyscf DF-MP2/DF-CCSD with the same aux basis to 1e-9).
+   BITE main has the 2- and 3-centre Coulomb integrals DUSK's RI-JK already uses; no request needed.
+4. PNO-CCSD residuals: not needed on the CIM route (each cluster calls the closed-shell solver). Only if a DLPNO
+   variant is wanted later: pair-specific virtual spaces, PNO overlap matrices in the residual; anchor = canonical
+   CCSD at zero thresholds, as here.
+5. (T): per-cluster (T) in the semicanonical cluster orbitals with the triples energy partitioned to the central
+   orbital (needs W/V or the triples amplitudes rotated to the localised basis for one index); anchor: zero
+   thresholds = canonical (T) from `dusk::cc` to 1e-9. BITE main suffices.
+6. Open shell: UHF-based (localise alpha and beta separately), clusters through a spin-unrestricted CCSD callable on
+   any orbital set (cc.cpp or the spin-blocked UHF code); anchor: zero thresholds = canonical UCCSD. Densities (what
+   NoSpherA2 ultimately uses) are a further step: per-cluster Lambda and density assembled by central orbital; anchor
+   again the canonical density at zero thresholds.
+
 ## What is verified (numbers are differences DUSK minus reference)
 
 - Against pyscf and ORCA (53 cases, `docs/crosscheck.md`, asserted by the test "reference: pyscf and ORCA ..."):

@@ -23,6 +23,53 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt);
 
 namespace ccdetail {
 
+struct ClosedShellAmplitudes {
+  std::vector<double> t1;  ///< [i][a]
+  std::vector<double> t2;  ///< [i][j][a][b] (alpha-beta amplitudes)
+  double e = 0;            ///< CCSD correlation energy
+  int iterations = 0;
+  /// (T) with the first occupied index turned to sum_i central[i] |i> (see triples_central in cc_rhf.cpp); only when
+  /// opt.triples and a `central` vector were given
+  double e_triples_central = 0;
+  double e_triples = 0;  ///< canonical (T) of these orbitals; only when opt.triples and no `central` vector
+  /// Only with want_density: the spin-summed correlation part of the unrelaxed CCSD one-particle density over the
+  /// no + nv orbitals (symmetric; the HF occupations are not included). With `central` it is the central-orbital share
+  /// (see ccsd_closed_shell_amplitudes), without it the whole density.
+  Matrix gamma;
+  int iterations_lambda = 0;
+};
+
+/// Closed-shell CCSD amplitudes in any orthonormal orbital set (used by the local correlation code, issue #10):
+/// orbitals 0..no-1 active occupied, no..no+nv-1 virtual, g = all (pq|rs) over them (row-major (no+nv)^4), foo and fvv
+/// the Fock blocks (need not be diagonal; their diagonals give the Jacobi denominators), f_ov = 0 (HF orbitals rotated
+/// within the occupied and within the virtual space). Same equations and solver as cc_closed_shell. Uses
+/// conv_energy, conv_residual and max_iter of `opt`; throws like cc(). With opt.triples also (T): with `central` (no
+/// coefficients) the partitioned e_triples_central, without it the canonical e_triples; foo and fvv must then be
+/// diagonal (canonical or semicanonical orbitals), std::invalid_argument otherwise.
+/// want_density (opt.density is ignored here): also the Lambda equations and `gamma` = dL/df of the Lagrangian
+/// L = E + lam . Omega with the first occupied index of lam (and of t1 in the f_ov term of E) projected on the central
+/// orbital c = sum_i central[i] |i>: lam_i... -> c_i sum_k c_k lam_k.... L is linear in lam, so for the rows of an
+/// orthogonal matrix these shares add up to the whole density.
+ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
+                                                   const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
+                                                   const std::vector<double>* central = nullptr, bool want_density = false);
+
+struct SpinOrbitalAmplitudes {
+  std::vector<double> t1;  ///< [i][a]
+  std::vector<double> t2;  ///< [i][j][a][b], antisymmetric
+  double e = 0;            ///< CCSD correlation energy
+  int iterations = 0;
+  double e_triples_central = 0;  ///< only with opt.triples and `central`: (T) with the first occupied index turned to it
+  double e_triples = 0;          ///< only with opt.triples and no `central`: the (T) of these orbitals
+};
+
+/// Spin-orbital CCSD (the equations of cc() for an unrestricted reference) in any orthonormal spin-orbital set (issue
+/// #10, open-shell local correlation): spin orbitals 0..no-1 active occupied, no..no+nv-1 virtual, G = <pq||rs> over
+/// them (row-major (no+nv)^4), foo and fvv the Fock blocks, f_ov = 0. With opt.triples also (T): with `central` the
+/// partitioned (T) of the spin orbital sum_i central[i] |i>, without it the whole (T); diagonal Fock blocks needed
+/// (std::invalid_argument otherwise). No Lambda, no density.
+SpinOrbitalAmplitudes ccsd_spin_orbital_amplitudes(const std::vector<double>& G, std::size_t no, std::size_t nv, const Matrix& foo,
+                                                   const Matrix& fvv, const CCOptions& opt, const std::vector<double>* central);
 /// Active spin orbitals (occupied alpha, occupied beta, virtual alpha, virtual beta; the lowest `nfc` of each spin
 /// left out) and the blocks of <pq||rs> over them, named by their o/v pattern. Checks the reference (`who` names
 /// the caller in the messages); the SCF convergence is the caller's check. In cc.cpp.

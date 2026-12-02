@@ -117,7 +117,7 @@ jobs:
         if: steps.libxc.outputs.cache-hit != 'true'
         run: |
           mkdir -p .deps
-          curl -fsSL "https://gitlab.com/libxc/libxc/-/archive/$LIBXC_VERSION/libxc-$LIBXC_VERSION.tar.gz" | tar -xz -C .deps
+          curl -fsSL "https://gitlab.com/libxc/libxc/-/archive/$LIBXC_VERSION/libxc-$LIBXC_VERSION.tar.gz" | tar -xz -C .deps --exclude="libxc-$LIBXC_VERSION/ChangeLog" --exclude="libxc-$LIBXC_VERSION/README"   # doc symlinks: tar cannot create them on Windows
 
       # object files of libxc and DUSK: a new entry per commit, restored from the latest one
       - name: Restore compiler output

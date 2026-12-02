@@ -38,7 +38,9 @@ class FockModel {
   /// the XC kernel, and strength * Perturbation::response of the total density change.
   /// With Options::hessian_df and a Hessian auxiliary basis (and exact main builders) the J/K part comes from the RI
   /// builders made for it (counted in responses_df), unless exact: Fock builds and energies never use them.
-  void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact = false);
+  /// xc_secant > 0: a meta-GGA XC kernel as the secant over D +- xc_secant dD (XC::response); others ignore it.
+  void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact = false,
+                double xc_secant = 0);
   /// Only the perturbation part of response(), added to dF (sized): no J/K build, not counted. False when no term
   /// has a response.
   bool term_response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) const;

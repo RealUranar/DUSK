@@ -37,6 +37,9 @@ constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
 constexpr double kDampRise = 1e-4;
+// the first step's line model, meta-GGA only: XC curvature as the secant over D +- this fraction of the Roothaan step
+// (about where the minimum lies: 0.07-0.09 of the step for alanine PBE and r2SCAN)
+constexpr double kStepSecant = 0.1;
 // NoSpherA2's SCF_solver: the energy rise a Fock build's noise explains (occ::qm::SecondOrderSettings::noise); the
 // stability analysis (response builds at most, saddle points followed per run); TRAH -> DIIS hand-offs without a lower
 // energy or a halved gradient that end the run; SOSCF entries per run; the hand-over commutator of check_hessian
@@ -849,10 +852,13 @@ Result SCF::Impl::run() {
     // overshoots far (alanine zwitterion PBE/def2-SVP: 1.1 eV gap at the guess-derived density, E rises 8.6 Eh
     // along the full step, the minimum lies at 0.07 of it). Take the minimum of E's second-order model along the
     // step instead (optimal damping, Cances & Le Bris 2000): one response build, exact for HF.
+    // Meta-GGA (issue #37): the XC kernel is the secant over D +- kStepSecant step, not the local derivative at D,
+    // which for r2SCAN (alanine def2-TZVP) gives a curvature of -3.3 along a step whose energy curvature is +15;
+    // the full step then raised E by 7 Eh and sent the run to second order (25x the time). LDA/GGA keep fxc.
     if (diis.size() == 1 && damp == 0) {
       std::vector<Matrix> step = Dn, dF;
       for (int s = 0; s < ns; ++s) la::axpy(step[s], -1.0, D[s]);
-      model.response(D, step, dF, true);  // a step length: exact, not part of the Hessian products
+      model.response(D, step, dF, true, kStepSecant);  // a step length: exact, not part of the Hessian products
       double slope = 0, curv = 0;
       for (int s = 0; s < ns; ++s) slope += (uhf ? 1 : 2) * la::dot(F[s], step[s]), curv += (uhf ? 1 : 2) * la::dot(dF[s], step[s]);
       const double lambda = slope < 0 && curv > 0 ? std::min(1.0, -slope / curv) : 1.0;

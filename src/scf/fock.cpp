@@ -123,7 +123,8 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   return E;
 }
 
-void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact) {
+void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact,
+                         double xc_secant) {
   const int ns = (int)D.size();
   // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
   std::vector<Matrix> J, K, KS, dV;
@@ -141,7 +142,7 @@ void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>
   if (df) ++responses_df;
   if (xc_) {
     Timer tm("xc_response");
-    xc_->response(D, dD, dV);
+    xc_->response(D, dD, dV, xc_secant);
   }
   Matrix Jt = J[0];
   la::axpy(Jt, 1.0, J[uhf_ ? 1 : 0]);

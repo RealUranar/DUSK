@@ -146,6 +146,16 @@ Time is the wall of the post step (MP2 relaxed density, or CCSD + (T) + unrelaxe
 Observations only. None of them is explained.
 
 - alanine def2-TZVP r2SCAN RI: 37.390 s (n = 5, half-width 0.092 s, 9 iterations). PBE takes 1.417 s (17 iterations) and B3LYP 1.625 s (14 iterations) on the same molecule and basis. At def2-SVP r2SCAN is 0.959 s against 0.531 s for PBE. Water and sucrose r2SCAN at def2-TZVP do not show it (sucrose 48.2 s against 22.5 s PBE).
+  **Explained and fixed on branch `issue-37-r2scan-speed` (issue #37, 2026-12-02).** Breakdown of the cluster run (raw.csv, round 1): PBE 17 DIIS
+  iterations, XC 0.88 s (18 evaluations), RI-J 0.05 s, first-step response 0.07 s, diagonalisation 0.12 s, no second order. r2SCAN 9 iterations,
+  of which 7 second order: XC response 32.5 s (50 response builds = 100 meta-GGA XC evaluations), XC 1.5 s (10 evaluations), RI-J 0.33 s,
+  other second-order work 2.9 s, diagonalisation 0.01 s. Cause: the optimal-damping first step took the local finite-difference meta-GGA kernel,
+  whose curvature along the Roothaan step was -3.3 while the energy along that step has a curvature of +14..+17 (line scan t = 0.01..1); the
+  whole step was taken, E rose 7.1 Eh, and `SecondOrder::Auto` handed over to TRAH. Fix: the first step's meta-GGA kernel is the secant over
+  D +- 0.1 step (`XC::response(..., secant)`, same cost); LDA/GGA keep libxc's fxc. WSL, 2 threads, n = 3 each, same sitting, interleaved:
+  r2SCAN 152.8-155.1 s -> 11.76-11.91 s (14 DIIS iterations, 0.081 of the first step, 1 response build); PBE 4.65-4.70 s -> 4.62-4.67 s
+  (no difference, same energy to all digits). r2SCAN energy -323.66406179949718 -> -323.66406179945454 (4.3e-11 Eh). What remains:
+  one r2SCAN XC evaluation costs about 3x a PBE one (0.67 against 0.21 s here; tau and its potential), not examined. Cluster not rerun.
 - gly15 def2-SVP: HF RI 93.5 s, B3LYP RI 100.0 s and wB97X RI 200.2 s against PBE 20.2 s and r2SCAN 29.3 s. The cases with exact exchange are 4.6 to 9.9 times the PBE time; RI-K dominates their cost. Peak memory is 7.6 GB (HF) to 19.9 GB (wB97X).
 - `dusk_post` alanine def2-SVP RHF MP2 and RHF CCSD(T) failed with `rc=2 error: SCF not converged` (both cases, round 1 and round 2; a case that fails twice is dropped). Each failed after 1.4 to 1.5 s. The plain SCF case `scf alanine def2-svp hf ...` of the same molecule and basis converges in 11 iterations. Facts from `bench_loop.py` and `bench/bench_post.cpp`:
   - `dusk_post` does not use the SCF cases' settings. It sets the convergence to `{1e-13, 1e-10, 1e-10, 1e-11, 1e-10}` (energy 1e-13; `Convergence::tight()` is `{1e-9, 1e-7, 7e-6, 1e-8, 1e-7}`) and `integral_threshold = 1e-14`. The SCF cases use the default convergence.

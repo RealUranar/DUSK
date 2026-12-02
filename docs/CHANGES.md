@@ -45,6 +45,14 @@ covers it. Commits and branches in brackets.
   residual DUSK 4.5e-9 Eh, pyscf 2.3e-8 Eh; PBE0 and wB97X 1e-13). Analysis and a reproducer for a libxc issue in
   `docs/HANDOVER.md` [branch issue-hse06-noise].
 
+- Meta-GGA SCF (r2SCAN, TPSS, ...): the optimal-damping first step takes the XC kernel as the secant over D +- 0.1 of the
+  Roothaan step instead of the local finite difference, whose curvature can have the wrong sign along such a long step
+  (issue #37: r2SCAN alanine def2-TZVP took the whole step, E rose 7.1 Eh and the run went to TRAH; 37.4 s on the cluster
+  against 1.4 s PBE). Now 14 DIIS iterations, WSL 2 threads 152.8-155.1 s -> 11.76-11.91 s (n = 3), energy changed by
+  4.3e-11 Eh. `XC::response` / `FockModel::response` take an optional secant length; LDA, GGA and VV10 ignore it, so
+  HF, LDA and GGA runs are unchanged. Tests "dft: XC response with a secant length ..." and "slow-convergence: alanine
+  r2SCAN/def2-TZVP ..." [issue-37-r2scan-speed].
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

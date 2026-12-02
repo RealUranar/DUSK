@@ -464,6 +464,33 @@ TEST_CASE("slow-convergence: alanine RHF/def2-SVP with bench_post's energy thres
   CHECK(r.converged);
   CHECK(r.iterations <= 40);
   CHECK(std::abs(r.energy - pyscf) < 1e-9);
+
+
+// Issue #37: r2SCAN/def2-TZVP alanine, RI-J. The local finite-difference meta-GGA kernel gave the first step a
+// curvature of -3.3 (energy along the step: +15), so the whole Roothaan step was taken, E rose by 7.1 Eh and Auto went
+// to TRAH (9 iterations, 50 response builds = 100 meta-GGA XC evaluations; cluster 37.4 s against 1.4 s for PBE).
+// With the secant kernel: 0.081 of the step, 14 DIIS iterations, one response build. Energy as before to 4e-11 Eh.
+TEST_CASE("slow-convergence: alanine r2SCAN/def2-TZVP with RI converges by DIIS, no rise at the first step") {
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const auto basis = load_basis(mol, "def2-tzvp");
+  const auto aux = load_basis(mol, "def2-universal-jkfit");
+  Options o;  // default convergence and SecondOrder::Auto, as the benchmark runs it
+  o.method = "r2scan";
+  o.jk = JKMethod::RI;
+  o.verbosity = 0;
+  std::vector<double> E;
+  SCF scf(mol, basis, o);
+  scf.set_aux_basis(aux);
+  scf.set_iteration_callback([&](const IterationInfo& it) { E.push_back(it.energy); });
+  const Result r = scf.run();
+  MESSAGE("alanine r2SCAN/def2-TZVP RI: ", r.iterations, " iterations, ", r.response_builds, " response builds, E2 - E1 = ",
+          E.size() > 1 ? E[1] - E[0] : 0.0);
+  REQUIRE(r.converged);
+  REQUIRE(E.size() > 1);
+  CHECK(E[1] - E[0] < 0);
+  CHECK(r.response_builds <= 1);                     // the first step's line model only, no TRAH
+  CHECK(std::isnan(r.lowest_hessian_eigenvalue));  // set only when TRAH ran
+  CHECK(std::abs(r.energy - -323.66406179945) < 1e-7);  // cluster benchmark (TRAH path): -323.6640617994487
 }
 
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {

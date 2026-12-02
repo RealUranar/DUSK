@@ -40,6 +40,21 @@ new flag, Windows/macOS not built.
   expected to be right; not checked); reference pyscf `scf.ROHF(...).nuc_grad_method()` and central
   differences of the DUSK energy; nothing is needed from BITE.
 
+## Issue #37 (2026-12-02, branch `issue-37-r2scan-speed`, not merged, not pushed)
+
+r2SCAN RI alanine def2-TZVP 37.4 s vs 1.4 s PBE: not the grid and not a slower iteration, but a wrong first step. The
+optimal-damping first step used the local finite-difference meta-GGA kernel; along the Roothaan step it gave curvature
+-3.3 where the energy curvature is +14..+17 (checked by a line scan of E and of 2 Tr(F step)), so lambda = 1, E rose
+7.1 Eh, `SecondOrder::Auto` went to TRAH: 50 response builds = 100 meta-GGA XC evaluations (87 % of the cluster run).
+Fix (decided alone): the first step's meta-GGA kernel is the secant over D +- 0.1 step (`kStepSecant` in scf.cpp,
+`XC::response(..., secant)`); LDA/GGA/VV10 untouched, HF/LDA/GGA bit-identical. Alternatives not taken: an analytic
+meta-GGA kernel (would be the same local derivative, same wrong sign), an extra Fock build for a line search (costlier).
+Numbers in `docs/performance.md` under the cluster anomalies. WSL 2 threads n = 3: 152.8-155.1 s -> 11.76-11.91 s,
+energy 4.3e-11 Eh. Fast suite 21/21; `dft*` 22/22; new tests pass. Not done: cluster rerun, pyscf comparison of r2SCAN
+iteration counts, the `slow` label as a whole, the other functionals' first-step lambda (only alanine r2SCAN/PBE looked
+at). Open: TRAH with a meta-GGA stays expensive (2 XC evaluations per Hessian product) whenever a run does enter it
+(sucrose def2-TZVP r2SCAN spent 5.3 s of 48 s there); one r2SCAN XC evaluation is ~3x PBE.
+
 ## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
 
 `main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,

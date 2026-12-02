@@ -4,7 +4,19 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## NEXT (2026-12-01 night): issue walk-through with Lukas done
+## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
+
+`main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,
+2.49 h, DUSK 530aece, BITE 78931c4 = head of BITE `codex/open-issues`; 23 threads unless stated). Cases are
+shuffled each round and repeated until n >= 5 and the 95 % half-width is <= 2 % of the mean; 76/79 converged.
+Results are now the headline section of `docs/performance.md`; reproduce via `bench/README.md`; raw data, loop and job
+script in `bench/results/2026-12-01_cluster_bite-78931c4/`. Cluster trees: `~/source/dusk-linux/bite-78931c4`,
+`bite-install-78931c4`, `dusk-bench-530aece`; run dir `/work/akkleemiss/lukas/agent-work/dusk/2026-12-01_bench/`.
+Open from it, not investigated (Lukas: issues only): #37 r2SCAN RI on alanine def2-TZVP 37.4 s vs 1.4 s PBE;
+#38 `bench_post` RHF alanine def2-SVP fails "SCF not converged" (UHF CCSD(T) timeout at 1500 s noted there).
+Not covered by the run: RI-J with exact K and analytic gradients (no bench entry).
+
+## Before that (2026-12-01 night): issue walk-through with Lukas done
 
 `main` = `origin/main` (pushed). Tonight: #35, #34, #12 merged with the review fixes; #7 merged (B-F polarisabilities
 read in Das and Thakkar 1998 via Zotero); #18 warning on a nearly singular overlap (option b); #17 tolerance (option
@@ -232,6 +244,11 @@ On a cluster node with 2 x 24 equal cores (2026-11-28, `docs/performance-cluster
 threads: sucrose HF 5.3x at 8 threads, 7.1x at 23 (one socket), 8.3x at 46; PBE 6.1x, 9.6x, 13.8x. The JK build
 limits HF. Timing there: `sbatch bench/cluster_time.sbatch <tree A> <tree B>` from a run directory (a new tree is
 configured on the login node first, compute nodes have no network; `/usr/bin/llvm-ar` is missing on them too).
+
+Newest numbers (2026-12-02, cluster, `docs/performance.md` first section): sucrose def2-SVP RI at 23 threads HF 5.8 s,
+PBE 6.1 s, B3LYP 10.4 s, r2SCAN 13.2 s, wB97X 16.1 s; RI is 6.2x direct and 1.7x stored for HF; thread scaling to 46
+HF 7.7x, PBE 11.2x (not the same sitting as the 2026-11-28 numbers above, so not a comparison).
+Converged runs: `bench/results/2026-12-01_cluster_bite-78931c4/bench_loop.py` with its job script.
 
 How to time: `bench/README.md`. `python -I bench\run_bench.py --table overnight --dry` shows the plan,
 `--start-at`/`--stop-at`/`--resume` control a run, `--only` filters on the case id (last column of `--list`),

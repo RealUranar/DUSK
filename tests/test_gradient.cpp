@@ -437,6 +437,11 @@ TEST_CASE("gradient: unsupported combinations throw") {
     SCF scf(m, load_basis(m, "sto-3g"), o);
     const Result r = scf.run();
     CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+    try {
+      scf.gradient(r);
+    } catch (const std::invalid_argument& e) {
+      CHECK(std::string(e.what()).find("ROHF") != std::string::npos);
+    }
   }
   {  // a host J/K builder: its integrals are not the ones the gradient differentiates
     Options o = gopt();
@@ -467,6 +472,60 @@ TEST_CASE("gradient: unsupported combinations throw") {
     const Result ra = a.run();
     b.run();
     CHECK_THROWS_AS(b.gradient(ra), std::invalid_argument);
+  }
+}
+
+TEST_CASE("gradient: the run stamp accepts the last run's Result only") {
+  auto refused_for_stamp = [](SCF& scf, const Result& r) {
+    try {
+      scf.gradient(r);
+    } catch (const std::invalid_argument& e) {
+      return std::string(e.what()).find("run stamp") != std::string::npos;
+    }
+    return false;
+  };
+  const Molecule m1 = water(), m2 = water_d();
+  SCF a(m1, load_basis(m1, "sto-3g"), gopt()), b(m2, load_basis(m2, "sto-3g"), gopt());
+  const Result r1 = a.run(), r2 = a.run();
+  const Result rb = b.run();
+  REQUIRE(r2.converged);
+  REQUIRE(rb.converged);
+  CHECK(r1.run_stamp != 0);
+  CHECK(r2.run_stamp != r1.run_stamp);
+  CHECK(rb.run_stamp != r2.run_stamp);
+  {  // the normal path: the last Result, and a copy of it, give the gradient of that run
+    const Result copy = r2;
+    const Matrix g = a.gradient(r2), gc = a.gradient(copy);
+    CHECK(max_diff(g, gc.a) == 0.0);
+    CHECK(std::abs(g(0, 2)) > 1e-3);
+  }
+  // another geometry with the same basis size, electron count and reference: the dimension checks alone pass it
+  REQUIRE(rb.wfn.nbf == r2.wfn.nbf);
+  CHECK(refused_for_stamp(a, rb));
+  CHECK(refused_for_stamp(b, r2));
+  CHECK(refused_for_stamp(a, r1));  // an earlier run() of the same object
+  Result handmade = r2;
+  handmade.run_stamp = 0;
+  CHECK(refused_for_stamp(a, handmade));
+  {  // a run() that throws leaves no acceptable Result, not even the one before it
+    a.options().diis_size = 0;
+    CHECK_THROWS_AS(a.run(), std::invalid_argument);
+    a.options().diis_size = gopt().diis_size;
+    CHECK(refused_for_stamp(a, r2));
+    const Result r3 = a.run();
+    CHECK_NOTHROW(a.gradient(r3));
+  }
+  {  // a perturbation added or its strength changed after run(): the Result is no longer the energy of this object
+    SCF scf(m1, load_basis(m1, "sto-3g"), gopt());
+    const std::size_t p = scf.add_perturbation(electric_field(scf, {0.0, 0.0, 0.01}), 0.0);
+    const Result r = scf.run();
+    CHECK_NOTHROW(scf.gradient(r));
+    scf.set_strength(p, 0.5);
+    CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
+    scf.set_strength(p, 0.0);
+    CHECK_NOTHROW(scf.gradient(r));
+    scf.add_perturbation(electric_field(scf, {0.01, 0.0, 0.0}), 0.0);
+    CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
   }
 }
 

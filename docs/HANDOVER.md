@@ -4,7 +4,17 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, not merged, not pushed)
+## NEXT (2026-12-02 evening): five follow-up branches merged into `main`
+
+Merged on Lukas's word (archive `dusk-unmerged-2026-12-02b.zip`, each branch verified alone on c86917d against BITE
+main e74ca0e): `issue-10-fixes` (Foster-Boys saddle-point step; local CCSD density truncation analysed, opt-in
+`density_singles_correction`), `issue-38-scf-convergence`, `issue-34-rohf-stamp`, `issue-hse06-noise` (docs only),
+`issue-37-r2scan-speed`. The sections below give each one's cause, numbers and what is not done. Conflicts were only
+appended entries (CHANGES, HANDOVER, `tests/test_convergence.cpp`; both kept). Still open from them: ROHF gradients
+(need Johannes's / Lukas's yes, see #34 below), a cluster rerun of #37, the libxc issue for HSE06 (Lukas's call),
+`bench_local` C6H14 with energy 1e-13 not rerun, Windows / macOS not run for the merge.
+
+## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the
 resolution of E. Reproduced with bench_post's options (2 threads, WSL, BITE main e74ca0e): commutator 1e-10 at it 21,
@@ -21,7 +31,7 @@ Also probably this: `bench/bench_local.cpp` says "the tests' tighter setting did
 not rerun. Not done: the UHF CCSD(T) timeout of the same benchmark (separate), C API (`dusk.h`) does not expose the
 new flag, Windows/macOS not built.
 
-## #34 rest (2026-12-02, branch `issue-34-rohf-stamp`, not pushed)
+## #34 rest (2026-12-02, branch `issue-34-rohf-stamp`, merged 2026-12-02)
 
 - **Run stamp: done.** The owner's note (this file, "Lukas's decisions": "open for RI/ROHF gradients, the C entry and
   the run stamp on `Result`") gives no further definition, so the conservative reading was implemented: `Result`
@@ -40,7 +50,7 @@ new flag, Windows/macOS not built.
   expected to be right; not checked); reference pyscf `scf.ROHF(...).nuc_grad_method()` and central
   differences of the DUSK energy; nothing is needed from BITE.
 
-## Issue #37 (2026-12-02, branch `issue-37-r2scan-speed`, not merged, not pushed)
+## Issue #37 (2026-12-02, branch `issue-37-r2scan-speed`, merged 2026-12-02)
 
 r2SCAN RI alanine def2-TZVP 37.4 s vs 1.4 s PBE: not the grid and not a slower iteration, but a wrong first step. The
 optimal-damping first step used the local finite-difference meta-GGA kernel; along the Roothaan step it gave curvature
@@ -55,7 +65,7 @@ iteration counts, the `slow` label as a whole, the other functionals' first-step
 at). Open: TRAH with a meta-GGA stays expensive (2 XC evaluations per Hessian product) whenever a run does enter it
 (sucrose def2-TZVP r2SCAN spent 5.3 s of 48 s there); one r2SCAN XC evaluation is ~3x PBE.
 
-## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
+## Before that (2026-12-02 morning): converged cluster benchmark done
 
 `main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,
 2.49 h, DUSK 530aece, BITE 78931c4 = head of BITE `codex/open-issues`; 23 threads unless stated). Cases are
@@ -97,7 +107,7 @@ Expected: continuous (e.g. the Henderson form s - ln(1 + e^(s - smax)) for all s
 repo): `D:\Claude_Integration\DUSK\scripts\hse_*.py`, `hse_dusk_exp.sh`, `test_zz_hse_exp.cpp`. The comment in the
 HSE06 case of `tests/test_gradient.cpp` ("not smooth enough") could name this cause when that file is next touched.
 
-IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
+IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2011906 (2002258 cancelled: ORCA could not start its MPI ranks under Slurm, fixed with OMPI_MCA_rmaps_base_oversubscribe and a water guard run; state not checked since), run dir
 `/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
 `results/DONE` exists). 25 cases DUSK and ORCA, 20 occ (its RI wB97X gives HF-like energies: not run). All RI-JK,
 23 threads. Pilot alanine SVP PBE: occ -1.7e-6, ORCA -6.6e-5 Eh from DUSK (ORCA's XC; HF agrees to 1e-9; grid-

@@ -464,7 +464,7 @@ TEST_CASE("slow-convergence: alanine RHF/def2-SVP with bench_post's energy thres
   CHECK(r.converged);
   CHECK(r.iterations <= 40);
   CHECK(std::abs(r.energy - pyscf) < 1e-9);
-
+}
 
 // Issue #37: r2SCAN/def2-TZVP alanine, RI-J. The local finite-difference meta-GGA kernel gave the first step a
 // curvature of -3.3 (energy along the step: +15), so the whole Roothaan step was taken, E rose by 7.1 Eh and Auto went

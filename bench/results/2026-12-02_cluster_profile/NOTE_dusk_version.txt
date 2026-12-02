@@ -1,0 +1,2 @@
+
+DUSK swapped before the job started (2026-12-02): ~/source/dusk-linux/dusk-bench-530aece is now a symlink to dusk-main-merge1202 = DUSK main c86917d, BITE 78931c4. The original 530aece tree is dusk-bench-530aece-orig.

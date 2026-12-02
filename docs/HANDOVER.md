@@ -14,6 +14,12 @@ appended entries (CHANGES, HANDOVER, `tests/test_convergence.cpp`; both kept). S
 (need Johannes's / Lukas's yes, see #34 below), a cluster rerun of #37, the libxc issue for HSE06 (Lukas's call),
 `bench_local` C6H14 with energy 1e-13 not rerun, Windows / macOS not run for the merge.
 
+Cluster, 2026-12-02 evening: the per-phase profile (job 2002264, c86917d) is in `docs/performance.md` ("Per-phase profile") and
+`bench/results/2026-12-02_cluster_profile/`. The DUSK / occ / ORCA comparison (job 2011906, see "Before that" below) is still
+running. Its DUSK is `~/source/dusk-linux/dusk-bench-530aece`, a SYMLINK to `dusk-main-merge1202`: never build in that tree
+while a job uses it (on 2026-12-02 17:26-17:32 it briefly held the merge build; restored to c86917d and rebuilt, no DUSK run
+started in that window). The merge was tested in its own tree `dusk-merge1202b`.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

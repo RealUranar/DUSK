@@ -167,6 +167,30 @@ Observations only. None of them is explained.
 - `dusk_post` alanine def2-SVP UHF (singlet) CCSD(T) hit the per-case timeout of 1500 s (`--run-timeout`, default 1500, not changed in `bench_full.sbatch`) in round 1 and round 2 and was dropped. The MP2 case of the same reference takes 28.4 s.
 - Two cases ran many more rounds than the rest: alanine def2-SVP HF direct (n = 19) and alanine def2-TZVP B3LYP direct (n = 39). Their half-widths (2.2 % and 2.0 % of the mean) stayed at the edge of the rule. Alanine def2-SVP PBE direct has n = 6.
 
+### Per-phase profile of 2026-12-02 (Slurm job 2002264, DUSK c86917d, BITE 78931c4)
+
+Separate job, not the same sitting as the tables above: do not subtract its times from theirs. One exclusive node (AKL010),
+8 cases x 3 runs, interleaved; DUSK's own phase timers (`dusk_bench`, grid 3, default convergence); `perf` is not installed on the
+nodes, so there is no call-graph profile. Files: `bench/results/2026-12-02_cluster_profile/` (`profile.md` = all phases,
+`raw.csv`, `prof.py`, `prof.sbatch`). The DUSK binary was c86917d, so the r2SCAN case below is still the #37 behaviour.
+Phase shares are exclusive seconds as % of `wall_run`; times are mean (min-max) of n = 3.
+
+| case | threads | wall_run s | iterations | where the time goes |
+|---|---|---|---|---|
+| sucrose SVP HF direct | 23 | 36.94 (36.80-37.07) | 10 | J/K build 98.6 % |
+| sucrose SVP HF direct | 8 | 73.86 (73.73-74.06) | 10 | J/K build 99.5 % |
+| sucrose SVP HF direct | 1 | 516.85 (516.47-517.37) | 10 | J/K build 99.9 % |
+| sucrose SVP HF RI | 23 | 5.95 (5.91-6.02) | 10 | RI-K 69 % (dgemm 53 %, dsyrk 13 %), B tensor 16 %, RI-J 5 % |
+| sucrose SVP HF stored | 23 | 10.33 (10.29-10.36) | 10 | ERI setup 40 %, J/K build 56 % |
+| alanine TZVP r2SCAN RI | 23 | 37.89 (37.69-38.01) | 9 | XC 90 % (mostly second-order response), other second order 8 % |
+| alanine TZVP PBE RI | 23 | 1.43 (1.41-1.45) | 17 | XC 67 %, diagonalisation 8 % |
+| sucrose TZVP r2SCAN RI | 23 | 48.77 (48.74-48.81) | 12 | XC 84 %, B tensor 7 %, diagonalisation 4 % |
+
+- Direct HF thread scaling (sucrose SVP): 7.0x on 8 threads (87 % efficiency), 14.0x on 23 (61 %), against 1 thread.
+- Inside XC, CPU-seconds summed over threads: density on the grid and V_xc assembly dominate (sucrose TZVP r2SCAN 269 and 320 cpu-s),
+  libxc itself is small (6 cpu-s), AO values 7 cpu-s. The next XC target is the density / V_xc contraction, not libxc.
+- RI HF: one dgemm of RI-K is half the time; the B tensor (16 %) is built once.
+
 ### Not covered by this run
 
 - RI-J with exact K (no case in `bench_loop.py`).

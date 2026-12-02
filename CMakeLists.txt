@@ -1,13 +1,27 @@
 cmake_minimum_required(VERSION 3.25)
 project(dusk VERSION 0.0.1 LANGUAGES CXX)
+include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # As a subproject (add_subdirectory from NoSpherA2) only the library is built by default.
-option(DUSK_BUILD_TESTS "Build tests" ${PROJECT_IS_TOP_LEVEL})
-option(DUSK_BUILD_PROGRAMS "Build the example and benchmark programs" ${PROJECT_IS_TOP_LEVEL})
+# shared library: only the C interface (include/dusk/dusk.h) is exported, so tests and programs (C++ API) need the static one
+if(DEFINED BUILD_SHARED_LIBS)
+  set(_dusk_shared_default ${BUILD_SHARED_LIBS})
+else()
+  set(_dusk_shared_default OFF)
+endif()
+option(DUSK_SHARED "Build DUSK as a shared library exporting the C interface only" ${_dusk_shared_default})
+if(DUSK_SHARED)
+  set(_dusk_top_default OFF)
+else()
+  set(_dusk_top_default ${PROJECT_IS_TOP_LEVEL})
+endif()
+option(DUSK_BUILD_TESTS "Build tests" ${_dusk_top_default})
+option(DUSK_BUILD_PROGRAMS "Build the example and benchmark programs" ${_dusk_top_default})
+option(DUSK_INSTALL "Generate install rules and the package config" ${PROJECT_IS_TOP_LEVEL})
 option(DUSK_WITH_LIBXC "Build libxc (FetchContent) and link it" ON)
 # for a parent that ships an executable without this source tree: install this directory, then set_basis_directory()
 set(DUSK_BASIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data/basis" CACHE INTERNAL "DUSK's basis set directory")
@@ -16,28 +30,46 @@ if(TARGET bite::bite)
   # the parent added BITE's source tree before this one: MKL, OpenMP and the C runtime are the parent's choice
   set(bite_BLAS "${BITE_BLAS}")
 else()
-  set(DUSK_ENV_PREFIX "D:/Claude_Integration/.mambaenv/env" CACHE PATH "micromamba env prefix (MKL, Intel OpenMP)")
+  # prefix holding MKL's CMake package (micromamba env, oneAPI); the environment variable of the same name is the default
+  set(_dusk_env_default "")
+  if(DEFINED ENV{DUSK_ENV_PREFIX})
+    set(_dusk_env_default "$ENV{DUSK_ENV_PREFIX}")
+  endif()
+  set(DUSK_ENV_PREFIX "${_dusk_env_default}" CACHE PATH "prefix holding MKL's CMake package (lib/cmake/mkl; Windows Library/lib/cmake/mkl)")
   # bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
-  # through bite::bite; point it at our env instead of the path it was built with.
-  if(WIN32)
-    set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
-  else()
-    set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+  # through bite::bite; with a prefix given, point it at that env instead of the path it was built with.
+  if(DUSK_ENV_PREFIX)
+    if(WIN32)
+      set(MKL_DIR "${DUSK_ENV_PREFIX}/Library/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+    else()
+      set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
+    endif()
   endif()
   set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
-  if(NOT EXISTS "${DUSK_BITE_PREFIX}")
-    # shortcut: git worktrees of this repo have no extern/ (git-ignored) and use the main checkout's install;
-    # remove when bite has a proper shared install location
-    set(DUSK_BITE_PREFIX "D:/Claude_SCF/extern/bite" CACHE PATH "bite install prefix" FORCE)
+  find_package(bite CONFIG QUIET PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
+  if(NOT bite_FOUND)
+    message(FATAL_ERROR "BITE not found in '${DUSK_BITE_PREFIX}'. Install it there, or pass -DDUSK_BITE_PREFIX=<BITE install prefix> "
+                        "(or add BITE before DUSK as a subproject). See docs/building.md.")
   endif()
-  find_package(bite CONFIG REQUIRED PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
 endif()
 
 # glob: several agents add files at the same time; a list here would be a merge point
 file(GLOB_RECURSE DUSK_SOURCES CONFIGURE_DEPENDS src/*.cpp)
-add_library(dusk STATIC ${DUSK_SOURCES})
+if(DUSK_SHARED)
+  add_library(dusk SHARED ${DUSK_SOURCES})
+  target_compile_definitions(dusk PRIVATE DUSK_BUILDING_SHARED)
+  target_compile_definitions(dusk INTERFACE DUSK_SHARED)
+  set_target_properties(dusk PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                                        POSITION_INDEPENDENT_CODE ON)
+  if(UNIX AND NOT APPLE)
+    target_link_options(dusk PRIVATE -Wl,--exclude-libs,ALL)  # the static BITE and libxc stay inside
+  endif()
+else()
+  add_library(dusk STATIC ${DUSK_SOURCES})
+endif()
+set_target_properties(dusk PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
 add_library(dusk::dusk ALIAS dusk)
-target_include_directories(dusk PUBLIC include)
+target_include_directories(dusk PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_include_directories(dusk PRIVATE src)
 target_compile_definitions(dusk PRIVATE DUSK_DEFAULT_BASIS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/basis")
 target_link_libraries(dusk PUBLIC bite::bite)
@@ -79,12 +111,24 @@ elseif(DUSK_WITH_LIBXC)
   set(DISABLE_LXC ON CACHE BOOL "" FORCE)
   set(CMAKE_POLICY_VERSION_MINIMUM 3.5)              # libxc declares cmake_minimum_required 3.1
   set(_shared ${BUILD_SHARED_LIBS})
-  set(BUILD_SHARED_LIBS OFF)
-  FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz")
+  set(BUILD_SHARED_LIBS OFF)                         # libxc is always a static archive, linked into DUSK
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)            # in case DUSK is shared
+  # EXCLUDE_FROM_ALL (CMake 3.28): libxc's own install rules stay out, xc goes into dusk's export set. With an older CMake
+  # `cmake --install` also installs libxc's own files (headers, Libxc package): harmless.
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+    FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz" EXCLUDE_FROM_ALL)
+  else()
+    FetchContent_Declare(libxc URL "https://gitlab.com/libxc/libxc/-/archive/6.2.2/libxc-6.2.2.tar.gz")
+  endif()
   FetchContent_MakeAvailable(libxc)
   set(BUILD_SHARED_LIBS ${_shared})
-  target_include_directories(dusk PUBLIC "${libxc_SOURCE_DIR}/src" "${libxc_BINARY_DIR}/src" "${libxc_BINARY_DIR}")  # not on xc: its install export rejects source-tree paths
-  target_link_libraries(dusk PUBLIC xc)
+  # BUILD_INTERFACE: the in-tree tests include xc.h; an installed DUSK needs no libxc headers
+  target_include_directories(dusk PUBLIC "$<BUILD_INTERFACE:${libxc_SOURCE_DIR}/src;${libxc_BINARY_DIR}/src;${libxc_BINARY_DIR}>")  # not on xc: its install export rejects source-tree paths
+  if(DUSK_SHARED)
+    target_link_libraries(dusk PRIVATE xc)           # inside the .so
+  else()
+    target_link_libraries(dusk PUBLIC xc)            # static: consumers link libxc.a too (installed below)
+  endif()
   target_compile_definitions(dusk PUBLIC DUSK_WITH_LIBXC=1)
 endif()
 
@@ -95,6 +139,8 @@ add_executable(field_scan examples/field_scan.cpp)
 target_link_libraries(field_scan PRIVATE dusk::dusk)
 add_executable(tour examples/tour.cpp)
 target_link_libraries(tour PRIVATE dusk::dusk)
+add_executable(tour_more examples/tour_more.cpp)
+target_link_libraries(tour_more PRIVATE dusk::dusk)
 add_executable(dusk_bench bench/bench_scf.cpp)
 target_include_directories(dusk_bench PRIVATE src)
 target_link_libraries(dusk_bench PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
@@ -102,6 +148,10 @@ add_executable(dusk_rijk bench/bench_rijk.cpp)
 target_include_directories(dusk_rijk PRIVATE src)
 target_link_libraries(dusk_rijk PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
 target_compile_definitions(dusk_rijk PRIVATE DUSK_JK_ORBITALS)
+add_executable(dusk_post bench/bench_post.cpp)
+target_include_directories(dusk_post PRIVATE src)
+target_link_libraries(dusk_post PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
+target_compile_definitions(dusk_post PRIVATE $<$<PLATFORM_ID:Windows>:NOMINMAX>)  # windows.h (bench/proc.hpp) before blas.hpp
 if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
   add_custom_command(TARGET dusk_bench POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:dusk_bench>")
@@ -112,6 +162,9 @@ endif()
 add_executable(c_api_demo examples/c_api_demo.c)
 target_link_libraries(c_api_demo PRIVATE dusk::dusk)
 set_target_properties(c_api_demo PROPERTIES LINKER_LANGUAGE CXX)  # dusk is C++ (STL runtime)
+add_executable(c_tour examples/c_tour.c)
+target_link_libraries(c_tour PRIVATE dusk::dusk)
+set_target_properties(c_tour PROPERTIES LINKER_LANGUAGE CXX)
 add_executable(dft_vs_occ examples/dft_vs_occ.cpp)
 target_link_libraries(dft_vs_occ PRIVATE dusk::dusk)
 if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
@@ -119,6 +172,10 @@ if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:run_scf>")
   add_custom_command(TARGET tour POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:tour>")
+  add_custom_command(TARGET tour_more POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:tour_more>")
+  add_custom_command(TARGET c_tour POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:c_tour>")
   add_custom_command(TARGET c_api_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:c_api_demo>")
 endif()
@@ -127,4 +184,24 @@ endif()  # DUSK_BUILD_PROGRAMS
 if(DUSK_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+if(DUSK_INSTALL AND PROJECT_IS_TOP_LEVEL)
+  include(CMakePackageConfigHelpers)
+  set(_dusk_install_targets dusk)
+  if(TARGET xc AND NOT DUSK_SHARED AND DUSK_WITH_LIBXC)
+    list(APPEND _dusk_install_targets xc)  # static DUSK needs the libxc archive it was built with: exported as dusk::xc
+  endif()
+  install(TARGETS ${_dusk_install_targets} EXPORT duskTargets
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY include/dusk DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(DIRECTORY data/basis DESTINATION ${CMAKE_INSTALL_DATADIR}/dusk)
+  install(EXPORT duskTargets NAMESPACE dusk:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dusk)
+  set(DUSK_CONFIG_BLAS "${bite_BLAS}")
+  configure_package_config_file(cmake/duskConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/duskConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dusk PATH_VARS CMAKE_INSTALL_DATADIR)
+  write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/duskConfigVersion.cmake" COMPATIBILITY SameMinorVersion)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/duskConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/duskConfigVersion.cmake"
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dusk)
 endif()

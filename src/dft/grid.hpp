@@ -19,7 +19,8 @@ struct Grid {
 };
 
 /// level 1 (coarse) .. 5 (reference); threads for the Becke weights (0 = OpenMP default), the grid does not depend on it. Throws std::invalid_argument outside 1..5 or for Z > 86.
-Grid make_grid(const Molecule& mol, int level, int threads = 0);
+/// radial_points > 0 replaces the level's radial count of every atom (the angular rules and pruning stay those of the level).
+Grid make_grid(const Molecule& mol, int level, int threads = 0, int radial_points = 0);
 
 /// out[3 B + x] += sum_g f[g] dw_g/dR_{B,x} for the grid `G` = make_grid(mol, ...): the derivative of the Becke weights
 /// with respect to the atom positions, every point moving rigidly with its own atom (Grid::atom). f: one value per grid

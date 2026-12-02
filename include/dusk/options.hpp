@@ -42,7 +42,7 @@ struct Convergence {
 
 struct Options {
   /// "hf", or a density functional: a libxc name ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp") or one of the
-  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, ...).
+  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, wb97x-v, wb97m-v, b97m-v, vv10, ...).
   std::string method = "hf";
   Reference reference = Reference::Restricted;
   JKMethod jk = JKMethod::Auto;
@@ -57,6 +57,10 @@ struct Options {
   double adiis_threshold = 1e-1;
   double damping = 0.0;            ///< density damping in [0,1), eased as in NoSpherA2 (damping_eases); 0 = DUSK's damping only on energy rises
   double level_shift = 0.0;        ///< hartree, added to the virtual orbitals
+  /// Under SecondOrder::On (and a warm start under Auto) the second-order solver takes the steps: level_shift, damping,
+  /// level_shift_off, damping_off, damping_eases, rescues, diis_size, adiis and adiis_threshold act only in iterations that
+  /// run DIIS (Auto: the first phase; On: only after a fall-back). If none did, a non-default value of them is
+  /// reported once at the end of the run (verbosity >= 1); the numbers are not changed.
   SecondOrder second_order = SecondOrder::Auto;
   /// With SecondOrder::Auto, a run that starts from orbitals (a previous run of the same SCF object, SCF::set_guess)
   /// goes straight to the second-order solver, as NoSpherA2 does (back to DIIS if it does not halve the commutator
@@ -112,6 +116,15 @@ struct Options {
   /// Result::hessian_check (three more Fock builds). Under SecondOrder::Auto the hand-over then happens as soon as the
   /// commutator is below 1e-2, so a cold start has a step to check.
   bool check_hessian = false;
+  /// NoSpherA2's hessian_df_basis: exact Fock builds and energies, density fitting (RI-J, RI-K, also the short-range
+  /// K of a range-separated hybrid; the auxiliary basis of SCF::set_hessian_aux_basis, required: run() throws without
+  /// it) only in the J/K part of the Hessian-vector products of the second-order solver, its preconditioner and the
+  /// stability analysis (whose eigenvalue is then that of the fitted Hessian; with check_hessian the check reports
+  /// the fitting error). The converged solution is set by the exact gradient, only the path changes. Redundant, and
+  /// ignored, when the Fock builds are RI already (jk = RI, or Auto with SCF::set_aux_basis). No effect without
+  /// second-order steps or stability_check (SecondOrder::Off). The first-step line search stays exact.
+  /// Part of what makes the J/K builders (and so the model) rebuild.
+  bool hessian_df = false;
 
   bool incremental_fock = true;    ///< build J/K from the density difference
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds
@@ -122,11 +135,22 @@ struct Options {
   double linear_dependence = 1e-7;     ///< overlap eigenvalues below this are projected out (canonical orthogonalisation)
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
-  double memory_mb = 8000;         ///< budget for stored integrals and the RI tensor
+  /// DFT grid: radial points per atom instead of the level's count (60 / 75 / 90 at level 3, 150 / 150 / 200 at level 5);
+  /// the angular rules stay those of grid_level. 0 = from the level. SCAN needs more than level 5 gives: 200 to 300
+  /// reach 1e-6 Eh (docs/crosscheck.md). Not available through the C API struct.
+  int grid_radial_points = 0;
+  /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
+  /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
+  int nl_grid_level = 0;
+  double memory_mb = 8000;       ///< budget for stored integrals and the RI tensor
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.
   std::string eri_file;
+  /// JKMethod::RI: keep the three-index tensor B in single precision (half the memory; relative rounding 6e-8 per element,
+  /// energy error about 1e-6 Eh, water PBE 1.4e-6 Eh); J and K accumulate in double. The environment variable
+  /// DUSK_RI_SINGLE (any value) switches it on as well and overrides a false here. Off by default.
+  bool ri_single_precision = false;
   int threads = 0;                 ///< 0 = OpenMP default
   int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
 };

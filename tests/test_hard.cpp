@@ -219,9 +219,7 @@ TEST_CASE("slow-hard: diffuse basis (def2-SVPD): F-, water dimer, benzene, HF an
     }
 }
 
-// two identical centres 0.05 A apart, each with s, p, d, f functions of moderate exponents: S has eigenvalues of order
-// (a r^2)^k, k up to 3 and more: those below Options::linear_dependence are projected out
-TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart does not crash, nmo < nbf") {
+static std::filesystem::path write_dup_basis() {
   const auto file = std::filesystem::temp_directory_path() / "dusk_dup.gbs";
   {
     std::ofstream f(file);
@@ -232,7 +230,14 @@ TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart 
     for (double e : {0.1, 0.03}) f << "F   1   1.00\n  " << e << "  1.0\n";
     f << "G   1   1.00\n  0.1  1.0\n****\n";
   }
+  return file;
+}
+
+// two identical centres 0.05 A apart, each with s, p, d, f functions of moderate exponents: S has eigenvalues of order
+// (a r^2)^k, k up to 3 and more: those below Options::linear_dependence are projected out
+TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart does not crash, nmo < nbf") {
   const Molecule mol = make_mol({{1, {0, 0, 0}}, {1, {0, 0, 0.05}}});
+  const auto file = write_dup_basis();
   const bite::Basis basis = load_basis(mol, file.string());
   const std::size_t nbf = basis.nbf();
   for (const double thr : {1e-7, 1e-10}) {
@@ -418,4 +423,22 @@ TEST_CASE("hard: DFT grid sizes of water by level (reported, must increase)") {
     CHECK(n > prev);
     prev = n;
   }
+}
+
+// #18: the warning condition (Result::near_linear_dependence). The failing basis does not converge at the default
+// threshold; water/def2-SVP is not flagged (smallest kept eigenvalue 3.8e-2 against 1.4e-7).
+TEST_CASE("hard: near_linear_dependence is set for the two-centre s-g basis, not for water/def2-SVP") {
+  const auto file = write_dup_basis();
+  const Molecule h2 = make_mol({{1, {0, 0, 0}}, {1, {0, 0, 0.05}}});
+  Options o = tight();
+  o.guess = Guess::Core;
+  o.max_iterations = 2;  // only the overlap matrix matters here
+  SCF bad(h2, load_basis(h2, file.string()), o);
+  const Result rb = bad.run();
+  std::filesystem::remove(file);
+  CHECK(rb.near_linear_dependence);
+  CHECK(rb.smallest_overlap_eigenvalue >= o.linear_dependence);
+  const Result rw = run(water(), "def2-svp", tight());
+  MESSAGE("HARD | smallest kept overlap eigenvalue | two-centre s-g ", sci(rb.smallest_overlap_eigenvalue), " | water def2-svp ", sci(rw.smallest_overlap_eigenvalue));
+  CHECK(!rw.near_linear_dependence);
 }

@@ -39,8 +39,9 @@ against ORCA with a grid.
    (150, 974), -76.3273508 on (250, 1202), -76.3273498 on (400, 1454). ORCA with AngularGrid 7 and IntAcc 8:
    -76.3273610. DUSK: -76.3273734 on grid level 4, -76.3273727 on level 5. DUSK's two finest grids agree to 7e-7 Eh
    and so do pyscf's, but the two programs are 2.3e-5 Eh apart and ORCA lies between them. There is no reference at
-   5e-6 Eh, so the test reports the SCAN case and does not assert it. Which value is right is open; a DUSK run with a
-   denser radial grid than level 5 would tell (there is no option for that today). r2SCAN does not have the problem
+   5e-6 Eh, so the test reports the SCAN case and does not assert it. Settled by a denser radial grid
+   (`Options::grid_radial_points`, section "Grid convergence" below): DUSK's level 5 is the unconverged value, 200 to
+   300 radial points reach pyscf's -76.3273498 to 1e-7 Eh. r2SCAN does not have the problem
    (3e-8 Eh from pyscf, 1.5e-7 Eh from ORCA).
 2. **ORCA's PBE is not libxc's PBE**: ORCA uses mu = 0.21952 and beta = 0.066725 (its output prints them), libxc
    0.2195149727645171 and 0.06672455060314922. On water that is 1.4e-5 Eh, on alanine 6.5e-5 Eh. With libxc's
@@ -118,3 +119,106 @@ ROHF orbital energies (they depend on the canonicalisation); lanthanides; molecu
 | alanine_svp_hf_ri | 1.82467e-11 | -4.3002e-10 | 1.14612e-07 | 16 |
 | alanine_svp_pbe_ri | -6.24243e-09 | 3.80968e-07 | 2.82851e-07 | 19 |
 | alanine_svp_b3lyp_ri | -5.3247e-08 | 4.19876e-07 | 1.99004e-07 | 17 |
+
+
+## Grid convergence for heavy elements and SCAN (#16, #15)
+
+2026-12-01, DUSK on BITE e74ca0e, 2 threads, Linux/WSL, tight convergence, def2-SVP, restricted closed-shell cases. The
+radial count, the Lebedev order and the weight cutoff were varied with temporary switches that are not in the code.
+All-electron heavy elements in data/basis stop at Kr (def2 sets use ECPs from Rb on), so Kr, HBr (Br, Z = 35) and ZnH2
+stand for "heavy"; Hg and Rh were not run. Kr is spherical: it tests the radial grid only, HBr and ZnH2 the angular
+grid as well. Energies in Eh, E_n = grid level n.
+
+**M1, PBE, level 3 and 4 against level 5** (E5 with the old cutoff; the old-cutoff error of 3e-7 sits in E5, see M2):
+
+| case | E5 | E3 - E5 | E4 - E5 | N - N0 at level 3 |
+|---|---|---|---|---|
+| H2O | -76.2720340487 | -1.45e-7 | -1.21e-7 | 5e-8 |
+| HCl | -460.4609509812 | -6e-10 | +2.0e-8 | -2e-8 |
+| H2S | -399.0830909857 | -8.2e-7 | +8.3e-8 | 1.3e-6 |
+| Kr | -2753.0177961014 | -3.8e-7 | -3.2e-7 | -2e-10 |
+| HBr | -2574.0529594950 | -3.1e-7 | -3.1e-7 | -1e-8 |
+| ZnH2 | -1780.0136548698 | -3.3e-7 | -3.1e-7 | -2e-7 |
+
+Per heavy atom the heavy cases (3e-7 to 4e-7) are no worse than H2S (8e-7) and well below 1e-5. The "clearly worse"
+rule (more than 5 times the light value and above 1e-5) is not met: the three element classes stay as they are.
+
+**M2, level 5, weight cutoff** (as it was: wt < 1e-15; off; divided by max(1, Z^3)):
+
+| case | N - N0 old | N - N0 off | E old - E off | E z3 - E off | points old / off / z3 |
+|---|---|---|---|---|---|
+| Kr | -1.4e-8 | 1e-13 | +3.2e-7 | 0 (1e-13) | 284684 / 290800 / 289340 |
+| HBr | -1.3e-8 | -7e-12 | +2.9e-7 | 0 | 497234 / 508900 / 502062 |
+| ZnH2 | -8e-9 | 6e-11 | +1.5e-7 | 0 | 707672 / 727000 / 712650 |
+| H2O | -1e-10 | -5e-11 | +2e-10 | n/a | 636894 / 654300 / - |
+
+The old cutoff raises E by 1.5e-7 to 3.2e-7 Eh for the heavy cases (above the 1e-7 rule); the electron count is off by
+1e-8 only. Dividing by Z^3 reproduces "off" to 1e-13 Eh and adds 0.5 to 1.5 % points for Kr to ZnH2. **Applied in
+make_grid for Z > 18 only** (src/dft/grid.cpp); H-Ar keep the flat 1e-15, so their grids are those of main (the
+sucrose point count pin in the `dft` test holds). Final code re-measured, PBE/def2-SVP level 5: Kr -2753.0177964259,
+HBr -2574.0529597843, ZnH2 -1780.0136550240, equal to "off" to the last printed digit (HBr's H keeps 1e-15 and
+that costs less than 1e-10 Eh); H2O -76.2720340487, HCl -460.4609509812, H2S -399.0830909857, point counts 636894 /
+497175 / 708604, the same as on main. Hg at 4e-6 Eh as estimated in the issue was not run.
+
+**M3, water SCAN/def2-SVP, level 5 angular rule (1454, unpruned), radial points per atom** (level 5 uses 150):
+
+| radial | 150 (level 5) | 200 | 300 | 400 | 600 | 800 |
+|---|---|---|---|---|---|---|
+| E | -76.3273727418 | -76.3273506476 | -76.3273496451 | -76.3273499475 | -76.3273499545 | -76.3273499522 |
+
+Angular, 400 radial points: 194 pts -76.3273276069, 302 -76.3273572003, 434 -76.3273518781, 1454 -76.3273499475.
+r2SCAN control (150 / 400 / 800 radial): -76.3173382999 / -76.3173383036 / -76.3173383014.
+
+SCAN converges to -76.32734995 (stable to 3e-9 from 400 points on). That is pyscf's finest grid (-76.3273498, 1.5e-7
+Eh) and not DUSK level 5 (-76.3273727): level 5's 150 radial points are 2.3e-5 Eh from the converged value; ORCA's
+-76.3273610 is the one in between and is 1.1e-5 from it. 200 radial points are enough for 7e-7 Eh. The earlier "levels
+4 and 5 agree to 7e-7" only showed that the angular part is converged. r2SCAN does not care (4e-9 between 150 and 400).
+The defaults stay as they are; `Options::grid_radial_points` (0 = from the level) requests more radial points, e.g.
+200 to 300 for SCAN. The reference test's SCAN case stays reported, not asserted.
+
+## Convergence robustness, issue 18 (2026-12-01, Linux, 2 threads)
+
+**UHF saddle point (stretched water, O-H 2.0 A, 104.5 degrees, def2-SVP).** `Options::stability_check` does handle it.
+All runs with `Convergence::tight()`:
+
+| run | E / Eh | <S^2> | iterations | follows | lowest Hessian eigenvalue |
+|---|---|---|---|---|---|
+| DIIS (`second_order` Off), no check | -75.4994591425 | 0 | 15 | 0 | not computed |
+| second order On, no check | -75.4994591425 | 0 | 6 | 0 | -0.6103 (the saddle of the issue) |
+| Off / Auto / On, `stability_check` | -75.7208332340 | 1.834667 | 36 / 21 / 11 | 1 | +0.0208 |
+| pyscf 2.15.1, UHF, `mf.stability()` followed until stable | -75.7208332340 | 1.834667 | | 1 | |
+
+DUSK minus pyscf: below 1e-10 Eh for both the saddle (-75.4994591425) and the minimum. One follow is enough; the limit
+of two follows per run (N2 at 2.2 A, `docs/HANDOVER.md` item 11) is not reached. The test "solver: stability analysis
+takes UHF water at 2 A from the saddle to pyscf's minimum ..." pins the energy to 1e-7 Eh, <S^2>, one follow and a
+positive eigenvalue, for DIIS and second order. The default (`stability_check` off) still stops on the saddle; that is
+documented behaviour, the eigenvalue is reported only after a second-order run.
+
+**Near-linear dependence (two H atoms 0.05 A apart).** With the standard sets it is not a convergence problem: H2 at
+0.05 A in def2-SVP / def2-TZVP (smallest overlap eigenvalue 2e-4 / 1e-4), He2 in def2-SVP / TZVP (7e-4 / 1.5e-5),
+cc-pVQZ (1.0e-7) and cc-pV6Z (2.6e-8) converge in 5 to 8 iterations to tight criteria, DIIS and second order, for
+thresholds 1e-5 to 1e-11. DUSK - pyscf (same canonical threshold) for H2/cc-pVQZ: -3e-10 Eh. Dropped functions at
+`linear_dependence` = 1e-7 (default): none for cc-pVQZ, 1 of 182 for cc-pV6Z; the energy depends on the threshold by
+3e-7 Eh there (7.7496351 at 1e-5, 7.7496348 at 1e-7 and below).
+
+The failing case is the test basis of `tests/test_hard.cpp` (primitives s, p, d, f, g with exponents 0.01 to 0.3 on both
+centres; 92 functions, smallest eigenvalue 1.4e-11; the test only requires "no crash"):
+
+| `linear_dependence` | functions kept | tight criteria, DIIS | default criteria, DIIS / second order |
+|---|---|---|---|
+| 1e-5 | 77 | converged, 12 it | converged 8 it / not in 100 |
+| 1e-7 (default) | 90 | not in 100 it | converged 13-49 it / not in 100 |
+| 1e-9, 1e-11 | 90, 92 | not in 100 it | not tried |
+
+The energy is flat to 1e-8 Eh and the commutator is 1e-7 to 1e-8 when the run stops, but the density-change measures
+(AO basis) are 4e-4 (rms) and 1e-2 (max): the retained directions with eigenvalues between 1e-7 and 1e-5 amplify
+rounding noise by 1/sqrt(s) = 300 to 3000 in the AO density. So the energy and the commutator would be converged;
+the two density criteria cannot be met, and the tight energy criterion (1e-9) is below the 2e-9 jitter. pyscf
+(`_eigh_with_canonical_orth`, conv_tol 1e-9) has the same ill-conditioning: at 1e-5 it does not converge in 100 cycles,
+at 1e-7 it takes 63; its energy there is 8.5214195767 against DUSK's 8.521418832 to 8.521418872 (7e-7 Eh apart, so
+the energy of this case is only good to about 1e-6 Eh at that threshold).
+
+Not changed: a higher default threshold (1e-5 fixes this case) moves the energy of cc-pV6Z by 3e-7 Eh and the diffuse
+cases of `tests/test_hard.cpp`; judging the density change in the orthonormal basis (X^-1 dD X^-T) would remove the
+AO-basis amplification but alters the iteration count of every run, so it needs its own measurement across the
+suites. Practical advice: with a basis this dependent raise `linear_dependence` to 1e-5 or 1e-6.

@@ -1,3 +1,5 @@
+#include <cmath>
+#include <limits>
 #include <thread>
 #include <atomic>
 #include <stdexcept>
@@ -38,6 +40,37 @@ TEST_CASE("unit: an exception inside an OpenMP loop reaches the caller") {
   CHECK(loop(-1) == 1000);
   CHECK_THROWS_WITH_AS(loop(537), "iteration 537", std::runtime_error);
   CHECK_THROWS_AS(loop(0), std::runtime_error);
+}
+
+// the guarded regions of the library, through SCF::run: a fault injected into one iteration of each region must reach the caller
+TEST_CASE("unit: an exception in a library OpenMP region reaches SCF::run, 1 and 2 threads") {
+  const Molecule mol = testing_dusk::water();
+  const bite::Basis basis = load_basis(mol, "sto-3g"), aux = load_basis(mol, "def2-universal-jkfit");
+  struct Site {
+    int id;
+    const char* what;
+    bool dft;
+  };
+  for (const Site s : {Site{1, "RI-K half transform", false}, Site{2, "XC block loop", true}, Site{3, "Becke grid weights", true}}) {
+    for (const int threads : {1, 2}) {
+      Options o = testing_dusk::tight();
+      o.threads = threads;
+      o.jk = JKMethod::RI;
+      if (s.dft) o.method = "pbe", o.grid_level = 1;
+      auto run = [&] {
+        SCF scf(mol, basis, o);
+        scf.set_aux_basis(aux);
+        return scf.run();
+      };
+      CAPTURE(s.what);
+      CAPTURE(threads);
+      omp_fault_site = s.id;
+      CHECK_THROWS_WITH_AS(run(), "injected OpenMP fault", std::runtime_error);
+      omp_fault_site = 0;
+      CHECK(run().converged);  // the seam is off again and nothing is left in a bad state
+    }
+  }
+  omp_fault_site = 0;
 }
 
 TEST_CASE("unit: set_basis_directory while another thread loads bases") {
@@ -203,4 +236,22 @@ TEST_CASE("unit: lstsq with a NaN in the matrix fails (MKL: dgelss rejects it) a
   const auto x = la::lstsq(B, {1, 2, 1});
   CHECK(std::abs(x[0] - 1) < 1e-12);
   CHECK(std::abs(x[1] - 2) < 1e-12);
+}
+
+TEST_CASE("unit: eigh with a NaN or Inf in the matrix throws, a finite matrix solves") {
+  Matrix A(3, 3);
+  A(0, 0) = 2;
+  A(1, 1) = 3;
+  A(2, 2) = 5;
+  std::vector<double> w;
+  A(0, 1) = A(1, 0) = std::nan("");
+  CHECK_THROWS_AS(la::eigh(A, w), std::runtime_error);
+  A(0, 1) = A(1, 0) = std::numeric_limits<double>::infinity();
+  CHECK_THROWS_AS(la::eigh(A, w), std::runtime_error);
+  A(0, 1) = A(1, 0) = 0;
+  la::eigh(A, w);
+  REQUIRE(w.size() == 3);
+  CHECK(std::abs(w[0] - 2) < 1e-12);
+  CHECK(std::abs(w[1] - 3) < 1e-12);
+  CHECK(std::abs(w[2] - 5) < 1e-12);
 }

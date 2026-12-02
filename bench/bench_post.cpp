@@ -1,0 +1,92 @@
+// dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|cc> <frozen_core> <variant> <flags>
+// One post-HF call on a tightly converged HF reference; one line of output. Run one call per process (peak memory).
+//   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density;  - = none
+//   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
+//            so = cc with the spin-orbital equations also for a restricted reference (CCOptions::spin_adapted = false)
+//            old = so, and the tensor kernels of cc as first written (tn::reference_kernels)
+//   wall     seconds of the mp2() / cc() call, SCF excluded;  t_<name>  exclusive seconds of the sections inside
+//   peak_mb  peak resident memory of the process
+// Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
+#include "proc.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "core/timer.hpp"
+#include "dusk/cc.hpp"
+#include "dusk/mp2.hpp"
+#include "dusk/scf.hpp"
+#include "post/tape.hpp"
+
+int main(int argc, char** argv) {
+  using namespace dusk;
+  if (argc < 9) {
+    std::puts("usage: dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|cc> <frozen_core> <variant> <flags>");
+    return 2;
+  }
+  try {
+    const std::string xyz = argv[1], bas = argv[2], ref = argv[3], method = argv[5], variant = argv[7], flags = argv[8];
+    const int mult = std::atoi(argv[4]), nfc = std::atoi(argv[6]);
+    if (variant != "new" && variant != "so" && variant != "old") throw std::runtime_error("unknown variant " + variant);
+    auto has = [&](char c) { return flags.find(c) != std::string::npos; };
+    Options o;
+    o.convergence = Convergence::tight();
+    o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+    o.integral_threshold = 1e-14;
+    o.verbosity = 0;
+    if (ref == "uhf") o.reference = Reference::Unrestricted;
+    const Molecule mol = read_xyz(xyz, 0, mult);
+    const bite::Basis basis = load_basis(mol, bas);
+    SCF scf(mol, basis, o);
+    const Result hf = scf.run();
+    if (!hf.converged) throw std::runtime_error("SCF not converged");
+    tn::reference_kernels = variant == "old";
+    TimerTable tab;
+    double wall = 0;
+    std::printf("%s %s %s %s nfc=%d %s flags=%s nbf=%zu", xyz.c_str(), bas.c_str(), ref.c_str(), method.c_str(), nfc, variant.c_str(),
+                flags.c_str(), basis.nbf());
+    if (method == "mp2") {
+      MP2Options mo{.frozen_core = nfc, .relaxed = has('r')};
+      const auto t0 = std::chrono::steady_clock::now();
+      MP2Result r;
+      {
+        TimerScope scope(tab);
+        r = mp2(scf, hf, mo);
+      }
+      wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      double dsum = 0;  // a checksum of the densities
+      for (int s = 0; s < 2; ++s) {
+        for (double x : r.D_unrelaxed[s].a) dsum += x * x;
+        for (double x : r.D_relaxed[s].a) dsum += x * x;
+      }
+      std::printf(" e_hf=%.13f e_ss=%.14f e_os=%.14f dsum=%.12f", r.e_hf, r.e_same_spin, r.e_opposite_spin, dsum);
+    } else {
+      CCOptions co{.frozen_core = nfc, .triples = has('t'), .density = has('d')};
+      co.spin_adapted = variant == "new";
+      const auto t0 = std::chrono::steady_clock::now();
+      CCResult r;
+      {
+        TimerScope scope(tab);
+        r = cc(scf, hf, co);
+      }
+      wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      double dsum = 0;
+      for (int s = 0; s < 2; ++s)
+        for (double x : r.D[s].a) dsum += x * x;
+      std::printf(" e_hf=%.13f e_ccsd=%.14f e_t=%.14f dsum=%.12f it=%d itl=%d", r.e_hf, r.e_ccsd_corr, r.e_triples, dsum, r.iterations,
+                  r.iterations_lambda);
+    }
+    double ws = 0, commit = 0;
+    proc_peak_mb(ws, commit);
+    std::printf(" wall=%.3f peak_mb=%.0f", wall, ws);
+    for (const auto& e : tab.entries()) std::printf(" t_%s=%.3f", e.name, e.excl);
+    std::printf("\n");
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "error: %s\n", e.what());
+    return 2;
+  }
+}

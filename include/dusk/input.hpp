@@ -94,6 +94,8 @@ struct Input {
   BasisInput basis;                               ///< the orbital basis
   /// Density fitting of J and K (JKMethod::RI; JKMethod::Auto picks it when given); empty: none
   BasisInput aux_basis;
+  /// NoSpherA2's hessian_df_basis: set_hessian_aux_basis, and Options::hessian_df on; empty: not set
+  BasisInput hessian_aux_basis;
   /// The basis of Guess::SmallBasis; empty: Options::guess_basis is loaded by name when that guess is chosen
   BasisInput guess_basis;
   std::map<int, ElementEcp> ecp;                  ///< atomic number -> ECP; atoms of other elements are all-electron

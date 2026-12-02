@@ -1,3 +1,5 @@
+> Superseded in part: the newest cluster numbers (2026-12-01, DUSK 530aece, BITE 78931c4) are in `docs/performance.md`, section "Newest".
+
 # RI-JK: speed and memory (2026-11-26)
 
 **Status: measured on a LOADED machine.** Every timing below is a same-sitting, interleaved A/B (fresh process per run,
@@ -18,7 +20,7 @@ re-measured on an idle machine (commands at the end).
 | SCF driver, RI | incremental builds from D - D_prev (rank up to 2 nocc) | full build from C_occ every iteration (rank nocc) whenever D = C_occ C_occ^T (not after a damped step); integral-direct builders keep incremental Fock |
 | buffers | `Bf`, `Z` value-initialised in every call | Z, gather buffers and private K kept in the builder |
 | no room for B | J by the fitter, K exact integral-direct | J by the fitter; K by direct RI (B recomputed per build in shell-pair batches) when Z fits in at most 2 passes, else exact K |
-| B in float | - | internal switch `DUSK_RI_SINGLE=1` (environment), off |
+| B in float | - | `Options::ri_single_precision` or `DUSK_RI_SINGLE=1` (environment), off |
 
 Flop count of K for rank r: 2 r naux sum_mu k_mu (half-transform, k_mu = kept partners of mu) + r naux nbf^2 (dsyrk). The
 dsyrk part is dense: pair sparsity reduces memory and the half-transform, not the K = Z Z^T step.

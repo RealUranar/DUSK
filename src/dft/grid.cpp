@@ -11,6 +11,8 @@
 
 #include <omp.h>
 
+#include "core/omp_exceptions.hpp"
+
 namespace dusk::dft {
 namespace {
 
@@ -225,8 +227,9 @@ std::vector<double> lebedev(int n) {
   throw std::invalid_argument("lebedev: no rule with " + std::to_string(n) + " points");
 }
 
-Grid make_grid(const Molecule& mol, int level, int threads) {
+Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
+  if (radial_points < 0) throw std::invalid_argument("grid_radial_points must be >= 0");
   // radial points for H-He, Li-Ne, Na and heavier; largest Lebedev rule (index into kLadder)
   static constexpr int nrad[5][3] = {{30, 40, 50}, {45, 60, 70}, {60, 75, 90}, {90, 110, 130}, {150, 150, 200}};
   static constexpr int kLadder[] = {50, 110, 194, 302, 434, 1454};
@@ -251,7 +254,7 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
     const bool s_block = Z == 3 || Z == 4 || Z == 11 || Z == 12 || Z == 19 || Z == 20 || Z == 37 || Z == 38 ||
                          Z == 55 || Z == 56;
     const double alpha = s_block ? 7.0 : 5.0;  // Mura-Knowles scale
-    const int n = nrad[level - 1][row];
+    const int n = radial_points > 0 ? radial_points : nrad[level - 1][row];
     const auto& c = mol.atoms[A].position;
     for (int i = 0; i < n; ++i) {
       const double x = (i + 0.5) / n, x3 = x * x * x, r = -alpha * std::log(1 - x3);
@@ -268,12 +271,17 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   }
   const std::ptrdiff_t ncand = (std::ptrdiff_t)cw.size();
   std::vector<double> wt(ncand);
+  OmpExceptions ex;  // bad_alloc of a thread's buffers ends the build with the exception, not the process
 #pragma omp parallel num_threads(threads > 0 ? threads : omp_get_max_threads())
   {
-    std::vector<double> d(na), P(na);
-    std::vector<std::size_t> near(na);
+    std::vector<double> d, P;  // empty if the allocation failed: then every body is skipped
+    std::vector<std::size_t> near;
+    ex.run([&] {
+      omp_fault_point(3);
+      d.resize(na), P.resize(na), near.resize(na);
+    });
 #pragma omp for schedule(static)
-    for (std::ptrdiff_t k = 0; k < ncand; ++k) {
+    for (std::ptrdiff_t k = 0; k < ncand; ++k) ex.run([&] {
       const double* p = &cxyz[3 * k];
       for (std::size_t j = 0; j < na; ++j) {
         const auto& q = mol.atoms[j].position;
@@ -298,12 +306,17 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
         sum += Pi;
       }
       wt[k] = cw[k] * P[catom[k]] / sum;
-    }
+    });
   }
+  ex.rethrow();
   std::vector<double> xyz, w;
   std::vector<int> owner;
   for (std::ptrdiff_t k = 0; k < ncand; ++k) {
-    if (wt[k] < 1e-15) continue;  // also drops points whose Becke weight vanishes
+    // also drops points whose Becke weight vanishes. Beyond Ar the cutoff is divided by Z^3 of the centre atom: the radial
+    // weights of a heavy core are tiny, and a flat 1e-15 cut 3e-7 Eh of Kr at level 5 (docs/crosscheck.md, #16). H-Ar keep
+    // 1e-15, so their grids are what they were
+    const double z = mol.atoms[catom[k]].Z;
+    if (wt[k] < (z > 18 ? 1e-15 / (z * z * z) : 1e-15)) continue;
     xyz.insert(xyz.end(), &cxyz[3 * k], &cxyz[3 * k] + 3);
     w.push_back(wt[k]);
     owner.push_back((int)catom[k]);

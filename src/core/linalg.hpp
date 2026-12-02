@@ -19,7 +19,8 @@ Matrix gemm(const Matrix& A, bool transA, const Matrix& B, bool transB);
 Matrix eigh(Matrix A, std::vector<double>& w);
 
 /// Canonical orthogonaliser X (nbf x nmo), X^T S X = 1; eigenvalues of S below `threshold` are dropped.
-Matrix orthogonalizer(const Matrix& S, double threshold);
+/// `smallest_kept` (optional) receives the smallest eigenvalue that is kept.
+Matrix orthogonalizer(const Matrix& S, double threshold, double* smallest_kept = nullptr);
 
 /// F C = S C eps through X: eps ascending (nmo), C is nbf x nmo.
 void solve_fock(const Matrix& F, const Matrix& X, std::vector<double>& eps, Matrix& C);

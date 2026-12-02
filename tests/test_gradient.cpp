@@ -15,6 +15,7 @@
 #include "common.hpp"
 #include "dusk/ecp.hpp"
 #include "dusk/perturbation.hpp"
+#include "integrals/jk_builders.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -437,6 +438,30 @@ TEST_CASE("gradient: unsupported combinations throw") {
     const Result r = scf.run();
     CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
   }
+  {  // a host J/K builder: its integrals are not the ones the gradient differentiates
+    Options o = gopt();
+    o.jk = JKMethod::Direct;
+    const bite::Basis basis = load_basis(mol, "sto-3g");
+    std::shared_ptr<JKBuilder> jk = make_jk(basis, nullptr, o);
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder([jk](const Matrix* D, int nd, Matrix* J, Matrix* K) {
+      std::vector<Matrix> d(D, D + nd), j, k;
+      jk->build(d, &j, K ? &k : nullptr);
+      for (int s = 0; s < nd; ++s) {
+        J[s] = j[s];
+        if (K) K[s] = k[s];
+      }
+    });
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
+  for (const char* method : {"wb97x-v", "scan-l"}) {  // VV10, laplacian: terms the XC gradient does not have
+    SCF scf(mol, load_basis(mol, "sto-3g"), gopt(method));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  }
   {  // a Result of another calculation
     SCF a(mol, load_basis(mol, "sto-3g"), gopt()), b(mol, load_basis(mol, "def2-svp"), gopt());
     const Result ra = a.run();
@@ -510,7 +535,7 @@ TEST_CASE("slow-gradient: DFT translational residual and rotation, with and with
 
 TEST_CASE("slow-gradient: wB97X and TPSS against pyscf on a matched and on a converged pyscf grid") {
   // the deviations from pyscf on its (150, 974) grid (1e-6 wB97X, 4e-7 TPSS) are grid errors (docs/user-guide.md,
-  // section 11): on pyscf's (200, 1454) grid, the size of DUSK's level 5, the two programs agree to 6e-10 Eh/bohr;
+  // section 12): on pyscf's (200, 1454) grid, the size of DUSK's level 5, the two programs agree to 6e-10 Eh/bohr;
   // against pyscf on (400, 5810) points per atom both carry the error of that grid (3e-7 wB97X, 8e-8 TPSS)
   for (const char* m : {"wb97x", "tpss"})
     for (int level = 3; level <= 5; ++level) {

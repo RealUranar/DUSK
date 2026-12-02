@@ -30,6 +30,7 @@ namespace {
 // SecondOrder::Auto hands over to TRAH when DIIS has not halved the commutator in kPatience iterations, or when the
 // energy is lost: kLostRise above the lowest energy of the run (NoSpherA2's rescue_rise_), or kQuadraticRise above
 // it once the commutator has been below kQuadraticRegion, where a converging DIIS no longer climbs.
+constexpr double kNearDependence = 1e-6;  // smallest kept overlap eigenvalue below which near_linear_dependence is set
 constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
@@ -140,19 +141,21 @@ struct SCF::Impl {
   int nalpha = 0, nbeta = 0;
   std::vector<Term> terms;
   std::optional<Wavefunction> start;
-  std::optional<bite::Basis> aux, guess_basis;
+  std::optional<bite::Basis> aux, hessian_aux, guess_basis;
   std::function<void(const IterationInfo&)> on_iteration;
+  JKCallback jk_hook;  // SCF::set_jk_builder; the FockModel is made with it, set_jk_builder drops the model
   Trah::Memory trah_memory;  // the preconditioner's J/K part of the Hessian, carried to the next run of a scan
 
   std::vector<bite::EcpCenter> ecp;
   // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
   // change; S and H, recomputed when the integral threshold changes. set_aux_basis and set_ecp drop the model.
-  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int>;
+  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int, int, bool, bool, int>;
   std::unique_ptr<FockModel> fock;
   ModelKey fock_key;
   double h_threshold = 0;
   ModelKey model_key() const {
-    return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.threads};
+    return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.grid_radial_points,
+            opt.threads, opt.ri_single_precision, opt.hessian_df, opt.nl_grid_level};
   }
 
   Impl(Molecule m, bite::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
@@ -215,6 +218,7 @@ Result SCF::Impl::run() {
   const TimerScope scope(timers);
   validate(opt);
   if (opt.integral_threshold != h_threshold) init();
+  if (opt.hessian_df && !hessian_aux) throw std::invalid_argument("Options::hessian_df needs an auxiliary basis: call SCF::set_hessian_aux_basis");
   // ROHF: WARNING - HIGHLY EXPERIMENTAL, DO NOT USE YET; read the warning at the top of src/scf/rohf.hpp before
   // touching any rohf branch. Held as an unrestricted wavefunction whose spin blocks carry the same orbitals.
   const bool rohf = opt.reference == Reference::RestrictedOpen;
@@ -223,15 +227,21 @@ Result SCF::Impl::run() {
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
   const int ns = uhf ? 2 : 1, nocc[2] = {nalpha, nbeta};
   const std::size_t n = basis.nbf();
-  const Matrix X = la::orthogonalizer(S, opt.linear_dependence);
+  double s_kept = 0;
+  const Matrix X = la::orthogonalizer(S, opt.linear_dependence, &s_kept);
+  // see Result::near_linear_dependence: a warning only, nothing is changed
+  const bool near_dep = s_kept < kNearDependence;
+  if (near_dep && opt.verbosity >= 1)
+    std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): the SCF may not converge, try Options::linear_dependence = 1e-5\n", s_kept);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
-    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf);
+    fock = std::make_unique<FockModel>(mol, basis, aux ? &*aux : nullptr, opt, H, terms, uhf, jk_hook,
+                                       hessian_aux ? &*hessian_aux : nullptr);
     fock_key = model_key();
   }
   FockModel& model = *fock;
-  const int builds0 = model.builds, responses0 = model.responses;
+  const int builds0 = model.builds, responses0 = model.responses, responses_df0 = model.responses_df;
   for (const Term& t : terms) t.p->strength_changed(t.strength);
 
   std::vector<Matrix> D(ns), C(ns), F(ns);
@@ -367,6 +377,7 @@ Result SCF::Impl::run() {
   int patience_it = 1;
   std::vector<Matrix> Dprev, dDprev, bestC, bestD;
   Result r;
+  r.smallest_overlap_eigenvalue = s_kept, r.near_linear_dependence = near_dep;
   int it = 1;
   bool d_from_c = true;  // D[s] = occupied_density(C[s]) (false after a damped step)
   // NoSpherA2's ladder DIIS < SOSCF < TRAH and its safeguards. cold: no orbitals to start from (rescues allowed);
@@ -377,6 +388,7 @@ Result SCF::Impl::run() {
   // the density the perturbations last saw when it is not D (after a confirmation iteration): Perturbation::response()
   // is promised it, so it is the reference density of every Hessian taken afterwards
   std::vector<Matrix> Deval;
+  bool diis_ran = false;    // an iteration took the DIIS branch: level_shift, damping and the DIIS options were used
   bool qn_gave_up = false;  // SOSCF gave up: the next DIIS iteration does not hand back to it (NoSpherA2)
   // the stabilisers of this run: the options, raised by a rescue, each off for good below its commutator threshold
   double shift = opt.level_shift, fixed_damp = opt.damping, shift_off = opt.level_shift_off, damp_off = opt.damping_off;
@@ -687,6 +699,7 @@ Result SCF::Impl::run() {
     }
 
     // DIIS: is the run stuck or lost (SecondOrder::Auto, or On after a fall-back)?
+    diis_ran = true;
     bool oscillating = false;
     if (!dDprev.empty() && !dDprev[0].a.empty() && !dD[0].a.empty()) {
       double d01 = 0, n0 = 0, n1 = 0;
@@ -814,7 +827,7 @@ Result SCF::Impl::run() {
     if (diis.size() == 1 && damp == 0) {
       std::vector<Matrix> step = Dn, dF;
       for (int s = 0; s < ns; ++s) la::axpy(step[s], -1.0, D[s]);
-      model.response(D, step, dF);
+      model.response(D, step, dF, true);  // a step length: exact, not part of the Hessian products
       double slope = 0, curv = 0;
       for (int s = 0; s < ns; ++s) slope += (uhf ? 1 : 2) * la::dot(F[s], step[s]), curv += (uhf ? 1 : 2) * la::dot(dF[s], step[s]);
       const double lambda = slope < 0 && curv > 0 ? std::min(1.0, -slope / curv) : 1.0;
@@ -831,6 +844,23 @@ Result SCF::Impl::run() {
     }
   }
   r.iterations = it;
+  if (opt.verbosity >= 1 && !diis_ran) {
+    // the second-order solver took every step (SecondOrder::On, or a warm start that never fell back to DIIS): the
+    // stabilisers and DIIS options the caller changed were not used (not an error: the values are valid)
+    const Options def;
+    std::string names;
+    auto note = [&](bool set, const char* name) {
+      if (set) names += (names.empty() ? "" : ", ") + std::string(name);
+    };
+    note(opt.level_shift != def.level_shift, "level_shift"), note(opt.damping != def.damping, "damping");
+    note(opt.diis_size != def.diis_size, "diis_size"), note(opt.adiis != def.adiis, "adiis");
+    note(opt.adiis_threshold != def.adiis_threshold, "adiis_threshold");
+    note(opt.level_shift_off != def.level_shift_off, "level_shift_off"), note(opt.damping_off != def.damping_off, "damping_off");
+    note(opt.damping_eases != def.damping_eases, "damping_eases"), note(opt.rescues != def.rescues, "rescues");
+    if (!names.empty()) std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
+  }
+  if (opt.verbosity >= 1 && !r.converged && near_dep)
+    std::printf("     not converged with a nearly singular overlap matrix: try Options::linear_dependence = 1e-5\n");
   if (opt.verbosity >= 1 && !r.converged) {
     const struct { const char* what; double target, current; } rows[] = {
         {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},
@@ -852,6 +882,7 @@ Result SCF::Impl::run() {
   trah_memory = trah.memory();
   r.fock_builds = model.builds - builds0;
   r.response_builds = model.responses - responses0;
+  r.response_builds_df = model.responses_df - responses_df0;
   // <S^2> = sz^2 + (N_alpha + N_beta) / 2 - sum_ij |<i_alpha|S|j_beta>|^2 over the occupied orbitals
   const double sz = 0.5 * (nalpha - nbeta);
   r.s_squared = sz * (sz + 1);
@@ -883,6 +914,15 @@ Options& SCF::options() { return impl_->opt; }
 void SCF::set_aux_basis(bite::Basis aux) {
   impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
   impl_->aux = std::move(aux);
+}
+void SCF::set_jk_builder(JKCallback jk) {
+  impl_->fock.reset();  // the model holds the builder
+  impl_->jk_hook = std::move(jk);
+}
+
+void SCF::set_hessian_aux_basis(bite::Basis aux) {
+  impl_->fock.reset();  // its RI builders refer to the old auxiliary basis
+  impl_->hessian_aux = std::move(aux);
 }
 void SCF::set_guess_basis(bite::Basis guess_basis) { impl_->guess_basis = std::move(guess_basis); }
 void SCF::set_iteration_callback(std::function<void(const IterationInfo&)> f) { impl_->on_iteration = std::move(f); }
@@ -929,6 +969,8 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   for (int s = 0; s < ns; ++s)
     if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
   if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented");
+  // the gradient differentiates DUSK's exact integrals, not what the host's builder computed
+  if (I.jk_hook) unsupported("a run with set_jk_builder has no gradient (the host's J/K are not differentiated)");
   if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
   if (wf.nmo != n)
     unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");

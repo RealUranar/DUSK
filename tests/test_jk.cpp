@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -754,6 +755,28 @@ TEST_CASE("jk: DUSK_RI_SINGLE energies against double B: water RHF PBE (RI-J) an
   }
 }
 
+// Options::ri_single_precision does what the environment variable does, without it; same tolerance as the test above.
+TEST_CASE("jk: Options::ri_single_precision energy against double B: water RHF PBE (RI-J)") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  Options o = with(JKMethod::RI, false);
+  o.method = "pbe";
+  REQUIRE_FALSE(o.ri_single_precision);  // default off
+  REQUIRE(std::getenv("DUSK_RI_SINGLE") == nullptr);
+  SCF sd(mol, basis, o);
+  sd.set_aux_basis(aux);
+  const Result rd = sd.run();
+  o.ri_single_precision = true;
+  SCF sf(mol, basis, o);
+  sf.set_aux_basis(aux);
+  const Result rf = sf.run();
+  REQUIRE(rd.converged);
+  REQUIRE(rf.converged);
+  MESSAGE("water PBE: E(double B) ", rd.energy, ", E(float B, option) ", rf.energy, ", difference ", rf.energy - rd.energy, " Eh");
+  CHECK(rf.energy != rd.energy);
+  CHECK(std::abs(rf.energy - rd.energy) < 5e-6);
+}
+
 // Two waters 25 A apart: the cross shell pairs are screened out and are exact zero rows (RIBuilder::b returns 0).
 TEST_CASE("jk: RI with screened shell pairs: b = 0 for the far pair, kept pairs < all, float = double") {
   const Molecule mol = make_mol({{8, {0, 0, 0.117790}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}},
@@ -858,7 +881,7 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
 
   // budget of six columns of Z (z = 8 nbf naux bytes per column): B does not fit, rank 5 needs one pass
   Options oone = o;
-  oone.memory_mb = 6.0 * 8.0 * n * na / 0.75 / 1048576.0;
+  oone.memory_mb = (6.0 * 8.0 * n * na + RIBuilder::thread_buffer_bytes(n, na, 1, oone.threads)) / 0.75 / 1048576.0;  // plus the thread buffers
   RIBuilder one(basis, aux, oone, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
   REQUIRE_FALSE(one.in_core());
   Built b3;
@@ -866,4 +889,154 @@ TEST_CASE("jk: direct RI-K with an exact builder: more than two passes gives the
   MESSAGE("one pass: K - in-core RI K ", max_diff(b3.K, ri_occ.K), ", K - exact K ", max_diff(b3.K, exact.K));
   CHECK(max_diff(b3.K, ri_occ.K) < 1e-10);
   CHECK(max_diff(b3.K, exact.K) > 1e-6);
+}
+
+// ---- SCF::set_jk_builder (issue #5): the host callback is DUSK's own exact builder behind the public contract ----
+
+namespace {
+
+struct HookStats {
+  int calls = 0, k_calls = 0, max_nd = 0;
+};
+
+// Callback that forwards to DUSK's integral-direct builder (the reference path) and counts its calls
+JKCallback exact_hook(const bite::Basis& basis, const Options& opt, HookStats& st) {
+  std::shared_ptr<JKBuilder> jk = make_jk(basis, nullptr, opt);
+  return [jk, &st](const Matrix* D, int nd, Matrix* J, Matrix* K) {
+    ++st.calls;
+    st.max_nd = std::max(st.max_nd, nd);
+    if (K) ++st.k_calls;
+    std::vector<Matrix> d(D, D + nd), j, k;
+    jk->build(d, &j, K ? &k : nullptr);
+    for (int s = 0; s < nd; ++s) {
+      J[s] = j[s];
+      if (K) K[s] = k[s];
+    }
+  };
+}
+
+// Run with and without the hook; the energies agree to 1e-9 Eh in the same number of iterations
+HookStats hook_vs_plain(const Molecule& mol, const char* basis_name, Options o, bool expect_response = false) {
+  o.jk = JKMethod::Direct;
+  const bite::Basis basis = load_basis(mol, basis_name);
+  SCF plain(mol, basis, o);
+  const Result r0 = plain.run();
+  HookStats st;
+  SCF hooked(mol, basis, o);
+  hooked.set_jk_builder(exact_hook(basis, o, st));
+  const Result r1 = hooked.run();
+  MESSAGE("hook: E ", r1.energy, ", E - E(plain) ", r1.energy - r0.energy, ", iterations ", r1.iterations, " / ", r0.iterations,
+          ", callback calls ", st.calls);
+  CHECK(r0.converged);
+  CHECK(r1.converged);
+  CHECK(std::abs(r1.energy - r0.energy) <= 1e-9);
+  CHECK(r1.iterations == r0.iterations);
+  CHECK(st.calls > 0);
+  CHECK(st.calls >= r1.fock_builds + r1.response_builds);
+  if (expect_response) CHECK(r1.response_builds > 0);
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE("jk: external J/K builder, RHF water STO-3G: same energy and iterations, one density per call") {
+  const HookStats st = hook_vs_plain(water(), "sto-3g", tight());
+  CHECK(st.max_nd == 1);
+}
+
+TEST_CASE("jk: external J/K builder, UHF methyl STO-3G: two densities per call") {
+  const HookStats st = hook_vs_plain(methyl(), "sto-3g", tight(true));
+  CHECK(st.max_nd == 2);
+}
+
+TEST_CASE("jk: external J/K builder, B3LYP water RKS: K requested for the hybrid, J-only never") {
+  Options o = tight();
+  o.method = "b3lyp";
+  o.grid_level = 1;
+  const HookStats st = hook_vs_plain(water(), "sto-3g", o);
+  CHECK(st.k_calls == st.calls);
+}
+
+TEST_CASE("jk: external J/K builder, PBE water RKS: K is not requested") {
+  Options o = tight();
+  o.method = "pbe";
+  o.grid_level = 1;
+  const HookStats st = hook_vs_plain(water(), "sto-3g", o);
+  CHECK(st.k_calls == 0);
+}
+
+TEST_CASE("jk: external J/K builder, second-order solver (RHF and UHF): response products go through the hook") {
+  Options o = tight();
+  o.second_order = SecondOrder::On;
+  hook_vs_plain(water(), "sto-3g", o, true);
+  Options u = tight(true);
+  u.second_order = SecondOrder::On;
+  hook_vs_plain(methyl(), "sto-3g", u, true);
+}
+
+TEST_CASE("jk: external J/K builder is refused for range-separated exchange and for RI, and can be removed") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "sto-3g");
+  HookStats st;
+  {
+    Options o = tight();
+    o.method = "wb97x";
+    o.grid_level = 1;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, o, st));
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  }
+  {
+    Options o = tight();
+    Options oh = tight();
+    oh.jk = JKMethod::Direct;
+    o.jk = JKMethod::RI;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, oh, st));
+    CHECK_THROWS_AS(scf.run(), std::invalid_argument);
+  }
+  CHECK(st.calls == 0);
+  {  // an empty function restores DUSK's builders
+    Options o = tight();
+    o.jk = JKMethod::Direct;
+    SCF scf(mol, basis, o);
+    scf.set_jk_builder(exact_hook(basis, o, st));
+    scf.set_jk_builder({});
+    CHECK(scf.run().converged);
+    CHECK(st.calls == 0);
+  }
+}
+// The per-thread buffers of RI-K (private K, gather buffers) are part of Options::memory_mb: a limit that holds B but not B
+// plus the buffers sends B to the direct path, and the energy does not change.
+TEST_CASE("jk: RI memory_mb counts the per-thread buffers, same energy, estimate within the limit, 1 and 2 threads") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  for (const int threads : {1, 2}) {
+    Options big = with(JKMethod::RI);
+    big.threads = threads;
+    RIBuilder full(basis, aux, big, 0.0);
+    REQUIRE(full.in_core());
+    const std::size_t R = full.thread_bytes();
+    CHECK(R == RIBuilder::thread_buffer_bytes(basis.nbf(), aux.nbf(), 1, threads));
+    const double b_bytes = double(full.estimated_bytes() - R) - double(std::min(big.memory_mb / 4, 256.0) * 1048576.0);
+    CHECK(full.estimated_bytes() <= big.memory_mb * 1048576.0);
+    // B alone fits 3/4 of the limit (the old rule: in core), B plus half the thread buffers does not
+    Options small = big;
+    small.memory_mb = (b_bytes + 0.5 * R) / 0.75 / 1048576.0;
+    RIBuilder lim(basis, aux, small, 0.0);
+    CHECK_FALSE(lim.in_core());
+    MESSAGE(threads, " thread(s): B ", b_bytes, " bytes, thread buffers ", R, " bytes, limit ", small.memory_mb * 1048576.0,
+            " bytes, estimate ", lim.estimated_bytes());
+    CHECK(lim.estimated_bytes() <= small.memory_mb * 1048576.0);
+    auto energy = [&](const Options& o) {
+      SCF scf(mol, basis, o);
+      scf.set_aux_basis(aux);
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      return r.energy;
+    };
+    const double e0 = energy(big), e1 = energy(small);
+    MESSAGE("E(unlimited) - E(limited) = ", e0 - e1);
+    CHECK(std::abs(e0 - e1) < 1e-10);
+  }
 }

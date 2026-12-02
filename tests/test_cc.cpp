@@ -69,24 +69,35 @@ Run& oh_uhf() {
   return *r;
 }
 
+// one frozen core orbital per spin (O 1s)
+Run& water_rhf_fc() {
+  static const std::unique_ptr<Run> r(new Run(water_mol(), false, {.frozen_core = 1}));
+  return *r;
+}
+Run& oh_uhf_fc() {
+  static const std::unique_ptr<Run> r(new Run(oh(), true, {.frozen_core = 1}));
+  return *r;
+}
+
 double max_diff(const Matrix& A, const Matrix& B) {
   double m = 0;
   for (std::size_t i = 0; i < A.size(); ++i) m = std::max(m, std::abs(A.a[i] - B.a[i]));
   return m;
 }
 
-// pyscf 2.15.1 (cc.CCSD + ccsd_t, ccsd_rdm with the Lambda equations, exact integrals, def2-SVP spherical, no frozen
-// core, tightly converged); the tolerances above were set before the comparison.
+// pyscf 2.15.1 (cc.CCSD + ccsd_t, ccsd_rdm with the Lambda equations, exact integrals, def2-SVP spherical, tightly
+// converged; no frozen core, or frozen=1 with the frozen orbital filled in as doubly occupied in the density), made by
+// tools/gen_cc_refs.py; the tolerances above were set before the comparison.
 struct Ref {
   const char* label;
   double e_hf, e_ccsd, e_t;
   std::array<double, 3> mu;
 };
 
-void compare(const Run& run, const Ref& ref) {
+void compare(const Run& run, const Ref& ref, const char* core = "no frozen core") {
   const CCResult& r = run.r;
   const auto mu = dipole(run.mol, run.basis, r.D);
-  std::printf("cc PRINT %s, def2-svp, no frozen core (%d amplitude, %d Lambda iterations)\n", ref.label, r.iterations, r.iterations_lambda);
+  std::printf("cc PRINT %s, def2-svp, %s (%d amplitude, %d Lambda iterations)\n", ref.label, core, r.iterations, r.iterations_lambda);
   std::printf("cc PRINT   E_HF      %.10f  pyscf %.10f  diff %.2e\n", r.e_hf, ref.e_hf, r.e_hf - ref.e_hf);
   std::printf("cc PRINT   E_CCSD,c  %.10f  pyscf %.10f  diff %.2e\n", r.e_ccsd_corr, ref.e_ccsd, r.e_ccsd_corr - ref.e_ccsd);
   std::printf("cc PRINT   E_(T)     %.10f  pyscf %.10f  diff %.2e\n", r.e_triples, ref.e_t, r.e_triples - ref.e_t);
@@ -108,8 +119,18 @@ TEST_CASE("cc: OH UHF against pyscf (CCSD, (T), density dipole)") {
   compare(oh_uhf(), {"OH, O at origin, H at (0,0,0.9697) A, doublet (UHF)", -75.3251084180, -0.1651718224, -0.0017769626, {0, 0, 0.68818437}});
 }
 
+TEST_CASE("cc: water RHF with one frozen core orbital against pyscf (CCSD, (T), density dipole)") {
+  compare(water_rhf_fc(), {"tests/ref/geom/water.xyz (RHF)", -75.9609698336, -0.2107869100, -0.0029858588, {0, 0, -0.79917229}},
+          "frozen_core = 1");
+}
+
+TEST_CASE("cc: OH UHF with one frozen core orbital per spin against pyscf (CCSD, (T), density dipole)") {
+  compare(oh_uhf_fc(), {"OH, O at origin, H at (0,0,0.9697) A, doublet (UHF)", -75.3251084180, -0.1632829863, -0.0017542154, {0, 0, 0.68792906}},
+          "frozen_core = 1");
+}
+
 TEST_CASE("cc: density is symmetric and conserves electrons") {
-  for (const Run* run : {&water_rhf(), &oh_uhf()}) {
+  for (const Run* run : {&water_rhf(), &oh_uhf(), &water_rhf_fc(), &oh_uhf_fc()}) {
     for (int s = 0; s < 2; ++s) {
       const Matrix& D = run->r.D[s];
       double asym = 0, tr = 0;

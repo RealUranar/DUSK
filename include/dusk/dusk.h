@@ -100,6 +100,8 @@ typedef struct dusk_options {
   double full_rebuild_drop;
   int conv_gradient_norm, conv_commutator_ao; /* Convergence::gradient_norm, commutator_ao */
   int damping_eases;                          /* Options::damping_eases */
+  int reserved1;                              /* lies in the tail padding of the previous version: ignored */
+  int ri_single_precision;                    /* Options::ri_single_precision */
 } dusk_options;
 
 typedef struct dusk_result {

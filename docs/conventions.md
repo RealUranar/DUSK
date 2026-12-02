@@ -60,14 +60,19 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
   the SmallBasis guess a basis object instead of the name.
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
-  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level or threads.
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, nl_grid_level or threads.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
+  `SCF::set_jk_builder(JKCallback)` replaces all J/K builds by a host function (contract at `JKCallback`, `include/dusk/scf.hpp`:
+  symmetric spin densities, difference densities with `incremental_fock`, K == nullptr when not needed); refused for `jk = RI` and
+  range-separated functionals.
   `SCF::set_iteration_callback` sees every iteration (energy, change, commutator, second order, per-term E_p).
   `Result::fock_builds` / `response_builds` count the J/K builds of one run. `warm_start_second_order` (default off) sends a
   warm-started run under `second_order = Auto` straight to TRAH; measured, it costs more J/K builds than DIIS (see
   test_interface.cpp and the XCW A/B), because TRAH's diagonal preconditioner needs ~10 response builds per step.
 - `eri_file` (JKMethod::Stored, also when Auto picks it): load if bite accepts the file for this basis, geometry and threshold,
   else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable.
+- `ri_single_precision` (JKMethod::RI, default false): the tensor B in float, J and K accumulate in double; water PBE energy +1.4e-6 Eh.
+  The environment variable `DUSK_RI_SINGLE` (any value) switches it on too and overrides a false option.
 - Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()`, `nosphera2()` presets). `max_iterations` >= 1.
   `gradient_norm` / `commutator_ao` switch to NoSpherA2's measures (norm of the occupied-virtual Fock block, 2 |F_vo| restricted,
   sqrt of the summed squares of both spins unrestricted; max |FDS - SDF| in the AO basis); the commutator measure then also drives
@@ -78,18 +83,40 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   then DUSK's own damping on energy rises and sloshing densities (not in NoSpherA2), `level_shift` >= 0 (DIIS path only), `second_order`: Off | Auto (trust-region augmented Hessian
   when DIIS stalls) | On. Under `On`, `level_shift`, `damping`, `diis_size` and `adiis` are not used. `incremental_fock`,
   `full_rebuild_every` >= 1.
-- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT). `verbosity` 0 | 1 | 2.
+- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT), `nl_grid_level` 0 (two levels below `grid_level`) or 1..5 (only VV10 functionals). `verbosity` 0 | 1 | 2.
 - Invalid values (`full_rebuild_every = 0`, `damping >= 1`, `memory_mb <= 0`, ...) throw `std::invalid_argument` from `run()`; through
   the C interface a rejected enum leaves the live options unchanged.
 - NoSpherA2 solver features. On by default: `second_order = Auto`, `warm_start_second_order` and NoSpherA2's dynamic damping
   (`damping_eases`); the others are off by default, also `soscf` (on from 2026-11-27 to 2026-11-29; with it the ladder is
   NoSpherA2's Roothaan < DIIS < SOSCF < TRAH):
+  - `hessian_df` (NoSpherA2's `hessian_df_basis <aux name>`; `SCF::set_hessian_aux_basis` or `Input::hessian_aux_basis`, which also switches it on): exact
+    Fock builds and energies; RI-J/RI-K (and RI short-range K of a range-separated hybrid) only for the J/K part of the response
+    products: second-order micro-iterations, the preconditioner, the stability analysis and the `check_hessian` comparison (which then
+    shows the fitting error). The first-step line search stays exact. The solution is defined by the exact gradient, so the converged energy
+    does not move beyond the convergence threshold; only the path changes. `Result::response_builds_df` counts the fitted products
+    (exact J/K builds = `fock_builds + response_builds - response_builds_df`). Pure DFT: RI-J only. Redundant and ignored when the Fock builds
+    are RI already; no effect with `second_order = Off` unless `stability_check` is on; `hessian_df` without the basis throws at `run()`.
+    The stability eigenvalue is that of the fitted Hessian. The option is part of the model key (the C API has no setter yet).
   - `stability_check`: after convergence, Davidson for the lowest orbital Hessian eigenvalue (3 seeded starts, at most 40 response
     builds, residual 1e-3, stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
     0.1, 0.2, 0.4, 0.8 along the eigenvector (the other sign if the first rises), the run goes on from the lowest point as from a
     warm start; at most two follows per run (`Result::stability_follows`). Within the run's parametrisation: RHF stays RHF,
     a spin-symmetric UHF (alpha = beta, e.g. a singlet from SAD) breaks its symmetry this way. The eigenvalue is reported even when
     Davidson stopped at 40 products (then an upper bound).
+    Each follow is a line search along one eigenvector, so the analysis ends in a stationary point near the start, not
+    necessarily in the lowest solution, and after two follows it may end on a saddle that is reported
+    (`lowest_hessian_eigenvalue` < 0) and not followed. A further `run()` of the same object goes on from there with two
+    follows of its own. Measured 2026-12-01 (issue #20, Linux, MKL, UHF/def2-SVP, pyscf 2.15.1 with its internal
+    stability analysis followed from 8 starts as the reference, `tools/pyscf_stability_refs.py`):
+    N2 at 2.2 A has the stationary points -108.1167004867 (spin-symmetric, eigenvalue -0.84), -108.4645005764 (<S^2> 1.990,
+    saddle, -0.493), -108.5407345819 (2.876, eigenvalue -7e-7), the minima -108.5453106422 (2.859, +0.0128) and
+    -108.5536859839 (2.795, pyscf only), and the lowest solution -108.6643743014 (2.894, +0.587). With
+    `second_order = Off` DUSK ends on the -108.4645 saddle after its two follows and in the -108.5453 minimum after a
+    second `run()`; with a core guess or `broken_symmetry = 30` at -108.5407; with `second_order = Auto` (the default) in
+    the lowest solution after one follow. Where DUSK and pyscf reach the same point the energies agree to 1e-10 Eh.
+    TiO triplet (1.620 A) from a core guess with `adiis = false` and `second_order = Off` converges on a saddle,
+    -923.0223076397 (eigenvalue -0.083); `stability_check` follows it once to -923.0939506922, pyscf's ground state
+    (difference below 1e-10 Eh). The other paths tried (SAD; core guess with ADIIS or with second order) end there directly.
   - `confirm_convergence`: one more iteration after the criteria hold: full Fock build at the converged density, F C = S C eps
     without shift or damping, all criteria judged again (density change = that Roothaan step). It counts as an iteration and the
     iteration callback sees it (`IterationInfo::confirmation`). The returned C and eps are canonical, D is the density of C, and
@@ -193,11 +220,18 @@ the basis directory (`set_basis_directory` is not synchronised).
 
 ## DFT
 Functionals: `parse_functional` takes the aliases lda/svwn (VWN3 as in occ/Gaussian), svwn5, pbe, blyp, b3lyp (libxc's VWN-RPA form),
-b3lyp5, pbe0/pbeh, tpss, scan, r2scan, wb97x, or comma-separated libxc names ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp"). Rejected with
-`std::invalid_argument`: laplacian-dependent, VV10, Yukawa-type range separation, unknown names. Exact exchange: alpha K(1/r) +
+b3lyp5, pbe0/pbeh, tpss, scan, r2scan, wb97x, vv10, lc-vv10, wb97x-v, wb97m-v, b97m-v, scan-l, r2scan-l, or comma-separated libxc
+names ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp"). Rejected with `std::invalid_argument`: Yukawa-type range separation, unknown names,
+functionals without an energy or a potential in libxc, two VV10 components. Exact exchange: alpha K(1/r) +
 beta K(erfc(omega r)/r) in libxc's convention. libxc 6.2.2 has no double hybrids. Meta-GGA response by finite differences.
+VV10 (b, C from libxc's `xc_nlc_coef`): energy and potential of the double integral on a second grid of level `nl_grid_level`
+(0 = two levels below `grid_level`, at least 1), total density, points with rho < 1e-8 left out (pyscf's threshold), the i = j term
+included; its response is a central difference of its potential. Laplacian-dependent meta-GGAs: AO second derivatives from
+`bite::ao_values` order 2, reduced to the laplacian per block (a fifth cached component).
 Grid: Becke partition with Treutler-Ahlrichs size adjustment, Mura-Knowles radial points, Lebedev angular rules, NWChem-style pruning
-below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws.
+below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws. `grid_radial_points` > 0 replaces the radial
+count of every atom (angular rules and pruning stay those of the level; it is part of the key that rebuilds the grid). Points whose weight
+is below 1e-15 are dropped, below 1e-15 / Z^3 for Z > 18 (a flat cut lost 3e-7 Eh of Kr at level 5).
 
 | level | radial points H-He / Li-Ne / Na+ | largest Lebedev rule | water points (measured) |
 |---|---|---|---|

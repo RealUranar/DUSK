@@ -1,0 +1,15 @@
+# Example occ input written for DUSK's tests (test_occ_input.cpp): water, RHF/def2-SVP with density fitting.
+threads = 2
+verbosity = "silent"
+
+[scf]
+input = "../geom/water.xyz"   # relative to this file
+method = "rhf"
+basis = "def2-svp"
+df-basis = "def2-universal-jkfit"
+spherical = true
+charge = 0
+multiplicity = 1
+unrestricted = false
+integral_precision = 1e-14
+output = ["json"]             # accepted, ignored (reported in the notes)

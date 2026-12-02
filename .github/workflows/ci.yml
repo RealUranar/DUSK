@@ -12,6 +12,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write   # deleting superseded ccache entries
 
 env:
   # The BITE commit DUSK is built against (branch codex/open-issues). BITE keeps no backward compatibility: read
@@ -136,9 +137,12 @@ jobs:
         id: build
         run: |
           PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -z
+          # shortcut: diagnostic for the Windows ccache misses, remove once ccache hits there
+          [ "$RUNNER_OS" != Windows ] || export CCACHE_LOGFILE="$(pwd -W)/ccache.log"
           here=$(pwd -W 2>/dev/null || pwd)   # D:/... on Windows, for cmake
           CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_LIBXC=$here/.deps/libxc-$LIBXC_VERSION" bash tools/build.sh dusk .toolchain --no-test
           PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -sv
+          [ ! -f ccache.log ] || { grep -i "unsupported" ccache.log | cut -d" " -f3- | sort | uniq -c | head -5; grep -m1 "Command line" ccache.log; }
 
       - name: Save compiler output
         if: always() && steps.build.outcome != 'skipped'
@@ -146,6 +150,16 @@ jobs:
         with:
           path: .ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      # one ccache entry per OS and branch: GitHub would otherwise keep one per commit until they go unused for 7 days
+      - name: Delete superseded compiler output
+        if: always() && steps.build.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.ccache.outputs.cache-primary-key }}
+          PREFIX: ccache-${{ matrix.os }}-
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json id,key --jq ".[] | select(.key != env.KEEP) | .id" | xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY" || true
 
       - name: Test (fast label)
         run: ctest --test-dir build/release --no-tests=error --output-on-failure --timeout 1800 -L fast

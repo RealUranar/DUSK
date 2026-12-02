@@ -216,6 +216,8 @@ Caches (GitHub keeps 10 GB per repository and evicts the least recently used ent
 | `.ccache` (objects of libxc and DUSK) | OS + compiler + commit, restored from the newest entry | every commit (a new entry, mostly hits) |
 
 Each cache is saved right after its step, so a failing test does not throw away a toolchain or BITE build.
+After saving, a job deletes its OS's older ccache entries on the same branch (one entry per OS and branch), and
+`.github/workflows/cache-cleanup.yml` deletes all caches of a pull request when it is closed or merged.
 Not in CI: the slow tests (everything outside `fast`), OpenBLAS (`BITE_BLAS=NONE`), the shared build
 (`DUSK_SHARED=ON`), install/`find_package`, the subproject route, Debug and sanitizer builds.
 

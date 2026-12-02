@@ -316,6 +316,29 @@ TEST_CASE("ecp: a molecule without ECP atoms is bit-identical with an ECP basis 
   CHECK(plain.run().energy == with.run().energy);
 }
 
+TEST_CASE("ecp: electric field and point charge give the same energy created before or after set_ecp (HI)") {
+  const Molecule m = hi();
+  const auto basis = load_basis(m, "def2-svp");
+  const auto ecp = load_ecp(m, "def2-svp");
+  const std::array<double, 3> field = {0.0, 0.0, 0.01};
+  const std::vector<bite::PointCharge> charges = {{0.5, {0.5, 0.0, 6.0}}};
+  for (int kind = 0; kind < 2; ++kind) {
+    double e[2];
+    for (int before = 0; before < 2; ++before) {
+      SCF scf(m, basis, hf_opts());
+      auto make = [&] { return kind == 0 ? electric_field(scf, field, {0, 0, 0}) : point_charges(scf, charges); };
+      if (before) scf.add_perturbation(make());
+      scf.set_ecp(ecp);
+      if (!before) scf.add_perturbation(make());
+      const Result r = scf.run();
+      REQUIRE(r.converged);
+      e[before] = r.energy;
+    }
+    CAPTURE(kind);
+    CHECK(std::abs(e[0] - e[1]) < 1e-12);
+  }
+}
+
 TEST_CASE("ecp: UHF doublets of the I and Ag atoms converge (SAD guess with ECP and valence occupations)") {
   for (int Z : {53, 47}) {
     Molecule m = make_mol({{Z, {0, 0, 0}}}, 0, 2);

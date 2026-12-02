@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <exception>
+#include <stdexcept>
 
 namespace dusk {
 
@@ -34,5 +35,14 @@ class OmpExceptions {
   std::exception_ptr e_;
   std::atomic<bool> failed_{false};
 };
+
+// Test seam: omp_fault_site = s (s > 0) makes the next omp_fault_point(s) throw std::runtime_error("injected OpenMP fault") once;
+// 0 is off. Sites: 1 RI-K half transform, 2 XC block loop, 3 Becke grid weights. Costs a relaxed load.
+inline std::atomic<int> omp_fault_site{0};
+inline void omp_fault_point(int site) {
+  int s = site;
+  if (omp_fault_site.load(std::memory_order_relaxed) == site && omp_fault_site.compare_exchange_strong(s, 0))
+    throw std::runtime_error("injected OpenMP fault");
+}
 
 }  // namespace dusk

@@ -8,8 +8,8 @@ come from the integral library [BITE](https://github.com/RealUranar/BITE), funct
 
 ## Features
 
-- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA, global and range-separated hybrids (any libxc functional
-  without laplacian or VV10 terms).
+- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA (with tau or the laplacian), global and range-separated
+  hybrids, VV10 non-local correlation (wB97X-V, wB97M-V, B97M-V, ...) from libxc's definitions.
 - **Coulomb and exchange**: integral-direct, from stored integrals, or density-fitted (RI-J, RI-K, with a given
   or an automatically generated auxiliary basis).
 - **Effective core potentials**: def2 ECPs for Rb-Rn.
@@ -18,7 +18,7 @@ come from the integral library [BITE](https://github.com/RealUranar/BITE), funct
 - **External terms**: electric fields, point charges, one-electron operators, or any user-defined functional of
   the density, with a continuation scan in their strength (for example X-ray constrained wavefunction fitting).
 - **Correlated methods** on RHF/UHF: MP2 energy with unrelaxed and relaxed density; CCSD, CCSD(T) and the
-  unrelaxed CCSD density. Plain in-memory implementations for small molecules.
+  unrelaxed CCSD and CCSD(T) densities. Plain in-memory implementations for small molecules.
 - **Output**: Molden and JSON files. **C interface** for C, Fortran and others.
 
 Energies are checked against pyscf, ORCA and occ (`docs/crosscheck.md`).
@@ -35,7 +35,7 @@ Energies are checked against pyscf, ORCA and occ (`docs/crosscheck.md`).
 
 ```bash
 git clone https://github.com/RealUranar/DUSK.git dusk
-git clone https://github.com/RealUranar/BITE.git bite        # private for now: needs access
+git clone https://github.com/RealUranar/BITE.git bite
 cd dusk
 tools/build.sh toolchain ~/dusk-tools ../bite     # once: compiler, CMake, MKL into ~/dusk-tools (micromamba)
 tools/build.sh bite      ~/dusk-tools ../bite     # build BITE and install it into extern/bite
@@ -113,4 +113,5 @@ at the end of [docs/conventions.md](docs/conventions.md).
 
 ## Licence
 
-Not decided yet. libxc, which the build downloads, is under the MPL 2.0.
+BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own: libxc, which the build
+downloads, is under the MPL 2.0; the D4 and EEQ parameter tables are Apache-2.0 (`data/d4/README.md`, `data/eeq/README.md`, each with its `LICENSE`).

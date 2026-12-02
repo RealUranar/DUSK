@@ -82,6 +82,14 @@ struct Result {
   /// J/K builds of this run(): of densities (one per iteration, plus the guess's) and of trial density changes
   /// (second-order micro-iterations, the first-step line search, the Hessian eigenvalue above)
   int fock_builds = 0, response_builds = 0;
+  /// Of response_builds, those made with the density-fitting builders of Options::hessian_df (the others, and every
+  /// Fock build, are exact when the main builder is). Exact J/K builds: fock_builds + response_builds - response_builds_df.
+  int response_builds_df = 0;
+  /// Smallest overlap eigenvalue that Options::linear_dependence keeps. Below 1e-6 the density-change
+  /// criteria can stay out of reach (docs/crosscheck.md, #18): near_linear_dependence is set, a warning is printed at
+  /// verbosity >= 1 (and again if the run does not converge), Options::linear_dependence = 1e-5 is the advice. Nothing is changed.
+  double smallest_overlap_eigenvalue = 0.0;
+  bool near_linear_dependence = false;
   Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;
@@ -104,6 +112,29 @@ struct IterationInfo {
   bool confirmation = false;     ///< the confirmation iteration (Options::confirm_convergence)
 };
 
+/// Host-supplied Coulomb/exchange build, see SCF::set_jk_builder. Called as jk(D, nd, J, K):
+///  - D: nd densities, each nbf x nbf row-major (Matrix::a[i * cols + j]), always SYMMETRIC (DUSK's own response
+///    densities C_o kappa C_v^T + transpose are symmetric too, so no non-symmetric density ever arrives). They are
+///    SPIN densities exactly as DUSK holds them: nd = 1 (Reference::Restricted): D[0] is the ALPHA density, half the
+///    total; nd = 2 (Unrestricted, ROHF): D[0] alpha, D[1] beta. Never more than 2 per call.
+///  - For each s < nd the host computes, with no factor 1/2, no sign change and no hybrid fraction (DUSK scales and
+///    combines them itself, including the factor 2 of the restricted case):
+///        J[s](m,n) = sum_{l,k} (m n|l k) D[s](l,k)       K[s](m,n) = sum_{l,k} (m l|n k) D[s](l,k)
+///    with (m n|l k) the plain 1/r repulsion integral over DUSK's basis functions (bite order, spherical).
+///  - J and K are arrays of nd matrices. K == nullptr: exchange is not needed (pure DFT), do not compute it. The
+///    output matrices are preallocated nbf x nbf and zero; the host overwrites them (J and K of a symmetric D are
+///    symmetric) and must not resize them.
+///  - D is the density DUSK needs built, which is not always the current density: with Options::incremental_fock
+///    (default) the SCF Fock builds pass the DIFFERENCE to the previous build's density (entries may be negative or
+///    tiny, the matrix may even be zero) and DUSK accumulates; the second-order solver's products pass the symmetric
+///    trial density change. The builder must therefore be linear in D (any exact J/K is). Screening that depends on
+///    D is the host's business. Options::incremental_fock = false gives full densities in the SCF Fock builds
+///    (response products are density changes regardless).
+///  - Called synchronously from the thread that called SCF::run(), outside any OpenMP parallel region, one call at a
+///    time; the host may use its own threads or a GPU. D, J and K are valid during the call only. An exception
+///    propagates out of run().
+using JKCallback = std::function<void(const Matrix* D, int nd, Matrix* J, Matrix* K)>;
+
 class SCF {
  public:
   SCF(Molecule mol, bite::Basis basis, Options options = {});
@@ -114,15 +145,29 @@ class SCF {
   Options& options();
   /// Auxiliary basis for density fitting (JKMethod::RI or Auto).
   void set_aux_basis(bite::Basis aux);
+  /// Auxiliary basis of Options::hessian_df (any fitting basis, usually the same set as set_aux_basis would take).
+  void set_hessian_aux_basis(bite::Basis aux);
   /// Effective core potentials (see dusk/ecp.hpp, load_ecp): adds the ECP matrix to the core Hamiltonian and reduces
-  /// charges and electron count by the cores (Molecule::ncore). Call before run() and before creating perturbations that use the nuclear charges
-  /// (electric_field, point_charges); an empty list changes nothing.
+  /// charges and electron count by the cores (Molecule::ncore). Call before run(); electric_field and point_charges read the effective
+  /// charges at every evaluation, so they may be created before or after; an empty list changes nothing.
   void set_ecp(std::vector<bite::EcpCenter> centers);
   const std::vector<bite::EcpCenter>& ecp() const;
   /// Start the next run() from these orbitals (same basis) instead of Options::guess.
   void set_guess(const Wavefunction& wfn);
   /// Basis of the Guess::SmallBasis calculation, instead of loading Options::guess_basis by name.
   void set_guess_basis(bite::Basis guess_basis);
+  /// Use `jk` for every Coulomb/exchange build of the SCF instead of DUSK's own builders: the Fock matrices of all
+  /// iterations and the second-order solver's and stability check's Hessian-vector products. The contract is at
+  /// JKCallback. An empty function restores DUSK's builders. Takes effect at the next run().
+  /// DEVIATION FROM ISSUE #5: the callback takes arrays (`Matrix* J`, `Matrix* K`, nd matrices each) instead of single
+  /// matrices, since an unrestricted build needs two J and two K. All densities DUSK passes are symmetric, so no
+  /// non-symmetric exchange is needed.
+  /// While it is set, Options::jk, eri_file and the auxiliary basis are not used for J/K. Refused with
+  /// std::invalid_argument at run(): Options::jk == RI (DUSK's own density fitting) and functionals with
+  /// range-separated exact exchange (wB97X, ...), which need a long-range K the callback cannot give. Hybrids such
+  /// as B3LYP work: K is requested and DUSK applies the exchange fraction. Not routed through it: the SAD and
+  /// SmallBasis initial-guess densities (atomic / small-basis DUSK calculations) and the correlated methods (MP2, CC).
+  void set_jk_builder(JKCallback jk);
   /// Called after every Fock build of run(), before the convergence test; an empty function removes it.
   void set_iteration_callback(std::function<void(const IterationInfo&)> f);
 
@@ -133,8 +178,24 @@ class SCF {
 
   /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
   /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on
-  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, grid_level, threads) changed in between.
+  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, grid_radial_points, nl_grid_level, threads) changed in between.
   Result run();
+
+  /// Analytic nuclear gradient dE/dR of the energy of `r` (the Result of this object's last run()): natom x 3,
+  /// hartree/bohr, rows in atom order; the force is its negative. First derivatives only.
+  /// Covered: RHF, UHF and Kohn-Sham (LDA, GGA, meta-GGA, global and range-separated hybrids) with exact four-index
+  /// integrals (JKMethod::Direct or Stored), with or without ECPs. Everything else throws instead of returning an
+  /// approximate gradient: std::invalid_argument for density fitting (an auxiliary basis in use), ROHF, perturbations
+  /// with a non-zero strength, a basis with projected-out linear dependencies (nmo < nbf); std::logic_error when
+  /// run() has not been called or an option that rebuilds the integrals or the grid changed since; std::runtime_error
+  /// for a Result that did not converge.
+  /// The gradient is exact for the converged energy only: its error is of the order of the orbital gradient left by
+  /// the SCF, so converge with Convergence::tight() (water/def2-SVP RHF: 1e-8 Eh/bohr against finite differences).
+  /// grid_response (DFT only): true differentiates the quadrature as well - Becke weights and the points moving with
+  /// their atoms - so the result is the derivative of the energy DUSK computes on any grid and sums to zero over the
+  /// atoms; false holds weights and points fixed (pyscf's default), which leaves a grid-dependent error and a non-zero
+  /// sum of forces.
+  Matrix gradient(const Result& r, bool grid_response = true);
 
   const Molecule& molecule() const;
   const bite::Basis& basis() const;

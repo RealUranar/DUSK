@@ -1,0 +1,11 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(bite CONFIG)   # BITE's prefix on CMAKE_PREFIX_PATH (or bite_DIR); MKL_DIR if its MKL moved
+if("@DUSK_CONFIG_BLAS@" STREQUAL "NONE")
+  find_dependency(OpenBLAS CONFIG)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/duskTargets.cmake")
+# basis sets live here, not in the source tree: dusk::set_basis_directory(<this>) or the DUSK_BASIS_DIR environment variable
+set_and_check(dusk_BASIS_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/dusk/basis")
+set(dusk_SHARED @DUSK_SHARED@)
+check_required_components(dusk)

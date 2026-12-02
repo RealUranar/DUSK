@@ -22,7 +22,6 @@ class Soscf {
   /// At the orbitals C with their Fock matrices F and energy E (built from C): judge the last step, then take the next
   /// one; C becomes the trial orbitals. GiveUp: C is the last accepted orbitals. `it` counts the SCF iterations.
   Outcome step(double E, int it, std::vector<Matrix>& C, const std::vector<Matrix>& F);
-  double last_gradient() const { return gnorm_; }
 
  private:
   static constexpr int kMemory = 10, kPatience = 8;

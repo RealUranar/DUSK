@@ -2,18 +2,32 @@
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
+#include "integrals/jk_builders.hpp"
 
 #include <cctype>
+#include <stdexcept>
 #include <string>
 
 namespace dusk {
 
 FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux, const Options& opt,
-                     const Matrix& H, const std::vector<Term>& terms, bool unrestricted)
-    : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()) {
+                     const Matrix& H, const std::vector<Term>& terms, bool unrestricted, JKCallback external_jk,
+                     const bite::Basis* hessian_aux)
+    : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()), basis_(&basis), haux_(nullptr), opt_(opt) {
+  const bool hooked = (bool)external_jk;
+  // redundant when the Fock builds are RI already: then the response uses them (a host J/K hook is never RI)
+  if (opt.hessian_df && hessian_aux && (hooked || resolve_jk_method(basis, aux != nullptr, opt, 0.0) != JKMethod::RI))
+    haux_ = hessian_aux;
+  opt_.jk = JKMethod::RI;
   {
     Timer tm("jk_setup");
-    jk_ = make_jk(basis, aux, opt);
+    if (hooked) {  // SCF::set_jk_builder replaces every builder; what it cannot express is refused
+      if (opt.jk == JKMethod::RI)
+        throw std::invalid_argument("set_jk_builder: Options::jk = RI is DUSK's own density fitting and bypasses the external builder");
+      jk_ = make_callback_jk(std::move(external_jk), basis.nbf());
+    } else {
+      jk_ = make_jk(basis, aux, opt);
+    }
   }
   // Kohn-Sham: exact exchange ax K(1/r) + bx K(erfc(omega r)/r), plus Vxc; HF is ax = 1
   std::string method_lc = opt.method;
@@ -23,13 +37,18 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
       Timer tm("xc_setup");  // grid_build is timed inside
       // shortcut: the AO cache gets a fixed quarter of memory_mb (RI-JK keeps B within the other three quarters, stored
       // integrals do not leave room for it); a budget shared with the J/K builder once both compete for memory
-      xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads, opt.memory_mb / 4);
+      xc_ = std::make_unique<dft::XC>(mol, basis, opt.method, opt.grid_level, opt.threads, opt.memory_mb / 4,
+                                         opt.grid_radial_points, opt.nl_grid_level);
     }
     const dft::Functional& f = xc_->functional();
     ax_ = f.alpha, bx_ = f.beta;
+    if (bx_ != 0 && hooked)
+      throw std::invalid_argument("set_jk_builder: method '" + opt.method +
+                                  "' has range-separated exact exchange, which needs a long-range K the external builder cannot give");
     if (bx_ != 0) {
       Timer tm("jk_setup");
       jk_sr_ = make_jk(basis, aux, opt, -f.omega);
+      omega_ = -f.omega;
     }
   }
 }
@@ -104,15 +123,22 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   return E;
 }
 
-void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) {
+void FockModel::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact) {
   const int ns = (int)D.size();
   // dD is symmetric (C_o kappa C_v^T + transpose), so the symmetric-density K of the JK builders applies
   std::vector<Matrix> J, K, KS, dV;
+  const bool df = haux_ && !exact;
+  if (df && !hjk_) {
+    Timer tm("jk_setup");
+    hjk_ = make_jk(*basis_, haux_, opt_);
+    if (jk_sr_) hjk_sr_ = make_jk(*basis_, haux_, opt_, omega_);
+  }
   {
     Timer tm("jk_build");
-    jk_->build(dD, &J, ax_ != 0 ? &K : nullptr);
-    if (jk_sr_) jk_sr_->build(dD, nullptr, &KS);
+    (df ? hjk_ : jk_)->build(dD, &J, ax_ != 0 ? &K : nullptr);
+    if (jk_sr_) (df ? hjk_sr_ : jk_sr_)->build(dD, nullptr, &KS);
   }
+  if (df) ++responses_df;
   if (xc_) {
     Timer tm("xc_response");
     xc_->response(D, dD, dV);

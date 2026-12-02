@@ -89,6 +89,7 @@ SCF make_scf(const Input& in) {
     scf.set_ecp(std::move(centers));
   }
   if (!in.aux_basis.empty()) scf.set_aux_basis(basis(in, in.aux_basis));
+  if (!in.hessian_aux_basis.empty()) scf.set_hessian_aux_basis(basis(in, in.hessian_aux_basis)), scf.options().hessian_df = true;
   if (!in.guess_basis.empty()) scf.set_guess_basis(basis(in, in.guess_basis));
   if (in.start) scf.set_guess(*in.start);
   for (const InputTerm& t : in.perturbations) {

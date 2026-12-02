@@ -2,8 +2,11 @@
 
 #include "core/blas.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
 
 namespace dusk::la {
 namespace {
@@ -45,19 +48,25 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
 Matrix eigh(Matrix A, std::vector<double>& w) {
   const int n = (int)A.rows;
   w.assign(n, 0.0);
+  // LAPACK does not report a NaN or Inf in the input (dsyevd can return NaN eigenvalues with info = 0): one O(n^2) pass,
+  // against the O(n^3) solve, rejects it
+  const double* a = A.data();
+  for (std::size_t i = 0, N = (std::size_t)n * (std::size_t)n; i < N; ++i)
+    if (!std::isfinite(a[i])) throw std::runtime_error("eigh: the matrix has a NaN or infinite element");
   const Serial serial((std::size_t)n);
-  if (blas::syevd('V', n, A.data(), w.data()) != 0)
-    throw std::runtime_error("dsyevd failed");
+  if (const int info = blas::syevd('V', n, A.data(), w.data()); info != 0)
+    throw std::runtime_error("eigh: dsyevd failed, info = " + std::to_string(info));
   return A;
 }
 
-Matrix orthogonalizer(const Matrix& S, double threshold) {
+Matrix orthogonalizer(const Matrix& S, double threshold, double* smallest_kept) {
   std::vector<double> w;
   const Matrix U = eigh(S, w);
   const std::size_t n = S.rows;
   std::size_t first = 0;
   while (first < n && w[first] < threshold) ++first;
   if (first == n) throw std::runtime_error("orthogonalizer: no overlap eigenvalue above the threshold");
+  if (smallest_kept) *smallest_kept = w[first];
   Matrix X(n, n - first);
   for (std::size_t i = 0; i < n; ++i)
     for (std::size_t j = first; j < n; ++j) X(i, j - first) = U(i, j) / std::sqrt(w[j]);

@@ -116,3 +116,33 @@ TEST_CASE("slow-cc: spin-blocked equations reproduce the spin-orbital ones and p
   compare_paths("CH3", from_file("ch3.xyz", 0, 2), "def2-svp", 1, &kCh3Fc);
   compare_paths("NH3+", from_file("nh3_cation.xyz", 1, 2), "def2-svp", 1);
 }
+
+// The spin-blocked path has neither triples_density nor frozen_orbital_perturbation: with spin_adapted left on, a UHF
+// job with one of them must give the spin-orbital result (as the closed-shell case in test_cc_closed_shell.cpp).
+TEST_CASE("cc: a UHF job with triples_density or frozen_orbital_perturbation is not run on the spin-blocked path") {
+  const Molecule mol = oh();
+  const auto basis = load_basis(mol, "sto-3g");
+  SCF scf(mol, basis, tight(true));
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCResult plain = cc(scf, hf, {});
+  const CCResult t = cc(scf, hf, {.triples_density = true});
+  const CCResult t_so = cc(scf, hf, {.spin_adapted = false, .triples_density = true});
+  double d_plain = 0, d_so = 0;  // the (T) part of the density; difference to the spin-orbital path
+  for (int s = 0; s < 2; ++s)
+    for (std::size_t i = 0; i < t.D[s].size(); ++i) {
+      d_plain = std::max(d_plain, std::abs(t.D[s].a[i] - plain.D[s].a[i]));
+      d_so = std::max(d_so, std::abs(t.D[s].a[i] - t_so.D[s].a[i]));
+    }
+  CHECK(d_plain > 1e-6);
+  CHECK(d_so < kPathDensityTol);
+  const std::size_t nbf = basis.nbf();
+  Matrix V(nbf, nbf);
+  for (std::size_t i = 0; i < nbf; ++i) V(i, i) = 1e-3;
+  const CCResult p = cc(scf, hf, {.density = false, .frozen_orbital_perturbation = &V});
+  const CCResult p_so = cc(scf, hf, {.spin_adapted = false, .density = false, .frozen_orbital_perturbation = &V});
+  CHECK(std::abs(p.e_hf - plain.e_hf) > 1e-5);
+  CHECK(std::abs(p.e_ccsd_corr - p_so.e_ccsd_corr) < kPathEnergyTol);
+  CHECK(std::abs(p.e_triples - p_so.e_triples) < kPathEnergyTol);
+  CHECK(std::abs(p.e_ccsd_corr - plain.e_ccsd_corr) > 1e-9);
+}

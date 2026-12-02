@@ -63,3 +63,24 @@ TEST_CASE("slow-cc: closed-shell equations reproduce the spin-orbital ones, wate
 }
 
 // An unrestricted reference: spin_adapted selects the spin-blocked path, see test_cc_spin_blocked.cpp.
+
+// The closed-shell path has neither option: with spin_adapted left on, an RHF job must still honour them (it once
+// returned the plain CCSD density and ignored the perturbation).
+TEST_CASE("cc: an RHF job with triples_density or frozen_orbital_perturbation is not run on the closed-shell path") {
+  const Molecule mol = from_file("water.xyz");
+  const auto basis = load_basis(mol, "sto-3g");
+  SCF scf(mol, basis, tight(false));
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCResult plain = cc(scf, hf, {});
+  const CCResult t = cc(scf, hf, {.triples_density = true});
+  double dt = 0;  // the (T) part of the density
+  for (std::size_t i = 0; i < t.D[0].size(); ++i) dt = std::max(dt, std::abs(t.D[0].a[i] - plain.D[0].a[i]));
+  CHECK(dt > 1e-6);
+  const std::size_t nbf = basis.nbf();
+  Matrix V(nbf, nbf);
+  for (std::size_t i = 0; i < nbf; ++i) V(i, i) = 1e-3;
+  const CCResult p = cc(scf, hf, {.density = false, .frozen_orbital_perturbation = &V});
+  CHECK(std::abs(p.e_hf - plain.e_hf) > 1e-5);
+  CHECK(std::abs(p.e_ccsd_corr - plain.e_ccsd_corr) > 1e-9);
+}

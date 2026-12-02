@@ -11,6 +11,8 @@
 
 #include <omp.h>
 
+#include "core/omp_exceptions.hpp"
+
 namespace dusk::dft {
 namespace {
 
@@ -162,6 +164,34 @@ double becke_s(double nu) {
   return 0.5 * (1 - nu);
 }
 
+// Bragg radii R (bohr) and the Becke partition with the Treutler-Ahlrichs size adjustment (chi = sqrt(R_i/R_j)), as occ
+// does: aij[i][j], and rinv[i][j] = 1 / |R_i - R_j|
+void partition(const Molecule& mol, std::vector<double>& R, std::vector<double>& aij, std::vector<double>& rinv) {
+  const std::size_t na = mol.atoms.size();
+  R.assign(na, 0.0);
+  for (std::size_t a = 0; a < na; ++a) {
+    const int Z = mol.atoms[a].Z;
+    if (Z < 1 || Z > 86) throw std::invalid_argument("DFT grid: no Bragg radius for Z = " + std::to_string(Z));
+    R[a] = kBragg[Z - 1] * bite::bohr_per_angstrom;
+  }
+  aij.assign(na * na, 0.0), rinv.assign(na * na, 0.0);
+  for (std::size_t i = 0; i < na; ++i)
+    for (std::size_t j = 0; j < na; ++j) {
+      if (i == j) continue;
+      const double chi = std::sqrt(R[i] / R[j]);
+      aij[i * na + j] = std::clamp(0.25 * (1 / chi - chi), -0.5, 0.5);
+      const auto &p = mol.atoms[i].position, &q = mol.atoms[j].position;
+      rinv[i * na + j] = 1 / std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    }
+}
+
+// ds/dnu of becke_s
+double becke_ds(double nu) {
+  double d = 1;
+  for (int k = 0; k < 3; ++k) d *= 1.5 * (1 - nu * nu), nu = 1.5 * nu - 0.5 * nu * nu * nu;
+  return -0.5 * d;
+}
+
 // split the index range recursively at the median of the longest bounding-box axis
 void bisect(std::vector<std::size_t>& idx, std::size_t lo, std::size_t hi, const std::vector<double>& xyz,
             std::vector<std::size_t>& ends) {
@@ -197,8 +227,9 @@ std::vector<double> lebedev(int n) {
   throw std::invalid_argument("lebedev: no rule with " + std::to_string(n) + " points");
 }
 
-Grid make_grid(const Molecule& mol, int level, int threads) {
+Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
+  if (radial_points < 0) throw std::invalid_argument("grid_radial_points must be >= 0");
   // radial points for H-He, Li-Ne, Na and heavier; largest Lebedev rule (index into kLadder)
   static constexpr int nrad[5][3] = {{30, 40, 50}, {45, 60, 70}, {60, 75, 90}, {90, 110, 130}, {150, 150, 200}};
   static constexpr int kLadder[] = {50, 110, 194, 302, 434, 1454};
@@ -210,22 +241,8 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   const int region_rule[5] = {0, std::max(0, std::min(1, k - 1)), k - 1, k, k - 1};
 
   const std::size_t na = mol.atoms.size();
-  std::vector<double> R(na);
-  for (std::size_t a = 0; a < na; ++a) {
-    const int Z = mol.atoms[a].Z;
-    if (Z < 1 || Z > 86) throw std::invalid_argument("DFT grid: no Bragg radius for Z = " + std::to_string(Z));
-    R[a] = kBragg[Z - 1] * bite::bohr_per_angstrom;
-  }
-  // Becke partition with the Treutler-Ahlrichs size adjustment (chi = sqrt(R_i/R_j)), as occ does
-  std::vector<double> aij(na * na, 0.0), rinv(na * na, 0.0);
-  for (std::size_t i = 0; i < na; ++i)
-    for (std::size_t j = 0; j < na; ++j) {
-      if (i == j) continue;
-      const double chi = std::sqrt(R[i] / R[j]);
-      aij[i * na + j] = std::clamp(0.25 * (1 / chi - chi), -0.5, 0.5);
-      const auto &p = mol.atoms[i].position, &q = mol.atoms[j].position;
-      rinv[i * na + j] = 1 / std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-    }
+  std::vector<double> R, aij, rinv;
+  partition(mol, R, aij, rinv);
 
   std::map<int, std::vector<double>> rules;
   for (int n : kLadder) rules[n] = lebedev(n);
@@ -237,7 +254,7 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
     const bool s_block = Z == 3 || Z == 4 || Z == 11 || Z == 12 || Z == 19 || Z == 20 || Z == 37 || Z == 38 ||
                          Z == 55 || Z == 56;
     const double alpha = s_block ? 7.0 : 5.0;  // Mura-Knowles scale
-    const int n = nrad[level - 1][row];
+    const int n = radial_points > 0 ? radial_points : nrad[level - 1][row];
     const auto& c = mol.atoms[A].position;
     for (int i = 0; i < n; ++i) {
       const double x = (i + 0.5) / n, x3 = x * x * x, r = -alpha * std::log(1 - x3);
@@ -254,12 +271,17 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   }
   const std::ptrdiff_t ncand = (std::ptrdiff_t)cw.size();
   std::vector<double> wt(ncand);
+  OmpExceptions ex;  // bad_alloc of a thread's buffers ends the build with the exception, not the process
 #pragma omp parallel num_threads(threads > 0 ? threads : omp_get_max_threads())
   {
-    std::vector<double> d(na), P(na);
-    std::vector<std::size_t> near(na);
+    std::vector<double> d, P;  // empty if the allocation failed: then every body is skipped
+    std::vector<std::size_t> near;
+    ex.run([&] {
+      omp_fault_point(3);
+      d.resize(na), P.resize(na), near.resize(na);
+    });
 #pragma omp for schedule(static)
-    for (std::ptrdiff_t k = 0; k < ncand; ++k) {
+    for (std::ptrdiff_t k = 0; k < ncand; ++k) ex.run([&] {
       const double* p = &cxyz[3 * k];
       for (std::size_t j = 0; j < na; ++j) {
         const auto& q = mol.atoms[j].position;
@@ -284,13 +306,20 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
         sum += Pi;
       }
       wt[k] = cw[k] * P[catom[k]] / sum;
-    }
+    });
   }
+  ex.rethrow();
   std::vector<double> xyz, w;
+  std::vector<int> owner;
   for (std::ptrdiff_t k = 0; k < ncand; ++k) {
-    if (wt[k] < 1e-15) continue;  // also drops points whose Becke weight vanishes
+    // also drops points whose Becke weight vanishes. Beyond Ar the cutoff is divided by Z^3 of the centre atom: the radial
+    // weights of a heavy core are tiny, and a flat 1e-15 cut 3e-7 Eh of Kr at level 5 (docs/crosscheck.md, #16). H-Ar keep
+    // 1e-15, so their grids are what they were
+    const double z = mol.atoms[catom[k]].Z;
+    if (wt[k] < (z > 18 ? 1e-15 / (z * z * z) : 1e-15)) continue;
     xyz.insert(xyz.end(), &cxyz[3 * k], &cxyz[3 * k] + 3);
     w.push_back(wt[k]);
+    owner.push_back((int)catom[k]);
   }
 
   Grid G;
@@ -299,9 +328,11 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
   bisect(idx, 0, idx.size(), xyz, ends);
   G.xyz.resize(xyz.size());
   G.w.resize(w.size());
+  G.atom.resize(w.size());
   for (std::size_t i = 0; i < idx.size(); ++i) {
     std::copy_n(&xyz[3 * idx[i]], 3, &G.xyz[3 * i]);
     G.w[i] = w[idx[i]];
+    G.atom[i] = owner[idx[i]];
   }
   G.block.push_back(0);
   for (std::size_t e : ends) {
@@ -318,6 +349,75 @@ Grid make_grid(const Molecule& mol, int level, int threads) {
     G.block.push_back(e);
   }
   return G;
+}
+
+void becke_weight_gradient(const Molecule& mol, const Grid& G, const std::vector<double>& f, int threads, double* out) {
+  const std::size_t na = mol.atoms.size();
+  if (f.size() != G.size() || G.atom.size() != G.size())
+    throw std::invalid_argument("becke_weight_gradient: sizes do not fit the grid");
+  if (na < 2) return;  // one atom: the weights are the radial x angular ones
+  std::vector<double> R, aij, rinv;
+  partition(mol, R, aij, rinv);
+  const std::ptrdiff_t npts = (std::ptrdiff_t)G.size();
+  const int nt = threads > 0 ? threads : omp_get_max_threads();
+  std::vector<std::vector<double>> acc(nt, std::vector<double>(3 * na, 0.0));
+#pragma omp parallel num_threads(nt)
+  {
+    std::vector<double>& g = acc[omp_get_thread_num()];
+    // w = w0 P_A / sum_i P_i, P_i = prod_{j != i} s(nu_ij), nu = mu + a (1 - mu^2), mu_ij = (d_i - d_j) / R_ij.
+    // gA[B], gS[B]: the derivatives of P_A and of sum_i P_i with respect to R_B at a fixed point
+    std::vector<double> d(na), u(3 * na), gA(3 * na), gS(3 * na), tv(na);
+#pragma omp for schedule(static)
+    for (std::ptrdiff_t k = 0; k < npts; ++k) {
+      if (f[k] == 0) continue;
+      const double* p = &G.xyz[3 * k];
+      const std::size_t A = (std::size_t)G.atom[k];
+      for (std::size_t j = 0; j < na; ++j) {
+        const auto& q = mol.atoms[j].position;
+        d[j] = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+        for (int c = 0; c < 3; ++c) u[3 * j + c] = d[j] > 0 ? (p[c] - q[c]) / d[j] : 0.0;
+      }
+      std::fill(gA.begin(), gA.end(), 0.0), std::fill(gS.begin(), gS.end(), 0.0);
+      double sum = 0, PA = 0;
+      for (std::size_t i = 0; i < na; ++i) {
+        double Pi = 1;
+        for (std::size_t j = 0; j < na && Pi > 0; ++j) {
+          if (j == i) continue;
+          const double mu = (d[i] - d[j]) * rinv[i * na + j], a = aij[i * na + j], nu = mu + a * (1 - mu * mu);
+          const double sj = becke_s(nu);
+          tv[j] = sj > 0 ? becke_ds(nu) / sj * (1 - 2 * a * mu) : 0.0;  // d ln s / d mu
+          Pi *= sj;
+        }
+        if (!(Pi > 0)) continue;  // s has a zero of high order at nu = 1: the derivative vanishes with it
+        sum += Pi;
+        if (i == A) PA = Pi;
+        const auto& ri = mol.atoms[i].position;
+        for (std::size_t j = 0; j < na; ++j) {
+          if (j == i) continue;
+          const double ir = rinv[i * na + j], mu = (d[i] - d[j]) * ir, t = Pi * tv[j];
+          const auto& rj = mol.atoms[j].position;
+          for (int c = 0; c < 3; ++c) {
+            const double e = mu * (ri[c] - rj[c]) * ir * ir;
+            const double di = t * (-u[3 * i + c] * ir - e), dj = t * (u[3 * j + c] * ir + e);  // dmu/dR_i, dmu/dR_j
+            gS[3 * i + c] += di, gS[3 * j + c] += dj;
+            if (i == A) gA[3 * i + c] += di, gA[3 * j + c] += dj;
+          }
+        }
+      }
+      if (!(PA > 0)) continue;
+      // the point moves with atom A: by translational invariance its derivative is minus the sum over the other atoms
+      const double fw = f[k] * G.w[k];
+      for (std::size_t B = 0; B < na; ++B) {
+        if (B == A) continue;
+        for (int c = 0; c < 3; ++c) {
+          const double v = fw * (gA[3 * B + c] / PA - gS[3 * B + c] / sum);
+          g[3 * B + c] += v, g[3 * A + c] -= v;
+        }
+      }
+    }
+  }
+  for (const auto& g : acc)
+    for (std::size_t i = 0; i < 3 * na; ++i) out[i] += g[i];
 }
 
 }  // namespace dusk::dft

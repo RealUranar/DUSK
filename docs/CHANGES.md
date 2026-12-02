@@ -3,6 +3,17 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-02
+
+- SCF: a `Convergence::energy` below the resolution of the total energy (1000 x machine epsilon x |E|, 7.1e-11 Eh for
+  alanine) is met at that resolution once the other four criteria hold; new `Result::energy_resolution_limited`
+  records it, verbosity >= 1 prints a note. Before, such a run converged only when dE happened to be 0.0: `bench_post`
+  RHF alanine/def2-SVP (energy 1e-13) failed "SCF not converged" on the cluster and needed 83 iterations here
+  (2 threads), now 24; energy -321.5668844174412, 1.2e-11 Eh from pyscf 2.15.1 (conv_tol 1e-12). Runs with a
+  reachable energy threshold are unchanged; bench_post water/alanine RHF and UHF e_hf within 6.5e-12 Eh of before,
+  MP2 within 5.4e-13 Eh. Tests "convergence: an energy threshold below the energy's resolution ..." and
+  "slow-convergence: alanine RHF/def2-SVP with bench_post's ..." [issue #38, branch issue-38-scf-convergence].
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

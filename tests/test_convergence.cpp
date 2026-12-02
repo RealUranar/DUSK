@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <string>
@@ -425,6 +426,46 @@ TEST_CASE("convergence: alanine PBE and B3LYP with RI converge by DIIS, no rise 
     CHECK(std::isnan(l.lowest_hessian_eigenvalue));
   }
 }
+// #38: an energy threshold below the resolution of E. Once the density is converged |dE| scatters from rounding alone
+// (alanine RHF/def2-SVP, bench_post's 1e-13: 1e-12 to 2e-11 Eh for 60 iterations, commutator 1e-13), so such a run
+// converged only when dE happened to be 0.0 exactly. Water with 1e-16 (below one rounding unit of |E| = 76 Eh): before
+// the fix not converged in 40 iterations.
+TEST_CASE("convergence: an energy threshold below the energy's resolution is met at that resolution") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  const Result ref = SCF(mol, basis, tight()).run();
+  Options o = tight();
+  o.convergence = {1e-16, 1e-10, 1e-10, 1e-11, 1e-10};
+  o.max_iterations = 40;
+  const Result r = SCF(mol, basis, o).run();
+  MESSAGE("water RHF/def2-SVP, energy threshold 1e-16: converged ", r.converged, " in ", r.iterations, " iterations, |dE| ",
+          r.criteria.energy, ", E - E(tight) ", r.energy - ref.energy);
+  CHECK(!ref.energy_resolution_limited);
+  CHECK(r.converged);
+  CHECK(r.energy_resolution_limited);
+  CHECK(r.criteria.energy <= 1000 * std::numeric_limits<double>::epsilon() * std::abs(r.energy));
+  CHECK(r.criteria.commutator < 1e-10);  // the other criteria stay as asked
+  CHECK(r.criteria.density_rms < 1e-11);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-10);
+}
+
+// #38 as reported: bench_post's reference SCF (RHF alanine zwitterion/def2-SVP, energy 1e-13, integral threshold 1e-14)
+// did not converge in 100 iterations on the cluster (23 threads); here (2 threads) it stopped at iteration 83 only on
+// dE = 0.0. pyscf 2.15.1 RHF, conv_tol 1e-12, same geometry: -321.566884417453 Eh (15 cycles).
+TEST_CASE("slow-convergence: alanine RHF/def2-SVP with bench_post's energy threshold 1e-13 converges, against pyscf") {
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
+  const auto basis = load_basis(mol, "def2-svp");
+  Options o = tight();
+  o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+  const Result r = SCF(mol, basis, o).run();
+  const double pyscf = -321.566884417453;
+  MESSAGE("alanine RHF/def2-SVP: converged ", r.converged, " in ", r.iterations, " iterations, |dE| ", r.criteria.energy,
+          " (resolution limited: ", r.energy_resolution_limited, "), E - E(pyscf) ", r.energy - pyscf);
+  CHECK(r.converged);
+  CHECK(r.iterations <= 40);
+  CHECK(std::abs(r.energy - pyscf) < 1e-9);
+}
+
 TEST_CASE("slow-convergence: small-basis guess for alanine/def2-SVP") {
   const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "alanine.xyz");
   const auto basis = load_basis(mol, "def2-svp");

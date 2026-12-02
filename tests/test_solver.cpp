@@ -619,13 +619,16 @@ TEST_CASE("solver: stability analysis follows a saddle point at most twice per r
   SCF scf(n2, load_basis(n2, "def2-svp"), o);
   const Result r = scf.run();
   REQUIRE(r.converged);
-  CHECK(r.stability_follows == 2);                         // kStabilityFollows
-  // What is left after the two follows depends on the path (issue #20; the stationary points are listed in
+  // at most kStabilityFollows (2); the GitHub Windows runner (clang-cl, MKL, 2026-12-02) needs only one: it lands on
+  // pyscf's lowest solution, eigenvalue +0.587
+  CHECK(r.stability_follows >= 1);
+  CHECK(r.stability_follows <= 2);
+  // What is left after the follows depends on the path (issue #20; the stationary points are listed in
   // docs/conventions.md): a third saddle that is reported and not followed (Windows, MKL: eigenvalue -0.42; Linux,
   // MKL, 2026-12-01: -0.493, E = -108.4645005764) or a minimum (Linux, MKL, 2026-11-29: +0.013). Either way it is reported.
   CHECK(std::isfinite(r.lowest_hessian_eigenvalue));
-  MESSAGE("N2 at 2.2 A after two follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", fix10(r.energy));
-  CHECK(r.energy < plain.energy - 1e-3);                   // the two follows lowered the energy (measured: 0.35 Eh)
+  MESSAGE("N2 at 2.2 A after ", r.stability_follows, " follows: lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue, ", E = ", fix10(r.energy));
+  CHECK(r.energy < plain.energy - 1e-3);                   // the follows lowered the energy (measured: 0.35 Eh)
   // pyscf 2.15.1 (tools/pyscf_stability_refs.py n2: UHF, newton, internal stability followed from 8 starts): lowest
   // solution -108.6643743014 (<S^2> 2.8937); local minima -108.5536859839 (2.7948) and -108.5453106422 (2.8586). None of
   // the 8 starts found a solution below the first; the check below fails if DUSK does.

@@ -1,0 +1,22 @@
+name: Cache cleanup
+
+# The caches of a pull request (scope refs/pull/N/merge) are readable only by that pull request: delete them when it
+# closes. Caches of main stay; GitHub drops entries unused for 7 days.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete the caches of the closed pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$REF" --limit 100 --json id --jq '.[].id' |
+            xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY"

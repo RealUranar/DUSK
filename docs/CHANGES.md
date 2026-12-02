@@ -3,6 +3,24 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-02
+
+- Local CCSD density (issue #10): the 1e-3 au dipole error of the truncated local CCSD density (water dimer, lno 1e-6)
+  is an inherent truncation error of its singles (t1 / Lambda1) terms, not a bug (analysis in `docs/HANDOVER.md`,
+  stage 5a). New opt-in `LocalCorrelationOptions::density_singles_correction` (default off) fills
+  `LocalCorrelationResult::D_ccsd_corrected` with a model-singles correction of the occupied-virtual block: water dimer
+  dipole error 1.13e-3 -> 2.8e-4 au (lno 1e-6) and 1.55e-4 -> 4.2e-5 au (1e-7), but worse at some loose settings
+  (water lno 1e-5 2.0e-4 -> 1.2e-3 au): experimental. `D_ccsd` and all energies unchanged. Tests "local: unrelaxed ..."
+  and "slow-local: unrelaxed local densities, water dimer" (now also lno 1e-7 and pinned truncation errors).
+
+- `dusk::localize_occupied` (issue #10): Foster-Boys on the UHF OH alpha orbitals no longer throws "the Jacobi sweeps
+  did not converge". The sweeps had stalled at a saddle point whose unstable direction mixes several orbital pairs;
+  near a stationary point a second-order step on the whole orbital Hessian now leaves it, and convergence requires
+  that neither a pair rotation nor that step raises the functional by more than `conv` (`LocalizeOptions::conv`
+  documentation updated). OH alpha / beta Boys and Pipek-Mezey agree with pyscf 2.15.1 within 1.9e-9
+  (`tools/gen_local_uhf_refs.py`); closed-shell results unchanged. Test "local: per-spin Foster-Boys and Pipek-Mezey of
+  OH match pyscf".
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

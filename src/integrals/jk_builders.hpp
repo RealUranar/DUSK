@@ -23,6 +23,11 @@ class StoredJK final : public JKBuilder {
   /// Reads a tensor written by save(). Throws std::runtime_error (bite's reason) if the file is missing, truncated or
   /// corrupt (checksum), is for another basis, geometry, omega or integral_threshold, or does not fit opt.memory_mb.
   StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
+  /// Streaming: the values stay in `file` and every build reads them back, at most buffer_bytes of them in memory at once
+  /// (bite::StoredJK::create_streaming when `create`, which writes the file, else open_streaming). Same results, bit for
+  /// bit, as the in-memory form. Throws std::runtime_error with bite's reason (buffer below one block, bad file, I/O).
+  StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, std::size_t buffer_bytes,
+           bool create, double omega);
   ~StoredJK() override;
 
   void save(const std::filesystem::path& file) const;
@@ -36,6 +41,33 @@ class StoredJK final : public JKBuilder {
 
 /// Exact bytes a StoredJK of this basis, threshold and omega holds (bite::StoredJK::bytes_needed).
 std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double omega = 0.0);
+
+/// Stored four-centre integrals that do not fit Options::memory_mb, kept on disk (Options::spill, scratch_dir): a streaming
+/// StoredJK reads them back on every build with a buffer of 3/4 of memory_mb (at least one shell-quartet block). The file
+/// is Options::eri_file when one is given (omega 0; opened if valid, else written; never removed), else a scratch file
+/// (removed with the builder). Under Spill::Auto the first build is done both ways on the same densities, streamed and by
+/// `direct`, and timed; the file is kept while keep_on_disk(t_direct, t_streamed) holds, else it is dropped for good.
+/// Creating, opening or reading the file fails (no room, no directory, I/O): `direct` from then on, one line at verbosity 1.
+class SpilledJK final : public JKBuilder {
+ public:
+  SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::unique_ptr<JKBuilder> direct);
+  ~SpilledJK() override;
+  void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  /// The integrals are read from disk (not dropped); for tests.
+  bool on_disk() const { return stored_ != nullptr; }
+  /// The file the integrals are in, empty when dropped; for tests.
+  std::filesystem::path file() const { return stored_ ? file_ : std::filesystem::path(); }
+
+ private:
+  void drop(const std::string& why);
+  std::unique_ptr<JKBuilder> direct_;
+  std::unique_ptr<ScratchName> scratch_;  ///< owns (removes) a scratch file; null for Options::eri_file
+  std::unique_ptr<StoredJK> stored_;
+  std::filesystem::path file_;
+  Spill spill_;
+  int verbosity_;
+  bool measured_ = false;
+};
 
 /// Density-fitted J and K (Coulomb metric), (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q], B = (mu nu|P) M^-1/2.
 /// B is held as the shell-pair blocks of bite's b_tensor_pairs over the significant shell pairs only (pairs whose

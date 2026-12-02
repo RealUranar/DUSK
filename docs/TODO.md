@@ -7,17 +7,14 @@ NoSpherA2's features are #3 to #11): close the issue when an item is done.
 ## Memory limit without failures (Lukas, 2026-12-02; branch `claude/memory-limits-9fa714` did the first part)
 
 Rule: `memory_mb` never makes a run fail; data that does not fit goes to disk (`scratch_dir`) when reading it back is
-measured cheaper than recomputing it (`spill`, `keep_on_disk`), else it is recomputed. Done: RI-K's tensor B. Open:
+measured cheaper than recomputing it (`spill`, `keep_on_disk`), else it is recomputed. Done: RI-K's tensor B, the stored
+four-centre integrals (`SpilledJK` on bite's streaming StoredJK; DUSK moved to BITE f3438fc). Open:
 - Post-HF (MP2, MP3/MP4, CCSD, (T), DF and local correlation): hold everything in memory, nothing is checked. Plan: move
   DUSK's BITE install forward to a version with `bite::mo_eri` (no AO nbf^4 tensor), then MO blocks on disk per first
   index (vvvv per a, ovvv per i, (T) per i), the MP2 CPHF from AO J/K builds instead of the n^4 integrals. BITE has
   what it needs since f3438fc: `mo_eri` and `mo_eri_half` (half-transformed block per bra shell, one integral pass;
   BITE #36, evaluated and closed as DUSK #45 on 2026-12-03: 1.8e-15 against the dense coulomb_4c transform).
-- Stored four-centre integrals larger than `memory_mb`: `StoredJK::create_streaming` / `open_streaming` (BITE #37,
-  evaluated and closed as DUSK #44: bit-identical, buffer bound held) in `make_jk` with the file in `scratch_dir`,
-  a generous buffer (one-block buffers are 20x slower), DirectJK when the timed read loses.
-- First step for both: move DUSK's BITE install to f3438fc or later (Linux install for testing:
-  `~/source/dusk-linux/bite-install-f3438fc`, 52/52 BITE tests on the head node).
+- `bite::build_jk` (integral-direct) keeps its own 4 GiB default `ExecOptions::buffer_bytes`, not tied to `memory_mb`.
 - RI gradient: throws when its Y does not fit (`src/scf/gradient.cpp:44`); batch or spill it.
 - A same-sitting cluster A/B of `spill` Never vs Always on gly15 HF RI with a small `memory_mb` and `scratch_dir` on
   node-local `/scratch`, to see where the measured rule lands on a real disk.

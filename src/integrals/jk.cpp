@@ -99,6 +99,17 @@ std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* 
   if (m == JKMethod::RI)
     return std::make_unique<RIBuilder>(basis, *aux, opt, omega, std::make_unique<DirectJK>(basis, opt, omega),
                                        opt.ri_single_precision || std::getenv("DUSK_RI_SINGLE") != nullptr);
+  // stored integrals over memory_mb (explicit Stored, or Auto without an auxiliary basis): on disk (SpilledJK) unless
+  // spill is Never, then integral-direct; never an error
+  if ((m == JKMethod::Stored || (m == JKMethod::Direct && opt.jk == JKMethod::Auto)) &&
+      static_cast<double>(stored_jk_bytes(basis, opt, omega)) > opt.memory_mb * 1048576.0) {
+    if (opt.spill != Spill::Never)
+      return std::make_unique<SpilledJK>(basis, opt, omega, std::make_unique<DirectJK>(basis, opt, omega));
+    if (m == JKMethod::Stored && opt.verbosity >= 1)
+      std::printf("     stored integrals need %zu MB, memory_mb is %g, spill is Never: integral-direct J/K\n",
+                  stored_jk_bytes(basis, opt, omega) >> 20, opt.memory_mb);
+    return std::make_unique<DirectJK>(basis, opt, omega);
+  }
   // shortcut: only the 1/r tensor goes to Options::eri_file; give the range-separated one a file of its own when needed
   if (m == JKMethod::Stored && !opt.eri_file.empty() && omega == 0) {
     try {

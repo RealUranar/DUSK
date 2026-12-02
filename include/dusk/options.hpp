@@ -10,9 +10,9 @@ namespace dusk {
 enum class Reference { Restricted, Unrestricted, RestrictedOpen };
 enum class JKMethod {
   Direct,  ///< integral-direct four-centre J/K (bite::build_jk)
-  Stored,  ///< four-centre integrals held in memory
+  Stored,  ///< four-centre integrals held in memory; over memory_mb on disk (spill), else integral-direct
   RI,      ///< density fitting; needs an auxiliary basis (SCF::set_aux_basis)
-  Auto     ///< RI if an auxiliary basis was given, else Stored if it fits the memory budget, else Direct
+  Auto     ///< RI if an auxiliary basis was given, else Stored (in memory if it fits memory_mb, else as for Stored)
 };
 enum class Guess { Core, SAD, SmallBasis, Read };
 /// What a builder does with data that does not fit Options::memory_mb but could be kept on disk (in scratch_dir).

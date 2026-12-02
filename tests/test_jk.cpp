@@ -151,17 +151,31 @@ TEST_CASE("jk: stored is bit-identical for 1 and 4 threads, save/load round trip
   std::filesystem::remove(file);
 }
 
-TEST_CASE("jk: explicit Stored over the memory budget throws with the size, RI without aux throws") {
+// Stored over memory_mb never fails through make_jk: on disk (spill Auto / Always) or integral-direct (Never). The
+// in-memory StoredJK itself still refuses with the size.
+TEST_CASE("jk: Stored over the memory budget goes to disk or integral-direct, never an error; RI without aux throws") {
   const Molecule mol = water();
   const bite::Basis basis = load_basis(mol, "def2-svp");
   Options o = with(JKMethod::Stored);
   o.memory_mb = 0.01;
   try {
-    make_jk(basis, nullptr, o);
+    StoredJK in_memory(basis, o);
     FAIL("no exception");
   } catch (const std::runtime_error& e) {
     MESSAGE(std::string(e.what()));
     CHECK(std::string(e.what()).find("MB") != std::string::npos);
+  }
+  for (const JKMethod m : {JKMethod::Stored, JKMethod::Auto}) {
+    Options x = o;
+    x.jk = m;
+    x.spill = Spill::Always;
+    const auto disk = make_jk(basis, nullptr, x);
+    REQUIRE(dynamic_cast<SpilledJK*>(disk.get()) != nullptr);
+    CHECK(dynamic_cast<SpilledJK*>(disk.get())->on_disk());
+    x.spill = Spill::Never;
+    const auto direct = make_jk(basis, nullptr, x);
+    CHECK(dynamic_cast<SpilledJK*>(direct.get()) == nullptr);
+    CHECK(dynamic_cast<StoredJK*>(direct.get()) == nullptr);
   }
   CHECK_THROWS_AS(make_jk(basis, nullptr, with(JKMethod::RI)), std::invalid_argument);
 }
@@ -1150,5 +1164,96 @@ TEST_CASE("jk: RI B on disk gives the in-core K and energy; many passes stay RI;
   };
   const double e0 = energy(o), e1 = energy(one);
   MESSAGE("E(B in core) - E(B on disk) = ", e0 - e1);
+  CHECK(std::abs(e0 - e1) < 1e-10);
+}
+
+// ---- stored integrals on disk (SpilledJK); tolerances fixed before the first run: streamed = in memory bit for bit,
+// against integral-direct and in the energy 1e-10 ----
+TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept and reused, failures integral-direct") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp");
+  const std::size_t n = basis.nbf();
+  const std::vector<Matrix> D = {random_symmetric(n, 31), random_symmetric(n, 32)};
+  const Options big = with(JKMethod::Stored);
+  StoredJK mem(basis, big);
+  const Built ref = build(mem, D);
+  const Built direct = build(*make_jk(basis, nullptr, with(JKMethod::Direct)), D);
+  Options small = big;
+  small.memory_mb = 0.01;
+  auto direct_jk = [&] { return make_jk(basis, nullptr, with(JKMethod::Direct)); };
+
+  std::filesystem::path file;
+  {
+    Options a = small;
+    a.spill = Spill::Always;
+    SpilledJK s(basis, a, 0.0, direct_jk());
+    REQUIRE(s.on_disk());
+    file = s.file();
+    CHECK(std::filesystem::exists(file));
+    CHECK(file.parent_path() == std::filesystem::current_path());
+    const Built b1 = build(s, D), b2 = build(s, D);
+    CHECK(s.on_disk());
+    CHECK(identical(b1.J, ref.J));
+    CHECK(identical(b1.K, ref.K));
+    CHECK(identical(b2.K, ref.K));
+  }
+  CHECK_FALSE(std::filesystem::exists(file));
+
+  // Options::eri_file: written by the first builder, kept, opened (not recomputed) by the second
+  const auto eri = std::filesystem::temp_directory_path() / "dusk_spilled_eri.bin";
+  std::filesystem::remove(eri);
+  {
+    Options a = small;
+    a.spill = Spill::Always;
+    a.eri_file = eri.string();
+    {
+      SpilledJK s(basis, a, 0.0, direct_jk());
+      REQUIRE(s.on_disk());
+      CHECK(s.file() == eri);
+      CHECK(identical(build(s, D).K, ref.K));
+    }
+    REQUIRE(std::filesystem::exists(eri));
+    const auto written = std::filesystem::last_write_time(eri);
+    SpilledJK again(basis, a, 0.0, direct_jk());
+    REQUIRE(again.on_disk());
+    CHECK(std::filesystem::last_write_time(eri) == written);
+    CHECK(identical(build(again, D).J, ref.J));
+  }
+  std::filesystem::remove(eri);
+
+  // Auto: kept or dropped by the timing of the first build; the result is right either way
+  {
+    Options a = small;
+    SpilledJK s(basis, a, 0.0, direct_jk());
+    const Built b1 = build(s, D), b2 = build(s, D);
+    MESSAGE("spill Auto after one timed build: ", std::string(s.on_disk() ? "kept on disk" : "dropped, integral-direct"));
+    CHECK(max_diff(b1.K, direct.K) < 1e-10);
+    CHECK(max_diff(b2.J, direct.J) < 1e-10);
+  }
+
+  // no such directory: integral-direct from the start, the same J and K
+  {
+    Options a = small;
+    a.spill = Spill::Always;
+    a.scratch_dir = "no/such/directory/dusk";
+    SpilledJK s(basis, a, 0.0, direct_jk());
+    CHECK_FALSE(s.on_disk());
+    CHECK(s.file().empty());
+    const Built b = build(s, D);
+    CHECK(max_diff(b.K, direct.K) < 1e-10);
+    CHECK(max_diff(b.J, direct.J) < 1e-10);
+  }
+
+  // the SCF energy with the stored integrals on disk equals the one with them in memory
+  auto energy = [&](const Options& opt) {
+    SCF scf(mol, basis, opt);
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    return r.energy;
+  };
+  Options a = small;
+  a.spill = Spill::Always;
+  const double e0 = energy(big), e1 = energy(a);
+  MESSAGE("E(stored in memory) - E(stored on disk) = ", e0 - e1);
   CHECK(std::abs(e0 - e1) < 1e-10);
 }

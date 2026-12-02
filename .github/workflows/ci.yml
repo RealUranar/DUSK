@@ -15,9 +15,9 @@ permissions:
   actions: write   # deleting superseded ccache entries
 
 env:
-  # The BITE commit DUSK is built against (branch codex/open-issues). BITE keeps no backward compatibility: read
+  # The BITE commit DUSK is built against (main f3438fc: mo_eri_half, streaming StoredJK). BITE keeps no backward compatibility: read
   # its docs/breaking-changes.md before moving this forward. A new value rebuilds the cached BITE install.
-  BITE_REF: 78931c4fb666752568225555a36058821685984e
+  BITE_REF: f3438fcdb2b702930feb18881ad9e6dda927ded3
   LIBXC_VERSION: 6.2.2   # must match the FetchContent URL in CMakeLists.txt
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 1G

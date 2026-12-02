@@ -34,8 +34,9 @@ class JKBuilder {
   virtual bool prefers_orbitals() const { return false; }
 };
 
-/// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument; Stored
-/// throws std::runtime_error if it does not fit Options::memory_mb. Both bases must outlive the builder.
+/// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument. Stored integrals
+/// over Options::memory_mb (explicit Stored, or Auto without `aux`) go to disk (SpilledJK) unless Options::spill is Never,
+/// then integral-direct. Both bases must outlive the builder.
 /// omega selects the operator as in bite::ExecOptions: 0 = 1/r, > 0 erf(omega r)/r, < 0 erfc(|omega| r)/r
 /// (range-separated exchange); a builder for omega != 0 is always integral-direct.
 std::unique_ptr<JKBuilder> make_jk(const bite::Basis& basis, const bite::Basis* aux, const Options& opt,

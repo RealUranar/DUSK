@@ -39,6 +39,16 @@ Not done: post-HF (still runs over the limit), stored integrals beyond memory, t
 Found on the way: `extern/bite` (the default `DUSK_BITE_PREFIX` on Windows) is older than `main` needs (`src/dft/xc.cpp:191`
 does not compile against it); builds of `main` need `-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-e74ca0e`.
 
+Part 2 (2026-12-03, same branch): BITE answered #36/#37 with `mo_eri_half` and the streaming StoredJK (f3438fc); both
+were checked independently and DUSK #44/#45 closed (numbers in the issue comments). DUSK now builds against BITE f3438fc:
+CI `BITE_REF`, Windows install `D:\Claude_SCF\extern\bite-f3438fc` (source `D:\Claude_SCF_wt\bite-f3438fc`, built with
+BITE's `tools\build.ps1`), Linux `~/source/dusk-linux/bite-install-f3438fc` (52/52 BITE tests). No DUSK source change
+was needed for the move. New `SpilledJK` (`src/integrals/stored_jk.cpp`): stored integrals over `memory_mb` (explicit
+Stored or Auto) stream from disk instead of throwing (explicit Stored) or going direct (Auto); the first build is done
+from disk and integral-direct on the same densities and the timing decides; `eri_file` is streamed and kept. Tests:
+streamed J/K bit-identical to the in-memory tensor, energy difference 0, eri_file reused without rewrite, missing
+directory goes direct. The old test "explicit Stored over the budget throws" now checks disk / direct instead.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

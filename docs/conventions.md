@@ -45,15 +45,17 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
 - `method`: "hf" (any case) or a density functional, see below. `reference`: Restricted | Unrestricted.
 - `jk` (J and K builders; all give the same operators, with their own approximation and cost):
   - `Direct`: integral-direct four-centre J/K, `bite::build_jk`; no memory, slowest per build.
-  - `Stored`: `bite::StoredJK`, the unique four-centre integrals in memory (about nbf^4/8 doubles, less with screening);
-    throws `std::runtime_error` naming the megabytes when it does not fit `memory_mb`.
+  - `Stored`: `bite::StoredJK`, the unique four-centre integrals in memory (about nbf^4/8 doubles, less with screening).
+    When they do not fit `memory_mb`: on disk (`SpilledJK`, bite's streaming StoredJK, `spill` below), with `spill = Never`
+    integral-direct (one line at verbosity 1). Never an error.
   - `RI`: density fitting in the Coulomb metric with the auxiliary basis from `SCF::set_aux_basis` (throws without one). B is held in
     core when 8 * rows * naux bytes fit 3/4 of `memory_mb`, else integral-direct RI: B in batches, written to a scratch file by the
     first build and read back by later ones while that is measured cheaper (`spill`, below), otherwise recomputed every build. K falls
     back to exact four-centre K if recomputing would need more than two passes over the integrals (with B on disk: if the reads of
     all passes cost more than two computations of B).
-  - `Auto` (default): RI if an auxiliary basis was set, else Stored if `bite::StoredJK::bytes_needed` fits `memory_mb`, else
-    Direct. Note: setting an auxiliary basis therefore switches an "exact" run to RI.
+  - `Auto` (default): RI if an auxiliary basis was set, else Stored in memory if `bite::StoredJK::bytes_needed` fits
+    `memory_mb`, else on disk as for `Stored` (Direct with `spill = Never`). Note: setting an auxiliary basis therefore
+    switches an "exact" run to RI.
   - Range-separated exact exchange (wB97X) uses the same choice with its own operator (its own tensor / fitter).
   Measured RI error with def2-universal-jkfit: water RHF/def2-SVP -2.9e-5 Eh, O2 triplet UHF/def2-SVP +2.0e-4 Eh, methyl UHF +4.6e-6 Eh
   (the sign is RI minus exact for the last two).
@@ -72,7 +74,8 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   warm-started run under `second_order = Auto` straight to TRAH; measured, it costs more J/K builds than DIIS (see
   test_interface.cpp and the XCW A/B), because TRAH's diagonal preconditioner needs ~10 response builds per step.
 - `eri_file` (JKMethod::Stored, also when Auto picks it): load if bite accepts the file for this basis, geometry and threshold,
-  else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable.
+  else compute and write it. Only the 1/r tensor; files of other programs (occ) are not readable. Over `memory_mb` the same
+  file is streamed instead of loaded (same format).
 - `ri_single_precision` (JKMethod::RI, default false): the tensor B in float, J and K accumulate in double; water PBE energy +1.4e-6 Eh.
   The environment variable `DUSK_RI_SINGLE` (any value) switches it on too and overrides a false option.
 - Convergence: all five criteria of `Convergence` must hold (`sloppy()`, `tight()`, `nosphera2()` presets). `max_iterations` >= 1.
@@ -222,7 +225,7 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | part | share of `memory_mb` | when it does not fit |
 |---|---|---|
 | RI tensor B and the per-thread RI-K buffers | 3/4 (buffers first) | B on disk or recomputed per build (`spill`); exact K beyond two passes |
-| stored four-centre integrals (`Stored`, `Auto`) | all | `Auto`: Direct. Explicit `Stored`: `std::runtime_error` with the MB |
+| stored four-centre integrals (`Stored`, `Auto`) | all; when on disk 3/4 as read buffer | on disk, read back every build (`spill`); `Never` or a failure: Direct |
 | XC AO values on the grid | 1/4 | recomputed per build |
 | RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
 | post-HF (MP2, MPn, CC, DF/local correlation) | not checked | runs over the limit (to be changed: disk, after BITE #36) |
@@ -235,8 +238,11 @@ goes. `Auto` (default) writes the data once while computing it, times the comput
 while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `src/core/scratch.hpp`); the first time it does not, the data
 is recomputed for the rest of the builder's life. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
 benchmarks). Less than size + 10 % free, a directory that does not exist, or a failed write or read: recomputed, one line at
-verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs. Today only RI-K's B uses
-it; the stored four-centre integrals (BITE #37) and post-HF (BITE #36) are next.
+verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs.
+Users: RI-K's B (written by the first build, timed against its own computation) and the stored four-centre integrals
+(`SpilledJK`: bite's `create_streaming` writes them; the first build is done both from disk and integral-direct on the same
+densities and the two times decide; with `eri_file` set, that file is opened or written and kept, otherwise a scratch file is
+used and removed). Post-HF is next (bite's `mo_eri_half`, docs/TODO.md).
 Two `SCF` objects may live at once and run in two threads: timers and error messages are thread-local, nothing else is global except
 the basis directory (`set_basis_directory` is not synchronised).
 

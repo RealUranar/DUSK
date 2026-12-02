@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 
@@ -57,7 +59,80 @@ StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::file
   if (!p_->jk) throw std::runtime_error("StoredJK: cannot use " + file.string() + ": " + reason);
 }
 
+StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, std::size_t buffer_bytes,
+                   bool create, double omega)
+    : p_(std::make_unique<Impl>()) {
+  Timer tm("stored_eri_stream_setup");
+  p_->exec = exec(opt, omega);
+  std::string reason;
+  p_->jk = create ? bite::StoredJK::create_streaming(file, basis, p_->exec, buffer_bytes, &reason)
+                  : bite::StoredJK::open_streaming(file, basis, p_->exec, buffer_bytes, &reason);
+  if (!p_->jk) throw std::runtime_error("StoredJK: cannot stream " + file.string() + ": " + reason);
+}
+
 StoredJK::~StoredJK() = default;
+
+SpilledJK::SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::unique_ptr<JKBuilder> direct)
+    : direct_(std::move(direct)), spill_(opt.spill), verbosity_(opt.verbosity) {
+  const bite::ExecOptions e = exec(opt, omega);
+  const std::size_t need = bite::StoredJK::bytes_needed(basis, e);
+  const std::size_t buffer = std::max(bite::StoredJK::min_stream_buffer_bytes(basis, e), std::min(budget(opt) / 4 * 3, need));
+  try {
+    if (!opt.eri_file.empty() && omega == 0) {
+      file_ = opt.eri_file;
+      try {
+        stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, false, omega);
+      } catch (const std::runtime_error& err) {  // missing, stale or corrupt: bite says why
+        if (verbosity_ >= 1) std::printf("     %s; computing the integrals\n", err.what());
+        stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, true, omega);
+      }
+    } else {
+      scratch_ = std::make_unique<ScratchName>(opt.scratch_dir, need);
+      file_ = scratch_->path();
+      stored_ = std::make_unique<StoredJK>(basis, opt, file_, buffer, true, omega);
+    }
+    if (verbosity_ >= 1)
+      std::printf("     stored integrals (%zu MB) exceed memory_mb: kept in %s, read back with a %zu MB buffer\n",
+                  need >> 20, file_.string().c_str(), buffer >> 20);
+  } catch (const std::runtime_error& err) {
+    drop(err.what());
+  }
+}
+
+SpilledJK::~SpilledJK() = default;
+
+void SpilledJK::drop(const std::string& why) {
+  if (verbosity_ >= 1) std::printf("     stored integrals: integral-direct J/K from now on (%s)\n", why.c_str());
+  stored_.reset();
+  scratch_.reset();  // removes a scratch file; Options::eri_file stays
+}
+
+void SpilledJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  if (stored_) {
+    try {
+      using clock = std::chrono::steady_clock;
+      const auto t0 = clock::now();
+      {
+        Timer tm("stored_eri_stream");
+        stored_->build(D, J, K);
+      }
+      if (spill_ != Spill::Auto || measured_) return;
+      // the first build also integral-direct, on the same densities: the comparison of like with like
+      measured_ = true;
+      const double ts = std::chrono::duration<double>(clock::now() - t0).count();
+      std::vector<Matrix> Jd, Kd;
+      const auto t1 = clock::now();
+      direct_->build(D, J ? &Jd : nullptr, K ? &Kd : nullptr);
+      const double td = std::chrono::duration<double>(clock::now() - t1).count();
+      if (!keep_on_disk(spill_, td, ts))
+        drop("a build from disk took " + std::to_string(ts) + " s, integral-direct " + std::to_string(td) + " s");
+      return;
+    } catch (const std::runtime_error& err) {  // a read error: this build and the rest integral-direct
+      drop(err.what());
+    }
+  }
+  direct_->build(D, J, K);
+}
 
 void StoredJK::save(const std::filesystem::path& file) const { p_->jk->save(file); }
 std::size_t StoredJK::bytes() const { return p_->jk->bytes(); }

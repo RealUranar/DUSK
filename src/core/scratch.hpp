@@ -11,9 +11,23 @@
 
 namespace dusk {
 
-/// A new file dusk-<pid>-<n>.tmp in `dir` (empty = current directory), written by append, read back by read, deleted by
-/// the destructor. Throws std::runtime_error naming the reason when the directory has less than bytes + 10 % free or the
-/// file cannot be created; append and read throw on a short write or read. Not thread-safe: use from serial code.
+/// A fresh, reserved (created empty) file name dusk-<pid>-<n>.tmp in `dir` (empty = current directory), for a file that
+/// someone else writes (bite::StoredJK::create_streaming); the destructor removes the file. Throws std::runtime_error
+/// naming the reason when the directory has less than bytes + 10 % free or no file can be created in it.
+class ScratchName {
+ public:
+  ScratchName(const std::string& dir, std::size_t bytes);
+  ~ScratchName();
+  ScratchName(const ScratchName&) = delete;
+  ScratchName& operator=(const ScratchName&) = delete;
+  const std::filesystem::path& path() const { return path_; }
+
+ private:
+  std::filesystem::path path_;
+};
+
+/// A ScratchName written by append and read back by read. append and read throw std::runtime_error on a short write or
+/// read. Not thread-safe: use from serial code.
 class ScratchFile {
  public:
   ScratchFile(const std::string& dir, std::size_t bytes);
@@ -23,10 +37,10 @@ class ScratchFile {
   /// Appends n doubles, returns their offset in doubles.
   std::size_t append(const double* p, std::size_t n);
   void read(std::size_t offset, double* p, std::size_t n);
-  const std::filesystem::path& path() const { return path_; }
+  const std::filesystem::path& path() const { return name_.path(); }
 
  private:
-  std::filesystem::path path_;
+  ScratchName name_;
   std::FILE* f_ = nullptr;
   std::size_t size_ = 0;  ///< doubles written
 };

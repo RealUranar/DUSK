@@ -9,12 +9,16 @@
 // A z = g. With a frozen core the active-core rotations are fixed by f_ic = 0 and add a term s_ic to P and to g.
 #include "dusk/mp2.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "integrals/jk.hpp"
 #include "post/mo_integrals.hpp"
 
 namespace dusk {
@@ -48,39 +52,81 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
     sp[s].eps = &w.eps[k];
     sp[s].C = &w.C[k];
   }
-  // shortcut: all three nmo^4 MO integral blocks in memory, upgrade to occupied/virtual blocks or DF when nmo passes about 100
-  const MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
-  auto V = [&](int s1, int s2, int p, int q, int r, int s) { return mo(s1, s2, p, q, r, s); };
   auto eps = [&](int s, int p) { return (*sp[s].eps)[p]; };
 
-  // ---- amplitudes ----
+  // ---- MO integral blocks K[s][o] = (p q | j b): p, q any orbital of spin s, j active occupied and b virtual of spin o;
+  //      n^2 o v doubles each (one block for RHF, four for UHF), in memory or on disk (MOBlock) within memory_mb ----
+  std::array<std::size_t, 2> nss{};
+  for (int s = 0; s < 2; ++s) nss[s] = static_cast<std::size_t>(sp[s].nact) * sp[s].nact * sp[s].nv * sp[s].nv;
+  const std::size_t nos = static_cast<std::size_t>(sp[0].nact) * sp[1].nact * sp[0].nv * sp[1].nv;
+  const int nblk = w.unrestricted ? 4 : 1;
+  // what MP2 holds besides the blocks: amplitudes and a few n^2 matrices; the rest is shared by the blocks and one read buffer
+  const double share = std::max(0.0, scf.options().memory_mb * 1048576.0 -
+                                         8.0 * (nss[0] + nss[1] + nos + 16.0 * n * n)) / (nblk + 1);
+  auto cols = [](const Matrix& C, int c0, int nc) {
+    Matrix M(C.rows, nc);
+    for (std::size_t r = 0; r < C.rows; ++r)
+      for (int c = 0; c < nc; ++c) M(r, c) = C(r, c0 + c);
+    return M;
+  };
+  std::vector<MOBlock> store;
+  store.reserve(nblk);  // no reallocation: K points into it
+  MOBlock* K[2][2];
+  for (int s = 0; s < 2; ++s)
+    for (int o = 0; o < 2; ++o) {
+      if (!w.unrestricted && !store.empty()) {
+        K[s][o] = &store[0];
+        continue;
+      }
+      store.emplace_back(scf.basis(), scf.options(), share, *sp[s].C, *sp[s].C, cols(*sp[o].C, nfc, sp[o].nact),
+                         cols(*sp[o].C, sp[o].no, sp[o].nv));
+      K[s][o] = &store.back();
+    }
+  // element (p q | j b) of block K[.][o] within the row of p
+  auto el = [&](int o, int q, int j, int b) { return (static_cast<std::size_t>(q) * sp[o].nact + j) * sp[o].nv + b; };
+  // f(p, row of p) for rows p0 .. p0 + np - 1 of a block, read in batches that fit the share
+  auto rows = [&](MOBlock& B, int p0, int np, auto&& f) {
+    const int nb = static_cast<int>(B.batch(share));
+    for (int b0 = 0; b0 < np; b0 += nb) {
+      const int m = std::min(nb, np - b0);
+      const double* R = B.rows_at(static_cast<std::size_t>(p0 + b0), static_cast<std::size_t>(m));
+      for (int r = 0; r < m; ++r) f(p0 + b0 + r, R + static_cast<std::size_t>(r) * B.row_size());
+    }
+  };
+
+  // ---- amplitudes and energy: 1/4 sum <ij||ab> t (same spin), sum (ia|jb) t (opposite spin) ----
   // shortcut: all amplitudes stored (o^2 v^2 per spin pair) and plain loops, O(N^5) time, upgrade with batching and gemm for larger systems
+  double e_ss = 0, e_os = 0;
   std::array<Vec, 2> tSS;
   for (int s = 0; s < 2; ++s) {
     const Spin& S = sp[s];
-    tSS[s].assign(static_cast<std::size_t>(S.nact) * S.nact * S.nv * S.nv, 0.0);
-    std::size_t idx = 0;
-    for (int i = 0; i < S.nact; ++i)
+    tSS[s].assign(nss[s], 0.0);
+    rows(*K[s][s], nfc, S.nact, [&](int pi, const double* row) {
+      std::size_t idx = static_cast<std::size_t>(pi - nfc) * S.nact * S.nv * S.nv;
       for (int j = 0; j < S.nact; ++j)
         for (int a = 0; a < S.nv; ++a)
           for (int b = 0; b < S.nv; ++b, ++idx) {
-            const int pi = nfc + i, pj = nfc + j, pa = S.no + a, pb = S.no + b;
+            const int pj = nfc + j, pa = S.no + a, pb = S.no + b;
             const double d = eps(s, pi) + eps(s, pj) - eps(s, pa) - eps(s, pb);
-            tSS[s][idx] = (V(s, s, pi, pa, pj, pb) - V(s, s, pi, pb, pj, pa)) / d;
+            const double g = row[el(s, pa, j, b)] - row[el(s, pb, j, a)];  // (ia|jb) - (ib|ja)
+            tSS[s][idx] = g / d;
+            e_ss += 0.25 * g * tSS[s][idx];
           }
+    });
   }
-  Vec tOS(static_cast<std::size_t>(sp[0].nact) * sp[1].nact * sp[0].nv * sp[1].nv, 0.0);
-  {
-    std::size_t idx = 0;
-    for (int i = 0; i < sp[0].nact; ++i)
-      for (int j = 0; j < sp[1].nact; ++j)
-        for (int a = 0; a < sp[0].nv; ++a)
-          for (int b = 0; b < sp[1].nv; ++b, ++idx) {
-            const int pi = nfc + i, pj = nfc + j, pa = sp[0].no + a, pb = sp[1].no + b;
-            const double d = eps(0, pi) + eps(1, pj) - eps(0, pa) - eps(1, pb);
-            tOS[idx] = V(0, 1, pi, pa, pj, pb) / d;
-          }
-  }
+  Vec tOS(nos, 0.0);
+  rows(*K[0][1], nfc, sp[0].nact, [&](int pi, const double* row) {
+    std::size_t idx = static_cast<std::size_t>(pi - nfc) * sp[1].nact * sp[0].nv * sp[1].nv;
+    for (int j = 0; j < sp[1].nact; ++j)
+      for (int a = 0; a < sp[0].nv; ++a)
+        for (int b = 0; b < sp[1].nv; ++b, ++idx) {
+          const int pj = nfc + j, pa = sp[0].no + a, pb = sp[1].no + b;
+          const double d = eps(0, pi) + eps(1, pj) - eps(0, pa) - eps(1, pb);
+          const double g = row[el(1, pa, j, b)];
+          tOS[idx] = g / d;
+          e_os += g * tOS[idx];
+        }
+  });
   auto tss = [&](int s, int i, int j, int a, int b) {
     return tSS[s][((static_cast<std::size_t>(i) * sp[s].nact + j) * sp[s].nv + a) * sp[s].nv + b];
   };
@@ -91,21 +137,8 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
 
   MP2Result res;
   res.e_hf = hf.energy;
-
-  // ---- energy: 1/4 sum <ij||ab> t (same spin), sum (ia|jb) t (opposite spin) ----
-  for (int s = 0; s < 2; ++s)
-    for (int i = 0; i < sp[s].nact; ++i)
-      for (int j = 0; j < sp[s].nact; ++j)
-        for (int a = 0; a < sp[s].nv; ++a)
-          for (int b = 0; b < sp[s].nv; ++b) {
-            const int pi = nfc + i, pj = nfc + j, pa = sp[s].no + a, pb = sp[s].no + b;
-            res.e_same_spin += 0.25 * (V(s, s, pi, pa, pj, pb) - V(s, s, pi, pb, pj, pa)) * tss(s, i, j, a, b);
-          }
-  for (int i = 0; i < sp[0].nact; ++i)
-    for (int j = 0; j < sp[1].nact; ++j)
-      for (int a = 0; a < sp[0].nv; ++a)
-        for (int b = 0; b < sp[1].nv; ++b)
-          res.e_opposite_spin += V(0, 1, nfc + i, sp[0].no + a, nfc + j, sp[1].no + b) * tos(0, i, j, a, b);
+  res.e_same_spin = e_ss;
+  res.e_opposite_spin = e_os;
   res.e_corr = res.e_same_spin + res.e_opposite_spin;
   res.e_total = res.e_hf + res.e_corr;
 
@@ -154,31 +187,31 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   std::array<Vec, 2> L;
   for (int s = 0; s < 2; ++s) {
     const Spin& S = sp[s];
-    const int o = 1 - s;
     L[s].assign(static_cast<std::size_t>(n) * n, 0.0);
-    for (int q = 0; q < n; ++q) {
-      for (int i = 0; i < S.nact; ++i) {
-        double v = 0;
-        for (int j = 0; j < S.nact; ++j)
-          for (int a = 0; a < S.nv; ++a)
-            for (int b = 0; b < S.nv; ++b) v += V(s, s, q, S.no + a, nfc + j, S.no + b) * tss(s, i, j, a, b);
-        for (int j = 0; j < sp[o].nact; ++j)
-          for (int a = 0; a < S.nv; ++a)
-            for (int b = 0; b < sp[o].nv; ++b) v += V(s, o, q, S.no + a, nfc + j, sp[o].no + b) * tos(s, i, j, a, b);
-        L[s][static_cast<std::size_t>(q) * n + nfc + i] = 2 * v;
-      }
-      for (int a = 0; a < S.nv; ++a) {
-        double v = 0;
-        for (int i = 0; i < S.nact; ++i)
-          for (int j = 0; j < S.nact; ++j)
-            for (int b = 0; b < S.nv; ++b) v += V(s, s, nfc + i, q, nfc + j, S.no + b) * tss(s, i, j, a, b);
-        for (int i = 0; i < S.nact; ++i)
-          for (int j = 0; j < sp[o].nact; ++j)
-            for (int b = 0; b < sp[o].nv; ++b) v += V(s, o, nfc + i, q, nfc + j, sp[o].no + b) * tos(s, i, j, a, b);
-        L[s][static_cast<std::size_t>(q) * n + S.no + a] = 2 * v;
-      }
+    // same-spin then opposite-spin block (one pass each: for RHF both are the same object, whose read buffer is shared)
+    for (const int o : {s, 1 - s}) {
+      const Spin& O = sp[o];
+      const bool same = o == s;
+      auto t = [&](int i, int j, int a, int b) { return same ? tss(s, i, j, a, b) : tos(s, i, j, a, b); };
+      rows(*K[s][o], 0, n, [&](int q, const double* row) {
+        for (int i = 0; i < S.nact; ++i) {  // L[q][i] = 2 sum (q a|j b) t_ij^ab
+          double v = 0;
+          for (int j = 0; j < O.nact; ++j)
+            for (int a = 0; a < S.nv; ++a)
+              for (int b = 0; b < O.nv; ++b) v += row[el(o, S.no + a, j, b)] * t(i, j, a, b);
+          L[s][static_cast<std::size_t>(q) * n + nfc + i] += 2 * v;
+        }
+        for (int a = 0; a < S.nv; ++a) {  // L[q][a] = 2 sum (i q|j b) t_ij^ab, (i q|j b) = (q i|j b)
+          double v = 0;
+          for (int i = 0; i < S.nact; ++i)
+            for (int j = 0; j < O.nact; ++j)
+              for (int b = 0; b < O.nv; ++b) v += row[el(o, nfc + i, j, b)] * t(i, j, a, b);
+          L[s][static_cast<std::size_t>(q) * n + S.no + a] += 2 * v;
+        }
+      });
     }
   }
+  store.clear();  // the integrals are not needed any more
 
   // ---- frozen core: active-core rotations are fixed by f_ic = 0; s_ic enters P (symmetric) and g ----
   std::array<Vec, 2> Pp = P;  // P': P plus the active-core block
@@ -191,22 +224,23 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
         Pp[s][static_cast<std::size_t>(c) * n + i] = sic / 2;
       }
 
-  // shortcut: G is contracted from the stored MO integrals over all nmo^2 elements of X, O(o v N^2) per CPHF iteration, upgrade to bite J/K builds on AO densities when N^4 memory hurts
-  // G^s_ai[X] = sum_s' (ai|rs)_{ss'} X^s'_rs - (ar|is)_ss X^s_rs for symmetric MO matrices X (ov elements out)
+  // G^s_ai[X] = sum_s' (ai|rs)_{ss'} X^s'_rs - (ar|is)_ss X^s_rs for symmetric MO matrices X (ov elements used), from AO
+  // J/K builds: with D^s = C_s X^s C_s^T, G^s = C_s^T (J[D^0] + J[D^1] - K[D^s]) C_s. The builder is an exact one for the
+  // SCF's options (Options::jk, memory_mb, spill), so its memory follows the same limit as the SCF's.
+  const std::unique_ptr<JKBuilder> jk = make_jk(scf.basis(), nullptr, scf.options());
   auto Gov = [&](const std::array<Vec, 2>& X, std::array<Vec, 2>& out) {
+    std::vector<Matrix> D(2), J, Kx;
     for (int s = 0; s < 2; ++s) {
-      out[s].assign(static_cast<std::size_t>(n) * n, 0.0);
-      for (int a = sp[s].no; a < n; ++a)
-        for (int i = 0; i < sp[s].no; ++i) {
-          double v = 0;
-          for (int r = 0; r < n; ++r)
-            for (int t = 0; t < n; ++t) {
-              const double xs = X[s][static_cast<std::size_t>(r) * n + t], xo = X[1 - s][static_cast<std::size_t>(r) * n + t];
-              if (xs != 0.0) v += xs * V(s, s, a, i, r, t) - xs * V(s, s, a, r, i, t);
-              if (xo != 0.0) v += xo * V(s, 1 - s, a, i, r, t);
-            }
-          out[s][static_cast<std::size_t>(a) * n + i] = v;
-        }
+      Matrix Xs(n, n);
+      Xs.a = X[s];
+      D[s] = la::gemm(la::gemm(*sp[s].C, false, Xs, false), false, *sp[s].C, true);
+    }
+    jk->build(D, &J, &Kx);
+    for (int s = 0; s < 2; ++s) {
+      Matrix F = J[0];
+      la::axpy(F, 1.0, J[1]);
+      la::axpy(F, -1.0, Kx[s]);
+      out[s] = la::gemm(la::gemm(*sp[s].C, true, F, false), false, *sp[s].C, false).a;
     }
   };
 

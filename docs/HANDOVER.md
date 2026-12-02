@@ -58,6 +58,16 @@ correlation still uses the AO tensor (its many cluster transforms would recomput
 and OH UHF def2-SVP under a limit that forces the route (asserted), MP2 and CCSD within 1.1e-16 of the AO route. Not
 timed: mo_eri computes each quartet about four times (BITE shortcut), so the fallback is slower than the AO route.
 
+Part 4 (2026-12-03): MP2 on disk. `MOBlock` (`src/post/mo_integrals.*`): one (pq|rs) block read in rows of p, in memory
+when it fits its budget, else `bite::mo_eri_half` writes the half-transformed rows [mu][q][r][s] to a scratch file in one
+integral pass and the first index is transformed in batches of p into a second one. MP2 now needs only K[s][o] =
+(p q | j b) (n^2 o v per spin pair; one block RHF, four UHF) instead of three nmo^4 blocks: amplitudes and energy from the
+active occupied rows, the Lagrangian from one pass over all rows. The CPHF (Gov) uses AO J/K builds from `make_jk` with the
+SCF's options instead of the MO integrals (the old shortcut said so). Tests: MOBlock on disk vs memory 1.7e-15 (water
+(nn|ov)); MP2 RHF water and UHF OH with memory_mb 0.5 (blocks on disk by the arithmetic in the test comment): e_corr
+within 1.1e-16, unrelaxed and relaxed densities within 1e-10; the existing MP2 tests (pyscf energies, finite-difference
+dipoles of the relaxed density, RHF = UHF paths) pass unchanged. Amplitudes stay in memory. Not timed.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

@@ -4,11 +4,13 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include <bite/basis.hpp>
 
 #include "dusk/matrix.hpp"
+#include "core/scratch.hpp"
 #include "dusk/scf.hpp"
 
 namespace dusk {
@@ -52,5 +54,32 @@ bool ao_route(std::size_t nbf, double ao_copies, double mo_bytes, const Options&
 /// One block (pq|rs) for the given coefficient columns, by the same rule as mo_integrals.
 std::vector<double> mo_eri(const bite::Basis& basis, const Options& opt, const Matrix& C1, const Matrix& C2,
                            const Matrix& C3, const Matrix& C4);
+
+/// One block (pq|rs) for the coefficient columns C1..C4, row-major [p][q][r][s], read in rows of p. In memory (mo_eri)
+/// when it fits `budget_bytes`; otherwise on disk in Options::scratch_dir: bite::mo_eri_half writes the half-transformed
+/// rows [mu][q][r][s] to a scratch file in one integral pass, then the first index is transformed in batches of p that
+/// fit the budget into a second scratch file (the first is removed). Options::spill = Never, or no room on disk: in
+/// memory over the budget, one line at verbosity >= 1. Same integrals to rounding on every route. Not thread-safe.
+class MOBlock {
+ public:
+  MOBlock(const bite::Basis& basis, const Options& opt, double budget_bytes, const Matrix& C1, const Matrix& C2,
+          const Matrix& C3, const Matrix& C4);
+  ~MOBlock();
+  MOBlock(MOBlock&&) noexcept;
+  MOBlock& operator=(MOBlock&&) noexcept;
+  std::size_t rows() const { return rows_; }
+  std::size_t row_size() const { return row_; }  ///< doubles per row of p
+  bool on_disk() const { return file_ != nullptr; }
+  /// Rows p0 .. p0 + np - 1, np * row_size() doubles. In memory a view, on disk read into an internal buffer that the
+  /// next call overwrites.
+  const double* rows_at(std::size_t p0, std::size_t np);
+  /// How many rows of p fit `budget_bytes` at once (at least 1, at most rows()).
+  std::size_t batch(double budget_bytes) const;
+
+ private:
+  std::size_t rows_ = 0, row_ = 0;
+  std::vector<double> mem_, buf_;
+  std::unique_ptr<ScratchFile> file_;
+};
 
 }  // namespace dusk

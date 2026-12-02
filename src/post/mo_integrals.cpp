@@ -1,10 +1,13 @@
 #include "post/mo_integrals.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <span>
 #include <utility>
 
 #include <bite/drivers.hpp>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 
@@ -91,6 +94,69 @@ MOIntegrals mo_integrals(const bite::Basis& basis, const Wavefunction& wfn, cons
     m.v[0] = transform_eri(std::move(ao), nbf, Ca, Ca, Ca, Ca);
   }
   return m;
+}
+
+MOBlock::MOBlock(const bite::Basis& basis, const Options& opt, double budget_bytes, const Matrix& C1, const Matrix& C2,
+                 const Matrix& C3, const Matrix& C4)
+    : rows_(C1.cols), row_(C2.cols * C3.cols * C4.cols) {
+  const double bytes = static_cast<double>(rows_) * row_ * sizeof(double);
+  if (bytes <= budget_bytes || opt.spill == Spill::Never) {
+    if (bytes > budget_bytes && opt.verbosity >= 1)
+      std::printf("     post-HF: an MO block of %.0f MB exceeds the memory budget, spill is Never: held in memory\n", bytes / kMB);
+    mem_ = mo_eri(basis, opt, C1, C2, C3, C4);
+    return;
+  }
+  const std::size_t nbf = basis.nbf();
+  try {
+    Timer tm("post_mo_block_disk");
+    // pass 1: one integral pass, the half-transformed rows [mu][q][r][s] to disk in AO order
+    ScratchFile half(opt.scratch_dir, nbf * row_ * sizeof(double));
+    auto mo = [](const Matrix& C) { return bite::MOCoefficients{C.cols, C.a}; };
+    bite::ExecOptions e;  // the screening of ao_eri / mo_eri, so every route agrees
+    e.nthreads = opt.threads;
+    bite::mo_eri_half(basis, mo(C2), mo(C3), mo(C4),
+                      [&](std::size_t, std::size_t, std::span<const double> blk) { half.append(blk.data(), blk.size()); }, e);
+    // pass 2: out[p][x] = sum_mu C1[mu][p] half[mu][x], batches of p (half the budget) against chunks of mu (the other half)
+    file_ = std::make_unique<ScratchFile>(opt.scratch_dir, rows_ * row_ * sizeof(double));
+    const double row_bytes = static_cast<double>(row_) * sizeof(double);
+    const std::size_t bp = std::clamp<std::size_t>(static_cast<std::size_t>(budget_bytes / 2 / row_bytes), 1, std::max<std::size_t>(rows_, 1));
+    const std::size_t bm = std::clamp<std::size_t>(static_cast<std::size_t>(budget_bytes / 2 / row_bytes), 1, std::max<std::size_t>(nbf, 1));
+    std::vector<double> acc, chunk;
+    for (std::size_t p0 = 0; p0 < rows_; p0 += bp) {
+      const std::size_t np = std::min(bp, rows_ - p0);
+      acc.assign(np * row_, 0.0);
+      for (std::size_t m0 = 0; m0 < nbf; m0 += bm) {
+        const std::size_t nm = std::min(bm, nbf - m0);
+        chunk.resize(nm * row_);
+        half.read(m0 * row_, chunk.data(), chunk.size());
+        cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)np, (int)row_, (int)nm, 1.0, C1.a.data() + m0 * rows_ + p0,
+                    (int)rows_, chunk.data(), (int)row_, 1.0, acc.data(), (int)row_);
+      }
+      file_->append(acc.data(), acc.size());
+    }
+    if (opt.verbosity >= 1)
+      std::printf("     post-HF: an MO block of %.0f MB on disk (%s)\n", bytes / kMB, file_->path().string().c_str());
+  } catch (const std::runtime_error& err) {  // no room or I/O: in memory over the budget, never an error
+    file_.reset();
+    if (opt.verbosity >= 1) std::printf("     post-HF: MO block not on disk (%s): held in memory\n", err.what());
+    mem_ = mo_eri(basis, opt, C1, C2, C3, C4);
+  }
+}
+
+MOBlock::~MOBlock() = default;
+MOBlock::MOBlock(MOBlock&&) noexcept = default;
+MOBlock& MOBlock::operator=(MOBlock&&) noexcept = default;
+
+const double* MOBlock::rows_at(std::size_t p0, std::size_t np) {
+  if (!file_) return mem_.data() + p0 * row_;
+  buf_.resize(np * row_);
+  file_->read(p0 * row_, buf_.data(), buf_.size());
+  return buf_.data();
+}
+
+std::size_t MOBlock::batch(double budget_bytes) const {
+  const double row_bytes = std::max(1.0, static_cast<double>(row_) * sizeof(double));
+  return std::clamp<std::size_t>(static_cast<std::size_t>(budget_bytes / row_bytes), 1, std::max<std::size_t>(rows_, 1));
 }
 
 }  // namespace dusk

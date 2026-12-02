@@ -228,7 +228,8 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | stored four-centre integrals (`Stored`, `Auto`) | all; when on disk 3/4 as read buffer | on disk, read back every build (`spill`); `Never` or a failure: Direct |
 | XC AO values on the grid | 1/4 | recomputed per build |
 | RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
-| post-HF MO integrals (MP2, MPn, CC) | all | no AO tensor: bite's `mo_eri` per block instead of `coulomb_4c` + transform (same integrals to rounding, slower); MO blocks over the limit still run, one line at verbosity 1 (out-of-core next) |
+| MP2 integrals: (pq\|jb) blocks, n^2 o v per spin pair | all, less the amplitudes | on disk in `scratch_dir` (`MOBlock`: `mo_eri_half`, one integral pass, then the first index in batches), read in row batches; `spill = Never` or no room: in memory over the limit. MP2's CPHF uses AO J/K builds (no MO integrals; memory as for the SCF's J/K) |
+| CC and MPn MO integrals (nmo^4, CC also (2 nmo)^4 spin-orbital) | all | no AO tensor: bite's `mo_eri` per block instead of `coulomb_4c` + transform (same integrals to rounding, slower); the MO blocks themselves still run over the limit, one line at verbosity 1 |
 | local and DF correlation | not checked | runs over the limit |
 
 | integral-direct J/K (`bite::build_jk` buffers) | 3/4 | fewer buffers alive at once (same results) |

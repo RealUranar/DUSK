@@ -230,31 +230,71 @@ TEST_CASE("mp2: total energies against pyscf") {
 }
 
 // memory_mb too small for the AO tensor (water def2-SVP: 24^4 doubles = 2.65 MB, the AO route needs about two of them plus
-// the MO blocks): the integrals come from bite::mo_eri without the AO tensor, the same energies and densities.
-// Tolerance fixed before the run: 1e-10.
-TEST_CASE("mp2: memory_mb below the AO route takes bite's mo_eri, same MP2 and CCSD, RHF and UHF") {
+// the MO blocks): CCSD's integrals come from bite::mo_eri without the AO tensor, the same energies (MP2 has its own
+// smaller blocks, tested below). Tolerance fixed before the run: 1e-10.
+TEST_CASE("mp2: memory_mb below the AO route takes bite's mo_eri, same CCSD, RHF and UHF") {
   constexpr double kRouteTol = 1e-10;
   for (const bool uhf : {false, true}) {
     const Molecule mol = uhf ? oh() : from_file("water.xyz");
     SCF scf(mol, load_basis(mol, "def2-svp"), conv(uhf));
     const Result hf = scf.run();
     REQUIRE(hf.converged);
-    const MP2Result a = mp2(scf, hf);
-    const double e_cc = uhf ? 0.0 : cc(scf, hf, {.triples = false, .density = false}).e_ccsd_corr;
+    const CCOptions o{.triples = false, .density = false};
+    const double e0 = cc(scf, hf, o).e_ccsd_corr;
     const std::size_t n = scf.basis().nbf();
     const double mo_bytes = (uhf ? 3.0 : 1.0) * n * n * n * n * 8;
     REQUIRE(ao_route(n, uhf ? 3 : 2, mo_bytes, scf.options()));  // default 8000 MB: the AO route above
     scf.options().memory_mb = uhf ? 5 : 4;  // MO blocks fit, AO route does not (OH: 19 functions, water: 24)
     REQUIRE_FALSE(ao_route(n, uhf ? 3 : 2, mo_bytes, scf.options()));
     REQUIRE(mo_bytes <= scf.options().memory_mb * 1048576.0);
+    const double e1 = cc(scf, hf, o).e_ccsd_corr;
+    MESSAGE((uhf ? "UHF" : "RHF"), " CCSD, AO route - mo_eri route: ", e0 - e1);
+    CHECK(std::abs(e0 - e1) < kRouteTol);
+  }
+}
+
+// MP2's integral blocks (p q | j b) on disk (MOBlock: bite::mo_eri_half to a scratch file, first index in batches): the
+// same block as in memory, and the same MP2. Tolerances fixed before the run: elements 1e-12, energies and densities 1e-10.
+TEST_CASE("mp2: integral blocks on disk equal the ones in memory, same MP2 energies and densities, RHF and UHF") {
+  {
+    const Molecule mol = from_file("water.xyz");
+    SCF scf(mol, load_basis(mol, "def2-svp"), conv(false));
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    const Matrix& C = hf.wfn.C[0];
+    const std::size_t nbf = C.rows, no = static_cast<std::size_t>(hf.wfn.nalpha);
+    Matrix Co(nbf, no), Cv(nbf, C.cols - no);
+    for (std::size_t r = 0; r < nbf; ++r)
+      for (std::size_t c = 0; c < C.cols; ++c) (c < no ? Co(r, c) : Cv(r, c - no)) = C(r, c);
+    MOBlock mem(scf.basis(), scf.options(), 1e12, C, C, Co, Cv);
+    MOBlock disk(scf.basis(), scf.options(), 64.0 * mem.row_size(), C, C, Co, Cv);  // a budget of a few rows
+    REQUIRE_FALSE(mem.on_disk());
+    REQUIRE(disk.on_disk());
+    REQUIRE(disk.rows() == mem.rows());
+    double dev = 0;
+    std::vector<double> a(mem.rows() * mem.row_size());
+    std::copy_n(mem.rows_at(0, mem.rows()), a.size(), a.begin());
+    for (std::size_t p = 0; p < disk.rows(); p += 3) {
+      const std::size_t np = std::min<std::size_t>(3, disk.rows() - p);
+      const double* b = disk.rows_at(p, np);
+      for (std::size_t x = 0; x < np * disk.row_size(); ++x) dev = std::max(dev, std::abs(b[x] - a[p * disk.row_size() + x]));
+    }
+    MESSAGE("MOBlock (nn|ov) water: max |disk - memory| = ", dev);
+    CHECK(dev < 1e-12);
+  }
+  for (const bool uhf : {false, true}) {
+    const Molecule mol = uhf ? oh() : from_file("water.xyz");
+    SCF scf(mol, load_basis(mol, "def2-svp"), conv(uhf));
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    const MP2Result a = mp2(scf, hf);
+    scf.options().memory_mb = 0.5;  // the (nn|ov) blocks (0.44 MB water, less for OH) exceed what is left after the amplitudes
     const MP2Result b = mp2(scf, hf);
-    MESSAGE((uhf ? "UHF" : "RHF"), " MP2 e_corr, AO route - mo_eri route: ", a.e_corr - b.e_corr);
-    CHECK(std::abs(a.e_corr - b.e_corr) < kRouteTol);
-    for (int s = 0; s < 2; ++s) CHECK(max_diff(a.D_relaxed[s], b.D_relaxed[s]) < kRouteTol);
-    if (!uhf) {
-      const double e_cc2 = cc(scf, hf, {.triples = false, .density = false}).e_ccsd_corr;
-      MESSAGE("RHF CCSD, AO route - mo_eri route: ", e_cc - e_cc2);
-      CHECK(std::abs(e_cc - e_cc2) < kRouteTol);
+    MESSAGE((uhf ? "UHF" : "RHF"), " MP2 e_corr, in memory - on disk: ", a.e_corr - b.e_corr);
+    CHECK(std::abs(a.e_corr - b.e_corr) < 1e-10);
+    for (int s = 0; s < 2; ++s) {
+      CHECK(max_diff(a.D_unrelaxed[s], b.D_unrelaxed[s]) < 1e-10);
+      CHECK(max_diff(a.D_relaxed[s], b.D_relaxed[s]) < 1e-10);
     }
   }
 }

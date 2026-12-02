@@ -73,12 +73,16 @@ void check_localisation(SCF& scf, const Result& hf, Localization method, int nfc
       for (std::size_t i = 0; i < nocc; ++i) d += l.C(m, i) * l.C(n, i);
       dd = std::max(dd, std::abs(d - w.D[0](m, n)));
     }
-  double trF = 0;  // trace of the Fock matrix over the localised active orbitals = sum of the active eigenvalues
+  // trace of the Fock matrix over the localised active orbitals = the same trace over the canonical ones. Not the
+  // sum of eps: F is built from the final density and eps from the step before, they differ at the SCF convergence
+  // level (7.3e-12 Eh on ethane against BITE 78931c4), which is not what a rotation check measures.
+  double trF = 0, treps = 0;
   for (std::size_t i = 0; i < na; ++i)
     for (std::size_t m = 0; m < nbf; ++m)
-      for (std::size_t n = 0; n < nbf; ++n) trF += l.C(m, nfc + i) * w.F[0](m, n) * l.C(n, nfc + i);
-  double treps = 0;
-  for (std::size_t i = nfc; i < nocc; ++i) treps += w.eps[0][i];
+      for (std::size_t n = 0; n < nbf; ++n) {
+        trF += l.C(m, nfc + i) * w.F[0](m, n) * l.C(n, nfc + i);
+        treps += w.C[0](m, nfc + i) * w.F[0](m, n) * w.C[0](n, nfc + i);
+      }
   double qmax = 0;  // Mulliken charges of each orbital sum to 1
   for (const auto& q : l.charges) qmax = std::max(qmax, std::abs(sum(q) - 1.0));
   const bool boys = method == Localization::Boys;

@@ -16,6 +16,14 @@ Open from it, not investigated (Lukas: issues only): #37 r2SCAN RI on alanine de
 #38 `bench_post` RHF alanine def2-SVP fails "SCF not converged" (UHF CCSD(T) timeout at 1500 s noted there).
 Not covered by the run: RI-J with exact K and analytic gradients (no bench entry).
 
+MERGED 2026-12-02 (archive `dusk-unmerged-2026-12-02.zip`): #34 RI gradients + `dusk_nuclear_gradient`, #12 spin-blocked
+UHF CC, #3 relaxed CCSD/CCSD(T) density, #10 local correlation (stages 1-5); one compile fix (`sl.Ti`) and the ethane
+localisation test now compares the Fock trace with the canonical-orbital trace instead of sum(eps) (the old check
+measured SCF convergence, 7.3e-12; now 4e-14, tolerance unchanged). Linux/MKL, BITE 78931c4, 16 threads: full suite
+21/22 before the test fix, the failing case passes after it (tree `~/source/dusk-linux/dusk-main-merge1202`).
+Windows and macOS not run. Open from the archive: HSE06 energy noise ~1e-8 Eh (cause unknown); Foster-Boys does not
+converge on OH alpha orbitals; local CCSD density error 1.1e-3 a.u. in the dipole when truncated.
+
 IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
 `/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
 `results/DONE` exists). 25 cases DUSK and ORCA, 20 occ (its RI wB97X gives HF-like energies: not run). All RI-JK,

@@ -349,7 +349,12 @@ the HF density. Without truncation the result is the canonical unrelaxed density
 largest element 4e-16 (water) / 7e-16 (water dimer)); the electron count is exact also with truncation (every share is
 traceless). With truncation the occupied-virtual block of the CCSD density converges much more slowly with
 `lno_threshold` than the other blocks (water dimer, lno 1e-6: 7.5e-4 against 2e-5; dipole off by 1.1e-3 au), so CCSD
-dipoles need tight LNO thresholds. Not with `aux_basis` or open shell (`std::invalid_argument`). No (T) density.
+dipoles need tight LNO thresholds. This is truncation error in the singles (t1 and Lambda1), not a bug: water dimer,
+def2-SVP, dipole error 4.1e-3, 1.5e-3, 1.1e-3, 1.6e-4, 2.0e-5 au for `lno_threshold` 1e-4 to 1e-8.
+Experimental, default off: `density_singles_correction = true` (with `density`) additionally fills `r.D_ccsd_corrected`;
+`r.D_ccsd` and all energies are unchanged. Water dimer dipole error 1.13e-3 -> 2.8e-4 au at lno 1e-6 and
+1.55e-4 -> 4.2e-5 at 1e-7, but worse at some loose thresholds (water, lno 1e-5: 2.0e-4 -> 1.2e-3 au); details in
+`docs/HANDOVER.md`, "Local correlation". Not with `aux_basis` or open shell (`std::invalid_argument`). No (T) density.
 
 Open-shell (UHF) references (`open_shell = true`, default off; without it a UHF reference throws as before):
 
@@ -366,8 +371,9 @@ canonical UHF MP2 / CCSD / (T) (tests: OH and CH3, def2-SVP, below 2e-16 Eh). Sp
 smaller than the closed-shell ones, so the same `lno_threshold` keeps fewer LNOs (CH3, lno 1e-5: 29 of 49 per
 cluster, CCSD(T) with MP2 correction 0.3 mEh off). `aux_basis` works (all integrals fitted); `domain_threshold > 0` and
 `density` throw. Small molecules only: every cluster builds all of its antisymmetrised integrals ((2n)^4 memory).
-Foster-Boys did not converge for the alpha orbitals of OH (a nearly flat direction around the bond axis); Pipek-Mezey
-did.
+Localisation takes a second-order step when the Jacobi sweeps stall at a saddle point, so it ends on a true maximum
+(this fixed Foster-Boys on the OH alpha orbitals). OH alpha and beta Boys and Pipek-Mezey agree with pyscf within
+1.9e-9.
 
 Density fitting of the correlation integrals (the reference stays an exact-integral RHF):
 

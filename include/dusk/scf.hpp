@@ -85,6 +85,11 @@ struct Result {
   /// Of response_builds, those made with the density-fitting builders of Options::hessian_df (the others, and every
   /// Fock build, are exact when the main builder is). Exact J/K builds: fock_builds + response_builds - response_builds_df.
   int response_builds_df = 0;
+  /// Smallest overlap eigenvalue that Options::linear_dependence keeps. Below 1e-6 the density-change
+  /// criteria can stay out of reach (docs/crosscheck.md, #18): near_linear_dependence is set, a warning is printed at
+  /// verbosity >= 1 (and again if the run does not converge), Options::linear_dependence = 1e-5 is the advice. Nothing is changed.
+  double smallest_overlap_eigenvalue = 0.0;
+  bool near_linear_dependence = false;
   Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;
@@ -173,8 +178,24 @@ class SCF {
 
   /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
   /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on
-  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, grid_radial_points, threads) changed in between.
+  /// (method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, grid_radial_points, nl_grid_level, threads) changed in between.
   Result run();
+
+  /// Analytic nuclear gradient dE/dR of the energy of `r` (the Result of this object's last run()): natom x 3,
+  /// hartree/bohr, rows in atom order; the force is its negative. First derivatives only.
+  /// Covered: RHF, UHF and Kohn-Sham (LDA, GGA, meta-GGA, global and range-separated hybrids) with exact four-index
+  /// integrals (JKMethod::Direct or Stored), with or without ECPs. Everything else throws instead of returning an
+  /// approximate gradient: std::invalid_argument for density fitting (an auxiliary basis in use), ROHF, perturbations
+  /// with a non-zero strength, a basis with projected-out linear dependencies (nmo < nbf); std::logic_error when
+  /// run() has not been called or an option that rebuilds the integrals or the grid changed since; std::runtime_error
+  /// for a Result that did not converge.
+  /// The gradient is exact for the converged energy only: its error is of the order of the orbital gradient left by
+  /// the SCF, so converge with Convergence::tight() (water/def2-SVP RHF: 1e-8 Eh/bohr against finite differences).
+  /// grid_response (DFT only): true differentiates the quadrature as well - Becke weights and the points moving with
+  /// their atoms - so the result is the derivative of the energy DUSK computes on any grid and sums to zero over the
+  /// atoms; false holds weights and points fixed (pyscf's default), which leaves a grid-dependent error and a non-zero
+  /// sum of forces.
+  Matrix gradient(const Result& r, bool grid_response = true);
 
   const Molecule& molecule() const;
   const bite::Basis& basis() const;

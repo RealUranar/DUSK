@@ -42,7 +42,7 @@ struct Convergence {
 
 struct Options {
   /// "hf", or a density functional: a libxc name ("gga_x_pbe,gga_c_pbe", "hyb_gga_xc_b3lyp") or one of the
-  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, ...).
+  /// aliases the library knows (pbe, blyp, b3lyp, pbe0, tpss, scan, r2scan, wb97x, wb97x-v, wb97m-v, b97m-v, vv10, ...).
   std::string method = "hf";
   Reference reference = Reference::Restricted;
   JKMethod jk = JKMethod::Auto;
@@ -139,6 +139,9 @@ struct Options {
   /// the angular rules stay those of grid_level. 0 = from the level. SCAN needs more than level 5 gives: 200 to 300
   /// reach 1e-6 Eh (docs/crosscheck.md). Not available through the C API struct.
   int grid_radial_points = 0;
+  /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
+  /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
+  int nl_grid_level = 0;
   double memory_mb = 8000;       ///< budget for stored integrals and the RI tensor
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format

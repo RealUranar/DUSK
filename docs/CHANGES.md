@@ -9,11 +9,49 @@ covers it. Commits and branches in brackets.
   (issue #3). Its dipole is the finite-field derivative of the CCSD / CCSD(T) energy (2e-9 a.u., water RHF and OH UHF,
   with and without frozen core). Nothing changes without the option. Tests "cc: relaxed-density ..." and
   "slow-cc: relaxed-density ..." [issue-3-relaxed-density].
+- MP3, MP4(SDQ) and MP4 (issue #4, branch `issue-4-mpn`): `dusk::mpn` (`include/dusk/mpn.hpp`) gives the energies and
+  the unrelaxed one-particle density as ORCA's AutoCI defines it (what NoSpherA2 reads for `mp3`, `mp4(sdq)`, `mp4`),
+  RHF and UHF, with frozen core. Test "mpn: ..." against `tests/ref/orca_mpn.json` (ORCA 6.1.1, water RHF with and without
+  frozen core, OH UHF, def2-SVP): energies within 3e-8 Eh, dipole within 8e-7 a.u., natural occupations within 1e-8.
+  Internal: the spin-orbital integral setup and `triples_energy` of `cc.cpp` are shared through `cc_internal.hpp`.
+
+- Warning for a nearly singular overlap matrix (issue #18, no numerical change): when the smallest overlap eigenvalue kept by
+  `Options::linear_dependence` is below 1e-6, `Result::near_linear_dependence` is set (value in
+  `Result::smallest_overlap_eigenvalue`), one line is printed at `verbosity` >= 1 and, if the SCF then does not converge, a
+  second one; both advise `linear_dependence = 1e-5`. Test "hard: near_linear_dependence is set for the two-centre s-g basis,
+  not for water/def2-SVP".
+
+- Fixes from the review of #34, #35, #12 when merging them: `SCF::gradient` throws after `set_jk_builder` (it would
+  differentiate DUSK's exact integrals, not the host's J/K) and for VV10 and laplacian functionals (their terms are not
+  in `XC::gradient`); `dusk::cc` on an RHF reference with `triples_density` or `frozen_orbital_perturbation` runs the
+  spin-orbital equations (the closed-shell path ignored both: it returned the CCSD density and the unperturbed
+  energies). Tests "gradient: unsupported combinations throw", "cc: an RHF job with triples_density or
+  frozen_orbital_perturbation is not run on the closed-shell path" (replaces a case that compared a path with itself).
+  Needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative order, #35).
 - No behaviour change, measurements only (issue #20): TiO triplet from a core guess without ADIIS converges on a saddle
   point, `stability_check` goes on to pyscf's ground state; N2 at 2.2 A UHF has several stationary points, where
   `stability_check` ends depends on the path (list in `docs/conventions.md`). Tests "slow-solver: TiO triplet, core guess
   without ADIIS ...", "solver: N2 at 2.2 A, UHF with second order and stability_check ...", and the second `run()` in
   "solver: stability analysis follows a saddle point at most twice ...".
+- VV10 non-local correlation and laplacian-dependent meta-GGAs (issue #35, branch `issue-35-vv10`). Functionals that
+  threw "not supported" now run: new aliases `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`, and
+  every libxc name with a VV10 term or the density laplacian (`mgga_x_br89`, ...). VV10: energy and Fock contribution in
+  every iteration, b and C from libxc, on a second grid `Options::nl_grid_level` (new; 0 = two levels below `grid_level`).
+  Laplacian: AO second derivatives from `bite::ao_values` order 2. Still refused, now with the reason: Yukawa range
+  separation, functionals without energy or potential in libxc (`gga_x_lb`; such names were accepted before), two
+  VV10 components. Against pyscf 2.15.1: water totals of the five VV10 aliases within 2.3e-8 Eh (B97M-V 4e-9 against
+  pyscf's finest grid), Ar2 interaction energies within 1.1e-7 Eh; E_xc of BR89 2e-8 Eh from libxc on pyscf's grid.
+  Tests "dft: VV10 ...", "dft: laplacian ...", "dft: UKS equals RKS for VV10 and laplacian functionals", "slow-dft: VV10
+  ...", "slow-dft: laplacian ..."; references from `tools/gen_vv10_refs.py`. Not in the C API: `nl_grid_level` (default
+  used). Not verified against another program: SCF energies of SCAN-L and r2SCAN-L (pyscf refuses them).
+- `dusk::cc` on a restricted reference runs closed-shell spin-adapted equations (new option `CCOptions::spin_adapted`,
+  default true; false gives the spin-orbital equations as before). Same energies and density (within 3e-13 Eh and
+  9e-13 against the spin-orbital path), water def2-TZVP CCSD(T) + density 40 s -> 0.24 s and 3.4 GB -> 0.1 GB. The
+  unrestricted path is 8 times faster (CH3 def2-TZVP 78 s -> 9.5 s, 6.0 -> 1.5 GB) from leaner tensor kernels; MP2 on
+  a restricted reference needs about half the memory. Numbers and what is still slow: `docs/HANDOVER.md`,
+  "Correlated methods". Tests "cc: closed-shell equations reproduce the spin-orbital ones ..." (also "slow-cc: ..."),
+  "cc: einsum and the tape reproduce their first versions ...", "cc: the tensor kernels reproduce their first
+  versions ..." [issue #12, branch issue-12-cc-speed].
 
 ## 2026-11-29
 

@@ -84,6 +84,8 @@ Frequently used fields:
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 200 to 300 where level 5 has 150 |
+| `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
+| `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1, again if the run does not converge: raise it to 1e-5. Nothing else changes |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 
@@ -94,16 +96,59 @@ The full list with every value's effect: `include/dusk/options.hpp` and [convent
 ## 4. Density functionals
 
 `method` takes an alias (`lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `b3lyp`, `b3lyp5`, `pbe0`, `tpss`, `scan`,
-`r2scan`, `wb97x`) or libxc names, comma-separated for exchange and correlation:
+`r2scan`, `wb97x`, `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`) or libxc names,
+comma-separated for exchange and correlation:
 
 ```cpp
 opt.method = "pbe";
 opt.method = "gga_x_pbe,gga_c_pbe";        // the same
 opt.method = "hyb_gga_xc_b3lyp";
+opt.method = "wb97x-v";                    // = "hyb_gga_xc_wb97x_v", with VV10 non-local correlation
 ```
 
-LDA, GGA, meta-GGA, global and range-separated hybrids are supported. Not supported: double hybrids, VV10,
-laplacian-dependent meta-GGAs, elements beyond Z = 86 in DFT.
+LDA, GGA, meta-GGA (also those that need the laplacian of the density), global and range-separated hybrids and
+VV10 non-local correlation are supported. Refused with `std::invalid_argument` and the reason: unknown names,
+Yukawa range separation, functionals for which libxc has no energy or no potential, two VV10 components in one
+method, elements beyond Z = 86. Double hybrids are NOT detected: they would run without their MP2 part.
+
+### VV10 non-local correlation
+
+A functional whose libxc definition carries a VV10 term (`vv10` = rPW86 + PBE correlation + VV10, `lc-vv10`,
+`wb97x-v`, `wb97m-v`, `b97m-v`, or any libxc name with it) gets the VV10 energy and its Fock contribution in
+every SCF iteration (self-consistent, restricted and unrestricted). The parameters b and C are libxc's
+(`xc_nlc_coef`), e.g. 6.0 and 0.01 for wB97X-V. The VV10 energy is part of `components["xc"]`.
+
+The VV10 double integral runs on a second, coarser grid, because its cost grows with the square of the number
+of points while the integrand is smooth:
+
+| option | default | meaning |
+|---|---|---|
+| `nl_grid_level` | 0 | grid of the VV10 double integral: 0 = two levels below `grid_level` (at least 1), or 1..5 |
+
+Water, def2-SVP, VV10 energy of one density (0.04363 Eh) on the levels 1 to 4: 6 500, 16 700, 32 100 and 67 400
+points, errors 5e-7, 4e-9, 1e-9 Eh and the reference; 0.03, 0.2, 0.5 and 2.5 s per evaluation on two threads.
+The default (level 1 under `grid_level` 3) is therefore converged to better than 1e-6 Eh; level 5 has no pruning
+and is only meant for checks on small molecules (water: 640 000 points, minutes per evaluation).
+
+Checked against pyscf 2.15.1 (its grids (150, 974) for XC and (75, 302) for VV10, both unpruned; DUSK
+`grid_level` 5, `nl_grid_level` 3): water/def2-SVP total energies of the five aliases agree within 2.3e-8 Eh,
+except B97M-V with 1.3e-7, which is pyscf's XC grid (4e-9 against its (200, 1454) grid). Ar2 at 3.76 A, def2-TZVP,
+with VV10, wB97X-V and B97M-V: totals within 1.6e-7 Eh and interaction energies (-5.6e-4, -5.5e-4, -4.3e-4 Eh)
+within 1.1e-7 Eh; against pyscf's (200, 1454) grid 7e-8 and 3e-8 Eh. On the defaults (`grid_level` 3, VV10 on
+level 1) the water totals are within 4.2e-7 Eh and the Ar2 interaction energies within 2.5e-6 Eh of those
+references (moving VV10 from level 2 to 3 changes the Ar2 interaction energy by 1e-7 Eh, the XC grid from
+level 4 to 5 by 1e-6 Eh: the XC grid dominates). The numbers per grid level are in the tests "dft: VV10 ..."
+and "slow-dft: VV10 ...".
+
+### Functionals of the laplacian
+
+Meta-GGAs that need the laplacian of the density (`scan-l`, `r2scan-l`, `mgga_x_br89`, ...) use the second
+derivatives of the basis functions on the grid; nothing has to be set. They are more sensitive to the grid than
+the tau-based ones: E_xc of one water density moves by 3e-6 Eh (r2SCAN-L) and 9e-5 Eh (SCAN-L) between
+`grid_level` 4 and 5, against 5e-7 Eh for Becke-Roussel 89. pyscf does not run these functionals; E_xc of the
+HF density of water was compared with libxc called on pyscf's (150, 974) grid: BR89 2e-8 Eh, r2SCAN-L 3e-6 Eh,
+SCAN-L 1e-5 Eh (the last two limited by the grids of both programs). The second-order solver takes their
+response from a finite difference of the potential, as for every meta-GGA.
 
 ## 5. Density fitting
 
@@ -182,7 +227,7 @@ for (const auto& p : points) std::printf("%8.4f %18.10f\n", p.strength, p.result
 
 `examples/field_scan.cpp` is a complete program around this.
 
-## 8. Correlated methods (MP2, CCSD, CCSD(T))
+## 8. Correlated methods (MP2, MP3, MP4, CCSD, CCSD(T))
 
 On a converged Hartree-Fock result with exact integrals (not RI), RHF or UHF:
 
@@ -217,7 +262,8 @@ this is not the orbital-relaxed density, and its dipole is not the derivative of
 electric field (that derivative also contains the response of the Hartree-Fock orbitals). It is the derivative for a
 one-electron operator that is added after the SCF with the orbitals kept
 (`CCOptions::frozen_orbital_perturbation`, a symmetric AO matrix; this is how the tests check the density by finite
-differences). RHF and UHF, with or without frozen core; frozen-core orbitals keep occupation 1.
+differences). RHF and UHF, with or without frozen core (on an RHF reference it runs the spin-orbital equations,
+as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
 `triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
 products per occupied triple than the (T) energy alone, and the Lambda equations are those of the CCSD density with a
 constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
@@ -244,7 +290,8 @@ dipole of `D_relaxed`, not of `D` (water in def2-SVP: the unrelaxed CCSD dipole 
 CCSD(T) one by 1e-4). It contains the response of the Hartree-Fock orbitals (one Z-vector / CPHF solve as for the
 relaxed MP2 density), with a frozen core also the rotations between core and correlated occupied orbitals, and for
 CCSD(T) the rotations among occupied and among virtual orbitals, because the (T) energy is defined in canonical
-orbitals. RHF and UHF, with or without frozen core. Checked against central differences of the energy in a field
+orbitals. RHF and UHF, with or without frozen core (on an RHF reference it runs the spin-orbital equations, as
+`triples_density` does). Checked against central differences of the energy in a field
 (steps 4e-3 and 2e-3 a.u., Richardson): water RHF and OH UHF in def2-SVP agree to 2e-9 a.u. for CCSD and CCSD(T).
 `relaxed_density` without `density`, or together with `frozen_orbital_perturbation`, throws `std::invalid_argument`.
 For CCSD(T), two orbitals of one spin that are degenerate within 1e-6 Eh are only accepted when the (T) energy is
@@ -255,8 +302,37 @@ index) next to the ones `cc` already holds, plus a Z-vector solve. Time and memo
 separately (the water def2-SVP test, four energy and two relaxed-density runs, takes 8 s on 2 threads). For a degenerate open-shell state (OH is 2-Pi) only a field that keeps the state apart from
 its partner gives a derivative at all (along the bond).
 
-These are straightforward implementations that keep all MO integrals in memory: fine for small molecules
-(CCSD up to roughly 60 basis functions), not tuned for speed. Densities are AO spin densities, both spins stored.
+All MO integrals are kept in memory (nmo^4 numbers), so these are for small molecules. A restricted reference runs
+closed-shell coupled-cluster equations: CCSD(T) with the density takes 0.2 s for water and 6 s for CH3F in
+def2-TZVP (43 and 80 basis functions, 2 threads). An unrestricted reference runs spin-orbital equations and costs
+much more for the same size (CH3, 49 functions: 9.5 s, 1.5 GB). `CCOptions::spin_adapted = false` runs the
+spin-orbital equations on a restricted reference too; it exists as a cross-check. The closed-shell (T) uses
+`Options::threads`. Densities are AO spin densities, both spins stored.
+
+### MP3, MP4(SDQ), MP4
+
+```cpp
+#include <dusk/mpn.hpp>
+
+dusk::MPnResult r = dusk::mpn(scf, hf, {.method = dusk::MPnMethod::MP4, .frozen_core = 1});
+r.e2; r.e3; r.e4_sdq; r.e4_t; r.e_corr; r.e_total; r.D;   // MPnMethod::MP3, MP4SDQ, MP4; r.D the unrelaxed density
+```
+
+Same requirements as `mp2` and `cc` (converged HF, exact integrals, RHF or UHF). `e4_sdq` is the fourth-order singles,
+doubles and quadruples energy, `e4_t` the fourth-order triples (only for `MP4`); `e_corr = e2 + e3 + e4_sdq + e4_t`.
+`MPnOptions::density = false` gives the energies only.
+
+The density is the "unrelaxed" density of ORCA's AutoCI (`%autoci density unrelaxed end`), which is what NoSpherA2
+reads for these methods: its occupied-occupied and virtual-virtual blocks are the derivative of the MPn energy with
+respect to the Fock matrix with the orbitals held fixed (no orbital response, like the CC densities above); the
+occupied-virtual block is zero for MP3, and for MP4(SDQ) and MP4 holds two small fourth-order terms that ORCA adds
+(formulae at the top of `src/post/mpn.cpp`; they were identified by fitting ORCA's density, they are not a derivative
+of the energy). Frozen-core orbitals keep occupation 1. Against ORCA 6.1.1 (water RHF with and without frozen core,
+OH UHF, def2-SVP; test "mpn: ..."): energies within 3e-8 Eh, dipole within 8e-7 a.u., natural occupations within
+1e-8. The dipole is not the derivative of the MPn energy in a real electric field.
+
+Spin-orbital equations for RHF and UHF, all MO integrals in memory and, for MP4, the connected triples of all
+occupied triples (o^3 v^3 / 6 numbers in spin orbitals): small molecules only. No speed work yet.
 
 ### Atomic charges without an SCF (EEQ)
 
@@ -288,6 +364,34 @@ Axilrod-Teller-Muto three-body term (`s9`, set it to 0 for the two-body energy o
 yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
 the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
 licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
+
+### Polarisation energy of a pair of molecules (CE model)
+
+The polarisation term of the CrystalExplorer interaction-energy model, from the wavefunctions of the two
+separate molecules:
+
+```cpp
+#include <dusk/ce.hpp>
+
+dusk::SCF scf_a(mol_a, basis_a), scf_b(mol_b, basis_b);          // each monomer on its own, same frame
+dusk::Result ra = scf_a.run(), rb = scf_b.run();
+dusk::CEPolarisation p = dusk::ce_polarisation(mol_a, basis_a, ra.wfn.total_density(),
+                                               mol_b, basis_b, rb.wfn.total_density());
+p.energy;                 // Eh; p.energy_a, p.energy_b: the two halves; p.field_a, p.field_b: fields at the atoms
+
+auto F = dusk::molecular_field(mol_a, basis_a, ra.wfn.total_density(), {{0.0, 0.0, 5.0}});   // field at any point
+```
+
+`E_pol = -1/2 sum_i alpha_i |F(R_i)|^2` over the atoms of A in the electric field of B's nuclei and electrons,
+plus the same for B in the field of A (atomic units). The result is not multiplied by the model's fitted factor
+(`k_pol` = 0.740 for CE-B3LYP, 0.651 for CE-HF; Mackenzie et al., IUCrJ 4, 575 (2017)): do that yourself.
+The `alpha_i` are the model's polarisabilities of isolated atoms, and of the ion when a monomer is a single
+charged atom (Na+, Cl-, ...). The built-in table covers H, Li-F, Na-Ca, Br, Rb, Sr, I, Cs, Ba; `data/ce/README.md`
+gives the source of every value and says which ones still have to be compared with the original table
+(H). For other elements, or other values, pass one polarisability per atom as the last two arguments;
+without them an element that is missing throws `std::invalid_argument`. Any density works (HF, DFT, MP2, CC):
+pass the total AO density.
+
 ## 9. Output
 
 ```cpp
@@ -391,3 +495,63 @@ Errors are `std::runtime_error` with file and line: `water.toml:7: unknown key '
 parser is DUSK's own and covers what such files contain: comments, tables, bare, quoted and dotted keys, basic and
 literal strings, integers, floats, booleans, arrays. Multi-line strings, inline tables, arrays of tables, dates
 and hexadecimal numbers are reported as not supported.
+
+## 12. Nuclear gradients
+
+Analytic first derivatives of the SCF energy with respect to the atom positions:
+
+```cpp
+dusk::Options opt;
+opt.method = "pbe";
+opt.convergence = dusk::Convergence::tight();        // see the note on convergence below
+dusk::SCF scf(mol, dusk::load_basis(mol, "def2-svp"), opt);
+dusk::Result r = scf.run();
+
+dusk::Matrix g = scf.gradient(r);                    // natom x 3, dE/dR in hartree/bohr; force = -g
+g(0, 2);                                             // dE/dz of the first atom
+dusk::Matrix g0 = scf.gradient(r, /*grid_response=*/false);
+```
+
+`r` must be the result of the last `run()` of the same `SCF` object, with no option changed in between.
+
+| Covered | Not covered: `gradient` throws |
+|---|---|
+| RHF, UHF | ROHF / ROKS |
+| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | density fitting: any run that used an auxiliary basis (RI-J, RI-K) |
+| exact four-index integrals (`JKMethod::Direct`, `Stored`) | perturbations with a non-zero strength (fields, point charges, your own terms) |
+| effective core potentials | a basis whose linear dependencies were projected out (`nmo < nbf`) |
+| | VV10 functionals (`wb97x-v`, ...) and functionals of the density laplacian (`scan-l`, ...) |
+| | a run with `set_jk_builder` (the host's J/K are not differentiated) |
+| | a run that did not converge; second derivatives; gradients of MP2 and coupled cluster |
+
+An unsupported case throws (`std::invalid_argument`, `std::logic_error` when `run()` is missing or stale,
+`std::runtime_error` when the SCF did not converge); it never returns an approximate gradient. The C interface has
+no gradient function yet.
+
+**Convergence.** The formula assumes a stationary energy, so the error of the gradient is of the order of the
+orbital gradient the SCF leaves behind, not its square as for the energy. Use `Convergence::tight()` or tighter
+thresholds for geometry work and finite-difference comparisons.
+
+**DFT grid (`grid_response`).** With `grid_response = true` (the default) the quadrature is differentiated too:
+the Becke weights depend on the atom positions and every grid point moves with its atom. The result is then the
+exact derivative of the energy DUSK computes on that grid, on any grid level, and the gradient sums to zero over
+the atoms. With `false`, weights and points are held fixed (the default of pyscf, `grid_response = False`, and of
+most programs): cheaper, but the gradient carries a grid-dependent error and the forces do not sum to zero. The
+Lebedev spheres keep their orientation in space, so a DFT energy and gradient are invariant under rotation of the
+molecule only to the accuracy of the grid, with either setting.
+
+**Grid error of the gradient.** Measured on water/def2-SVP (distorted geometry of `tests/test_gradient.cpp`),
+largest component in hartree/bohr against pyscf 2.15.1 on an unpruned (400, 5810) grid per atom (converged to
+1e-9: its two `grid_response` settings agree to that), with the grid response on both sides:
+
+| `grid_level` | wB97X | TPSS |
+|---|---|---|
+| 3 | 1.2e-5 | 5.4e-6 |
+| 4 | 4.1e-6 | 9.3e-7 |
+| 5 | 3.0e-7 | 8.3e-8 |
+
+Level 5 is as large as pyscf's unpruned (200, 1454) grid, and there the two programs agree to 6e-10 hartree/bohr
+(energies to 3e-10 hartree) for both functionals and both `grid_response` settings, so what the table shows is the
+quadrature, not the formulas; pyscf on (200, 1454) is off its own (400, 5810) result by the same 3.0e-7 and 8.3e-8.
+PBE, B3LYP and LDA are an order of magnitude less sensitive (6e-8 or better at level 5 against pyscf on (150, 974)).
+There is no grid finer than level 5.

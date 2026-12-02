@@ -8,8 +8,8 @@ come from the integral library [BITE](https://github.com/RealUranar/BITE), funct
 
 ## Features
 
-- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA, global and range-separated hybrids (any libxc functional
-  without laplacian or VV10 terms).
+- **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA (with tau or the laplacian), global and range-separated
+  hybrids, VV10 non-local correlation (wB97X-V, wB97M-V, B97M-V, ...) from libxc's definitions.
 - **Coulomb and exchange**: integral-direct, from stored integrals, or density-fitted (RI-J, RI-K, with a given
   or an automatically generated auxiliary basis).
 - **Effective core potentials**: def2 ECPs for Rb-Rn.
@@ -113,4 +113,5 @@ at the end of [docs/conventions.md](docs/conventions.md).
 
 ## Licence
 
-Not decided yet. libxc, which the build downloads, is under the MPL 2.0.
+BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own: libxc, which the build
+downloads, is under the MPL 2.0; the D4 and EEQ parameter tables are Apache-2.0 (`data/d4/README.md`, `data/eeq/README.md`, each with its `LICENSE`).

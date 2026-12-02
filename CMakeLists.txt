@@ -148,6 +148,10 @@ add_executable(dusk_rijk bench/bench_rijk.cpp)
 target_include_directories(dusk_rijk PRIVATE src)
 target_link_libraries(dusk_rijk PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
 target_compile_definitions(dusk_rijk PRIVATE DUSK_JK_ORBITALS)
+add_executable(dusk_post bench/bench_post.cpp)
+target_include_directories(dusk_post PRIVATE src)
+target_link_libraries(dusk_post PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
+target_compile_definitions(dusk_post PRIVATE $<$<PLATFORM_ID:Windows>:NOMINMAX>)  # windows.h (bench/proc.hpp) before blas.hpp
 if(bite_OPENMP_RUNTIME AND EXISTS "${bite_OPENMP_RUNTIME}")
   add_custom_command(TARGET dusk_bench POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${bite_OPENMP_RUNTIME}" "$<TARGET_FILE_DIR:dusk_bench>")

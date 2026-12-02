@@ -12,31 +12,53 @@ namespace dusk::dft {
 
 struct Functional {
   std::vector<int> ids;  ///< libxc functional ids, summed with weight 1
-  int family = 0;        ///< 0 LDA, 1 GGA, 2 meta-GGA (tau, no laplacian)
+  int family = 0;        ///< 0 LDA, 1 GGA, 2 meta-GGA
+  bool laplacian = false;  ///< a meta-GGA component needs the laplacian of the density
   /// exact exchange: alpha K(1/r) + beta K(erfc(omega r)/r), libxc's xc_hyb_cam_coef convention
   double alpha = 0, beta = 0, omega = 0;
+  /// VV10 non-local correlation (libxc's xc_nlc_coef of the one component that carries it); b = 0: none
+  double vv10_b = 0, vv10_C = 0;
 };
 
-/// Alias (lda/svwn, svwn5, pbe, blyp, b3lyp, b3lyp5, pbe0, tpss, scan, r2scan, wb97x) or libxc names separated by
-/// commas. Throws std::invalid_argument for unknown names, laplacian-dependent, VV10 or Yukawa functionals.
+/// Alias (lda/svwn, svwn5, pbe, blyp, b3lyp, b3lyp5, pbe0, tpss, scan, r2scan, wb97x, vv10, lc-vv10, wb97x-v, wb97m-v,
+/// b97m-v, scan-l, r2scan-l) or libxc names separated by commas. Throws std::invalid_argument for unknown names,
+/// Yukawa range separation, functionals without an energy or potential, and two VV10 components.
 Functional parse_functional(const std::string& method);
+
+/// VV10 grid level used when none is given: two levels below the XC grid, at least 1.
+constexpr int nl_grid_default(int grid_level) { return grid_level > 2 ? grid_level - 2 : 1; }
 
 class XC {
  public:
   /// cache_mb: AO values and gradients on the grid are kept across evaluate/response calls when they need at most
   /// this many MB (0: recomputed in every call). Results do not depend on it, nor on the thread count.
+  /// nl_grid_level: grid of the VV10 double integral (only built for a VV10 functional), 1..5, or 0 for
+  /// nl_grid_default(grid_level).
   XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-     double cache_mb = 0, int radial_points = 0);
+     double cache_mb = 0, int radial_points = 0,
+     int nl_grid_level = 0);
   ~XC();
   const Functional& functional() const;
   const Grid& grid() const;
+  /// The VV10 grid; no points without VV10.
+  const Grid& nl_grid() const;
+  /// The VV10 part of the last evaluate()'s E_xc (0 without VV10).
+  double nl_energy() const;
 
   /// D: one ALPHA density (restricted, closed shell) or alpha and beta densities. Returns E_xc and sets
   /// Vxc[s] = dE_xc / dD_s (restricted: derivative with respect to the total density = the alpha Fock term).
   double evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc);
   /// dVxc[s] = first-order change of Vxc[s] (as evaluate returns it) at D for the symmetric change dD, same spin
   /// convention. LDA and GGA: libxc's second derivatives (fxc). Meta-GGA: central difference of evaluate along dD.
+  /// The VV10 part is a central difference of its potential along dD for every family.
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc);
+  /// dE_xc/dR at fixed density matrices (the Pulay term of the nuclear gradient): 3 * natom, [atom][xyz]. D as for
+  /// evaluate; `mol` is the molecule the grid was made for, the basis shells must carry their atom index. LDA needs
+  /// first, GGA and meta-GGA second AO derivatives on the grid (not cached).
+  /// grid_response true: the exact derivative of the quadrature - the Becke weights depend on the geometry and every
+  /// point moves with its atom (the sum over atoms then vanishes to rounding). false: weights and points held fixed
+  /// (pyscf's default, grid_response = False); the error and the sum over atoms go to zero with the grid.
+  std::vector<double> gradient(const Molecule& mol, const std::vector<Matrix>& D, bool grid_response);
   /// Integrated electron number of the last evaluate().
   double electrons() const;
   /// Size of the AO cache (filled during the first call), 0 when it is off.

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "post/cc_internal.hpp"
 #include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
@@ -25,6 +26,7 @@
 namespace dusk {
 namespace {
 
+using ccdetail::Diis;
 using tn::Tape;
 using tn::Tensor;
 using Vec = std::vector<double>;
@@ -55,13 +57,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int Fmi = ad({{c.foo, 1}, {ei("ie,me->mi", t1, c.fov), 0.5}, {ei("ne,mnie->mi", t1, c.ooov), 1},
                       {ei("inef,mnef->mi", taut, c.oovv), 0.5}});
   const int Fme = ad({{c.fov, 1}, {ei("nf,mnef->me", t1, c.oovv), 1}});
+  const bool ref = tn::reference_kernels;
   const int Wmnij = [&] {
     const int X = ei("je,mnie->mnij", t1, c.ooov);
-    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), 0.25}});
+    return ad({{c.oooo, 1}, {X, 1}, {pm("mnij->mnji", X), -1}, {ei("ijef,mnef->mnij", tau, c.oovv), ref ? 0.25 : 0.5}});
   }();
-  const int Wabef = [&] {
-    const int Y = ei("mb,amef->abef", t1, c.vovv);
-    return ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+  // 1/2 sum_ef tau_ijef W_abef. First version (ref): W_abef as a v^4 intermediate. Now its parts meet tau one by one:
+  // <ab||ef> in one o^2 v^4 dgemm, the t1 part through sum_ef tau_ijef <am||ef> (o^3 v^3), and the tau part is the
+  // same number as the tau part of W_mnij, which therefore counts twice above. Nothing of size v^4 is built or
+  // differentiated.
+  const int ladder = [&] {
+    if (ref) {
+      const int Y = ei("mb,amef->abef", t1, c.vovv);
+      const int Wabef = ad({{c.vvvv, 1}, {Y, -1}, {pm("abef->baef", Y), 1}, {ei("mnab,mnef->abef", tau, c.oovv), 0.25}});
+      return ei("ijef,abef->ijab", tau, Wabef, 0.5);
+    }
+    const int N = ei("mb,amij->ijab", t1, ei("ijef,amef->amij", tau, c.vovv));
+    return ad({{ei("ijef,abef->ijab", tau, c.vvvv), 0.5}, {N, -0.5}, {pm("ijab->ijba", N), 0.5}});
   }();
   const int Wmbej = [&] {
     const int Z = ad({{ei("jf,nb->jnfb", t1, t1), 1}, {t2, 0.5}});
@@ -83,7 +95,7 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int B2 = ad({{B1, 1}, {pm("ijab->ijba", B1), -1}});
   const int C0 = ei("ie,abej->ijab", t1, c.vvvo), D0 = ei("ma,mbij->ijab", t1, c.ovoo);
   r.Om2 = ad({{c.oovv, 1}, {A1, 1}, {pm("ijab->ijba", A1), -1}, {A2, -1}, {pm("ijab->jiab", A2), 1},
-              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ei("ijef,abef->ijab", tau, Wabef), 0.5}, {B2, 1},
+              {ei("mnab,mnij->ijab", tau, Wmnij), 0.5}, {ladder, 1}, {B2, 1},
               {C0, 1}, {pm("ijab->jiab", C0), -1}, {D0, -1}, {pm("ijab->ijba", D0), 1}});
 
   r.E = ad({{ei("ia,ia->", c.fov, t1), 1}, {ei("ijab,ijab->", c.oovv, t2), 0.25},
@@ -97,63 +109,6 @@ double max_abs(const Tensor& t) {
   return m;
 }
 
-// Pulay DIIS on flat vectors; the error vector is the Jacobi step.
-struct Diis {
-  std::vector<Vec> x, e;
-  Vec next(const Vec& xn, const Vec& en) {
-    x.push_back(xn);
-    e.push_back(en);
-    if (x.size() > 8) x.erase(x.begin()), e.erase(e.begin());
-    while (x.size() >= 2) {
-      const std::size_t n = x.size();
-      std::vector<Vec> B(n + 1, Vec(n + 2, 0.0));  // augmented system [B | rhs]
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-          double s = 0;
-          for (std::size_t k = 0; k < e[i].size(); ++k) s += e[i][k] * e[j][k];
-          B[i][j] = B[j][i] = s;
-        }
-      const double scale = std::max(B[n - 1][n - 1], 1e-300);
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) B[i][j] /= scale;
-      for (std::size_t i = 0; i < n; ++i) B[i][n] = B[n][i] = -1.0;
-      B[n][n + 1] = -1.0;
-      bool ok = true;  // Gaussian elimination with partial pivoting; a tiny pivot means dependent error vectors
-      for (std::size_t col = 0; col <= n && ok; ++col) {
-        std::size_t piv = col;
-        for (std::size_t r = col + 1; r <= n; ++r)
-          if (std::abs(B[r][col]) > std::abs(B[piv][col])) piv = r;
-        if (std::abs(B[piv][col]) < 1e-10) ok = false;
-        else {
-          std::swap(B[col], B[piv]);
-          for (std::size_t r = col + 1; r <= n; ++r) {
-            const double f = B[r][col] / B[col][col];
-            for (std::size_t k = col; k <= n + 1; ++k) B[r][k] -= f * B[col][k];
-          }
-        }
-      }
-      if (ok) {
-        Vec c(n + 1);
-        for (std::size_t r = n + 1; r-- > 0;) {
-          double s = B[r][n + 1];
-          for (std::size_t k = r + 1; k <= n; ++k) s -= B[r][k] * c[k];
-          c[r] = s / B[r][r];
-        }
-        double sum = 0;
-        for (std::size_t i = 0; i < n; ++i) sum += c[i];
-        if (std::isfinite(sum) && std::abs(sum - 1.0) < 1e-8) {
-          Vec out(xn.size(), 0.0);
-          for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * x[i][k];
-          return out;
-        }
-      }
-      x.erase(x.begin()), e.erase(e.begin());  // drop the oldest vector and try again
-    }
-    return xn;
-  }
-};
-
 Vec flat(const Tensor& a, const Tensor& b) {
   Vec v(a.d);
   v.insert(v.end(), b.d.begin(), b.d.end());
@@ -164,15 +119,9 @@ void unflat(const Vec& v, Tensor& a, Tensor& b) {
   std::copy(v.begin() + a.d.size(), v.end(), b.d.begin());
 }
 
-// Derivatives of the (T) energy: with respect to the amplitudes (every element taken as independent, as the tape
-// does), to f_ia and to the diagonal Fock elements of the denominator.
-struct TriplesGrad {
-  Tensor t1, t2, fov;
-  Vec eo, ev;
-  // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks
-  bool ints = false;
-  Tensor gvovv, govoo, goovv;
-};
+}  // namespace
+
+namespace ccdetail {
 
 // (T): E = 1/36 sum t_c D (t_c + t_d) over all ijkabc = 1/6 sum over i<j<k and all abc = 1/6 sum C (C + V) / d with
 //   C = D t_c = P(i/jk) P(a/bc) [ sum_e t_jk^ae <ei||bc> - sum_m t_im^bc <ma||jk> ],
@@ -182,7 +131,7 @@ struct TriplesGrad {
 //   dE = 1/4 sum X_ijkabc [ sum_e dt_jk^ae <ei||bc> - sum_m dt_im^bc <ma||jk> ] + 1/4 sum Y_ijkabc [ dt_i^a <jk||bc> + df_ia t_jk^bc ]
 // and dE/de_i = -1/6 sum over the triples with i of sum_abc C (C + V)/d^2, dE/de_a = +1/2 sum_{i<j<k} sum_bc of the same.
 double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, const Tensor& goovv,
-                      const Tensor& fov, const Vec& eo, const Vec& ev, TriplesGrad* grad = nullptr) {
+                      const Tensor& fov, const Vec& eo, const Vec& ev, TriplesGrad* grad, std::vector<Vec>* t3) {
   const std::size_t o = eo.size(), v = ev.size(), vv = v * v;
   std::vector<Matrix> Vi(o), Ti(o), Y(o * o);
   for (std::size_t i = 0; i < o; ++i) {
@@ -234,6 +183,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
               h[a * vv + bc] = t1.d[x * v + a] * goovv.d[(y * o + z) * vv + bc] + fov.d[x * v + a] * t2.d[(y * o + z) * vv + bc];
           pabc(h, disc, w);
         }
+        if (t3) t3->emplace_back(v * v * v);
         double q = 0;  // sum_abc C (C + V) / d^2
         for (std::size_t a = 0; a < v; ++a) {
           double qa = 0;
@@ -242,6 +192,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
               const std::size_t n = (a * v + b) * v + c;
               const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[b] - ev[c];
               e += conn[n] * (conn[n] + disc[n]) / d;
+              if (t3) t3->back()[n] = conn[n] / d;
               if (grad) {
                 qa += conn[n] * (conn[n] + disc[n]) / (d * d);
                 Xm.a[n] = (2 * conn[n] + disc[n]) / d;
@@ -288,6 +239,61 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   return e / 6.0;
 }
 
+SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* who, MOIntegrals* keep_mo) {
+  if (scf.options().method != "hf") throw std::invalid_argument(std::string(who) + ": the reference must be Hartree-Fock");
+  if (scf.options().jk == JKMethod::RI) throw std::invalid_argument(std::string(who) + ": the reference must use exact integrals, not RI");
+  if (w.restricted_open) throw std::invalid_argument(std::string(who) + ": restricted open-shell references are not supported");
+  if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument(std::string(who) + ": bad number of frozen core orbitals");
+  const int n = static_cast<int>(w.nmo);
+  const int nocc[2] = {w.nalpha, w.nbeta};
+  SOIntegrals r;
+  auto& so = r.so;
+  for (int s = 0; s < 2; ++s)
+    for (int i = nfc; i < nocc[s]; ++i) so.push_back({s, i});
+  const std::size_t no = r.no = so.size();
+  for (int s = 0; s < 2; ++s)
+    for (int a = nocc[s]; a < n; ++a) so.push_back({s, a});
+  const std::size_t nso = so.size(), nv = r.nv = nso - no;
+  if (no == 0 || nv == 0) throw std::invalid_argument(std::string(who) + ": no correlated electrons or no virtual orbitals");
+
+  // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
+  MOIntegrals mo = mo_integrals(scf.basis(), w);
+  Vec G(nso * nso * nso * nso);
+  for (std::size_t p = 0; p < nso; ++p)
+    for (std::size_t q = 0; q < nso; ++q)
+      for (std::size_t r_ = 0; r_ < nso; ++r_)
+        for (std::size_t s = 0; s < nso; ++s) {
+          double x = 0;
+          if (so[p].spin == so[r_].spin && so[q].spin == so[s].spin)
+            x += mo(so[p].spin, so[q].spin, so[p].mo, so[r_].mo, so[q].mo, so[s].mo);
+          if (so[p].spin == so[s].spin && so[q].spin == so[r_].spin)
+            x -= mo(so[p].spin, so[q].spin, so[p].mo, so[s].mo, so[q].mo, so[r_].mo);
+          G[((p * nso + q) * nso + r_) * nso + s] = x;
+        }
+  auto block = [&](const char* types) {
+    std::size_t off[4], dim[4];
+    for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? 0 : no, dim[k] = types[k] == 'o' ? no : nv;
+    Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
+    std::size_t idx = 0;
+    for (std::size_t p = 0; p < dim[0]; ++p)
+      for (std::size_t q = 0; q < dim[1]; ++q)
+        for (std::size_t r_ = 0; r_ < dim[2]; ++r_)
+          for (std::size_t s = 0; s < dim[3]; ++s)
+            t.d[idx++] = G[(((off[0] + p) * nso + off[1] + q) * nso + off[2] + r_) * nso + off[3] + s];
+    return t;
+  };
+  r.oovv = block("oovv"), r.ooov = block("ooov"), r.ovvv = block("ovvv"), r.vovv = block("vovv"), r.vvvv = block("vvvv");
+  r.ovvo = block("ovvo"), r.oovo = block("oovo"), r.ovov = block("ovov"), r.vvvo = block("vvvo"), r.ovoo = block("ovoo");
+  r.oooo = block("oooo");
+  if (keep_mo) *keep_mo = std::move(mo);
+  return r;
+}
+
+}  // namespace ccdetail
+
+namespace {
+using ccdetail::TriplesGrad;
+using ccdetail::triples_energy;
 }  // namespace
 
 CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
@@ -318,52 +324,22 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     }
   }
 
+  // the closed-shell path has no (T) density, no frozen-orbital perturbation and no relaxed density: such RHF jobs
+  // take the spin orbitals
+  if (!w.unrestricted && opt.spin_adapted && !opt.triples_density && !opt.frozen_orbital_perturbation && !opt.relaxed_density)
+    return cc_closed_shell(scf, hf, opt);
   // spin orbitals: occupied first, then virtual; each is (spin, MO index)
+  MOIntegrals mo;  // kept for the relaxed density only
+  ccdetail::SOIntegrals ints = ccdetail::so_integrals(scf, w, nfc, "cc", opt.relaxed_density ? &mo : nullptr);
   const int nocc[2] = {w.nalpha, w.nbeta};
-  struct SO {
-    int spin, mo;
-  };
-  std::vector<SO> so;
-  for (int s = 0; s < 2; ++s)
-    for (int i = nfc; i < nocc[s]; ++i) so.push_back({s, i});
-  const std::size_t no = so.size();
-  for (int s = 0; s < 2; ++s)
-    for (int a = nocc[s]; a < n; ++a) so.push_back({s, a});
-  const std::size_t nso = so.size(), nv = nso - no;
-  if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
+  const auto& so = ints.so;
+  const std::size_t no = ints.no, nv = ints.nv, nso = no + nv;
   auto eps = [&](std::size_t p) { return w.eps[w.unrestricted ? so[p].spin : 0][so[p].mo]; };
   // Fock matrix over the active spin orbitals: orbital energies, plus V if there is one
   auto fock = [&](std::size_t p, std::size_t q) {
     double f = p == q ? eps(p) : 0.0;
     if (!vmo[0].a.empty() && so[p].spin == so[q].spin) f += vmo[so[p].spin](so[p].mo, so[q].mo);
     return f;
-  };
-
-  // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
-  const MOIntegrals mo = mo_integrals(scf.basis(), w);
-  Vec G(nso * nso * nso * nso);
-  for (std::size_t p = 0; p < nso; ++p)
-    for (std::size_t q = 0; q < nso; ++q)
-      for (std::size_t r = 0; r < nso; ++r)
-        for (std::size_t s = 0; s < nso; ++s) {
-          double x = 0;
-          if (so[p].spin == so[r].spin && so[q].spin == so[s].spin)
-            x += mo(so[p].spin, so[q].spin, so[p].mo, so[r].mo, so[q].mo, so[s].mo);
-          if (so[p].spin == so[s].spin && so[q].spin == so[r].spin)
-            x -= mo(so[p].spin, so[q].spin, so[p].mo, so[s].mo, so[q].mo, so[r].mo);
-          G[((p * nso + q) * nso + r) * nso + s] = x;
-        }
-  auto block = [&](const char* types) {
-    std::size_t off[4], dim[4];
-    for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? 0 : no, dim[k] = types[k] == 'o' ? no : nv;
-    Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
-    std::size_t idx = 0;
-    for (std::size_t p = 0; p < dim[0]; ++p)
-      for (std::size_t q = 0; q < dim[1]; ++q)
-        for (std::size_t r = 0; r < dim[2]; ++r)
-          for (std::size_t s = 0; s < dim[3]; ++s)
-            t.d[idx++] = G[(((off[0] + p) * nso + off[1] + q) * nso + off[2] + r) * nso + off[3] + s];
-    return t;
   };
 
   Tape T;
@@ -381,11 +357,10 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     c.f1 = T.leaf(fov);  // f_ai = f_ia
     c.fov = T.leaf(std::move(fov));
   }
-  c.oovv = T.leaf(block("oovv"), false), c.ooov = T.leaf(block("ooov"), false), c.ovvv = T.leaf(block("ovvv"), false);
-  c.vovv = T.leaf(block("vovv"), false), c.vvvv = T.leaf(block("vvvv"), false), c.ovvo = T.leaf(block("ovvo"), false);
-  c.oovo = T.leaf(block("oovo"), false), c.ovov = T.leaf(block("ovov"), false), c.vvvo = T.leaf(block("vvvo"), false);
-  c.ovoo = T.leaf(block("ovoo"), false), c.oooo = T.leaf(block("oooo"), false);
-  G = Vec();
+  c.oovv = T.leaf(std::move(ints.oovv), false), c.ooov = T.leaf(std::move(ints.ooov), false), c.ovvv = T.leaf(std::move(ints.ovvv), false);
+  c.vovv = T.leaf(std::move(ints.vovv), false), c.vvvv = T.leaf(std::move(ints.vvvv), false), c.ovvo = T.leaf(std::move(ints.ovvo), false);
+  c.oovo = T.leaf(std::move(ints.oovo), false), c.ovov = T.leaf(std::move(ints.ovov), false), c.vvvo = T.leaf(std::move(ints.vvvo), false);
+  c.ovoo = T.leaf(std::move(ints.ovoo), false), c.oooo = T.leaf(std::move(ints.oooo), false);
   const std::size_t base = T.v.size();
 
   Vec D1(no * nv), D2(no * no * nv * nv);
@@ -522,7 +497,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     T.backward(L);
     ccrelax::Input in;
     in.w = &w, in.mo = &mo, in.nfc = nfc, in.no = no, in.gam = &gam;
-    for (const SO& p : so) in.spin.push_back(p.spin), in.orb.push_back(p.mo);
+    for (const auto& p : so) in.spin.push_back(p.spin), in.orb.push_back(p.mo);
     for (const auto& [types, var] : blocks) in.gamma2.push_back({types, &T.g[var]});
     if (opt.triples_density) {
       in.gamma2.push_back({"vovv", &tg.gvovv}), in.gamma2.push_back({"ovoo", &tg.govoo}), in.gamma2.push_back({"oovv", &tg.goovv});

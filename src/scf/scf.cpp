@@ -17,6 +17,8 @@
 #include "guess/small_basis.hpp"
 #include "scf/diis.hpp"
 #include "scf/fock.hpp"
+#include "scf/gradient.hpp"
+#include "integrals/jk_builders.hpp"
 #include "scf/rohf.hpp"
 #include "scf/soscf.hpp"
 #include "scf/timers.hpp"
@@ -28,6 +30,7 @@ namespace {
 // SecondOrder::Auto hands over to TRAH when DIIS has not halved the commutator in kPatience iterations, or when the
 // energy is lost: kLostRise above the lowest energy of the run (NoSpherA2's rescue_rise_), or kQuadraticRise above
 // it once the commutator has been below kQuadraticRegion, where a converging DIIS no longer climbs.
+constexpr double kNearDependence = 1e-6;  // smallest kept overlap eigenvalue below which near_linear_dependence is set
 constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
@@ -146,13 +149,13 @@ struct SCF::Impl {
   std::vector<bite::EcpCenter> ecp;
   // Kept across run(): the J/K builders and XC grid (in the FockModel), rebuilt when the options they were made for
   // change; S and H, recomputed when the integral threshold changes. set_aux_basis and set_ecp drop the model.
-  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int, int, bool, bool>;
+  using ModelKey = std::tuple<std::string, Reference, JKMethod, double, double, std::string, int, int, int, bool, bool, int>;
   std::unique_ptr<FockModel> fock;
   ModelKey fock_key;
   double h_threshold = 0;
   ModelKey model_key() const {
     return {opt.method, opt.reference, opt.jk, opt.integral_threshold, opt.memory_mb, opt.eri_file, opt.grid_level, opt.grid_radial_points,
-            opt.threads, opt.ri_single_precision, opt.hessian_df};
+            opt.threads, opt.ri_single_precision, opt.hessian_df, opt.nl_grid_level};
   }
 
   Impl(Molecule m, bite::Basis b, Options o) : mol(std::move(m)), basis(std::move(b)), opt(std::move(o)) { init(); }
@@ -224,7 +227,12 @@ Result SCF::Impl::run() {
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
   const int ns = uhf ? 2 : 1, nocc[2] = {nalpha, nbeta};
   const std::size_t n = basis.nbf();
-  const Matrix X = la::orthogonalizer(S, opt.linear_dependence);
+  double s_kept = 0;
+  const Matrix X = la::orthogonalizer(S, opt.linear_dependence, &s_kept);
+  // see Result::near_linear_dependence: a warning only, nothing is changed
+  const bool near_dep = s_kept < kNearDependence;
+  if (near_dep && opt.verbosity >= 1)
+    std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): the SCF may not converge, try Options::linear_dependence = 1e-5\n", s_kept);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
@@ -369,6 +377,7 @@ Result SCF::Impl::run() {
   int patience_it = 1;
   std::vector<Matrix> Dprev, dDprev, bestC, bestD;
   Result r;
+  r.smallest_overlap_eigenvalue = s_kept, r.near_linear_dependence = near_dep;
   int it = 1;
   bool d_from_c = true;  // D[s] = occupied_density(C[s]) (false after a damped step)
   // NoSpherA2's ladder DIIS < SOSCF < TRAH and its safeguards. cold: no orbitals to start from (rescues allowed);
@@ -850,6 +859,8 @@ Result SCF::Impl::run() {
     note(opt.damping_eases != def.damping_eases, "damping_eases"), note(opt.rescues != def.rescues, "rescues");
     if (!names.empty()) std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
   }
+  if (opt.verbosity >= 1 && !r.converged && near_dep)
+    std::printf("     not converged with a nearly singular overlap matrix: try Options::linear_dependence = 1e-5\n");
   if (opt.verbosity >= 1 && !r.converged) {
     const struct { const char* what; double target, current; } rows[] = {
         {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},
@@ -944,6 +955,34 @@ Result SCF::run() {
   Result r = impl_->run();
   last_timers() = impl_->timers;  // copy for scf_last_timers(); the public header stays unchanged
   return r;
+}
+Matrix SCF::gradient(const Result& r, bool grid_response) {
+  Impl& I = *impl_;
+  const auto unsupported = [](const std::string& what) { throw std::invalid_argument("SCF::gradient: " + what); };
+  if (!I.fock || I.fock_key != I.model_key() || I.opt.integral_threshold != I.h_threshold)
+    throw std::logic_error("SCF::gradient: call run() first, and do not change the method, integral or grid options after it");
+  const Wavefunction& wf = r.wfn;
+  const std::size_t n = I.basis.nbf();
+  const int ns = wf.unrestricted ? 2 : 1;
+  if (wf.nbf != n || wf.nalpha != I.nalpha || wf.nbeta != I.nbeta || wf.unrestricted != (I.opt.reference != Reference::Restricted))
+    unsupported("the Result does not belong to this SCF object");
+  for (int s = 0; s < ns; ++s)
+    if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
+  if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented");
+  // the gradient differentiates DUSK's exact integrals, not what the host's builder computed
+  if (I.jk_hook) unsupported("a run with set_jk_builder has no gradient (the host's J/K are not differentiated)");
+  if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
+  if (wf.nmo != n)
+    unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");
+  for (const Term& t : I.terms)
+    if (t.strength != 0) unsupported("perturbations (fields, point charges, constraints) are not differentiated; set their strength to 0");
+  const double omega = I.fock->exchange_short() != 0 ? -I.fock->exchange_omega() : 0.0;
+  if (resolve_jk_method(I.basis, bool(I.aux), I.opt) == JKMethod::RI ||
+      (omega != 0 && resolve_jk_method(I.basis, bool(I.aux), I.opt, omega) == JKMethod::RI))
+    unsupported("density-fitted (RI) J/K gradients are not implemented; run without an auxiliary basis (JKMethod::Direct or Stored)");
+  const TimerScope scope(I.timers);
+  Timer tm("gradient");
+  return scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);
 }
 const TimerTable& scf_last_timers() { return last_timers(); }
 const Molecule& SCF::molecule() const { return impl_->mol; }

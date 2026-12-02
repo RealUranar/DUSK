@@ -4,6 +4,52 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
+
+`main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,
+2.49 h, DUSK 530aece, BITE 78931c4 = head of BITE `codex/open-issues`; 23 threads unless stated). Cases are
+shuffled each round and repeated until n >= 5 and the 95 % half-width is <= 2 % of the mean; 76/79 converged.
+Results are now the headline section of `docs/performance.md`; reproduce via `bench/README.md`; raw data, loop and job
+script in `bench/results/2026-12-01_cluster_bite-78931c4/`. Cluster trees: `~/source/dusk-linux/bite-78931c4`,
+`bite-install-78931c4`, `dusk-bench-530aece`; run dir `/work/akkleemiss/lukas/agent-work/dusk/2026-12-01_bench/`.
+Open from it, not investigated (Lukas: issues only): #37 r2SCAN RI on alanine def2-TZVP 37.4 s vs 1.4 s PBE;
+#38 `bench_post` RHF alanine def2-SVP fails "SCF not converged" (UHF CCSD(T) timeout at 1500 s noted there).
+Not covered by the run: RI-J with exact K and analytic gradients (no bench entry).
+
+IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
+`/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
+`results/DONE` exists). 25 cases DUSK and ORCA, 20 occ (its RI wB97X gives HF-like energies: not run). All RI-JK,
+23 threads. Pilot alanine SVP PBE: occ -1.7e-6, ORCA -6.6e-5 Eh from DUSK (ORCA's XC; HF agrees to 1e-9; grid-
+independent). ORCA uses `B3LYP/G`; its peak RSS is one MPI rank. When done: add a comparison section to
+`docs/performance.md` with n, mean and 95 % CI per program, whole-process and SCF-only times.
+
+## Before that (2026-12-01 night): issue walk-through with Lukas done
+
+`main` = `origin/main` (pushed). Tonight: #35, #34, #12 merged with the review fixes; #7 merged (B-F polarisabilities
+read in Das and Thakkar 1998 via Zotero); #18 warning on a nearly singular overlap (option b); #17 tolerance (option
+c: 4 waters at level 5 asserted at 1e-7 Eh/atom, 150 atoms reported only) and Molden [Pseudo] checked; BSD-2
+`LICENSE`; ORCA AutoCI MP3/MP4(SDQ)/MP4 references for #4 (`tests/ref/orca_mpn.json`, `tools/gen_orca_mpn_refs.py`,
+no DUSK code uses them yet). Full suite 20/20 on Windows, Linux and macOS at bbdc409 against BITE `codex/open-issues`
+f49f70d (GitHub's branch has moved on: 9711118 at 2026-12-01 night). Closed: #35, #7, #14, #17, #18, #24, #26.
+
+Lukas's decisions per open issue (2026-12-01):
+- #3 (T) density: work is under way elsewhere, expected in the next zip. Do not start it here.
+- #4 MPn: DONE 2026-12-01, `dusk::mpn` (`include/dusk/mpn.hpp`), see "Correlated methods". NoSpherA2 can now accept `mp3`,
+  `mp4(sdq)`, `mp4` (not passed on yet).
+- #10 CIM-CCSD: keep open, last of the NoSpherA2 list.
+- #12 CC speed: wait for BITE `mo_eri` on BITE `main` before the MO-integral work.
+- #22 CI: later; BITE is public, no deploy key needed. #36 (new): BITE as a git submodule; also holds the
+  Windows/macOS install and shared-build check moved from #24.
+- #25 Accelerate threads, #28-#30 speed, #31 XCW jitter, #32 benchmarks: keep open, no work now ("correctness first").
+- #34 gradients: open for RI/ROHF gradients, the C entry and the run stamp on `Result`.
+
+Builds: Windows `build\local-release` is configured against `extern\bite-f49f70d` (`DUSK_BITE_PREFIX`, `bite_DIR`);
+`extern\bite` is still the old install. Cluster: `~/source/dusk-linux/bite-install-f49f70d`, DUSK trees
+`dusk-main-bbdc409`, `dusk-i17`, `dusk-i18`; Mac: `~/agent-work/dusk/bite-install-f49f70d`, `dusk-bbdc409`.
+For NoSpherA2 (not passed on yet): NoSpherA2 10_26 rejects a Molden `[Pseudo]` block right after `[Atoms]`.
+Cleanup when convenient: worktrees `D:\Claude_SCF_wt\i17`, `i18`; local branches `integration-2026-12-01*`,
+`integration-issue-7`, `issue-17-followup`, `issue-18-lindep-warning`; refs `refs/bundle*`.
+
 State of the branches on 2026-11-30:
 
 - `main` is the only branch of this project, locally and on GitHub (pushed 2026-11-30 on Lukas's word; before
@@ -114,12 +160,21 @@ listed there. Branch sides are less complete (`scf.cpp` 667 of 734, `trah.cpp` 3
 Basic versions for NoSpherA2 (list and order: `docs/TODO.md`, first section): everything in memory, plain loops
 or one gemm, small molecules only; RHF and UHF references with exact integrals (DFT, RI and ROHF are refused).
 - `dusk::mp2` (`include/dusk/mp2.hpp`): energy, unrelaxed and relaxed (Z-vector) density, frozen core.
-- `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. One spin-orbital code path; the
-  Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
+- `dusk::mpn` (`include/dusk/mpn.hpp`, `src/post/mpn.cpp`, issue #4): MP3, MP4(SDQ), MP4 energies and ORCA AutoCI's
+  unrelaxed density, spin orbitals, RHF/UHF, frozen core. How ORCA's density was pinned down (prototype scripts in
+  `/home/lukas/agent-work/dusk/2026-12-01_mpn/proto` on the cluster, ORCA runs in `../gen/orca_mpn_runs`): oo/vv blocks =
+  dE_MPn/df at fixed orbitals (MP3: ov block zero, natural occupations 8e-9); MP4(SDQ)/MP4 add an ov block, fitted
+  against ORCA's MO-basis density after mapping its AO order to pyscf's (residual 6e-11): 1/2 sum_me u_imae s_me and, for
+  MP4, 1/8 sum u_ijab t3_ijkabc (u, s second-order doubles and singles). Only water and OH checked; a molecule where
+  these terms are larger would test them harder. Test "mpn: ..." (`tests/test_mpn.cpp`).
+- `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. Restricted reference: closed-shell
+  spin-adapted equations (`src/post/cc_rhf.cpp`); unrestricted: spin-orbital equations (`src/post/cc.cpp`). In both
+  the Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #3, 2026-12-01): dE_(T)/dt as a constant source in
   the Lambda equations, dE_(T)/df (denominator diagonal, f_ia) added to the density; both typed by hand in
   `triples_energy` (`src/post/cc.cpp`), not on the tape. Definition of pyscf's `make_rdm1` (no off-diagonal
-  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core.
+  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core (an RHF job with `triples_density` or
+  `frozen_orbital_perturbation` runs the spin-orbital path: the closed-shell one has neither).
   Against pyscf 2.15.1 (`tests/ref/cc_t_density.inc`; water def2-SVP/SVPD, OH, CH3): energies within 8e-12 Eh, MO
   density elements 6e-11, natural occupations 2e-11, dipole 2.3e-10 a.u. Against central differences of the CCSD(T)
   energy for an operator added after the SCF at fixed orbitals (`CCOptions::frozen_orbital_perturbation`): 3e-9
@@ -139,6 +194,31 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   (T) energy (refused), the C interface and the input readers (no key), any speed or memory work (two more dense
   (2 nmo)^4 arrays). Tests "cc: relaxed-density ..." and "slow-cc: relaxed-density ...". Linux only (WSL, MKL).
 - `src/post/mo_integrals.*`: AO to MO transformation of BITE's `coulomb_4c`, all nmo^4 in memory.
+- Speed (issue #12, 2026-12-01; WSL, 2 threads at low priority, median of 5 alternating runs, min-max in brackets;
+  CCSD + (T) + Lambda + density, no frozen core; program `bench/bench_post.cpp` = `dusk_post`):
+  | case | before | now | peak memory |
+  |---|---|---|---|
+  | water def2-TZVP (43 functions), RHF | 40.0 s (39.8-40.5) | 0.24 s (0.23-0.25) | 3369 -> 93 MB |
+  | the same with `spin_adapted = false` | 40.0 s | 6.0 s (5.8-6.1) | 3369 -> 874 MB |
+  | CH3 def2-TZVP (49 functions), UHF | 78.4 s (77.7-79.1) | 9.5 s (9.4-9.6) | 6041 -> 1505 MB |
+  | ethane def2-TZVP (98 functions), RHF, MP2 + relaxed density | 3.84 s (3.73-3.88) | 2.72 s (2.66-2.76) | 3026 -> 1619 MB |
+  Before the change 70 % of the coupled-cluster time was copying (tensor permutations 42 %, sums of gradients and
+  intermediates 28 %), 21 % dgemm, 1 to 2 % (T). What was done: (1) closed-shell equations for RHF; (2) `tn::einsum`
+  hands operands to dgemm without a copy where their index order allows (transposition flags, either operand order),
+  threaded permutations and sums; (3) the spin-orbital particle-particle ladder no longer builds the v^4 intermediate
+  W_abef (UHF: kernels alone 78.4 -> 40.1 s, with the ladder 9.5 s); (4) a restricted reference stores one block of MO
+  integrals, not three, and the AO integrals are moved into the transformation. The first versions stay callable
+  for the tests: `CCOptions::spin_adapted = false` and the internal switch `tn::reference_kernels`. Closed shell
+  against spin-orbital: energies within 3e-13 Eh, density elements within 9e-13 (water, CH3F, with and without a
+  frozen core); new kernels against the first ones: identical to the printed 14 digits.
+  One larger closed-shell run: CH3F def2-TZVP (80 functions) 5.7 s, 878 MB.
+- NOT done for speed: (a) MP2 beyond the integral blocks: in the ethane run above the transformation and the AO
+  integrals are 66 % of the time, the plain loops (Lagrangian, Z-vector, density) the rest; the transformation waits
+  for BITE's whole-tensor `mo_eri`. (b) Spin-blocked equations for UHF: amplitudes t1 (alpha, beta) and t2 (aa, bb,
+  ab), integrals per spin pair, the equations of pyscf's `uccsd.py` / `uintermediates.py` typed as einsum chains like
+  `cc_rhf.cpp`; Lambda and the density then come from the same tape. Expected: the o^2 v^4 term falls from 64 to
+  about 3 times its closed-shell size, the stored vvvv block from 16 to 3 blocks. (c) Cache-blocked permutations,
+  buffer reuse between iterations, integral-direct or density-fitted vvvv.
 - Verified against pyscf 2.15.1 (water, CH3, OH, def2-SVP): MP2 totals to 10 decimals, CCSD and (T) within
   4e-11 Eh, dipole of the CCSD density within 3e-9 a.u.; relaxed MP2 density and (for HeH+) the CCSD density
   against finite differences of the energy in a field to 1e-9. Linux/MKL full suite 16/16; Windows fast label
@@ -152,6 +232,11 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
   also the energy components, dipoles, HOMO/LUMO energies and <S^2> against pyscf. r2SCAN agrees with pyscf to
   7e-8 Eh, which answers the r2SCAN question in the occ line below: occ's grid, not DUSK's. NOT verified: SCAN
   (item 10 of the open work).
+- VV10 (2026-12-01, `docs/user-guide.md` section 4, tests "dft: VV10 ..." and "slow-dft: VV10 ..."): water totals
+  of VV10, LC-VV10, wB97X-V, wB97M-V, B97M-V within 2.3e-8 Eh of pyscf (B97M-V 4e-9 on pyscf's (200, 1454)
+  grid), Ar2/def2-TZVP interaction energies within 1.1e-7 Eh (3e-8 on that grid). Laplacian meta-GGAs: E_xc of
+  the HF density against libxc on pyscf's grid, BR89 2e-8 Eh, r2SCAN-L 2.6e-6 and SCAN-L 1.2e-5 (grids of both
+  sides); NOT verified: their SCF energies against another program (pyscf refuses them), open-shell cases.
 
 - Exact-integral HF vs occ: 24 cases (water, CH3, CH3F, ethane, NH3+, alanine; sto-3g to cc-pVTZ) within 1e-7 Eh.
 - Density-fitted HF vs occ (RI-J and RI-K, def2-universal-jkfit): -9e-11 (water), -8e-11 (ethane), -1.4e-9 (alanine).
@@ -179,6 +264,11 @@ On a cluster node with 2 x 24 equal cores (2026-11-28, `docs/performance-cluster
 threads: sucrose HF 5.3x at 8 threads, 7.1x at 23 (one socket), 8.3x at 46; PBE 6.1x, 9.6x, 13.8x. The JK build
 limits HF. Timing there: `sbatch bench/cluster_time.sbatch <tree A> <tree B>` from a run directory (a new tree is
 configured on the login node first, compute nodes have no network; `/usr/bin/llvm-ar` is missing on them too).
+
+Newest numbers (2026-12-02, cluster, `docs/performance.md` first section): sucrose def2-SVP RI at 23 threads HF 5.8 s,
+PBE 6.1 s, B3LYP 10.4 s, r2SCAN 13.2 s, wB97X 16.1 s; RI is 6.2x direct and 1.7x stored for HF; thread scaling to 46
+HF 7.7x, PBE 11.2x (not the same sitting as the 2026-11-28 numbers above, so not a comparison).
+Converged runs: `bench/results/2026-12-01_cluster_bite-78931c4/bench_loop.py` with its job script.
 
 How to time: `bench/README.md`. `python -I bench\run_bench.py --table overnight --dry` shows the plan,
 `--start-at`/`--stop-at`/`--resume` control a run, `--only` filters on the case id (last column of `--list`),
@@ -218,10 +308,11 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
    only; `set_basis_directory` races with `load_basis`; under the second-order solver `level_shift`, `damping`
    and the DIIS options are ignored silently; `electric_field`/`point_charges` created before `set_ecp` use Z
    instead of the effective charge.
-8. **Not implemented**, with what BITE already offers for it: nuclear gradients (`coulomb_4c_gradient`,
-   3-centre and ECP gradients), X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
-   functionals that need the laplacian, VV10, double hybrids (not detected: they would run without the MP2
-   part), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
+8. **Not implemented**, with what BITE already offers for it: density-fitted nuclear gradients
+   (`coulomb_3c_gradient`, `coulomb_2c_gradient`; the exact four-index gradient exists, `SCF::gradient`,
+   `src/scf/gradient.cpp`, `XC::gradient`, user guide section 12), ROHF gradients, second derivatives, X2C (`pnucp`), semi-numerical exchange/COSX (`contract_point_potential`),
+   double hybrids (not detected: they would run without the MP2
+   part), `nl_grid_level` in the C API (it uses the default), a shared-library build (needed for Python ctypes), Fortran bindings, install rules
    (`find_package(dusk)`).
 9. **Formerly not verified** (issue #17, checked 2026-12-01 in `tests/test_unverified.cpp` and
    `tests/test_convergence.cpp`, references in `tests/ref/pyscf_unverified.json` from pyscf 2.15.1):

@@ -40,6 +40,11 @@ covers it. Commits and branches in brackets.
   Result only", "gradient: unsupported combinations throw", "capi: dusk_nuclear_gradient ..." [issue #34, branch
   issue-34-rohf-stamp]. ROHF / ROKS gradients are still not implemented (see `docs/HANDOVER.md`).
 
+- No code change: the ~1e-8 Eh noise of HSE06 energies along a geometry scan (found with the #34 gradients) is libxc's
+  `gga_x_wpbeh`, whose reduced-gradient scaling jumps at s = 1; pyscf shows it too (water def2-SVP, quartic-fit RMS
+  residual DUSK 4.5e-9 Eh, pyscf 2.3e-8 Eh; PBE0 and wB97X 1e-13). Analysis and a reproducer for a libxc issue in
+  `docs/HANDOVER.md` [branch issue-hse06-noise].
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

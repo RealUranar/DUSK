@@ -518,9 +518,25 @@ densities with the HF part):
   OH lno 1e-5 (23 of 29): MP2 7.6e-4, CCSD corr. -4.3e-5, (T) 3.1e-4, CCSD(T) corr. 2.7e-4 Eh. The spin-orbital LNO
   occupations are smaller than the closed-shell spin-summed ones, so the same lno_threshold keeps fewer LNOs (thresholds
   of the two paths are not comparable). pair 1e-5 drops no pair on CH3: no truncated-pair case was measured.
-- Found, not fixed: Foster-Boys on the OH alpha orbitals does not converge (conv 1e-12): after 10 sweeps F rises by
-  about 1.9e-11 per sweep with gain_max about 6e-12 > 1e-12 F, still after 2000 sweeps (a nearly flat direction around
-  the bond axis); beta converges in 10 sweeps, Pipek-Mezey converges for both. The OH tests use Pipek-Mezey.
+- Fixed 2026-12-02 (branch `issue-10-local-cc-main`): Foster-Boys on the OH alpha orbitals threw "did not converge"
+  (conv 1e-12; F rose by 1.9e-11 per sweep, gain_max 6e-12, for 2000 sweeps). Cause, measured with the whole orbital
+  Hessian (formulae at the top of `src/post/localize.cpp`): the Jacobi sweeps had stalled at a SADDLE POINT, F =
+  1.9475124542, Hessian eigenvalues -7.5 ... -2.1 and one +8.5e-5 (the three lone-pair-like orbitals turning about
+  the bond axis, nearly a symmetry because UHF splits the two pi orbitals only slightly). Its unstable direction mixes
+  three pairs, so no single 2x2 rotation sees it and the sweeps creep away at a rate of about 1e-4 per sweep. Not a
+  rounding or angle problem (every pair had A < 0, a well-defined angle). Fix: when the pair gains stop halving near a
+  stationary point, and always before declaring convergence, a second-order step on the whole Hessian (Newton in the
+  negative-curvature directions with backtracking; line search along the top eigenvector if an eigenvalue is >= 0;
+  gains at rounding level along exactly flat directions are not taken). Convergence now means: no pair rotation and no
+  such step raises F by more than conv max(1, F). OH alpha: 33 sweeps, F 1.9475172899 (+4.8e-6 over the saddle), all
+  Hessian eigenvalues negative at the end (largest -8.9e-5): a maximum. Against pyscf 2.15.1
+  (`tools/gen_local_uhf_refs.py`, "+stability" lines, the same from the canonical and the atomic start; pyscf's
+  optimiser alone stops at F 0.1155 from the canonical start): DUSK minus pyscf Boys alpha -1.4e-9, beta 1.9e-9, spread
+  sums -1.2e-9 / 1.2e-9 bohr^2; Pipek-Mezey alpha 1.7e-10, beta -6.6e-11. Closed shell unchanged: water, water dimer and
+  ethane give the same F (10 digits) and sweep counts as before; the dimer PM spread sum moved by 3.8e-9 (a nearly flat
+  PM direction; F unchanged). Fast test "local: per-spin Foster-Boys and Pipek-Mezey of OH match pyscf" (0.01 s).
+  Cost: the Hessian is (n(n-1)/2)^2 and is diagonalised at least once per call; negligible here, it would dominate from
+  about 100 active orbitals (not measured).
 - Refused (tests): UHF without open_shell, open_shell with domain_threshold > 0 or density, `spin` 0/1 on an RHF,
   `spin` 2. Domains for open shell are not implemented.
 

@@ -476,8 +476,8 @@ TEST_CASE("local: open-shell local MP2 / CCSD / (T) without truncation reproduce
     CHECK(l.functional >= l.functional_canonical);
   }
   const CanonicalUHF ref = canonical_uhf(scf, hf, 1);
-  // Pipek-Mezey only: Foster-Boys of the OH alpha orbitals does not reach conv = 1e-12 (F still rises by about 2e-11 per
-  // sweep after 2000 sweeps, a nearly flat direction around the bond axis); Boys is anchored on CH3 (slow case)
+  // Pipek-Mezey here (Foster-Boys on OH is checked against pyscf in its own case below; the Boys anchor of the
+  // correlation energies is CH3, slow case)
   {
     const LocalCorrelationResult r = local_correlation(scf, hf, uhf_options(1, 0.0));
     print_uhf("OH PM lno 0", r, ref);
@@ -506,6 +506,40 @@ TEST_CASE("local: open-shell local MP2 / CCSD / (T) without truncation reproduce
   const Result rr = rhf.run();
   REQUIRE(rr.converged);
   CHECK_THROWS_AS(localize_occupied(rhf, rr, {.spin = 0}), std::invalid_argument);
+}
+
+// Per-spin localisation of the OH UHF orbitals (def2-SVP, one frozen core orbital per spin) against pyscf 2.15.1
+// (tools/gen_local_uhf_refs.py, 2026-12-02, its "+stability" lines, the same from the canonical and the atomic start;
+// from the canonical start alone pyscf stops at alpha / beta Boys F 0.1155 / 0.1371). Foster-Boys on alpha used to
+// throw "did not converge": the Jacobi sweeps stalled at a saddle point (orbital Hessian eigenvalue +8.5e-5), see
+// localize.cpp; the second-order step leaves it.
+namespace {
+constexpr PyscfLoc kOHAlpha{1.9475172913, 6.2573048266, 3.5439295333};
+constexpr PyscfLoc kOHBeta{1.9686021311, 4.6566298419, 2.5340528047};
+}  // namespace
+
+TEST_CASE("local: per-spin Foster-Boys and Pipek-Mezey of OH match pyscf") {
+  const Molecule mol = hydroxyl();
+  SCF scf(mol, load_basis(mol, "def2-svp"), [] {
+    Options o = scf_options();
+    o.reference = Reference::Unrestricted;
+    return o;
+  }());
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  for (int s = 0; s < 2; ++s)
+    for (Localization method : {Localization::Boys, Localization::PipekMezey}) {
+      const PyscfLoc& ref = s == 0 ? kOHAlpha : kOHBeta;
+      const bool boys = method == Localization::Boys;
+      const LocalizedOrbitals l = localize_occupied(scf, hf, {.method = method, .frozen_core = 1, .spin = s});
+      const double fref = boys ? ref.boys : ref.pm;
+      std::printf("local PRINT OH spin %d %s: F %.10f (pyscf %.10f, diff %.2e), spread sum %.10f, sweeps %d\n", s, boys ? "Boys" : "Pipek-Mezey",
+                  l.functional, fref, l.functional - fref, sum(l.spread), l.sweeps);
+      CHECK(l.converged);
+      CHECK(l.functional >= l.functional_canonical);
+      CHECK(std::abs(l.functional - fref) < kPyscfTol);
+      if (boys) CHECK(std::abs(sum(l.spread) - ref.boys_spread) < kPyscfTol);
+    }
 }
 
 // Stage 5c: density fitting for the open-shell path. The canonical fitted UHF energies of df_correlation against pyscf

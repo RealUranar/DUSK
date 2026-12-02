@@ -8,11 +8,27 @@
 //   dF = A (1 - cos 4 theta) + B sin 4 theta,  A = sum_k [O_st^2 - (O_ss - O_tt)^2 / 4],  B = sum_k O_st (O_ss - O_tt),
 // which is largest (A + sqrt(A^2 + B^2) >= 0) at 4 theta = atan2(B, -A) (the formula of both papers). A sweep visits
 // every pair once; F never decreases. Start: the canonical orbitals.
+// Second-order steps (2026-12-02): Jacobi sweeps only see one pair at a time. Near a saddle point whose unstable
+// direction mixes several pairs and is nearly flat they creep: Foster-Boys on the UHF OH alpha orbitals stalled at a
+// point whose orbital Hessian has one eigenvalue +8.5e-5 (the others -2 to -7.5), F rising by 1.9e-11 per sweep for
+// thousands of sweeps (the three lone-pair-like orbitals turning about the bond axis, nearly a symmetry). So once the
+// pair gains stop halving near a stationary point (largest gain < kNear max(1, F)), and always when the pair test is
+// met, the whole Hessian is used. With U = exp(X), X antisymmetric, x_p = X_st = -X_ts (p = (s, t), s < t),
+// O -> exp(X)^T O exp(X) = O + [O, X] + [[O, X], X] / 2 + ..., and per matrix O (summed over k):
+//   g_p  = -4 O_st (O_ss - O_tt)
+//   H_pq = 8 O_st O_uw (d_su - d_sw - d_tu + d_tw) + B(p, q) + B(q, p),  q = (u, w),
+//   B(p, q) = 2 sum_i O_ii [(O E_p E_q)_ii - (E_p O E_q)_ii],  E_p the generator of pair p
+// (H_pp = 16 A, the curvature of the 2x2 formula). The step: Newton in the eigendirections of negative curvature
+// (backtracking until F rises), then, if an eigenvalue is >= 0, a line search along its eigenvector (both signs, pi/4
+// 2^-k). Converged = no pair rotation and no such step raises F by more than conv * max(1, F); a gain at rounding level
+// along an exactly flat (symmetry) direction is not taken. The Hessian is (n(n-1)/2)^2: cheap for the molecules here,
+// its eigendecomposition would dominate from about 100 active orbitals.
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -25,6 +41,9 @@ namespace dusk {
 namespace {
 
 constexpr std::array<double, 3> kOrigin{0.0, 0.0, 0.0};
+constexpr double kNear = 1e-6;     // second-order steps only once the largest pair gain is below kNear * max(1, F)
+constexpr double kFlat = 1e-12;    // Hessian eigenvalues within kFlat * max|eigenvalue| of zero count as flat
+constexpr double kMaxStep = 0.5;   // largest pair angle (rad) of a Newton step before backtracking
 
 // C^T A C for the nbf x nbf block A (row-major, at `a`) and C nbf x n.
 Matrix project(const double* a, std::size_t nbf, const Matrix& C) {
@@ -85,6 +104,180 @@ void rotate(Matrix& M, std::size_t s, std::size_t t, double c, double sn) {
   }
 }
 
+// One Jacobi sweep over all pairs (O and U updated); returns the largest gain of a single rotation.
+double jacobi_sweep(std::vector<Matrix>& O, Matrix& U) {
+  const std::size_t na = U.rows;
+  double gain_max = 0;
+  for (std::size_t s = 0; s < na; ++s)
+    for (std::size_t t = s + 1; t < na; ++t) {
+      double A = 0, B = 0;
+      for (const Matrix& M : O) {
+        const double d = M(s, s) - M(t, t), x = M(s, t);
+        A += x * x - 0.25 * d * d;
+        B += x * d;
+      }
+      const double R = std::hypot(A, B);
+      if (R == 0) continue;
+      const double gain = A + R;
+      const double theta = 0.25 * std::atan2(B, -A);
+      if (theta == 0) continue;
+      gain_max = std::max(gain_max, gain);
+      const double c = std::cos(theta), sn = std::sin(theta);
+      for (Matrix& M : O) rotate(M, s, t, c, sn);
+      for (std::size_t p = 0; p < na; ++p) {
+        const double a = U(p, s), b = U(p, t);
+        U(p, s) = c * a + sn * b, U(p, t) = -sn * a + c * b;
+      }
+    }
+  return gain_max;
+}
+
+// Gradient g_p = dF/dx_p and Hessian H_pq of F(exp(X)^T O exp(X)) at X = 0, with X antisymmetric, X_st = x_p =
+// -X_ts for the pair p = (s, t), s < t (formulae at the top of the file).
+void gradient_hessian(const std::vector<Matrix>& O, std::size_t n, std::vector<double>& g, Matrix& H) {
+  std::vector<std::pair<std::size_t, std::size_t>> pr;
+  for (std::size_t s = 0; s < n; ++s)
+    for (std::size_t t = s + 1; t < n; ++t) pr.emplace_back(s, t);
+  const std::size_t np = pr.size();
+  g.assign(np, 0.0);
+  H = Matrix(np, np);
+  auto d = [](std::size_t a, std::size_t b) { return a == b ? 1.0 : 0.0; };
+  for (const Matrix& M : O) {
+    // B(p, q) = 2 sum_i O_ii [(O E_p E_q)_ii - (E_p O E_q)_ii]
+    auto bpq = [&](std::size_t s, std::size_t t, std::size_t u, std::size_t w) {
+      const double first = d(t, u) * M(w, w) * M(w, s) - d(t, w) * M(u, u) * M(u, s) - d(s, u) * M(w, w) * M(w, t) + d(s, w) * M(u, u) * M(u, t);
+      const double second = d(s, w) * M(s, s) * M(t, u) - d(s, u) * M(s, s) * M(t, w) - d(t, w) * M(t, t) * M(s, u) + d(t, u) * M(t, t) * M(s, w);
+      return 2 * (first - second);
+    };
+    for (std::size_t p = 0; p < np; ++p) {
+      const auto [s, t] = pr[p];
+      g[p] += -4 * M(s, t) * (M(s, s) - M(t, t));
+      for (std::size_t q = 0; q < np; ++q) {
+        const auto [u, w] = pr[q];
+        if (s != u && s != w && t != u && t != w) continue;  // no shared orbital: every term vanishes
+        H(p, q) += 8 * M(s, t) * M(u, w) * (d(s, u) - d(s, w) - d(t, u) + d(t, w)) + bpq(s, t, u, w) + bpq(u, w, s, t);
+      }
+    }
+  }
+}
+
+// exp(X) of the antisymmetric n x n X given by the pair vector x (X_st = x_p, s < t): scaling and squaring of the
+// Taylor series, then symmetric re-orthonormalisation (removes the rounding of the series).
+Matrix rotation_from_pairs(const std::vector<double>& x, std::size_t n) {
+  Matrix X(n, n);
+  std::size_t p = 0;
+  for (std::size_t s = 0; s < n; ++s)
+    for (std::size_t t = s + 1; t < n; ++t, ++p) X(s, t) = x[p], X(t, s) = -x[p];
+  double nrm = 0;
+  for (double v : X.a) nrm = std::max(nrm, std::abs(v));
+  nrm *= static_cast<double>(n);
+  int squarings = 0;
+  while (nrm > 0.05) nrm *= 0.5, ++squarings;
+  const double scale = std::ldexp(1.0, -squarings);
+  for (double& v : X.a) v *= scale;
+  Matrix E(n, n), term(n, n);
+  for (std::size_t i = 0; i < n; ++i) E(i, i) = term(i, i) = 1.0;
+  for (int k = 1; k <= 12; ++k) {
+    term = la::gemm(term, false, X, false);
+    for (double& v : term.a) v /= k;
+    la::axpy(E, 1.0, term);
+  }
+  for (int k = 0; k < squarings; ++k) E = la::gemm(E, false, E, false);
+  std::vector<double> w;
+  const Matrix V = la::eigh(la::gemm(E, true, E, false), w);
+  Matrix Sm(n, n);  // (E^T E)^-1/2
+  for (std::size_t r = 0; r < n; ++r)
+    for (std::size_t c = 0; c < n; ++c) {
+      double s = 0;
+      for (std::size_t k = 0; k < n; ++k) s += V(r, k) * V(c, k) / std::sqrt(w[k]);
+      Sm(r, c) = s;
+    }
+  return la::gemm(E, false, Sm, false);
+}
+
+// F after the rotation R: sum_k sum_i ((R^T O_k R)_ii)^2
+double functional_after(const std::vector<Matrix>& O, const Matrix& R) {
+  double f = 0;
+  for (const Matrix& M : O) {
+    const Matrix MR = la::gemm(M, false, R, false);
+    for (std::size_t i = 0; i < R.cols; ++i) {
+      double x = 0;
+      for (std::size_t r = 0; r < R.rows; ++r) x += R(r, i) * MR(r, i);
+      f += x * x;
+    }
+  }
+  return f;
+}
+
+void apply_rotation(std::vector<Matrix>& O, Matrix& U, const Matrix& R) {
+  for (Matrix& M : O) M = la::gemm(R, true, la::gemm(M, false, R, false), false);
+  U = la::gemm(U, false, R, false);
+}
+
+// Second-order step near a stationary point (see the top of the file): the Newton step in the directions of negative
+// curvature (backtracking until F rises), then, if the Hessian has a direction of non-negative curvature, a line search
+// along the eigenvector of its largest eigenvalue (a saddle point or a nearly flat direction). Returns true when F rose
+// by more than tol in total.
+bool second_order_step(std::vector<Matrix>& O, Matrix& U, double tol) {
+  const std::size_t n = U.rows;
+  if (n < 2) return false;
+  std::vector<double> g, w;
+  Matrix H;
+  gradient_hessian(O, n, g, H);
+  const Matrix V = la::eigh(H, w);  // ascending
+  const std::size_t np = g.size();
+  const double hmax = std::max(std::abs(w.front()), std::abs(w.back())), flat = kFlat * hmax;
+  const double F0 = functional(O);
+  double F = F0;
+  // Newton: x = -sum_k v_k (v_k . g) / w_k over w_k < -flat
+  std::vector<double> x(np, 0.0);
+  bool any = false;
+  for (std::size_t k = 0; k < np; ++k) {
+    if (w[k] >= -flat) continue;
+    double vg = 0;
+    for (std::size_t p = 0; p < np; ++p) vg += V(p, k) * g[p];
+    for (std::size_t p = 0; p < np; ++p) x[p] -= V(p, k) * vg / w[k];
+    any = true;
+  }
+  if (any) {
+    double xn = 0;
+    for (double v : x) xn = std::max(xn, std::abs(v));
+    double a = xn > kMaxStep ? kMaxStep / xn : 1.0;
+    for (int k = 0; k < 30; ++k, a *= 0.5) {
+      std::vector<double> xs(np);
+      for (std::size_t p = 0; p < np; ++p) xs[p] = a * x[p];
+      const Matrix R = rotation_from_pairs(xs, n);
+      const double Fn = functional_after(O, R);
+      if (Fn > F) {
+        apply_rotation(O, U, R);
+        F = Fn;
+        break;
+      }
+    }
+  }
+  // non-negative curvature: line search along the top eigenvector (both signs, steps pi/4 2^-k)
+  if (w.back() >= -flat) {
+    std::vector<double> v(np);
+    for (std::size_t p = 0; p < np; ++p) v[p] = V(p, np - 1);
+    double best = F, best_a = 0;
+    for (int k = 0; k <= 40; ++k)
+      for (double sg : {1.0, -1.0}) {
+        const double a = sg * std::ldexp(std::atan(1.0), -k);
+        std::vector<double> xs(np);
+        for (std::size_t p = 0; p < np; ++p) xs[p] = a * v[p];
+        const double Fn = functional_after(O, rotation_from_pairs(xs, n));
+        if (Fn > best) best = Fn, best_a = a;
+      }
+    if (best - F > tol) {  // a rounding-level gain along an exactly flat direction (a symmetry) is not taken
+      std::vector<double> xs(np);
+      for (std::size_t p = 0; p < np; ++p) xs[p] = best_a * v[p];
+      apply_rotation(O, U, rotation_from_pairs(xs, n));
+      F = best;
+    }
+  }
+  return F - F0 > tol;
+}
+
 }  // namespace
 
 LocalizedOrbitals localize_occupied(SCF& scf, const Result& hf, const LocalizeOptions& opt) {
@@ -123,35 +316,24 @@ LocalizedOrbitals localize_occupied(SCF& scf, const Result& hf, const LocalizeOp
   for (std::size_t i = 0; i < na; ++i) U(i, i) = 1.0;
 
   double F = out.functional_canonical;
+  double gain_prev = std::numeric_limits<double>::infinity();
   for (int sweep = 1; sweep <= opt.max_sweeps; ++sweep) {
-    double gain_max = 0;
-    for (std::size_t s = 0; s < na; ++s)
-      for (std::size_t t = s + 1; t < na; ++t) {
-        double A = 0, B = 0;
-        for (const Matrix& M : O) {
-          const double d = M(s, s) - M(t, t), x = M(s, t);
-          A += x * x - 0.25 * d * d;
-          B += x * d;
-        }
-        const double R = std::hypot(A, B);
-        if (R == 0) continue;
-        const double gain = A + R;
-        const double theta = 0.25 * std::atan2(B, -A);
-        if (theta == 0) continue;
-        gain_max = std::max(gain_max, gain);
-        const double c = std::cos(theta), sn = std::sin(theta);
-        for (Matrix& M : O) rotate(M, s, t, c, sn);
-        for (std::size_t p = 0; p < na; ++p) {
-          const double a = U(p, s), b = U(p, t);
-          U(p, s) = c * a + sn * b, U(p, t) = -sn * a + c * b;
-        }
-      }
+    const double gain_max = jacobi_sweep(O, U);
     F = functional(O);
     out.sweeps = sweep;
-    if (gain_max < opt.conv * std::max(1.0, F)) {
+    const double tol = opt.conv * std::max(1.0, F);
+    const bool done = gain_max < tol, stalled = gain_max < kNear * std::max(1.0, F) && gain_max > 0.5 * gain_prev;
+    gain_prev = gain_max;
+    if (!done && !stalled) continue;  // Jacobi sweeps alone while they make progress
+    // Converged by the pair test (stability check) or stalled near a stationary point: second-order step on the
+    // whole orbital Hessian (see the top of the file).
+    const bool moved = second_order_step(O, U, tol);
+    F = functional(O);
+    if (done && !moved) {  // no pair rotation and no Hessian direction raises F by more than tol
       out.converged = true;
       break;
     }
+    gain_prev = std::numeric_limits<double>::infinity();
   }
   if (!out.converged) throw std::runtime_error("localize_occupied: the Jacobi sweeps did not converge");
   out.functional = F;

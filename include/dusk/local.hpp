@@ -45,7 +45,9 @@ enum class Localization {
 struct LocalizeOptions {
   Localization method = Localization::PipekMezey;
   int frozen_core = 0;        ///< lowest canonical occupied orbitals left out (kept canonical, not rotated)
-  double conv = 1e-12;        ///< a sweep converges when no 2x2 rotation raises the functional by more than conv * max(1, F)
+  /// converged when no 2x2 rotation and no second-order step on the whole orbital Hessian (src/post/localize.cpp) raises
+  /// the functional by more than conv * max(1, F): a local maximum, not a saddle point
+  double conv = 1e-12;
   int max_sweeps = 2000;      ///< Jacobi sweeps over all orbital pairs
   /// -1 (default): restricted closed-shell reference only, as before. 0 / 1: the alpha / beta occupied orbitals of an
   /// unrestricted reference (frozen_core counts per spin); any other reference then throws.

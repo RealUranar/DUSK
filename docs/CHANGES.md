@@ -3,6 +3,16 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-02
+
+- `dusk::localize_occupied` (issue #10): Foster-Boys on the UHF OH alpha orbitals no longer throws "the Jacobi sweeps
+  did not converge". The sweeps had stalled at a saddle point whose unstable direction mixes several orbital pairs;
+  near a stationary point a second-order step on the whole orbital Hessian now leaves it, and convergence requires
+  that neither a pair rotation nor that step raises the functional by more than `conv` (`LocalizeOptions::conv`
+  documentation updated). OH alpha / beta Boys and Pipek-Mezey agree with pyscf 2.15.1 within 1.9e-9
+  (`tools/gen_local_uhf_refs.py`); closed-shell results unchanged. Test "local: per-spin Foster-Boys and Pipek-Mezey of
+  OH match pyscf".
+
 ## 2026-12-01
 
 - `dusk::cc` on an unrestricted reference evaluates the coupled-cluster equations per spin block (new file

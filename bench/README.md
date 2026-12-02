@@ -3,7 +3,37 @@
 Python 3.12, standard library only. Always run with `python -I`. One benchmark process at a time, normal priority, 5 s pause
 between runs, a fresh process per run, rounds interleaved (round 1 of every case of a block, then round 2, ...).
 
-## Tonight (overnight table, window 01:30-06:30)
+## Cluster run with the self-converging loop (`bench_loop.py`, newest: 2026-12-01)
+
+Results: `results/2026-12-01_cluster_bite-78931c4/`; tables and anomalies: `docs/performance.md`, section "Newest".
+The Windows driver below (`run_bench.py`) is the older way; this loop is for one exclusive cluster node.
+
+- Programs: `dusk_bench` (SCF cases, one line per run) and `dusk_post` (MP2 / CCSD(T) on a tightly converged HF reference), both from
+  `<tree>/build/linux/` of a DUSK tree that was built on the cluster (RelWithDebInfo, clang, MKL). The tree of the run was
+  `~/source/dusk-linux/dusk-bench-530aece` (DUSK 530aece, BITE 78931c4).
+- Job script `bench_full.sbatch` (copy in the results folder): one node, `--exclusive`, 92 CPUs, 160 GB, 14 h. Submit from an empty run
+  directory under `/work`: `sbatch bench_full.sbatch`. It calls
+  `python3 bench_loop.py --tree <tree> --out $PWD/results --matrix full --budget-s 48600` (budget = `--time` minus 30 min; no run starts after it).
+- Matrix `full` = 79 cases, defined in `build_matrix`: RI-JK for water, alanine, sucrose, gly15 (def2-SVP) and water, alanine, sucrose (def2-TZVP)
+  with HF, PBE, B3LYP, r2SCAN, wB97X; direct and stored for water, alanine, sucrose with HF, PBE, B3LYP; sucrose def2-SVP RI at 1, 8, 46 threads
+  (HF, PBE); post-HF water def2-TZVP and alanine def2-SVP (RHF and UHF, MP2 and CCSD(T)). 23 threads unless named.
+  `--matrix tiny|smoke` and `--threads-cap N` give a quick test of the script (2 threads).
+- Rounds: every round runs the cases that are not done, in a shuffled order (`random.Random(round)`), one fresh process each, with
+  `OMP_NUM_THREADS` = `MKL_NUM_THREADS` = the thread count, `OMP_PLACES=cores`, `OMP_PROC_BIND=close`.
+- Convergence rule, checked after every run: a case is done at `--min-n` (5) or more good runs and a 95 % t half-width of at most 2 % of the mean
+  (at most 0.02 s when the mean is under 1 s), or after 2 failed runs. `--max-rounds` (60) and `--budget-s` end the loop; `--run-timeout`
+  (1500 s) kills one run and counts it as failed.
+- Output in `--out` (`results/`): `times.csv` (one line per run: case, round, ok, wall, iterations, energy, peak MB, elapsed, reason),
+  `raw.csv` (the full program line per run), `summary.md` (rewritten after every round: n, mean, half-width, min, iterations, energy,
+  peak MB, converged; failed cases show the reason), `DONE` (written last: `rc=<0|1|2> converged=<k>/<N>`; rc 1 = a failed case or an energy
+  that moved by 1e-8 Eh or more between runs, rc 2 = the loop itself raised, see `error.txt`).
+- Time in the tables is `wall_run` for SCF cases (excludes basis and integral set-up) and the `wall` of the post step for post cases.
+  Peak MB is the largest peak working set over the runs of a case.
+- Copy `bench_loop.py`, the job script and `results/{summary.md,times.csv,raw.csv}` into `bench/results/<date>_cluster_<what>/` afterwards.
+  Do not read the CSVs whole: use `head` and `grep`.
+- Ratios between rows of the summary: quote one only if the 95 % intervals do not overlap; propagate the relative half-widths in quadrature.
+
+## Tonight (overnight table, window 01:30-06:30; Windows driver, 2026-11-26)
 
 Detached launch at about 20:30 (the driver only sleeps until its start condition and writes its log):
 

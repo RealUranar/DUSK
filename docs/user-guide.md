@@ -85,6 +85,7 @@ Frequently used fields:
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 200 to 300 where level 5 has 150 |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
+| `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1, again if the run does not converge: raise it to 1e-5. Nothing else changes |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 
@@ -226,7 +227,7 @@ for (const auto& p : points) std::printf("%8.4f %18.10f\n", p.strength, p.result
 
 `examples/field_scan.cpp` is a complete program around this.
 
-## 8. Correlated methods (MP2, CCSD, CCSD(T))
+## 8. Correlated methods (MP2, MP3, MP4, CCSD, CCSD(T))
 
 On a converged Hartree-Fock result with exact integrals (not RI), RHF or UHF:
 
@@ -351,6 +352,30 @@ DF-CCSD / DF-(T) (tests: within 3e-11 Eh). Energies only; DF-CCSD still builds a
 cluster is fitted with the auxiliary functions on its domain atoms only. Zero thresholds give `df_correlation`'s
 numbers. `DFCorrelationOptions::open_shell = true` accepts a UHF reference: fitted UMP2 and spin-orbital DF-CCSD /
 DF-(T) (against pyscf's dfump2 / dfuccsd with the same auxiliary basis: within 5.2e-11 Eh for OH and CH3).
+### MP3, MP4(SDQ), MP4
+
+```cpp
+#include <dusk/mpn.hpp>
+
+dusk::MPnResult r = dusk::mpn(scf, hf, {.method = dusk::MPnMethod::MP4, .frozen_core = 1});
+r.e2; r.e3; r.e4_sdq; r.e4_t; r.e_corr; r.e_total; r.D;   // MPnMethod::MP3, MP4SDQ, MP4; r.D the unrelaxed density
+```
+
+Same requirements as `mp2` and `cc` (converged HF, exact integrals, RHF or UHF). `e4_sdq` is the fourth-order singles,
+doubles and quadruples energy, `e4_t` the fourth-order triples (only for `MP4`); `e_corr = e2 + e3 + e4_sdq + e4_t`.
+`MPnOptions::density = false` gives the energies only.
+
+The density is the "unrelaxed" density of ORCA's AutoCI (`%autoci density unrelaxed end`), which is what NoSpherA2
+reads for these methods: its occupied-occupied and virtual-virtual blocks are the derivative of the MPn energy with
+respect to the Fock matrix with the orbitals held fixed (no orbital response, like the CC densities above); the
+occupied-virtual block is zero for MP3, and for MP4(SDQ) and MP4 holds two small fourth-order terms that ORCA adds
+(formulae at the top of `src/post/mpn.cpp`; they were identified by fitting ORCA's density, they are not a derivative
+of the energy). Frozen-core orbitals keep occupation 1. Against ORCA 6.1.1 (water RHF with and without frozen core,
+OH UHF, def2-SVP; test "mpn: ..."): energies within 3e-8 Eh, dipole within 8e-7 a.u., natural occupations within
+1e-8. The dipole is not the derivative of the MPn energy in a real electric field.
+
+Spin-orbital equations for RHF and UHF, all MO integrals in memory and, for MP4, the connected triples of all
+occupied triples (o^3 v^3 / 6 numbers in spin orbitals): small molecules only. No speed work yet.
 
 ### Atomic charges without an SCF (EEQ)
 

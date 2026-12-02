@@ -4,31 +4,51 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## NEXT (2026-12-01 late): the open owner decisions
+## NEXT (2026-12-02): converged cluster benchmark done, nothing in flight
 
-Done 2026-12-01 late: #35, #34, #12 merged into `main` (in that order, conflicts resolved by hand: the XC constructor
-takes `radial_points` then `nl_grid_level`; the model key has both; user guide: occ input is section 11, gradients 12)
-with the three review fixes and a test each (`CHANGES.md`, top entry). Windows fast label 18/18 against BITE
-e74ca0e and against BITE `codex/open-issues` f49f70d (Lukas's choice: it has the newest BITE fixes; its breaking
-changes since e74ca0e do not touch DUSK, except that DUSK's CMake does not yet accept the new `BITE_BLAS=OPENBLAS`).
-Not run: slow label, Linux, macOS. #35 needs BITE e74ca0e or newer (`ao_shell_radii` with a derivative order).
-Both installs were built from `git archive` exports of `D:\Claude_Integration` (`D:\Claude_SCF_wt\bite-<commit>`,
-build dir `build\dusk-install`, toolchain by junction) into `extern\bite-e74ca0e` and `extern\bite-f49f70d`;
-`build\local-release` is configured against f49f70d (`DUSK_BITE_PREFIX`, `bite_DIR`). `extern\bite` is still the
-old install: a fresh build directory needs `-DDUSK_BITE_PREFIX=D:/Claude_SCF/extern/bite-f49f70d`, or replace
-`extern\bite` (ask the BITE session first). `BITE_REF` in `ci.yml` was not changed.
+`main` = `origin/main` = 10db4af. On 2026-12-02 a converged timing run was made on one exclusive cluster node (Slurm job 1995583,
+2.49 h, DUSK 530aece, BITE 78931c4 = head of BITE `codex/open-issues`; 23 threads unless stated). Cases are
+shuffled each round and repeated until n >= 5 and the 95 % half-width is <= 2 % of the mean; 76/79 converged.
+Results are now the headline section of `docs/performance.md`; reproduce via `bench/README.md`; raw data, loop and job
+script in `bench/results/2026-12-01_cluster_bite-78931c4/`. Cluster trees: `~/source/dusk-linux/bite-78931c4`,
+`bite-install-78931c4`, `dusk-bench-530aece`; run dir `/work/akkleemiss/lukas/agent-work/dusk/2026-12-01_bench/`.
+Open from it, not investigated (Lukas: issues only): #37 r2SCAN RI on alanine def2-TZVP 37.4 s vs 1.4 s PBE;
+#38 `bench_post` RHF alanine def2-SVP fails "SCF not converged" (UHF CCSD(T) timeout at 1500 s noted there).
+Not covered by the run: RI-J with exact K and analytic gradients (no bench entry).
 
-Left from the review (notes, not fixes): a `Result` has no run stamp (gradient accepts a result of another geometry
-or method); the per-stage re-timing of `Downloads\CHECK_issue-12_timing.md` was not done; VV10 open shell untested.
+IN FLIGHT (2026-12-02): same-sitting DUSK / occ 09_26 / ORCA 6.1.1 SCF timing, Slurm job 2002258, run dir
+`/work/akkleemiss/lukas/agent-work/dusk/2026-12-02_cmp/` (`bench_cmp.py`, `cmp_full.sbatch`, `settings.md`; done when
+`results/DONE` exists). 25 cases DUSK and ORCA, 20 occ (its RI wB97X gives HF-like energies: not run). All RI-JK,
+23 threads. Pilot alanine SVP PBE: occ -1.7e-6, ORCA -6.6e-5 Eh from DUSK (ORCA's XC; HF agrees to 1e-9; grid-
+independent). ORCA uses `B3LYP/G`; its peak RSS is one MPI rank. When done: add a comparison section to
+`docs/performance.md` with n, mean and 95 % CI per program, whole-process and SCF-only times.
 
-Issues (2026-12-01, Lukas's word): #35 closed, #34 commented and kept open (RI and ROHF gradients, C API entry,
-no run stamp on `Result`), #12 stays open (UHF spin blocking; `mo_eri` waits for BITE PR #32). Held, do not merge:
-`issue-7-ce-polarisation` (polarisabilities B, N, O typed from memory).
+## Before that (2026-12-01 night): issue walk-through with Lukas done
 
-Open owner decisions (in the issue comments): #17 widened 150-atom tolerance, #18 near-linear-dependence safeguard,
-#20 two saddle follows per run, #7 table values, #3 close or keep for the relaxed density. SUMMARY.md also asks for
-ORCA MP3/MP4 reference values on the cluster for #4 (not started). Cleanup when done: local branches
-`integration-2026-12-01`, `integration-2026-12-01b`, `integration-2026-12-01c`, refs `refs/bundle*`.
+`main` = `origin/main` (pushed). Tonight: #35, #34, #12 merged with the review fixes; #7 merged (B-F polarisabilities
+read in Das and Thakkar 1998 via Zotero); #18 warning on a nearly singular overlap (option b); #17 tolerance (option
+c: 4 waters at level 5 asserted at 1e-7 Eh/atom, 150 atoms reported only) and Molden [Pseudo] checked; BSD-2
+`LICENSE`; ORCA AutoCI MP3/MP4(SDQ)/MP4 references for #4 (`tests/ref/orca_mpn.json`, `tools/gen_orca_mpn_refs.py`,
+no DUSK code uses them yet). Full suite 20/20 on Windows, Linux and macOS at bbdc409 against BITE `codex/open-issues`
+f49f70d (GitHub's branch has moved on: 9711118 at 2026-12-01 night). Closed: #35, #7, #14, #17, #18, #24, #26.
+
+Lukas's decisions per open issue (2026-12-01):
+- #3 (T) density: work is under way elsewhere, expected in the next zip. Do not start it here.
+- #4 MPn: DONE 2026-12-01, `dusk::mpn` (`include/dusk/mpn.hpp`), see "Correlated methods". NoSpherA2 can now accept `mp3`,
+  `mp4(sdq)`, `mp4` (not passed on yet).
+- #10 CIM-CCSD: keep open, last of the NoSpherA2 list.
+- #12 CC speed: wait for BITE `mo_eri` on BITE `main` before the MO-integral work.
+- #22 CI: later; BITE is public, no deploy key needed. #36 (new): BITE as a git submodule; also holds the
+  Windows/macOS install and shared-build check moved from #24.
+- #25 Accelerate threads, #28-#30 speed, #31 XCW jitter, #32 benchmarks: keep open, no work now ("correctness first").
+- #34 gradients: open for RI/ROHF gradients, the C entry and the run stamp on `Result`.
+
+Builds: Windows `build\local-release` is configured against `extern\bite-f49f70d` (`DUSK_BITE_PREFIX`, `bite_DIR`);
+`extern\bite` is still the old install. Cluster: `~/source/dusk-linux/bite-install-f49f70d`, DUSK trees
+`dusk-main-bbdc409`, `dusk-i17`, `dusk-i18`; Mac: `~/agent-work/dusk/bite-install-f49f70d`, `dusk-bbdc409`.
+For NoSpherA2 (not passed on yet): NoSpherA2 10_26 rejects a Molden `[Pseudo]` block right after `[Atoms]`.
+Cleanup when convenient: worktrees `D:\Claude_SCF_wt\i17`, `i18`; local branches `integration-2026-12-01*`,
+`integration-issue-7`, `issue-17-followup`, `issue-18-lindep-warning`; refs `refs/bundle*`.
 
 State of the branches on 2026-11-30:
 
@@ -140,6 +160,13 @@ listed there. Branch sides are less complete (`scf.cpp` 667 of 734, `trah.cpp` 3
 Basic versions for NoSpherA2 (list and order: `docs/TODO.md`, first section): everything in memory, plain loops
 or one gemm, small molecules only; RHF and UHF references with exact integrals (DFT, RI and ROHF are refused).
 - `dusk::mp2` (`include/dusk/mp2.hpp`): energy, unrelaxed and relaxed (Z-vector) density, frozen core.
+- `dusk::mpn` (`include/dusk/mpn.hpp`, `src/post/mpn.cpp`, issue #4): MP3, MP4(SDQ), MP4 energies and ORCA AutoCI's
+  unrelaxed density, spin orbitals, RHF/UHF, frozen core. How ORCA's density was pinned down (prototype scripts in
+  `/home/lukas/agent-work/dusk/2026-12-01_mpn/proto` on the cluster, ORCA runs in `../gen/orca_mpn_runs`): oo/vv blocks =
+  dE_MPn/df at fixed orbitals (MP3: ov block zero, natural occupations 8e-9); MP4(SDQ)/MP4 add an ov block, fitted
+  against ORCA's MO-basis density after mapping its AO order to pyscf's (residual 6e-11): 1/2 sum_me u_imae s_me and, for
+  MP4, 1/8 sum u_ijab t3_ijkabc (u, s second-order doubles and singles). Only water and OH checked; a molecule where
+  these terms are larger would test them harder. Test "mpn: ..." (`tests/test_mpn.cpp`).
 - `dusk::cc` (`include/dusk/cc.hpp`): CCSD, (T) energy, unrelaxed CCSD density. Restricted reference: closed-shell
   spin-adapted equations (`src/post/cc_rhf.cpp`); unrestricted: spin-orbital equations (`src/post/cc.cpp`). In both
   the Lambda equations are the reverse-mode derivative of the Lagrangian (`src/post/tape.hpp`).
@@ -512,6 +539,11 @@ On a cluster node with 2 x 24 equal cores (2026-11-28, `docs/performance-cluster
 threads: sucrose HF 5.3x at 8 threads, 7.1x at 23 (one socket), 8.3x at 46; PBE 6.1x, 9.6x, 13.8x. The JK build
 limits HF. Timing there: `sbatch bench/cluster_time.sbatch <tree A> <tree B>` from a run directory (a new tree is
 configured on the login node first, compute nodes have no network; `/usr/bin/llvm-ar` is missing on them too).
+
+Newest numbers (2026-12-02, cluster, `docs/performance.md` first section): sucrose def2-SVP RI at 23 threads HF 5.8 s,
+PBE 6.1 s, B3LYP 10.4 s, r2SCAN 13.2 s, wB97X 16.1 s; RI is 6.2x direct and 1.7x stored for HF; thread scaling to 46
+HF 7.7x, PBE 11.2x (not the same sitting as the 2026-11-28 numbers above, so not a comparison).
+Converged runs: `bench/results/2026-12-01_cluster_bite-78931c4/bench_loop.py` with its job script.
 
 How to time: `bench/README.md`. `python -I bench\run_bench.py --table overnight --dry` shows the plan,
 `--start-at`/`--stop-at`/`--resume` control a run, `--only` filters on the case id (last column of `--list`),

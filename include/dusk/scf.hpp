@@ -85,6 +85,11 @@ struct Result {
   /// Of response_builds, those made with the density-fitting builders of Options::hessian_df (the others, and every
   /// Fock build, are exact when the main builder is). Exact J/K builds: fock_builds + response_builds - response_builds_df.
   int response_builds_df = 0;
+  /// Smallest overlap eigenvalue that Options::linear_dependence keeps. Below 1e-6 the density-change
+  /// criteria can stay out of reach (docs/crosscheck.md, #18): near_linear_dependence is set, a warning is printed at
+  /// verbosity >= 1 (and again if the run does not converge), Options::linear_dependence = 1e-5 is the advice. Nothing is changed.
+  double smallest_overlap_eigenvalue = 0.0;
+  bool near_linear_dependence = false;
   Criteria criteria;             ///< of the last iteration (the confirmation iteration with Options::confirm_convergence)
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;

@@ -1,3 +1,5 @@
+> Superseded in part: the newest cluster numbers (2026-12-01, DUSK 530aece, BITE 78931c4) are in `docs/performance.md`, section "Newest".
+
 # dusk performance baseline
 
 **Status: INDICATIVE, MACHINE LOADED.** Every timing below was taken while other sessions compiled and ran tests and

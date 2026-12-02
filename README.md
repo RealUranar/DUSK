@@ -113,4 +113,5 @@ at the end of [docs/conventions.md](docs/conventions.md).
 
 ## Licence
 
-Not decided yet. libxc, which the build downloads, is under the MPL 2.0.
+BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own: libxc, which the build
+downloads, is under the MPL 2.0; the D4 and EEQ parameter tables are Apache-2.0 (`data/d4/README.md`, `data/eeq/README.md`, each with its `LICENSE`).

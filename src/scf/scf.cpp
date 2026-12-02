@@ -30,6 +30,7 @@ namespace {
 // SecondOrder::Auto hands over to TRAH when DIIS has not halved the commutator in kPatience iterations, or when the
 // energy is lost: kLostRise above the lowest energy of the run (NoSpherA2's rescue_rise_), or kQuadraticRise above
 // it once the commutator has been below kQuadraticRegion, where a converging DIIS no longer climbs.
+constexpr double kNearDependence = 1e-6;  // smallest kept overlap eigenvalue below which near_linear_dependence is set
 constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
@@ -226,7 +227,12 @@ Result SCF::Impl::run() {
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
   const int ns = uhf ? 2 : 1, nocc[2] = {nalpha, nbeta};
   const std::size_t n = basis.nbf();
-  const Matrix X = la::orthogonalizer(S, opt.linear_dependence);
+  double s_kept = 0;
+  const Matrix X = la::orthogonalizer(S, opt.linear_dependence, &s_kept);
+  // see Result::near_linear_dependence: a warning only, nothing is changed
+  const bool near_dep = s_kept < kNearDependence;
+  if (near_dep && opt.verbosity >= 1)
+    std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): the SCF may not converge, try Options::linear_dependence = 1e-5\n", s_kept);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
@@ -371,6 +377,7 @@ Result SCF::Impl::run() {
   int patience_it = 1;
   std::vector<Matrix> Dprev, dDprev, bestC, bestD;
   Result r;
+  r.smallest_overlap_eigenvalue = s_kept, r.near_linear_dependence = near_dep;
   int it = 1;
   bool d_from_c = true;  // D[s] = occupied_density(C[s]) (false after a damped step)
   // NoSpherA2's ladder DIIS < SOSCF < TRAH and its safeguards. cold: no orbitals to start from (rescues allowed);
@@ -852,6 +859,8 @@ Result SCF::Impl::run() {
     note(opt.damping_eases != def.damping_eases, "damping_eases"), note(opt.rescues != def.rescues, "rescues");
     if (!names.empty()) std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
   }
+  if (opt.verbosity >= 1 && !r.converged && near_dep)
+    std::printf("     not converged with a nearly singular overlap matrix: try Options::linear_dependence = 1e-5\n");
   if (opt.verbosity >= 1 && !r.converged) {
     const struct { const char* what; double target, current; } rows[] = {
         {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},

@@ -23,7 +23,8 @@ On Windows, LLVM's `libomp.dll` must not be on the `PATH` at run time.
 ## Linux and macOS: the script route
 
 `tools/build.sh` sets up a self-contained toolchain with micromamba (nothing is installed system-wide) and builds
-BITE and DUSK with it. It needs bash, curl and a BITE checkout.
+BITE and DUSK with it. It needs bash, curl and a BITE checkout. On macOS it uses Apple clang, Accelerate and
+Homebrew's `libomp` instead (`brew install cmake ninja libomp`); its `toolchain` step only checks for them.
 
 ```bash
 git clone https://github.com/RealUranar/DUSK.git dusk
@@ -35,8 +36,7 @@ tools/build.sh dusk      ~/dusk-tools -L fast   # configure, build into build/re
 ```
 
 `JOBS=8` limits parallel compile jobs, `BUILD_DIR` changes the build directory, `CMAKE_ARGS` passes extra configure
-arguments. The macOS branch of the script (micromamba toolchain with Accelerate) has not been run yet; the manual
-route below is the tested one there.
+arguments, `dusk ... --no-test` builds without running ctest.
 
 ## Linux and macOS: by hand
 
@@ -191,6 +191,33 @@ CMAKE_ARGS=-DDUSK_SHARED=ON BUILD_DIR=build/shared tools/build.sh dusk ~/dusk-to
 Tested on Linux (clang, MKL static, Intel OpenMP): `nm -D` shows the 20 `dusk_` functions plus a few inline
 libstdc++ template instances and OpenMP `.gomp_critical` variables; water RHF/STO-3G through ctypes agrees with
 the static build. The speed of a position-independent BITE has not been measured.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main`, on pull requests and by hand. One job per platform, each
+building BITE and DUSK with `tools/build.sh` and running the `fast` ctest label:
+
+| Job | Runner | Compiler, BLAS, OpenMP |
+|---|---|---|
+| linux | `ubuntu-24.04` (x86-64) | conda-forge clang 22, static MKL, Intel OpenMP |
+| macos | `macos-15` (arm64) | Apple clang, Accelerate, Homebrew `libomp` |
+| windows | `windows-2025` (x64) | clang-cl 22 (BITE's `environment-llvm-win.yaml`) with the VS developer environment, static MKL, Intel OpenMP |
+
+BITE is cloned over HTTPS at the commit in `BITE_REF` (top of the workflow). Moving BITE forward is a one-line
+change there; read BITE's `docs/breaking-changes.md` first.
+
+Caches (GitHub keeps 10 GB per repository and evicts the least recently used entries):
+
+| Cache | Key | Rebuilt when |
+|---|---|---|
+| `.toolchain` (micromamba: clang, ninja, ccache; MKL) | OS + hash of `tools/env/*.yaml` and BITE's `environment*.yaml` + `v1` | an environment file changes, or the `v1` is bumped (MKL is not pinned) |
+| `extern/bite` (BITE install) | OS + `BITE_REF` + compiler version + hash of `tools/build.sh` | BITE, the compiler or the script changes |
+| `.deps/libxc-6.2.2` (source tarball, passed as `FETCHCONTENT_SOURCE_DIR_LIBXC`) | libxc version | never |
+| `.ccache` (objects of libxc and DUSK) | OS + compiler + commit, restored from the newest entry | every commit (a new entry, mostly hits) |
+
+Each cache is saved right after its step, so a failing test does not throw away a toolchain or BITE build.
+Not in CI: the slow tests (everything outside `fast`), OpenBLAS (`BITE_BLAS=NONE`), the shared build
+(`DUSK_SHARED=ON`), install/`find_package`, the subproject route, Debug and sanitizer builds.
 
 ## Tests
 

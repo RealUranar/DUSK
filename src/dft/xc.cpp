@@ -637,10 +637,11 @@ std::vector<double> XC::gradient(const Molecule& mol, const std::vector<Matrix>&
   return out;
 }
 
-void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dV) {
+void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dV, double secant) {
   Impl& I = *impl_;
   const int ns = (int)D.size();
   if ((ns != 1 && ns != 2) || dD.size() != D.size()) throw std::invalid_argument("XC::response: one or two spin densities");
+  if (!(secant >= 0)) throw std::invalid_argument("XC::response: secant must be >= 0");
   const bool pol = ns == 2;
   const int fam = I.f.family, deriv = I.deriv, nsig = pol ? 3 : 1;
   const auto& funcs = I.fun[pol];
@@ -656,7 +657,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
       dV.assign(ns, Matrix(D[0].rows, D[0].cols));
       return;
     }
-    const double h = 1e-4 / m, nelec = impl_->nelec, e_nl = impl_->e_nl;
+    const double h = secant > 0 ? secant : 1e-4 / m, nelec = impl_->nelec, e_nl = impl_->e_nl;
     std::vector<Matrix> Dp = D, Dm = D, Vp, Vm;
     for (int s = 0; s < ns; ++s)
       for (std::size_t i = 0; i < D[s].a.size(); ++i) Dp[s].a[i] += h * dD[s].a[i], Dm[s].a[i] -= h * dD[s].a[i];

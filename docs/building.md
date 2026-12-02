@@ -210,7 +210,7 @@ Caches (GitHub keeps 10 GB per repository and evicts the least recently used ent
 
 | Cache | Key | Rebuilt when |
 |---|---|---|
-| `.toolchain` (micromamba: clang, ninja, ccache; MKL) | OS + hash of `tools/env/*.yaml` and BITE's `environment*.yaml` + `v1` | an environment file changes, or the `v1` is bumped (MKL is not pinned) |
+| `.toolchain` (micromamba: clang, ninja, ccache; MKL; without the package download cache `.toolchain/root`) | OS + hash of `tools/env/*.yaml` and BITE's `environment*.yaml` + `v2` | an environment file changes, or the `v2` is bumped (MKL is not pinned) |
 | `extern/bite` (BITE install) | OS + `BITE_REF` + compiler version + hash of `tools/build.sh` | BITE, the compiler or the script changes |
 | `.deps/libxc-6.2.2` (source tarball, passed as `FETCHCONTENT_SOURCE_DIR_LIBXC`) | libxc version | never |
 | `.ccache` (objects of libxc and DUSK) | OS + compiler + commit, restored from the newest entry | every commit (a new entry, mostly hits) |

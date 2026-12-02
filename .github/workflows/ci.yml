@@ -55,15 +55,17 @@ jobs:
         run: brew install ninja libomp ccache
 
       # micromamba prefixes: clang, ninja, ccache (.toolchain/llvm), MKL + Intel OpenMP (.toolchain/env). The
-      # environment files do not pin MKL: bump the v1 to pick up a newer one.
+      # environment files do not pin MKL: bump the v2 to pick up a newer one.
       # restore + save as separate steps: a cache is kept as soon as it is built, even if a later step fails
       - name: Restore toolchain
         id: toolchain
         if: runner.os != 'macOS'
         uses: actions/cache/restore@v4
         with:
-          path: .toolchain
-          key: toolchain-v1-${{ matrix.os }}-${{ hashFiles('tools/env/*.yaml', 'bite-src/environment*.yaml') }}
+          path: |
+            .toolchain
+            !.toolchain/root
+          key: toolchain-v2-${{ matrix.os }}-${{ hashFiles('tools/env/*.yaml', 'bite-src/environment*.yaml') }}
 
       - name: Toolchain
         if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
@@ -73,7 +75,9 @@ jobs:
         if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: .toolchain
+          path: |
+            .toolchain
+            !.toolchain/root
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
 
       - name: Compiler id
@@ -134,7 +138,7 @@ jobs:
           PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -z
           here=$(pwd -W 2>/dev/null || pwd)   # D:/... on Windows, for cmake
           CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_LIBXC=$here/.deps/libxc-$LIBXC_VERSION" bash tools/build.sh dusk .toolchain --no-test
-          PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -s
+          PATH="$PWD/.toolchain/llvm/bin:$PWD/.toolchain/llvm/Library/bin:$PATH" ccache -sv
 
       - name: Save compiler output
         if: always() && steps.build.outcome != 'skipped'

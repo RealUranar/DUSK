@@ -8,7 +8,9 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "dusk/cc.hpp"
 #include "dusk/mp2.hpp"
+#include "post/mo_integrals.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -223,6 +225,36 @@ TEST_CASE("mp2: total energies against pyscf") {
                   c.label, nfc, m.e_hf, m.e_corr, m.e_same_spin, m.e_opposite_spin, m.e_total);
       INFO(c.label << ", frozen core " << nfc << ": DUSK - pyscf = " << m.e_total - c.pyscf[nfc]);
       CHECK(std::abs(m.e_total - c.pyscf[nfc]) < 1e-8);
+    }
+  }
+}
+
+// memory_mb too small for the AO tensor (water def2-SVP: 24^4 doubles = 2.65 MB, the AO route needs about two of them plus
+// the MO blocks): the integrals come from bite::mo_eri without the AO tensor, the same energies and densities.
+// Tolerance fixed before the run: 1e-10.
+TEST_CASE("mp2: memory_mb below the AO route takes bite's mo_eri, same MP2 and CCSD, RHF and UHF") {
+  constexpr double kRouteTol = 1e-10;
+  for (const bool uhf : {false, true}) {
+    const Molecule mol = uhf ? oh() : from_file("water.xyz");
+    SCF scf(mol, load_basis(mol, "def2-svp"), conv(uhf));
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    const MP2Result a = mp2(scf, hf);
+    const double e_cc = uhf ? 0.0 : cc(scf, hf, {.triples = false, .density = false}).e_ccsd_corr;
+    const std::size_t n = scf.basis().nbf();
+    const double mo_bytes = (uhf ? 3.0 : 1.0) * n * n * n * n * 8;
+    REQUIRE(ao_route(n, uhf ? 3 : 2, mo_bytes, scf.options()));  // default 8000 MB: the AO route above
+    scf.options().memory_mb = uhf ? 5 : 4;  // MO blocks fit, AO route does not (OH: 19 functions, water: 24)
+    REQUIRE_FALSE(ao_route(n, uhf ? 3 : 2, mo_bytes, scf.options()));
+    REQUIRE(mo_bytes <= scf.options().memory_mb * 1048576.0);
+    const MP2Result b = mp2(scf, hf);
+    MESSAGE((uhf ? "UHF" : "RHF"), " MP2 e_corr, AO route - mo_eri route: ", a.e_corr - b.e_corr);
+    CHECK(std::abs(a.e_corr - b.e_corr) < kRouteTol);
+    for (int s = 0; s < 2; ++s) CHECK(max_diff(a.D_relaxed[s], b.D_relaxed[s]) < kRouteTol);
+    if (!uhf) {
+      const double e_cc2 = cc(scf, hf, {.triples = false, .density = false}).e_ccsd_corr;
+      MESSAGE("RHF CCSD, AO route - mo_eri route: ", e_cc - e_cc2);
+      CHECK(std::abs(e_cc - e_cc2) < kRouteTol);
     }
   }
 }

@@ -9,8 +9,9 @@ NoSpherA2's features are #3 to #11): close the issue when an item is done.
 Rule: `memory_mb` never makes a run fail; data that does not fit goes to disk (`scratch_dir`) when reading it back is
 measured cheaper than recomputing it (`spill`, `keep_on_disk`), else it is recomputed. Done: RI-K's tensor B, the stored
 four-centre integrals (`SpilledJK` on bite's streaming StoredJK; DUSK moved to BITE f3438fc). Open:
-- Post-HF (MP2, MP3/MP4, CCSD, (T), DF and local correlation): hold everything in memory, nothing is checked. Plan: move
-  DUSK's BITE install forward to a version with `bite::mo_eri` (no AO nbf^4 tensor), then MO blocks on disk per first
+- Post-HF: done 2026-12-03, the AO nbf^4 tensor is avoided when it does not fit (`mo_integrals` / `mo_eri` in
+  `src/post/mo_integrals.cpp` switch to `bite::mo_eri`). Open: MP2, MPn and CC still hold full nmo^4 blocks (and CC the
+  (2 nmo)^4 spin-orbital tensor); local and DF correlation are not checked. Next: MO blocks on disk per first
   index (vvvv per a, ovvv per i, (T) per i), the MP2 CPHF from AO J/K builds instead of the n^4 integrals. BITE has
   what it needs since f3438fc: `mo_eri` and `mo_eri_half` (half-transformed block per bra shell, one integral pass;
   BITE #36, evaluated and closed as DUSK #45 on 2026-12-03: 1.8e-15 against the dense coulomb_4c transform).

@@ -49,7 +49,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
     sp[s].C = &w.C[k];
   }
   // shortcut: all three nmo^4 MO integral blocks in memory, upgrade to occupied/virtual blocks or DF when nmo passes about 100
-  const MOIntegrals mo = mo_integrals(scf.basis(), w);
+  const MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
   auto V = [&](int s1, int s2, int p, int q, int r, int s) { return mo(s1, s2, p, q, r, s); };
   auto eps = [&](int s, int p) { return (*sp[s].eps)[p]; };
 

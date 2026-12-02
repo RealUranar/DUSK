@@ -49,6 +49,15 @@ from disk and integral-direct on the same densities and the timing decides; `eri
 streamed J/K bit-identical to the in-memory tensor, energy difference 0, eri_file reused without rewrite, missing
 directory goes direct. The old test "explicit Stored over the budget throws" now checks disk / direct instead.
 
+Part 3 (2026-12-03): review of the branch (9 findings, all handled in a45dac3: `SpillMeter` shared by RI and stored and
+re-checked on every read, build_jk buffers within memory_mb, Windows wide paths, eri_file free-space check, ...). Post-HF
+step 1: `mo_integrals(basis, wfn, opt)` and `mo_eri(basis, opt, C1..C4)` (`src/post/mo_integrals.cpp`) keep the fast AO
+route (coulomb_4c + transform_eri, about 2 nbf^4 at the peak, 3 unrestricted) while it fits `memory_mb` and otherwise use
+`bite::mo_eri` per block, without the AO tensor. Used by MP2, CC (RHF, UHF, spin-orbital) and MPn through cc.cpp; local
+correlation still uses the AO tensor (its many cluster transforms would recompute the integrals for each). Test: water RHF
+and OH UHF def2-SVP under a limit that forces the route (asserted), MP2 and CCSD within 1.1e-16 of the AO route. Not
+timed: mo_eri computes each quartet about four times (BITE shortcut), so the fallback is slower than the AO route.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

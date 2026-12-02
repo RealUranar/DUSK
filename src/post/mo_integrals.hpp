@@ -14,7 +14,7 @@
 namespace dusk {
 
 /// (mu nu|la si) as bite::coulomb_4c gives it: nbf^4, row-major [mu][nu][la][si].
-// shortcut: the whole nbf^4 tensor is held in memory, upgrade to batched or density-fitted integrals beyond about 100 basis functions
+// shortcut: the whole nbf^4 tensor is held in memory; mo_integrals / mo_eri avoid it when it does not fit memory_mb
 std::vector<double> ao_eri(const bite::Basis& basis);
 
 /// (pq|rs) = sum C1[mu][p] C2[nu][q] C3[la][r] C4[si][s] (mu nu|la si), row-major [p][q][r][s].
@@ -39,6 +39,18 @@ struct MOIntegrals {
   }
 };
 
-MOIntegrals mo_integrals(const bite::Basis& basis, const Wavefunction& wfn);
+/// The route follows Options::memory_mb (opt.memory_mb, opt.threads, opt.verbosity): the AO tensor and transform_eri
+/// (fastest, about 2 nbf^4 at the peak, 3 nbf^4 unrestricted) when that fits, else bite::mo_eri per block, which never holds
+/// the AO tensor (peak: the MO blocks; slower, each AO quartet is computed about four times per block). Both routes give the
+/// same integrals to rounding. Blocks that alone exceed memory_mb still run, with one line at verbosity >= 1.
+MOIntegrals mo_integrals(const bite::Basis& basis, const Wavefunction& wfn, const Options& opt);
+
+/// The rule of both: true (AO route) when `ao_copies` nbf^4 tensors plus mo_bytes of MO blocks fit opt.memory_mb. Prints
+/// one line at verbosity >= 1 when the MO blocks alone do not fit.
+bool ao_route(std::size_t nbf, double ao_copies, double mo_bytes, const Options& opt);
+
+/// One block (pq|rs) for the given coefficient columns, by the same rule as mo_integrals.
+std::vector<double> mo_eri(const bite::Basis& basis, const Options& opt, const Matrix& C1, const Matrix& C2,
+                           const Matrix& C3, const Matrix& C4);
 
 }  // namespace dusk

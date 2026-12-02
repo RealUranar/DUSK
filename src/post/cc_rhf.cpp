@@ -504,7 +504,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
     // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
     Vec g;
     {
-      g = transform_eri(ao_eri(scf.basis()), scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
+      g = mo_eri(scf.basis(), scf.options(), w.C[0], w.C[0], w.C[0], w.C[0]);
     }
     Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
     for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];

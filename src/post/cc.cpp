@@ -388,7 +388,7 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
   if (no == 0 || nv == 0) throw std::invalid_argument(std::string(who) + ": no correlated electrons or no virtual orbitals");
 
   // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
-  MOIntegrals mo = mo_integrals(scf.basis(), w);
+  MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
   Vec G(nso * nso * nso * nso);
   for (std::size_t p = 0; p < nso; ++p)
     for (std::size_t q = 0; q < nso; ++q)

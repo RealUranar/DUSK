@@ -228,7 +228,8 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | stored four-centre integrals (`Stored`, `Auto`) | all; when on disk 3/4 as read buffer | on disk, read back every build (`spill`); `Never` or a failure: Direct |
 | XC AO values on the grid | 1/4 | recomputed per build |
 | RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
-| post-HF (MP2, MPn, CC, DF/local correlation) | not checked | runs over the limit (to be changed: disk, after BITE #36) |
+| post-HF MO integrals (MP2, MPn, CC) | all | no AO tensor: bite's `mo_eri` per block instead of `coulomb_4c` + transform (same integrals to rounding, slower); MO blocks over the limit still run, one line at verbosity 1 (out-of-core next) |
+| local and DF correlation | not checked | runs over the limit |
 
 | integral-direct J/K (`bite::build_jk` buffers) | 3/4 | fewer buffers alive at once (same results) |
 

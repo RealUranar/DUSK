@@ -404,7 +404,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
   {
     Timer tm("cc_integrals");
     // shortcut: all nmo^4 MO integrals of the three spin pairs in memory while the blocks are cut, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
-    const MOIntegrals mo = mo_integrals(scf.basis(), w);
+    const MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
     // <pq||rs> = (pr|qs) [s_p = s_r, s_q = s_s] - (ps|qr) [s_p = s_s, s_q = s_r] for the given types (o, v) and spins
     auto block = [&](const char* types, const int* sp) {
       std::size_t off[4], dim[4];

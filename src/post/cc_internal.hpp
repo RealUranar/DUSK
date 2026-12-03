@@ -58,6 +58,9 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
 /// holds: the other integral blocks and about 30 o^2 v^2 of amplitudes, intermediates, DIIS history and the tape.
 /// (ac|bd) goes to disk when it needs more (unless Options::spill is Never). May be negative.
 double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt);
+/// True when also (ia|bc) (o v^3, with its 2A - A form) does not fit what memory_mb leaves (and spill is not Never): it
+/// then goes to disk and is read in slices of i in the residual, the Lambda pass and (T).
+bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt);
 
 struct SpinOrbitalAmplitudes {
   std::vector<double> t1;  ///< [i][a]

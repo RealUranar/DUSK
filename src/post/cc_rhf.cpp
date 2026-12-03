@@ -17,6 +17,7 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -40,6 +41,61 @@ using tn::Tensor;
 using Vec = std::vector<double>;
 using Pair = std::pair<int, double>;
 
+// A constant tensor not held in memory: slices(k0, nk) gives the rows k0 .. k0+nk-1 of its first axis as a tensor
+// [nk][...]; `batch` rows are read at a time.
+struct Streamed {
+  std::vector<std::size_t> dim;
+  std::function<Tensor(std::size_t, std::size_t)> slices;
+  std::size_t batch = 1;
+};
+
+// The rows k0 .. k0+nk-1 of axis `axis` of X, and their sum back into `out` (the inverse).
+Tensor slice_axis(const Tensor& X, std::size_t axis, std::size_t k0, std::size_t nk) {
+  std::size_t outer = 1, inner = 1;
+  for (std::size_t d = 0; d < axis; ++d) outer *= X.dim[d];
+  for (std::size_t d = axis + 1; d < X.dim.size(); ++d) inner *= X.dim[d];
+  std::vector<std::size_t> dim = X.dim;
+  dim[axis] = nk;
+  Tensor Y = tn::make(dim);
+  for (std::size_t o = 0; o < outer; ++o)
+    std::copy_n(X.d.data() + (o * X.dim[axis] + k0) * inner, nk * inner, Y.d.data() + o * nk * inner);
+  return Y;
+}
+void add_axis(Tensor& out, std::size_t axis, std::size_t k0, const Tensor& part) {
+  std::size_t outer = 1, inner = 1;
+  for (std::size_t d = 0; d < axis; ++d) outer *= out.dim[d];
+  for (std::size_t d = axis + 1; d < out.dim.size(); ++d) inner *= out.dim[d];
+  const std::size_t nk = part.dim[axis];
+  for (std::size_t o = 0; o < outer; ++o) {
+    const double* s = part.d.data() + o * nk * inner;
+    double* d = out.d.data() + (o * out.dim[axis] + k0) * inner;
+    for (std::size_t m = 0; m < nk * inner; ++m) d[m] += s[m];
+  }
+}
+
+// einsum(spec, C, X) for a streamed C, one batch of its first axis at a time: the batch's share of X (if X carries
+// that index) and of the output (if the output carries it, else the shares are summed).
+Tensor streamed_einsum(const std::string& spec, const Streamed& C, const Tensor& X) {
+  Timer tm("cc_streamed");
+  const std::size_t comma = spec.find(','), arrow = spec.find("->");
+  const std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1), sc = spec.substr(arrow + 2);
+  const char kl = sa[0];
+  std::vector<std::size_t> od;
+  for (char L : sc) od.push_back(sa.find(L) != std::string::npos ? C.dim[sa.find(L)] : X.dim[sb.find(L)]);
+  Tensor out = tn::make(od);
+  const std::size_t xa = sb.find(kl), oa = sc.find(kl);
+  for (std::size_t k0 = 0; k0 < C.dim[0]; k0 += C.batch) {
+    const std::size_t nk = std::min(C.batch, C.dim[0] - k0);
+    const Tensor Ck = C.slices(k0, nk);
+    Tensor Xk;
+    if (xa != std::string::npos) Xk = slice_axis(X, xa, k0, nk);
+    const Tensor part = tn::einsum(spec, Ck, xa != std::string::npos ? &Xk : &X, 1.0);
+    if (oa == std::string::npos) tn::axpy(1.0, part.d, out.d);
+    else add_axis(out, oa, k0, part);
+  }
+  return out;
+}
+
 struct Consts {  // tape variables of the constants
   int foo, fvv, fov, f1;  // Fock blocks f_ki, f_ac, f_kc and f_ai (stored [i][a]: the source of the T1 equation)
   int ovov, oovv, ovvo, ovvv, ovoo;  // (ia|jb), (ij|ab), (ia|bj), (ia|bc), (ia|jk)
@@ -47,6 +103,8 @@ struct Consts {  // tape variables of the constants
   std::function<Tensor(const Tensor&)> vvvv;  // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd (symmetric: its own adjoint)
   int voov, vovo, src;               // [a][k][i][c] = (ai|kc), [a][k][c][i] = (ki|ac), [i][j][a][b] = (ia|jb)
   int wovov, wovvv, wovoo;           // 2 (kc|ld) - (kd|lc), [k][d][a][c] = 2 (kd|ac) - (kc|ad), [l][c][k][i] = 2 (lc|ki) - (kc|li)
+  // ovvv and wovvv on disk (then the two leaves above are -1): read in slices of their first (occupied) index
+  std::shared_ptr<Streamed> s_ovvv, s_wovvv;
 };
 struct Res {
   int E, Om1, Om2;
@@ -57,6 +115,16 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   auto ei = [&](const char* s, int a, int b) { return T.ein(s, a, b, 1.0); };
   auto pm = [&](const char* s, int a) { return T.perm(s, a); };
   auto ad = [&](std::initializer_list<Pair> l) { return T.add(l); };
+  // a contraction with ovvv / wovvv: a tape einsum on the leaf, or streamed from disk (adjoint: the same with the
+  // output and the variable's labels swapped)
+  auto cein = [&](const char* spec, int leaf, const std::shared_ptr<Streamed>& s, int x) {
+    if (leaf >= 0) return T.ein(spec, leaf, x, 1.0);
+    const std::string sp = spec;
+    const std::size_t comma = sp.find(','), arrow = sp.find("->");
+    const std::string adj = sp.substr(0, comma) + "," + sp.substr(arrow + 2) + "->" + sp.substr(comma + 1, arrow - comma - 1);
+    return T.lin(x, [s, sp](const Tensor& X) { return streamed_einsum(sp, *s, X); },
+                 [s, adj](const Tensor& G) { return streamed_einsum(adj, *s, G); });
+  };
 
   const int tau = ad({{t2, 1}, {ei("ia,jb->ijab", t1, t1), 1}});
   const int theta = ad({{t2, 2}, {pm("ijab->ijba", t2), -1}});
@@ -69,23 +137,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int X1 = ad({{ei("kc,ic->ki", Fov, t1), 1}, {ei("kc,ic->ki", c.fov, t1), -2}});
   r.Om1 = ad({{c.f1, 1}, {ei("ki,ka->ia", X1, t1), 1}, {ei("ic,ac->ia", t1, Fvv), 1}, {ei("ka,ki->ia", t1, Foo), -1},
               {ei("kc,ikac->ia", Fov, theta), 1}, {ei("kcai,kc->ia", c.ovvo, t1), 2}, {ei("kiac,kc->ia", c.oovv, t1), -1},
-              {ei("kdac,ikcd->ia", c.wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
+              {cein("kdac,ikcd->ia", c.wovvv, c.s_wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
 
   const int Loo = ad({{Foo, 1}, {ei("kc,ic->ki", c.fov, t1), 1}, {ei("lcki,lc->ki", c.wovoo, t1), 1}});
-  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {ei("kdac,kd->ac", c.wovvv, t1), 1}});
+  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {cein("kdac,kd->ac", c.wovvv, c.s_wovvv, t1), 1}});
   const int Woooo = ad({{c.oooo, 1}, {ei("lcki,jc->klij", c.ovoo, t1), 1}, {ei("kclj,ic->klij", c.ovoo, t1), 1},
                         {ei("kcld,ijcd->klij", c.ovov, tau), 1}});
   const int Z = ad({{t2, 0.5}, {ei("id,la->ilda", t1, t1), 1}});
-  const int Wvoov = ad({{c.voov, 1}, {ei("kcad,id->akic", c.ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
+  const int Wvoov = ad({{c.voov, 1}, {cein("kcad,id->akic", c.ovvv, c.s_ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
                         {ei("ldkc,ilda->akic", c.ovov, Z), -1}, {ei("ldkc,ilad->akic", c.wovov, t2), 0.5}});
-  const int Wvovo = ad({{c.vovo, 1}, {ei("kdac,id->akci", c.ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
+  const int Wvovo = ad({{c.vovo, 1}, {cein("kdac,id->akci", c.ovvv, c.s_ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
                         {ei("lckd,ilda->akci", c.ovov, Z), -1}});
 
   // the terms that enter as X_ijab + X_jiba
   const int Q = ei("kibc,jc->kijb", c.oovv, t1);
   // (kc|ai) t_jc from the T1-dressed (ia|jk), and sum_cd (kd|ac) tau_ijcd: the t1 part of W_vvvv
-  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {ei("kdac,ijcd->kaij", c.ovvv, tau), 1}});
-  const int X2 = ad({{ei("iacb,jc->ijab", c.ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
+  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {cein("kdac,ijcd->kaij", c.ovvv, c.s_ovvv, tau), 1}});
+  const int X2 = ad({{cein("iacb,jc->ijab", c.ovvv, c.s_ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
                      {ei("iajk,kb->ijab", c.ovoo, t1), -1}, {ei("kaij,kb->ijab", M, t1), -1},
                      {ei("ac,ijcb->ijab", Lvv, t2), 1}, {ei("ki,kjab->ijab", Loo, t2), -1},
                      {ei("akic,kjcb->ijab", Wvoov, theta), 1}, {ei("akci,kjcb->ijab", Wvovo, t2), -1},
@@ -114,9 +182,9 @@ void unflat(const Vec& v, Tensor& a, Tensor& b) {
 
 // W_abc of the occupied triple (i, j, k) into W (v^3; A, B scratch of v^3): six pairs of dgemm (v^2 x v x v and
 // v x v^2 x o) straight from slices of the stored tensors. ooov [i][j][a][m] = (ia|jm).
-void triples_w(std::size_t i, std::size_t j, std::size_t k, const Tensor& t2, const Tensor& ovvv, const Tensor& ooov, std::size_t o,
-               std::size_t v, Vec& A, Vec& B, Vec& W) {
-  const std::size_t vv = v * v, vvv = vv * v;
+void triples_w(std::size_t i, std::size_t j, std::size_t k, const Tensor& t2, const double* const* ovvv, const Tensor& ooov,
+               std::size_t o, std::size_t v, Vec& A, Vec& B, Vec& W) {
+  const std::size_t vv = v * v;
   const std::size_t ijk[3] = {i, j, k};
   std::fill(W.begin(), W.end(), 0.0);
   static const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
@@ -124,7 +192,7 @@ void triples_w(std::size_t i, std::size_t j, std::size_t k, const Tensor& t2, co
     // (x, y, z) and (p, q, r) are the same permutation of (i, j, k) and (a, b, c)
     const std::size_t x = ijk[p[0]], y = ijk[p[1]], z = ijk[p[2]];
     // A[p][q][r] = sum_f (xp|qf) t2[y][z][f][r]
-    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)vv, (int)v, (int)v, 1.0, &ovvv.d[x * vvv], (int)v,
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)vv, (int)v, (int)v, 1.0, ovvv[x], (int)v,
                 &t2.d[(y * o + z) * vv], (int)v, 0.0, A.data(), (int)v);
     // B[p][r][q] = sum_m (xp|ym) t2[z][m][r][q]
     cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)v, (int)vv, (int)o, 1.0, &ooov.d[(x * o + y) * v * o],
@@ -152,6 +220,8 @@ double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, c
                        const Vec& eo, const Vec& ev, const Vec& coef, int threads) {
   const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
   const Tensor ooov = tn::permute(ovoo, "iajm", "ijam");
+  std::vector<const double*> sl(o);
+  for (std::size_t x = 0; x < o; ++x) sl[x] = ovvv.d.data() + x * vvv;
   std::vector<std::pair<std::size_t, std::size_t>> jk;
   for (std::size_t j = 0; j < o; ++j)
     for (std::size_t k = j; k < o; ++k) jk.emplace_back(j, k);
@@ -173,7 +243,7 @@ double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, c
         for (std::size_t i = 0; i < o; ++i) {
           const double ci = coef[i];
           if (ci == 0.0) continue;
-          triples_w(i, j, k, t2, ovvv, ooov, o, v, A, B, W);
+          triples_w(i, j, k, t2, sl.data(), ooov, o, v, A, B, W);
           const double dijk = eo[i] + eo[j] + eo[k];
           for (std::size_t a = 0; a < v; ++a)
             for (std::size_t b = 0; b < v; ++b) {
@@ -201,59 +271,103 @@ double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, c
 }
 
 // (T), see the top of the file. One (i <= j <= k) triple per task: W from triples_w, then the v^3 sum.
-double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Tensor& ovoo, const Tensor& ovov,
+// ovvv for (T): the tensor in memory (`mem`), or read from disk, `block` rows of the occupied index at a time
+// (`rows(k0, nk, dst)` writes rows k0 .. k0+nk-1, nk v^3 doubles).
+struct OvvvRows {
+  const Tensor* mem = nullptr;
+  std::function<void(std::size_t, std::size_t, double*)> rows;
+  std::size_t block = 1;
+};
+
+double triples(const Tensor& t1, const Tensor& t2, const OvvvRows& ovvv, const Tensor& ovoo, const Tensor& ovov,
                const Vec& eo, const Vec& ev, int threads) {
   const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
   const Tensor ooov = tn::permute(ovoo, "iajm", "ijam");  // [i][j][a][m] = (ia|jm)
   struct Triple {
     std::size_t i, j, k;
   };
-  std::vector<Triple> tr;
-  for (std::size_t i = 0; i < o; ++i)
-    for (std::size_t j = i; j < o; ++j)
-      for (std::size_t k = j; k < o; ++k) tr.push_back({i, j, k});
-  Vec et(tr.size(), 0.0);  // per triple, summed in a fixed order afterwards
-  OmpExceptions ex;
-  const int nt = threads > 0 ? threads : omp_get_max_threads();
+  // the sum over the given triples, each weighted by its number of distinct orderings; sl[x]: the ovvv row of x
+  auto run = [&](const std::vector<Triple>& tr, const double* const* sl) {
+    Vec et(tr.size(), 0.0);  // per triple, summed in a fixed order afterwards
+    OmpExceptions ex;
+    const int nt = threads > 0 ? threads : omp_get_max_threads();
 #pragma omp parallel num_threads(nt)
-  {
-    const int saved = blas::set_num_threads_local(1);  // sequential BLAS inside our own parallel region
-    Vec A, B, W;
-    ex.run([&] { A.resize(vvv), B.resize(vvv), W.resize(vvv); });
+    {
+      const int saved = blas::set_num_threads_local(1);  // sequential BLAS inside our own parallel region
+      Vec A, B, W;
+      ex.run([&] { A.resize(vvv), B.resize(vvv), W.resize(vvv); });
 #pragma omp for schedule(dynamic, 1)
-    for (std::ptrdiff_t n = 0; n < (std::ptrdiff_t)tr.size(); ++n)
-      ex.run([&] {
-        const std::size_t i = tr[n].i, j = tr[n].j, k = tr[n].k;
-        triples_w(i, j, k, t2, ovvv, ooov, o, v, A, B, W);
-        const double dijk = eo[i] + eo[j] + eo[k];
-        auto g = [&](std::size_t p, std::size_t a, std::size_t q, std::size_t b) { return ovov.d[((p * v + a) * o + q) * v + b]; };
-        double e = 0;
-        for (std::size_t a = 0; a < v; ++a)
-          for (std::size_t b = 0; b < v; ++b) {
-            const double gab = g(i, a, j, b), tjb = t1.d[j * v + b], tia = t1.d[i * v + a];
-            for (std::size_t c = 0; c < v; ++c) {
-              const double wabc = W[(a * v + b) * v + c];
-              const double V = wabc + gab * t1.d[k * v + c] + g(i, a, k, c) * tjb + g(j, b, k, c) * tia;
-              const double R = 4 * wabc + W[(b * v + c) * v + a] + W[(c * v + a) * v + b] -
-                               2 * (W[(a * v + c) * v + b] + W[(c * v + b) * v + a] + W[(b * v + a) * v + c]);
-              e += R * V / (dijk - ev[a] - ev[b] - ev[c]);
+      for (std::ptrdiff_t n = 0; n < (std::ptrdiff_t)tr.size(); ++n)
+        ex.run([&] {
+          const std::size_t i = tr[n].i, j = tr[n].j, k = tr[n].k;
+          triples_w(i, j, k, t2, sl, ooov, o, v, A, B, W);
+          const double dijk = eo[i] + eo[j] + eo[k];
+          auto g = [&](std::size_t p, std::size_t a, std::size_t q, std::size_t b) { return ovov.d[((p * v + a) * o + q) * v + b]; };
+          double e = 0;
+          for (std::size_t a = 0; a < v; ++a)
+            for (std::size_t b = 0; b < v; ++b) {
+              const double gab = g(i, a, j, b), tjb = t1.d[j * v + b], tia = t1.d[i * v + a];
+              for (std::size_t c = 0; c < v; ++c) {
+                const double wabc = W[(a * v + b) * v + c];
+                const double V = wabc + gab * t1.d[k * v + c] + g(i, a, k, c) * tjb + g(j, b, k, c) * tia;
+                const double R = 4 * wabc + W[(b * v + c) * v + a] + W[(c * v + a) * v + b] -
+                                 2 * (W[(a * v + c) * v + b] + W[(c * v + b) * v + a] + W[(b * v + a) * v + c]);
+                e += R * V / (dijk - ev[a] - ev[b] - ev[c]);
+              }
             }
-          }
-        et[n] = (i == k ? 1.0 : (i == j || j == k) ? 3.0 : 6.0) * e;  // number of distinct orderings of (i, j, k)
-      });
-    blas::set_num_threads_local(saved);
+          et[n] = (i == k ? 1.0 : (i == j || j == k) ? 3.0 : 6.0) * e;  // number of distinct orderings of (i, j, k)
+        });
+      blas::set_num_threads_local(saved);
+    }
+    ex.rethrow();
+    double e = 0;
+    for (double x : et) e += x;
+    return e;
+  };
+  if (ovvv.mem) {
+    std::vector<const double*> sl(o);
+    for (std::size_t x = 0; x < o; ++x) sl[x] = ovvv.mem->d.data() + x * vvv;
+    std::vector<Triple> tr;
+    for (std::size_t i = 0; i < o; ++i)
+      for (std::size_t j = i; j < o; ++j)
+        for (std::size_t k = j; k < o; ++k) tr.push_back({i, j, k});
+    return run(tr, sl.data()) / 3.0;
   }
-  ex.rethrow();
+  // on disk: occupied blocks I <= J <= K, their rows loaded, the triples i <= j <= k with i in I, j in J, k in K
+  const std::size_t b = std::clamp<std::size_t>(ovvv.block, 1, std::max<std::size_t>(o, 1)), nb = (o + b - 1) / b;
+  std::array<Vec, 3> buf;
   double e = 0;
-  for (double x : et) e += x;
+  for (std::size_t I = 0; I < nb; ++I)
+    for (std::size_t J = I; J < nb; ++J)
+      for (std::size_t K = J; K < nb; ++K) {
+        std::vector<const double*> sl(o, nullptr);
+        const std::size_t blk[3] = {I, J, K};
+        for (int s = 0; s < 3; ++s) {
+          const std::size_t k0 = blk[s] * b, nk = std::min(b, o - k0);
+          if (sl[k0]) continue;  // the same block as an earlier slot
+          buf[s].resize(nk * vvv);
+          {
+            Timer tm("cc_triples_read");
+            ovvv.rows(k0, nk, buf[s].data());
+          }
+          for (std::size_t x = 0; x < nk; ++x) sl[k0 + x] = buf[s].data() + x * vvv;
+        }
+        std::vector<Triple> tr;
+        for (std::size_t i = I * b; i < std::min(o, (I + 1) * b); ++i)
+          for (std::size_t j = std::max(i, J * b); j < std::min(o, (J + 1) * b); ++j)
+            for (std::size_t k = std::max(j, K * b); k < std::min(o, (K + 1) * b); ++k) tr.push_back({i, j, k});
+        if (!tr.empty()) e += run(tr, sl.data());
+      }
   return e / 3.0;
 }
 
 // The tape constants from the integral blocks: block("ovvo") etc. gives (pq|rs) with p, q, r, s in the active occupied
 // ('o', no of them) or virtual ('v', nv) orbitals as a tensor [p][q][r][s]; vvvv applies (ac|bd) (see Consts). foo
 // (no x no) and fvv (nv x nv) are the Fock blocks, f_ov is zero.
+// ovvv_disk: (ia|bc) rows of i on disk (then block("ovvv") is not called), read `batch` rows at a time.
 Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, std::function<Tensor(const Tensor&)> vvvv,
-                      std::size_t no, std::size_t nv, Tensor foo, Tensor fvv) {
+                      std::size_t no, std::size_t nv, Tensor foo, Tensor fvv, std::shared_ptr<MOBlock> ovvv_disk = nullptr,
+                      std::size_t batch = 1) {
   Consts c;
   // 2 A - A with two axes swapped
   auto two_minus = [](const Tensor& A, const char* from, const char* to) {
@@ -266,15 +380,30 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
   c.fov = T.leaf(tn::make({no, nv}));
   c.f1 = T.leaf(tn::make({no, nv}));
   {
-    const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovvv = block("ovvv"), ovoo = block("ovoo");
+    const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovoo = block("ovoo");
     c.wovov = T.leaf(two_minus(ovov, "kdlc", "kcld"), false);
-    c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
+    if (ovvv_disk) {  // both read in slices of k; wovvv made per slice
+      auto rows = [ovvv_disk, nv](std::size_t k0, std::size_t nk) {
+        Tensor t = tn::make({nk, nv, nv, nv});
+        std::copy_n(ovvv_disk->rows_at(k0, nk), t.d.size(), t.d.begin());
+        return t;
+      };
+      c.s_ovvv = std::make_shared<Streamed>(Streamed{{no, nv, nv, nv}, rows, batch});
+      c.s_wovvv = std::make_shared<Streamed>(
+          Streamed{{no, nv, nv, nv}, [rows, two_minus](std::size_t k0, std::size_t nk) { return two_minus(rows(k0, nk), "kcad", "kdac"); },
+                   batch});
+      c.ovvv = c.wovvv = -1;
+    } else {
+      const Tensor ovvv = block("ovvv");
+      c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
+      c.ovvv = T.leaf(ovvv, false);
+    }
     c.wovoo = T.leaf(two_minus(ovoo, "kcli", "lcki"), false);
     c.voov = T.leaf(tn::permute(ovvo, "kcai", "akic"), false);
     c.vovo = T.leaf(tn::permute(oovv, "kiac", "akci"), false);
     c.src = T.leaf(tn::permute(ovov, "iajb", "ijab"), false);
     c.ovov = T.leaf(ovov, false), c.oovv = T.leaf(oovv, false), c.ovvo = T.leaf(ovvo, false);
-    c.ovvv = T.leaf(ovvv, false), c.ovoo = T.leaf(ovoo, false);
+    c.ovoo = T.leaf(ovoo, false);
   }
   c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
   c.vvvv = std::move(vvvv);
@@ -455,11 +584,22 @@ Matrix density_from_gradients(const Tape& T, const Consts& c, std::size_t no, st
 
 namespace ccdetail {
 
+namespace {
+// memory_mb less the blocks that always stay in memory (seven o^2 v^2; oooo; ovoo, wovoo) and the working set
+double ccsd_base_budget(std::size_t no, std::size_t nv, const Options& opt) {
+  const double o = static_cast<double>(no), v = static_cast<double>(nv);
+  return opt.memory_mb * 1048576.0 - 8 * (7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v) - 8 * 30 * o * o * v * v;
+}
+}  // namespace
+
 double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt) {
   const double o = static_cast<double>(no), v = static_cast<double>(nv);
-  // the other blocks (ovvv, wovvv; seven o^2 v^2; oooo; ovoo, wovoo) and the working set of the iterations
-  const double others = 8 * (2 * o * v * v * v + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
-  return opt.memory_mb * 1048576.0 - others - 8 * 30 * o * o * v * v;
+  return ccsd_base_budget(no, nv, opt) - 16 * o * v * v * v;  // less ovvv and wovvv
+}
+
+bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt) {
+  const double o = static_cast<double>(no), v = static_cast<double>(nv);
+  return opt.spill != Spill::Never && 16 * o * v * v * v > ccsd_base_budget(no, nv, opt);
 }
 
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
@@ -495,7 +635,7 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
     r.e_triples_central = triples_central(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, *central, 0);
   } else if (want_t) {
     Timer tm("cc_triples");
-    r.e_triples = triples(a.t1, a.t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, 0);
+    r.e_triples = triples(a.t1, a.t2, OvvvRows{&T.v[c.ovvv], {}, 1}, T.v[c.ovoo], T.v[c.ovov], eo, ev, 0);
   }
   if (want_density) {
     Lambda lam = solve_lambda(T, a, D1, D2, no, nv, opt);
@@ -553,9 +693,16 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
     };
     const Matrix Co = cols(nfc, no), Cv = cols(nocc, nv);
     const double o = static_cast<double>(no), v = static_cast<double>(nv);
-    const double others = 8 * (2 * o * v * v * v + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
-    const double vvvv_bytes = 8 * v * v * v * v, vvvv_budget = ccdetail::ccsd_vvvv_budget(no, nv, scf.options());
+    const bool ovvv_disk = ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options());
+    const double others = 8 * ((ovvv_disk ? 0 : 2 * o * v * v * v) + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
+    const double vvvv_bytes = 8 * v * v * v * v;
+    // with ovvv on disk the whole rest is the disk budget (read buffers of both)
+    const double vvvv_budget =
+        ovvv_disk ? std::max(0.0, ccdetail::ccsd_vvvv_budget(no, nv, scf.options()) + 16 * o * v * v * v) / 2
+                  : ccdetail::ccsd_vvvv_budget(no, nv, scf.options());
     const bool vvvv_in_memory = vvvv_bytes <= vvvv_budget || scf.options().spill == Spill::Never;
+    std::shared_ptr<MOBlock> ovvv_block;
+    std::size_t ovvv_batch = 1;
     {
       const MOSource source(scf.basis(), scf.options(), others + (vvvv_in_memory ? vvvv_bytes : 0.0));
       auto block = [&](const char* types) {
@@ -578,7 +725,11 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
       Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
       for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
       for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
-      c = load_constants(T, block, std::move(vvvv), no, nv, std::move(foo), std::move(fvv));
+      if (ovvv_disk) {
+        ovvv_block = std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Co, Cv, Cv, Cv);
+        ovvv_batch = ovvv_block->batch(vvvv_budget / 3);
+      }
+      c = load_constants(T, block, std::move(vvvv), no, nv, std::move(foo), std::move(fvv), ovvv_block, ovvv_batch);
     }
   }
   const std::size_t base = T.v.size();
@@ -600,7 +751,13 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (opt.triples) {
     Timer tm("cc_triples");
     const Vec eo(eps.begin() + nfc, eps.begin() + nocc), ev(eps.begin() + nocc, eps.end());
-    res.e_triples = triples(t1, t2, T.v[c.ovvv], T.v[c.ovoo], T.v[c.ovov], eo, ev, scf.options().threads);
+    OvvvRows rows{c.ovvv >= 0 ? &T.v[c.ovvv] : nullptr, {}, c.s_ovvv ? c.s_ovvv->batch : 1};
+    if (c.s_ovvv)
+      rows.rows = [s = c.s_ovvv](std::size_t k0, std::size_t nk, double* dst) {
+        const Tensor t = s->slices(k0, nk);
+        std::copy(t.d.begin(), t.d.end(), dst);
+      };
+    res.e_triples = triples(t1, t2, rows, T.v[c.ovoo], T.v[c.ovov], eo, ev, scf.options().threads);
     res.e_total += res.e_triples;
   }
   if (!opt.density) return res;

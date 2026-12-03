@@ -112,3 +112,30 @@ TEST_CASE("cc: closed-shell CCSD(T) and density with (ac|bd) on disk equal the i
   CHECK(std::abs(a.e_triples - b.e_triples) < kEnergyTol);
   CHECK(dd < kDensityTol);
 }
+
+// (ia|bc) on disk too: read in slices of i in the residual, the Lambda pass and (T) (occupied blocks); the same CCSD,
+// (T) and density. Water def2-SVP: memory_mb 2.8 leaves less than ovvv and its 2A - A form (asserted). Tolerances of
+// this file, fixed before the run.
+TEST_CASE("cc: closed-shell CCSD(T) and density with (ia|bc) and (ac|bd) on disk equal the in-memory run") {
+  const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water.xyz", 0, 1);
+  Options o = tight(false);
+  o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+  SCF scf(mol, load_basis(mol, "def2-svp"), o);
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCOptions co{.conv_energy = 1e-13, .conv_residual = 1e-12};
+  const CCResult a = cc(scf, hf, co);
+  const std::size_t no = static_cast<std::size_t>(hf.wfn.nalpha), nv = hf.wfn.nmo - no;
+  REQUIRE_FALSE(ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options()));
+  scf.options().memory_mb = 2.8;
+  REQUIRE(ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options()));
+  const CCResult b = cc(scf, hf, co);
+  double dd = 0;
+  for (int s = 0; s < 2; ++s)
+    for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
+  MESSAGE("(ia|bc), (ac|bd) in memory - on disk: CCSD ", a.e_ccsd_corr - b.e_ccsd_corr, ", (T) ", a.e_triples - b.e_triples,
+          ", density ", dd);
+  CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kEnergyTol);
+  CHECK(std::abs(a.e_triples - b.e_triples) < kEnergyTol);
+  CHECK(dd < kDensityTol);
+}

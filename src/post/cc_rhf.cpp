@@ -270,7 +270,11 @@ double triples(const Tensor& t1, const Tensor& t2, const OvvvRows& ovvv, const T
     return run(tr, sl.data()) / 3.0;
   }
   // on disk: occupied blocks I <= J <= K, their rows loaded, the triples i <= j <= k with i in I, j in J, k in K
-  const std::size_t b = std::clamp<std::size_t>(ovvv.block, 1, std::max<std::size_t>(o, 1)), nb = (o + b - 1) / b;
+  // blocks of at least (24 threads)^(1/3) orbitals, so that a block triple has a few triples per thread (benchmark: one
+  // or two orbitals per block left most threads idle); this may take more than the budget asked for
+  const int nthr = threads > 0 ? threads : omp_get_max_threads();
+  const std::size_t busy = static_cast<std::size_t>(std::ceil(std::cbrt(24.0 * nthr)));
+  const std::size_t b = std::clamp<std::size_t>(std::max(ovvv.block, busy), 1, std::max<std::size_t>(o, 1)), nb = (o + b - 1) / b;
   std::array<Vec, 3> buf;
   double e = 0;
   for (std::size_t I = 0; I < nb; ++I)
@@ -370,15 +374,42 @@ Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, s
 
 // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd from the rows of B = (ac|bd) [a][c][b][d] (in memory or on disk), read in
 // batches within budget_bytes: per a one dgemm (o^2 x v^2) x (v^2 x v) after the row is reordered to [b][c][d].
-std::function<Tensor(const Tensor&)> vvvv_from_rows(std::shared_ptr<MOBlock> B, std::size_t no, std::size_t nv, double budget_bytes) {
-  return [B, no, nv, budget_bytes](const Tensor& x) {
+std::function<Tensor(const Tensor&)> vvvv_from_rows(std::shared_ptr<MOBlock> B, std::size_t no, std::size_t nv, double budget_bytes,
+                                                   const std::string& scratch_dir) {
+  const std::size_t v = nv, vv = v * v, vvv = vv * v;
+  const std::size_t nb = B->batch(budget_bytes);
+  // Reorder the rows once to [a][b][c][d] in a scratch file of their own: then every application is one dgemm per
+  // batch of rows, straight into the output, with no copies (benchmark: the per-row reordering was most of the time).
+  std::shared_ptr<ScratchFile> ordered;
+  try {
+    ordered = std::make_shared<ScratchFile>(scratch_dir, v * vvv * sizeof(double));
+    Vec M(nb * vvv);
+    for (std::size_t a0 = 0; a0 < v; a0 += nb) {
+      const std::size_t na = std::min(nb, v - a0);
+      const double* R = B->rows_at(a0, na);
+      for (std::size_t a = 0; a < na; ++a)
+        for (std::size_t c = 0; c < v; ++c)
+          for (std::size_t b = 0; b < v; ++b)
+            std::copy_n(R + a * vvv + c * vv + b * v, v, M.data() + a * vvv + b * vv + c * v);
+      ordered->append(M.data(), na * vvv);
+    }
+    B.reset();  // its file is removed
+  } catch (const std::runtime_error&) {  // no room for the second file: reorder each row on every application
+    ordered.reset();
+  }
+  return [B, ordered, no, nv, nb](const Tensor& x) {
     Timer tm("cc_vvvv");
     const std::size_t v = nv, vv = v * v, vvv = vv * v, oo = no * no;
     Tensor out = tn::make({no, no, nv, nv});
-    Vec M(vvv);
-    const std::size_t nb = B->batch(budget_bytes);
+    Vec M(ordered ? nb * vvv : vvv);
     for (std::size_t a0 = 0; a0 < v; a0 += nb) {
       const std::size_t na = std::min(nb, v - a0);
+      if (ordered) {  // rows [a][b][c][d]: out[ij][a0..][b] = x[ij][cd] M[a b][cd]^T, one dgemm
+        ordered->read(a0 * vvv, M.data(), na * vvv);
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)(na * v), (int)vv, 1.0, x.d.data(), (int)vv,
+                    M.data(), (int)vv, 0.0, out.d.data() + a0 * v, (int)vv);
+        continue;
+      }
       const double* R = B->rows_at(a0, na);
       for (std::size_t a = a0; a < a0 + na; ++a) {
         const double* Ra = R + (a - a0) * vvv;  // [c][b][d]
@@ -390,6 +421,7 @@ std::function<Tensor(const Tensor&)> vvvv_from_rows(std::shared_ptr<MOBlock> B, 
     }
     return out;
   };
+
 }
 
 // Jacobi denominators from the diagonal orbital energies eo (no) and ev (nv).
@@ -669,7 +701,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
         vvvv = [vv](const Tensor& x) { return tn::einsum("abcd,ijcd->ijab", *vv, &x, 1.0); };
       } else {
         vvvv = vvvv_from_rows(std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Cv, Cv, Cv, Cv), no, nv,
-                              std::max(vvvv_budget, 0.0));
+                              std::max(vvvv_budget, 0.0), scf.options().scratch_dir);
       }
       Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
       for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];

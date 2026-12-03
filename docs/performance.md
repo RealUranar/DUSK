@@ -28,8 +28,8 @@ Under a memory limit (branch only; reference = everything in memory):
 | case (memory_mb) | route | time / reference | peak MB | energy |
 |---|---|---|---|---|
 | MP2 relaxed alanine (150, post-HF only) | (pq\|jb) blocks on disk | 0.992 +- 0.052: no difference | 501 vs 3560 | identical; density checksum 1.0e-12 of 54.4 |
-| CCSD(T) + density butane (800) | per-block integrals, (ac\|bd) on disk | 1.762 +- 0.007 | 2120 vs 2419 | equal |
-| CCSD(T) + density butane (450) | (ia\|bc) on disk too | 2.792 +- 0.021 | 1672 vs 2419 | equal |
+| CCSD(T) + density butane (800) | per-block integrals, (ac\|bd) on disk | 1.762 +- 0.007; after cycle 6: 1.591 +- 0.055 | 2120 vs 2419 | equal |
+| CCSD(T) + density butane (450) | (ia\|bc) on disk too | 2.792 +- 0.021; after cycle 6: 2.134 +- 0.075 | 1672 vs 2419 | equal |
 | HF RI-JK sucrose (1000) | Never: B recomputed, K exact (> 2 passes) | 7.36 +- 0.10 | 859 vs 2133 | RI-J + exact K, 1.5e-3 Eh off RI |
 | | Always: B on disk | 3.78 +- 0.05 | 1015 | RI-K (1.1e-12) |
 | | Auto (after the fix below) | 3.79 +- 0.05 | 1017 | RI-K (1.1e-12) |
@@ -40,6 +40,11 @@ Under a memory limit (branch only; reference = everything in memory):
 The first run of these arms (d109f27) showed the Auto rule as the worst arm in both SCF cases: RI 7.57 +- 0.04 (it
 dropped the disk and the exact K took over, so the timing also changed the method and the energy by 1.5e-3 Eh), stored
 5.12 +- 0.20 (it decided on the first build, a guess density, where the direct build took 0.54 s against 3.6 s later).
+Cycle 6 (runs-head7): (ac|bd) is reordered once into a file of [a][b][c][d] rows, so every application is one dgemm per
+batch (the per-row reordering was most of `t_cc_vvvv`: 9.1 s -> 7.1 s, the rest is reading 500 MB from the page cache
+about 60 times); (T) over ovvv on disk takes occupied blocks of at least (24 threads)^(1/3) (with one or two orbitals per
+block most threads were idle: 6.3 s -> 2.1 s, in memory 1.8 s). Still open: ovvv is read six times per residual.
+
 Fixed: with a usable disk K stays RI-K (the spill choice never changes the result; the exact K only without a usable
 disk, by memory, as before); the stored rule decides on the second build. Its remaining cost against Always is the one
 measuring direct build per run (about 5 s here); deciding on both of the first two builds cost the same (3.21 +- 0.11).

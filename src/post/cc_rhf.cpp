@@ -683,8 +683,21 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   Consts c;
   {
     Timer tm("cc_integrals");
+    // While it fits memory_mb with everything else (AO tensor and first quarter transform, all nmo^4 twice while the
+    // blocks are cut, the blocks, about 30 o^2 v^2 of working set): main's route, one transform of all nmo^4. Otherwise
     // the blocks with occupied / virtual columns straight from the AO tensor or bite::mo_eri, never all nmo^4; (ac|bd)
-    // (v^4, the largest) in memory when it fits what memory_mb leaves, else on disk (MOBlock) and applied row by row
+    // and (ia|bc) in memory when they fit what memory_mb leaves, else on disk (MOBlock), applied in rows / slices.
+    const double nb = static_cast<double>(scf.basis().nbf()), nn = static_cast<double>(n);
+    const double od = static_cast<double>(no), vd = static_cast<double>(nv);
+    const double full_route = 8 * (2 * nb * nb * nb * nb + 2 * nn * nn * nn * nn + vd * vd * vd * vd + 2 * od * vd * vd * vd +
+                                   37 * od * od * vd * vd);
+    if (full_route <= scf.options().memory_mb * 1048576.0) {
+      const Vec g = transform_eri(ao_eri(scf.basis()), scf.basis().nbf(), w.C[0], w.C[0], w.C[0], w.C[0]);
+      Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
+      for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
+      for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
+      c = load_constants(T, g, n, nfc, no, nocc, nv, std::move(foo), std::move(fvv));
+    } else {
     auto cols = [&](std::size_t c0, std::size_t nc) {
       Matrix M(w.C[0].rows, nc);
       for (std::size_t r = 0; r < M.rows; ++r)
@@ -730,6 +743,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
         ovvv_batch = ovvv_block->batch(vvvv_budget / 3);
       }
       c = load_constants(T, block, std::move(vvvv), no, nv, std::move(foo), std::move(fvv), ovvv_block, ovvv_batch);
+    }
     }
   }
   const std::size_t base = T.v.size();

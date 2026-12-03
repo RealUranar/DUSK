@@ -149,8 +149,8 @@ MOBlock::MOBlock(std::size_t rows, std::size_t row, std::vector<double> data)
   if (mem_.size() != rows_ * row_) throw std::logic_error("MOBlock: data size is not rows x row");
 }
 
-MOSource::MOSource(const bite::Basis& basis, const Options& opt, double blocks_bytes) : basis_(basis), opt_(opt) {
-  if (dusk::ao_route(basis.nbf(), 3, blocks_bytes, opt)) ao_ = ao_eri(basis);
+MOSource::MOSource(const bite::Basis& basis, const Options& opt, double blocks_bytes, bool enabled) : basis_(basis), opt_(opt) {
+  if (enabled && dusk::ao_route(basis.nbf(), 3, blocks_bytes, opt)) ao_ = ao_eri(basis);
 }
 
 std::vector<double> MOSource::operator()(const Matrix& C1, const Matrix& C2, const Matrix& C3, const Matrix& C4) const {

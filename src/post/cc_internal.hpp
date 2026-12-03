@@ -110,11 +110,16 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
 struct TriplesGrad {
   tn::Tensor t1, t2, fov;
   std::vector<double> eo, ev;
+  // with `fock_blocks` set by the caller also foo (o x o) and fvv (v x v): the derivative of the orbital-invariant
+  // (T) energy with respect to every element of the occupied-occupied and virtual-virtual Fock blocks, taken at the
+  // given (diagonal) blocks; their diagonals are eo and ev (formulae above triples_energy in cc.cpp)
+  bool fock_blocks = false;
+  tn::Tensor foo, fvv;
   // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks
   bool ints = false;
   tn::Tensor gvovv, govoo, goovv;
 };
-/// (T) energy of canonical spin orbitals (formulae in cc.cpp). With `t3`: the connected triples t_ijk^abc of every
+/// (T) energy of canonical (or semicanonical: f_ia may be non-zero) spin orbitals (formulae in cc.cpp). With `t3`: the connected triples t_ijk^abc of every
 /// i<j<k (in that loop order), each over all abc.
 double triples_energy(const tn::Tensor& t1, const tn::Tensor& t2, const tn::Tensor& gvovv, const tn::Tensor& govoo,
                       const tn::Tensor& goovv, const tn::Tensor& fov, const std::vector<double>& eo,

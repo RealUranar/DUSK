@@ -144,19 +144,47 @@ void compare(Sys& sys, int nfc) {
   }
 }
 
-// H(x) = H + x V with the orbitals of x = 0 (CCOptions::frozen_orbital_perturbation), V = z + x/2 + y/4. The unrelaxed
-// densities are the derivatives of the energies at fixed orbitals: dE_CCSD(T)/dx = Tr(D_CCSD(T) V) and, as a control
-// that needs no (T) code, dE_CCSD/dx = Tr(D_CCSD V). Central differences at two steps, Richardson. This is NOT a
-// physical field: a field through the SCF also relaxes the orbitals, which the unrelaxed density does not contain.
-void finite_difference(Sys& sys, int nfc, bool ccsd_control) {
+// AO matrix of an operator whose alpha MO matrix couples only active occupied with active occupied and virtual with
+// virtual orbitals (off-diagonal elements in [-1, 1], fixed pseudo-random; nothing on the diagonal, nothing between
+// occupied and virtual or with the frozen core): V_AO = S C V_MO C^T S. Such a V is what separates the (T) densities
+// of issue #46: the canonical (T) formula does not see it at all.
+Matrix oo_vv_coupling(Sys& sys, int nfc) {
+  const Wavefunction& w = sys.hf.wfn;
+  const std::size_t n = w.nmo, nocc = w.nalpha;
+  Matrix Vmo(n, n);
+  for (std::size_t p = nfc; p < n; ++p)
+    for (std::size_t q = nfc; q < p; ++q)
+      if ((p < nocc) == (q < nocc)) Vmo(p, q) = Vmo(q, p) = std::sin(1.7 * double(p * n + q) + 0.3);
+  const Matrix SC = la::gemm(sys.scf.overlap(), false, w.C[0], false);
+  return la::gemm(la::gemm(SC, false, Vmo, false), false, SC, true);
+}
+
+// H(x) = H + x V with the orbitals of x = 0 (CCOptions::frozen_orbital_perturbation), V = z + x/2 + y/4 unless given.
+// The unrelaxed densities are the derivatives of the energies at fixed orbitals: dE_CCSD(T)/dx = Tr(D_CCSD(T) V) and,
+// as a control that needs no (T) code, dE_CCSD/dx = Tr(D_CCSD V). Central differences at two steps, Richardson. With
+// `semicanonical` (the default definition, CCOptions::triples_semicanonical) the perturbed (T) is evaluated in the
+// semicanonical basis of f + x V, otherwise with the diagonal of f + x V; each density must match its own energy, and
+// Tr(D V) of the two must differ by more than `apart`. This is NOT a physical field: a field through the SCF also
+// relaxes the orbitals, which the unrelaxed density does not contain.
+void finite_difference(Sys& sys, int nfc, bool ccsd_control, const Matrix* Vgiven = nullptr, bool semicanonical = true,
+                       double apart = 0) {
   Matrix V = position(sys.basis, 2);
   la::axpy(V, 0.5, position(sys.basis, 0));
   la::axpy(V, 0.25, position(sys.basis, 1));
-  const CCOptions tight_cc{.frozen_core = nfc, .conv_energy = 1e-13, .conv_residual = 1e-11};
+  if (Vgiven) V = *Vgiven;
+  CCOptions tight_cc{.frozen_core = nfc, .conv_energy = 1e-13, .conv_residual = 1e-11};
+  tight_cc.triples_semicanonical = semicanonical;
   auto expect = [&](const CCResult& r) { return la::dot(r.D[0], V) + la::dot(r.D[1], V); };
   CCOptions od = tight_cc;
   od.triples_density = true;
   const double an_t = expect(cc(sys.scf, sys.hf, od));
+  if (apart > 0) {
+    od.triples_semicanonical = !semicanonical;
+    const double other = expect(cc(sys.scf, sys.hf, od));
+    std::printf("cc PRINT   Tr(D V) of the %s (T) density %.10f, of the other definition %.10f, diff %.2e\n",
+                semicanonical ? "invariant" : "canonical-formula", an_t, other, an_t - other);
+    CHECK(std::abs(an_t - other) > apart);
+  }
   auto energies = [&](double x) {
     Matrix xV = V;
     for (double& e : xV.a) e *= x;
@@ -172,13 +200,13 @@ void finite_difference(Sys& sys, int nfc, bool ccsd_control) {
   for (int k = 0; k < 2; ++k) {
     const double d1 = (p1[k] - m1[k]) / (2 * h), d2 = (p2[k] - m2[k]) / h;
     fd[k] = (4 * d2 - d1) / 3;
-    std::printf("cc PRINT CCSD(T) density FD %s %d frozen, %s: FD(h=%.0e) %.10f, FD(h/2) %.10f, Richardson %.10f\n", sys.name.c_str(), nfc,
-                k == 0 ? "E_CCSD" : "E_CCSD(T)", h, d1, d2, fd[k]);
+    std::printf("cc PRINT CCSD(T) density FD %s %d frozen, %s (T) %s: FD(h=%.0e) %.10f, FD(h/2) %.10f, Richardson %.10f\n", sys.name.c_str(),
+                nfc, semicanonical ? "semicanonical" : "diagonal", k == 0 ? "E_CCSD" : "E_CCSD(T)", h, d1, d2, fd[k]);
   }
   std::printf("cc PRINT   Tr(D_CCSD(T) V) %.10f, dE_CCSD(T)/dx %.10f, diff %.2e; (T) part of the derivative %.3e\n", an_t, fd[1], an_t - fd[1],
               fd[1] - fd[0]);
   CHECK(std::abs(an_t - fd[1]) < kFdTol);
-  CHECK(std::abs(fd[1] - fd[0]) > 100 * kFdTol);  // the (T) part is far above the tolerance: the check sees it
+  CHECK(std::abs(fd[1] - fd[0]) > (Vgiven ? 10 : 100) * kFdTol);  // the (T) part is far above the tolerance: the check sees it
   if (ccsd_control) {
     const double an = expect(cc(sys.scf, sys.hf, tight_cc));
     std::printf("cc PRINT   Tr(D_CCSD V) %.10f, dE_CCSD/dx %.10f, diff %.2e\n", an, fd[0], an - fd[0]);
@@ -186,7 +214,60 @@ void finite_difference(Sys& sys, int nfc, bool ccsd_control) {
   }
 }
 
+// spin-summed natural occupations of an RHF CCSD(T) density, descending
+std::vector<double> occupations(Sys& sys, const CCResult& r) {
+  const Matrix SC = la::gemm(sys.scf.overlap(), false, sys.hf.wfn.C[0], false);
+  Matrix G = la::gemm(la::gemm(SC, true, r.D[0], false), false, SC, false);
+  la::axpy(G, 1.0, la::gemm(la::gemm(SC, true, r.D[1], false), false, SC, false));
+  std::vector<double> occ;
+  la::eigh(G, occ);
+  std::reverse(occ.begin(), occ.end());
+  return occ;
+}
+
 }  // namespace
+
+// Issue #46. NoSpherA2's water (tests/ccsd_water) in cc-pVDZ, all electrons: the default (orbital-invariant) CCSD(T)
+// density against pyscf for_grad=True (cc_t_density.inc) and against ORCA 6.1 AUTOCI-CCSD(T)'s unrelaxed density
+// (cc_t_orca_autoci.inc, natural occupations from tools/check_cc_t_invariance.py; pyscf and ORCA agree to 5.8e-7).
+// The canonical-formula density (triples_semicanonical = false) must be off ORCA by far more (1.05e-4 in pyscf).
+TEST_CASE("cc: triples density water cc-pVDZ against pyscf and ORCA AUTOCI") {
+  constexpr double kOrcaOccTol = 1e-5;  // fixed before the run: ORCA's own convergence (TightSCF), pyscf-ORCA 5.8e-7
+  static const std::vector<double> orca =
+#include "ref/cc_t_orca_autoci.inc"
+      ;
+  Sys s("water_orca", "cc-pvdz", read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water_orca.xyz", 0, 1), false);
+  compare(s, 0);
+  for (bool semicanonical : {true, false}) {
+    const CCResult r = cc(s.scf, s.hf, {.triples_density = true, .triples_semicanonical = semicanonical});
+    const std::vector<double> occ = occupations(s, r);
+    REQUIRE(occ.size() == orca.size());
+    std::size_t worst = 0;
+    for (std::size_t k = 0; k < occ.size(); ++k)
+      if (std::abs(occ[k] - orca[k]) > std::abs(occ[worst] - orca[worst])) worst = k;
+    const double d = std::abs(occ[worst] - orca[worst]);
+    std::printf("cc PRINT triples density %s vs ORCA AUTOCI: max occupation diff %.2e (orbital %zu: %.6e vs %.6e); smallest %.4e vs %.4e\n",
+                semicanonical ? "invariant (default)" : "canonical formula", d, worst + 1, occ[worst], orca[worst], occ.back(), orca.back());
+    if (semicanonical)
+      CHECK(d < kOrcaOccTol);
+    else
+      CHECK(d > 5 * kOrcaOccTol);
+  }
+}
+
+// V couples only occupied-occupied and virtual-virtual orbitals: the finite difference with the (T) of the
+// semicanonical basis of f + x V is Tr(D V) of the default density, and differs from the canonical-formula density's.
+TEST_CASE("cc: triples density OH UHF frozen core is the derivative of the semicanonical (T) for an oo/vv coupling") {
+  const Matrix V = oo_vv_coupling(oh_svp(), 1);
+  finite_difference(oh_svp(), 1, false, &V, true, 10 * kFdTol);
+}
+
+// The old definition (triples_semicanonical = false) stays consistent with its own energy: the canonical formula with
+// the diagonal of f + x V.
+TEST_CASE("cc: triples density canonical formula is the derivative of the diagonal (T)") {
+  const Matrix V = oo_vv_coupling(oh_svp(), 1);
+  finite_difference(oh_svp(), 1, false, &V, false, 10 * kFdTol);
+}
 
 TEST_CASE("cc: ccsdt-density water RHF against pyscf") { compare(water_svp(), 0); }
 

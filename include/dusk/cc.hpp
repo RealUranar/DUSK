@@ -33,17 +33,30 @@ struct CCOptions {
   bool density = true;           ///< solve the Lambda equations and build the unrelaxed CCSD density
   /// CCResult::D is the unrelaxed CCSD(T) density instead of the CCSD one (needs triples and density). The Lagrangian
   /// is E_CCSD + E_(T) + Lambda * residual: the Lambda equations get dE_(T)/dt as an extra source, and the density is
-  /// the derivative with respect to the Fock matrix at fixed orbitals. The non-iterative E_(T) depends on the Fock
-  /// matrix through its diagonal (triples denominator) and through f_ia (disconnected triples) only, so (T) adds
-  /// occupied and virtual diagonal elements and an occupied-virtual block, nothing to the occupied-occupied and
-  /// virtual-virtual off-diagonal elements. This is the density of pyscf's ccsd_t_rdm_slow / uccsd_t_rdm make_rdm1.
+  /// the derivative with respect to the Fock matrix at fixed orbitals; which (T) energy is differentiated is set by
+  /// triples_semicanonical.
   bool triples_density = false;
+  /// Which (T) energy the CCSD(T) density (triples_density) and the energy under frozen_orbital_perturbation use when
+  /// the Fock matrix has occupied-occupied or virtual-virtual off-diagonal elements (issue #46).
+  /// true (the default): the orbital-invariant (T), i.e. the canonical formula evaluated in the semicanonical basis
+  /// that diagonalises those two blocks (f_ia kept in the disconnected triples). Like CCSD it is invariant to
+  /// rotations among the occupied and among the virtual orbitals, so it is a function of f + V and not of the orbital
+  /// choice, and the response of E_CCSD(T) to a one-electron perturbation at fixed orbitals is its derivative. That
+  /// derivative has occupied-occupied and virtual-virtual off-diagonal (T) blocks, -1/12 sum t3_ijk z_ljk and
+  /// +1/12 sum t3^abc z^dbc (formulae in cc.cpp); this is the density of pyscf's ccsd_t_rdm_slow / uccsd_t_rdm with
+  /// for_grad=True and of ORCA's AUTOCI-CCSD(T) unrelaxed density, the one used for analytic CCSD(T) gradients
+  /// (Lee and Rendell, J. Chem. Phys. 94, 6229 (1991); Scuseria, J. Chem. Phys. 94, 442 (1991)).
+  /// false: the canonical formula with the diagonal of f only, so (T) adds only diagonal elements and f_ia; that
+  /// density (pyscf for_grad=False, dusk before issue #46) is the derivative of a formula that changes under such
+  /// rotations. Its natural occupations differ by up to ~1e-4 (water cc-pVDZ); kept for comparison.
+  /// The relaxed density (relaxed_density) is the same with either choice.
+  bool triples_semicanonical = true;
   /// Symmetric AO matrix (nbf x nbf, not owned) of a one-electron operator V that is added to the Hamiltonian AFTER
   /// the SCF: the orbitals stay those of `hf`, the Fock matrix of the correlated calculation becomes f + V (elements
-  /// between frozen-core and other orbitals are dropped), e_hf becomes <HF|H + V|HF>. (T) then uses the diagonal of
-  /// f + V in the denominator and V_ia in the disconnected triples. With V scaled by x, d e_ccsd / dx and
-  /// d e_total / dx at x = 0 are Tr(D V) with the unrelaxed CCSD and CCSD(T) density: the finite-difference check
-  /// of those densities. nullptr: none.
+  /// between frozen-core and other orbitals are dropped), e_hf becomes <HF|H + V|HF>. (T) is evaluated in the
+  /// semicanonical basis of f + V (triples_semicanonical; false: the diagonal of f + V in the denominator), with V_ia
+  /// in the disconnected triples. With V scaled by x, d e_ccsd / dx and d e_total / dx at x = 0 are Tr(D V) with the
+  /// unrelaxed CCSD and CCSD(T) density: the finite-difference check of those densities. nullptr: none.
   const Matrix* frozen_orbital_perturbation = nullptr;
   /// Also build CCResult::D_relaxed, the orbital-relaxed density: Tr(D_relaxed V) is the derivative of the energy for
   /// a real one-electron perturbation x V that is in the Hamiltonian BEFORE the SCF, so that the Hartree-Fock orbitals
@@ -51,10 +64,11 @@ struct CCOptions {
   /// density; cannot be combined with frozen_orbital_perturbation. On top of the unrelaxed density: the derivative of
   /// the Lagrangian with respect to the integrals (two-particle density, one more reverse pass, plus the (T) terms),
   /// the orbital gradient from it, and one Z-vector (CPHF) solve. With a frozen core the core-active rotations are
-  /// included; for CCSD(T) also the occupied-occupied and virtual-virtual ones, because the (T) energy is defined in
-  /// canonical orbitals. Throws std::runtime_error for CCSD(T) if two orbitals of one spin are degenerate (within
-  /// 1e-6 Eh) and the (T) energy is not stationary for their rotation (a degeneracy that symmetry does not make
-  /// harmless), and if the Z-vector equations do not converge.
+  /// included; with triples_semicanonical = false for CCSD(T) also the occupied-occupied and virtual-virtual ones,
+  /// because that (T) formula holds in canonical orbitals only (the invariant (T) needs none: its off-diagonal
+  /// density blocks give the same result). Throws std::runtime_error in that case if two orbitals of one spin are
+  /// degenerate (within 1e-6 Eh) and the (T) energy is not stationary for their rotation (a degeneracy that symmetry
+  /// does not make harmless), and if the Z-vector equations do not converge.
   bool relaxed_density = false;
 };
 

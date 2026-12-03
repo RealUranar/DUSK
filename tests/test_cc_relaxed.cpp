@@ -155,6 +155,36 @@ TEST_CASE("cc: relaxed-density OH UHF STO-3G frozen core is the field derivative
   field_check("oh", oh(), "sto-3g", true, 1, true, true, false, kAlongZ);
 }
 
+// Issue #46: the orbital-invariant (T) (default) carries occupied-occupied and virtual-virtual blocks in the unrelaxed
+// density and needs no canonical-orbital conditions; the canonical formula (triples_semicanonical = false) has neither
+// and fixes those rotations instead. The relaxed densities must agree: this checks the blocks against the orbital
+// gradient of the (T) energy (the W terms of cc_relaxed.cpp), which is computed without them.
+TEST_CASE("cc: relaxed-density triples is the same for the invariant and the canonical (T) density") {
+  constexpr double kTol = 1e-8;  // fixed before the run: both are the same derivative, converged to 1e-11
+  struct Case {
+    const char* name;
+    Molecule mol;
+    bool uhf;
+    int nfc;
+  };
+  for (const Case& cs : {Case{"water", water_mol(), false, 0}, Case{"oh", oh(), true, 1}}) {
+    const auto basis = load_basis(cs.mol, "sto-3g");
+    SCF scf(cs.mol, basis, conv(cs.uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    CCOptions o{.frozen_core = cs.nfc, .conv_energy = 1e-13, .conv_residual = 1e-11, .triples_density = true, .relaxed_density = true};
+    const CCResult inv = cc(scf, r, o);
+    o.triples_semicanonical = false;
+    const CCResult can = cc(scf, r, o);
+    const double d_rel = std::max(max_diff(inv.D_relaxed[0], can.D_relaxed[0]), max_diff(inv.D_relaxed[1], can.D_relaxed[1]));
+    const double d_unrel = std::max(max_diff(inv.D[0], can.D[0]), max_diff(inv.D[1], can.D[1]));
+    std::printf("cc PRINT relaxed %s STO-3G %d frozen: largest |D_relaxed(invariant) - D_relaxed(canonical)| %.2e, unrelaxed D differ by %.2e\n",
+                cs.name, cs.nfc, d_rel, d_unrel);
+    CHECK(d_rel < kTol);
+    CHECK(d_unrel > 100 * kTol);  // the unrelaxed densities differ: the check compares two different routes
+  }
+}
+
 TEST_CASE("cc: relaxed-density options that do not fit are refused") {
   const Molecule mol = water_mol();
   const auto basis = load_basis(mol, "sto-3g");

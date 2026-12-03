@@ -167,7 +167,7 @@ Matrix oo_vv_coupling(Sys& sys, int nfc) {
 // Tr(D V) of the two must differ by more than `apart`. This is NOT a physical field: a field through the SCF also
 // relaxes the orbitals, which the unrelaxed density does not contain.
 void finite_difference(Sys& sys, int nfc, bool ccsd_control, const Matrix* Vgiven = nullptr, bool semicanonical = true,
-                       double apart = 0) {
+                       double apart = 0, double h = 4e-3) {
   Matrix V = position(sys.basis, 2);
   la::axpy(V, 0.5, position(sys.basis, 0));
   la::axpy(V, 0.25, position(sys.basis, 1));
@@ -194,7 +194,6 @@ void finite_difference(Sys& sys, int nfc, bool ccsd_control, const Matrix* Vgive
     const CCResult r = cc(sys.scf, sys.hf, o);
     return std::array<double, 2>{r.e_ccsd, r.e_total};
   };
-  const double h = 4e-3;
   const auto p1 = energies(h), m1 = energies(-h), p2 = energies(h / 2), m2 = energies(-h / 2);
   double fd[2];
   for (int k = 0; k < 2; ++k) {
@@ -259,14 +258,14 @@ TEST_CASE("cc: triples density water cc-pVDZ against pyscf and ORCA AUTOCI") {
 // semicanonical basis of f + x V is Tr(D V) of the default density, and differs from the canonical-formula density's.
 TEST_CASE("cc: triples density OH UHF frozen core is the derivative of the semicanonical (T) for an oo/vv coupling") {
   const Matrix V = oo_vv_coupling(oh_svp(), 1);
-  finite_difference(oh_svp(), 1, false, &V, true, 10 * kFdTol);
+  finite_difference(oh_svp(), 1, false, &V, true, 10 * kFdTol, 1e-4);  // V is large: E is far from linear at 4e-3
 }
 
 // The old definition (triples_semicanonical = false) stays consistent with its own energy: the canonical formula with
 // the diagonal of f + x V.
 TEST_CASE("cc: triples density canonical formula is the derivative of the diagonal (T)") {
   const Matrix V = oo_vv_coupling(oh_svp(), 1);
-  finite_difference(oh_svp(), 1, false, &V, false, 10 * kFdTol);
+  finite_difference(oh_svp(), 1, false, &V, false, 10 * kFdTol, 1e-4);
 }
 
 TEST_CASE("cc: ccsdt-density water RHF against pyscf") { compare(water_svp(), 0); }

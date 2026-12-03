@@ -168,7 +168,7 @@ TEST_CASE("cc: relaxed-density triples is the same for the invariant and the can
     int nfc;
   };
   for (const Case& cs : {Case{"water", water_mol(), false, 0}, Case{"oh", oh(), true, 1}}) {
-    const auto basis = load_basis(cs.mol, "sto-3g");
+    const auto basis = load_basis(cs.mol, "def2-svp");  // STO-3G has (almost) no off-diagonal (T) blocks by symmetry
     SCF scf(cs.mol, basis, conv(cs.uhf));
     const Result r = scf.run();
     REQUIRE(r.converged);
@@ -178,7 +178,7 @@ TEST_CASE("cc: relaxed-density triples is the same for the invariant and the can
     const CCResult can = cc(scf, r, o);
     const double d_rel = std::max(max_diff(inv.D_relaxed[0], can.D_relaxed[0]), max_diff(inv.D_relaxed[1], can.D_relaxed[1]));
     const double d_unrel = std::max(max_diff(inv.D[0], can.D[0]), max_diff(inv.D[1], can.D[1]));
-    std::printf("cc PRINT relaxed %s STO-3G %d frozen: largest |D_relaxed(invariant) - D_relaxed(canonical)| %.2e, unrelaxed D differ by %.2e\n",
+    std::printf("cc PRINT relaxed %s def2-SVP %d frozen: largest |D_relaxed(invariant) - D_relaxed(canonical)| %.2e, unrelaxed D differ by %.2e\n",
                 cs.name, cs.nfc, d_rel, d_unrel);
     CHECK(d_rel < kTol);
     CHECK(d_unrel > 100 * kTol);  // the unrelaxed densities differ: the check compares two different routes

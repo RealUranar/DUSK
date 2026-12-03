@@ -145,7 +145,7 @@ void compare(Sys& sys, int nfc) {
 }
 
 // AO matrix of an operator whose alpha MO matrix couples only active occupied with active occupied and virtual with
-// virtual orbitals (off-diagonal elements in [-1, 1], fixed pseudo-random; nothing on the diagonal, nothing between
+// virtual orbitals (off-diagonal elements in [-0.2, 0.2], fixed pseudo-random; nothing on the diagonal, nothing between
 // occupied and virtual or with the frozen core): V_AO = S C V_MO C^T S. Such a V is what separates the (T) densities
 // of issue #46: the canonical (T) formula does not see it at all.
 Matrix oo_vv_coupling(Sys& sys, int nfc) {
@@ -154,7 +154,7 @@ Matrix oo_vv_coupling(Sys& sys, int nfc) {
   Matrix Vmo(n, n);
   for (std::size_t p = nfc; p < n; ++p)
     for (std::size_t q = nfc; q < p; ++q)
-      if ((p < nocc) == (q < nocc)) Vmo(p, q) = Vmo(q, p) = std::sin(1.7 * double(p * n + q) + 0.3);
+      if ((p < nocc) == (q < nocc)) Vmo(p, q) = Vmo(q, p) = 0.2 * std::sin(1.7 * double(p * n + q) + 0.3);
   const Matrix SC = la::gemm(sys.scf.overlap(), false, w.C[0], false);
   return la::gemm(la::gemm(SC, false, Vmo, false), false, SC, true);
 }
@@ -256,16 +256,20 @@ TEST_CASE("cc: triples density water cc-pVDZ against pyscf and ORCA AUTOCI") {
 
 // V couples only occupied-occupied and virtual-virtual orbitals: the finite difference with the (T) of the
 // semicanonical basis of f + x V is Tr(D V) of the default density, and differs from the canonical-formula density's.
-TEST_CASE("cc: triples density OH UHF frozen core is the derivative of the semicanonical (T) for an oo/vv coupling") {
-  const Matrix V = oo_vv_coupling(oh_svp(), 1);
-  finite_difference(oh_svp(), 1, false, &V, true, 10 * kFdTol, 1e-4);  // V is large: E is far from linear at 4e-3
+// RHF water, where V is oo/vv-only in both spins. (Tried on UHF OH frozen core with an O(1) alpha-orbital V, which
+// also couples beta occupied and virtual orbitals: both definitions missed their own finite difference by the same
+// 7.6e-6 at h = 1e-4 while FD(h) and FD(h/2) of the (T) energy differed by 1.7e-4, i.e. E(x) far from linear there;
+// the position-operator case of OH below agrees to 3e-9.)
+TEST_CASE("cc: triples density water RHF is the derivative of the semicanonical (T) for an oo/vv coupling") {
+  const Matrix V = oo_vv_coupling(water_svp(), 0);
+  finite_difference(water_svp(), 0, false, &V, true, 10 * kFdTol, 1e-3);
 }
 
 // The old definition (triples_semicanonical = false) stays consistent with its own energy: the canonical formula with
 // the diagonal of f + x V.
 TEST_CASE("cc: triples density canonical formula is the derivative of the diagonal (T)") {
-  const Matrix V = oo_vv_coupling(oh_svp(), 1);
-  finite_difference(oh_svp(), 1, false, &V, false, 10 * kFdTol, 1e-4);
+  const Matrix V = oo_vv_coupling(water_svp(), 0);
+  finite_difference(water_svp(), 0, false, &V, false, 10 * kFdTol, 1e-3);
 }
 
 TEST_CASE("cc: ccsdt-density water RHF against pyscf") { compare(water_svp(), 0); }

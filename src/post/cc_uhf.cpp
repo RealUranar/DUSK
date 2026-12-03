@@ -403,27 +403,38 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
   TriplesBlocks tb;
   {
     Timer tm("cc_integrals");
-    // shortcut: all nmo^4 MO integrals of the three spin pairs in memory while the blocks are cut, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
-    const MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
+    // the chemists' blocks with active occupied / virtual columns of the right spins straight from the AO tensor or
+    // bite::mo_eri (MOSource), never all nmo^4 of the three spin pairs. Bytes of the blocks below (the AO route needs
+    // three nbf^4 more): about the spin-orbital count (no + nv)^4 / 4 times two (direct and exchange term).
+    const double nso = static_cast<double>(no[0] + no[1] + nv[0] + nv[1]);
+    const MOSource source(scf.basis(), scf.options(), 2.0 * nso * nso * nso * nso / 4 * sizeof(double));
+    std::array<std::array<Matrix, 2>, 2> Cs;  // [spin][0 occupied, 1 virtual]
+    for (int s = 0; s < 2; ++s) {
+      const Matrix& C = w.C[w.unrestricted ? s : 0];
+      for (int t = 0; t < 2; ++t) {
+        const std::size_t c0 = t == 0 ? nfc : nocc[s], nc = t == 0 ? no[s] : nv[s];
+        Cs[s][t] = Matrix(C.rows, nc);
+        for (std::size_t r = 0; r < C.rows; ++r)
+          for (std::size_t k = 0; k < nc; ++k) Cs[s][t](r, k) = C(r, c0 + k);
+      }
+    }
     // <pq||rs> = (pr|qs) [s_p = s_r, s_q = s_s] - (ps|qr) [s_p = s_s, s_q = s_r] for the given types (o, v) and spins
     auto block = [&](const char* types, const int* sp) {
-      std::size_t off[4], dim[4];
-      for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? nfc : nocc[sp[k]], dim[k] = types[k] == 'o' ? no[sp[k]] : nv[sp[k]];
+      std::size_t dim[4];
+      const Matrix* C[4];
+      for (int k = 0; k < 4; ++k) dim[k] = types[k] == 'o' ? no[sp[k]] : nv[sp[k]], C[k] = &Cs[sp[k]][types[k] == 'o' ? 0 : 1];
       Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
       const bool direct = sp[0] == sp[2] && sp[1] == sp[3], exchange = sp[0] == sp[3] && sp[1] == sp[2];
-      const std::size_t slab = dim[1] * dim[2] * dim[3];
-#pragma omp parallel for schedule(static) if (t.d.size() >= 262144)
-      for (std::ptrdiff_t pp = 0; pp < (std::ptrdiff_t)dim[0]; ++pp) {
-        const std::size_t p = off[0] + (std::size_t)pp;
-        double* out = t.d.data() + (std::size_t)pp * slab;
-        for (std::size_t q = off[1]; q < off[1] + dim[1]; ++q)
-          for (std::size_t r = off[2]; r < off[2] + dim[2]; ++r)
-            for (std::size_t s = off[3]; s < off[3] + dim[3]; ++s) {
-              double x = 0;
-              if (direct) x += mo(sp[0], sp[1], p, r, q, s);
-              if (exchange) x -= mo(sp[0], sp[1], p, s, q, r);
-              *out++ = x;
-            }
+      if (direct) {  // (pr|qs) as [p][r][q][s]
+        Tensor g = tn::make({dim[0], dim[2], dim[1], dim[3]});
+        g.d = source(*C[0], *C[2], *C[1], *C[3]);
+        t = tn::permute(g, "prqs", "pqrs");
+      }
+      if (exchange) {  // (ps|qr) as [p][s][q][r]
+        Tensor g = tn::make({dim[0], dim[3], dim[1], dim[2]});
+        g.d = source(*C[0], *C[3], *C[1], *C[2]);
+        const Tensor x = tn::permute(g, "psqr", "pqrs");
+        for (std::size_t m = 0; m < t.d.size(); ++m) t.d[m] -= x.d[m];
       }
       return t;
     };

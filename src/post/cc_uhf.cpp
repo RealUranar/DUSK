@@ -525,19 +525,28 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
       s.batch = (Rd ? Rd : Re)->batch(share / 2);
       s.slices = [Rd, Re, d1 = dim[1], d2 = dim[2], d3 = dim[3]](std::size_t k0, std::size_t nk) {
         Tensor t = tn::make({nk, d1, d2, d3});
+        // threaded over (a, q) (benchmark: these reorderings on one thread were most of t_tn_streamed)
+        const std::ptrdiff_t aq = static_cast<std::ptrdiff_t>(nk * d1);
         if (Rd) {
           const double* r = Rd->rows_at(k0, nk);
-          for (std::size_t a = 0; a < nk; ++a)
-            for (std::size_t q = 0; q < d1; ++q)
-              for (std::size_t x = 0; x < d2; ++x)
-                for (std::size_t y = 0; y < d3; ++y) t.d[((a * d1 + q) * d2 + x) * d3 + y] = r[((a * d2 + x) * d1 + q) * d3 + y];
+#pragma omp parallel for schedule(static)
+          for (std::ptrdiff_t m = 0; m < aq; ++m) {
+            const std::size_t a = static_cast<std::size_t>(m) / d1, q = static_cast<std::size_t>(m) % d1;
+            for (std::size_t x = 0; x < d2; ++x)
+              std::copy_n(r + ((a * d2 + x) * d1 + q) * d3, d3, t.d.data() + ((a * d1 + q) * d2 + x) * d3);
+          }
         }
         if (Re) {  // read after Rd: rows_at of the same block overwrites its buffer
           const double* r = Re->rows_at(k0, nk);
-          for (std::size_t a = 0; a < nk; ++a)
-            for (std::size_t q = 0; q < d1; ++q)
-              for (std::size_t x = 0; x < d2; ++x)
-                for (std::size_t y = 0; y < d3; ++y) t.d[((a * d1 + q) * d2 + x) * d3 + y] -= r[((a * d3 + y) * d1 + q) * d2 + x];
+#pragma omp parallel for schedule(static)
+          for (std::ptrdiff_t m = 0; m < aq; ++m) {
+            const std::size_t a = static_cast<std::size_t>(m) / d1, q = static_cast<std::size_t>(m) % d1;
+            for (std::size_t y = 0; y < d3; ++y) {
+              const double* src = r + ((a * d3 + y) * d1 + q) * d2;
+              double* dst = t.d.data() + (a * d1 + q) * d2 * d3 + y;
+              for (std::size_t x = 0; x < d2; ++x) dst[x * d3] -= src[x];
+            }
+          }
         }
         return t;
       };

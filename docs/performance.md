@@ -29,7 +29,7 @@ Under a memory limit (branch only; reference = everything in memory):
 |---|---|---|---|---|
 | MP2 relaxed alanine (150, post-HF only) | (pq\|jb) blocks on disk | 0.992 +- 0.052: no difference | 501 vs 3560 | identical; density checksum 1.0e-12 of 54.4 |
 | CCSD(T) + density butane (800) | per-block integrals, (ac\|bd) on disk | 1.762 +- 0.007; after cycle 6: 1.591 +- 0.055 | 2120 vs 2419 | equal |
-| CCSD(T) + density butane (450) | (ia\|bc) on disk too | 2.792 +- 0.021; after cycle 6: 2.134 +- 0.075 | 1672 vs 2419 | equal |
+| CCSD(T) + density butane (450) | (ia\|bc) on disk too | 2.792 +- 0.021; after cycle 6: 2.134 +- 0.075; fused reads: 1.437 +- 0.062 | 1672 vs 2419 | equal |
 | HF RI-JK sucrose (1000) | Never: B recomputed, K exact (> 2 passes) | 7.36 +- 0.10 | 859 vs 2133 | RI-J + exact K, 1.5e-3 Eh off RI |
 | | Always: B on disk | 3.78 +- 0.05 | 1015 | RI-K (1.1e-12) |
 | | Auto (after the fix below) | 3.79 +- 0.05 | 1017 | RI-K (1.1e-12) |
@@ -43,7 +43,23 @@ dropped the disk and the exact K took over, so the timing also changed the metho
 Cycle 6 (runs-head7): (ac|bd) is reordered once into a file of [a][b][c][d] rows, so every application is one dgemm per
 batch (the per-row reordering was most of `t_cc_vvvv`: 9.1 s -> 7.1 s, the rest is reading 500 MB from the page cache
 about 60 times); (T) over ovvv on disk takes occupied blocks of at least (24 threads)^(1/3) (with one or two orbitals per
-block most threads were idle: 6.3 s -> 2.1 s, in memory 1.8 s). Still open: ovvv is read six times per residual.
+block most threads were idle: 6.3 s -> 2.1 s, in memory 1.8 s).
+Benchmark 6 (runs-head8, `memlimit_fuse.sbatch`): (ia|bc) on disk read once per residual and once per Lambda backward
+pass (`Tape::ein_streamed`) instead of six times: butane CCSD(T) + density at memory_mb 450, 55dbde0 against 6d76cf3 in
+the same sitting **0.848 +- 0.003**; against everything in memory 1.437 +- 0.062 (was 1.694 +- 0.074 in that run;
+2.13 in runs-head7, a busier node). Energies equal.
+Benchmark 7 (runs-head9, `memlimit_uhf.sbatch`; the node got busier during the run, so wide intervals, ratios paired):
+- DIIS history on disk (91935df) against 55dbde0, butane at 450: 1.047 +- 0.032 of the time (a small cost), peak
+  1644 -> 1452 MB (the peak includes the SCF at the default memory_mb).
+- UHF CCSD(T) propane triplet (fc 3), new build, against everything in memory (17.8 s, peak 2309 MB): memory_mb 1600
+  (per-block route, <ab||cd> streamed) 2.65 +- 0.24, peak 1918 MB; memory_mb 900 (ovvv, vovv, vvvo streamed too)
+  3.46 +- 0.43, peak 1554 MB. Energies equal. Where the time goes (round 3): the per-block route's integral passes
+  (`t_post_mo_eri` 14 s at 1600; at 900 `mo_eri` 9 s + `post_mo_block_disk` 15 s, one integral pass per row block)
+  and `t_tn_streamed` 13 / 18 s, mostly the per-slice reordering on one thread (threaded afterwards, benchmark 8).
+Benchmark 8 (runs-head10, `memlimit_uhf2.sbatch`): the streamed UHF slices reordered on all threads, against 91935df in
+the same sitting, n = 5: memory_mb 1600 **0.887 +- 0.046** (`t_tn_streamed` 14.2 -> 9.6 s), 900 **0.930 +- 0.038**
+(21.4 -> 16.2 s). Energies equal. Still open: one integral pass per UHF block or row block on the per-block route
+(would need several blocks per pass from BITE).
 
 Fixed: with a usable disk K stays RI-K (the spill choice never changes the result; the exact K only without a usable
 disk, by memory, as before); the stored rule decides on the second build. Its remaining cost against Always is the one

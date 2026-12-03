@@ -106,6 +106,15 @@ Part 6 (2026-12-03, benchmark / review / cycles, Lukas: "benchmark, review, revi
   spin-orbital nmo^4 blocks, MP2 amplitudes and the CC working set, local and DF correlation; a quiet-node (Slurm)
   repeat of the benchmark; the branch is not pushed (review first, Lukas's word).
 
+Part 7 (2026-12-03, Lukas: "keep iterating"): 55dbde0 `Tape::ein_streamed` (several streamed constants of one base
+stream, forward and adjoint in one pass; `Streamed::base/derive`): closed-shell (ia|bc) read once per residual, 0.848 +-
+0.003 of the time. 8c60230: UHF ovvv, vovv, vvvo streamed when `ccsd_uhf_ovvv_on_disk` (one generic streamed-block
+lambda from (pr|qs)/(ps|qr) row blocks, equal budget shares); UHF (T) reads vovv from the streams after CCSD. 91935df:
+`ccdetail::Diis` keeps the overlap matrix (bitwise the same steps) and can keep its history in scratch files
+(`disk_dir`), set when the ovvv blocks are on disk (1.047 +- 0.032, peak -190 MB on butane). Then the UHF slice
+reordering threaded (0.89 / 0.93). Mutation checks: disabling the fused backward step or the exchange part of the
+non-vvvv UHF streams fails the disk tests. Benchmarks 6-8 in `docs/performance.md`. Still open: see docs/TODO.md.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

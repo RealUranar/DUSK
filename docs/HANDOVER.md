@@ -114,6 +114,8 @@ lambda from (pr|qs)/(ps|qr) row blocks, equal budget shares); UHF (T) reads vovv
 (`disk_dir`), set when the ovvv blocks are on disk (1.047 +- 0.032, peak -190 MB on butane). Then the UHF slice
 reordering threaded (0.89 / 0.93). Mutation checks: disabling the fused backward step or the exchange part of the
 non-vvvv UHF streams fails the disk tests. Benchmarks 6-8 in `docs/performance.md`. Still open: see docs/TODO.md.
+Review 5 (2026-12-03): UHF (T) reads its vovv streams in batches (a whole-block read left each row block a buffer of
+its full size), in-memory DIIS without copies. Lukas: "Review and push": the branch fast-forwarded onto main.
 
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 

@@ -151,11 +151,22 @@ void compare(Sys& sys, int nfc) {
 Matrix oo_vv_coupling(Sys& sys, int nfc) {
   const Wavefunction& w = sys.hf.wfn;
   const std::size_t n = w.nmo, nocc = w.nalpha;
+  // The sign of each eigenvector is arbitrary and differs between LAPACK builds; a V fixed in the MO basis would then be
+  // a different operator on each platform (CI Linux saw a (T)-definition gap of 6.3e-6 where Windows and macOS saw more).
+  // Fix the phase: the largest AO coefficient of each orbital is positive.
+  Matrix C = w.C[0];
+  for (std::size_t p = 0; p < n; ++p) {
+    std::size_t big = 0;
+    for (std::size_t mu = 1; mu < C.rows; ++mu)
+      if (std::abs(C(mu, p)) > std::abs(C(big, p)) + 1e-10) big = mu;
+    if (C(big, p) < 0)
+      for (std::size_t mu = 0; mu < C.rows; ++mu) C(mu, p) = -C(mu, p);
+  }
   Matrix Vmo(n, n);
   for (std::size_t p = nfc; p < n; ++p)
     for (std::size_t q = nfc; q < p; ++q)
       if ((p < nocc) == (q < nocc)) Vmo(p, q) = Vmo(q, p) = 0.2 * std::sin(1.7 * double(p * n + q) + 0.3);
-  const Matrix SC = la::gemm(sys.scf.overlap(), false, w.C[0], false);
+  const Matrix SC = la::gemm(sys.scf.overlap(), false, C, false);
   return la::gemm(la::gemm(SC, false, Vmo, false), false, SC, true);
 }
 

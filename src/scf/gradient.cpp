@@ -39,9 +39,7 @@ const bite::DensityFitter& fitter_of(const RIBuilder& ri) {
 // the pairs are the significant ones of the energy. Memory: nocc nbf naux doubles for Y, 3 naux^2 for d(P|Q).
 void ri_exchange_gradient(const bite::Basis& basis, RIBuilder& ri, const std::vector<Matrix>& D, double f, int threads, Matrix& g) {
   const bite::DensityFitter& fit = fitter_of(ri);
-  if (!ri.in_core())
-    throw std::invalid_argument("SCF::gradient: the gradient of density-fitted exchange needs the fitted three-index tensor in "
-                                "memory; raise Options::memory_mb (or use exact integrals, JKMethod::Direct)");
+  // B not in core: fitted_pairs streams its batches (disk or recomputed); Y below is nocc nbf naux doubles either way
   const bite::Basis& aux = fit.aux();
   const std::size_t n = basis.nbf(), na = fit.naux(), nat = g.rows;
   const bite::ExecOptions ef = fit.options().exec;
@@ -220,7 +218,10 @@ Matrix scf_gradient(const Molecule& mol, const bite::Basis& basis, const Options
       add(1.0);
       bite::coulomb_2c_gradient(fit.aux(), c.data(), c.data(), nat, t.data(), ef);
       add(-0.5);
-      if (ax != 0) {
+      if (ax != 0 && ri->exchange_was_exact()) {  // K of the energy from four-index integrals (B too large): its gradient
+        bite::coulomb_4c_gradient(basis, ck.size(), d.data(), d.data(), nullptr, ck.data(), nat, t.data(), e);
+        add(1.0);
+      } else if (ax != 0) {
         Timer tk("gradient_ri_k");
         ri_exchange_gradient(basis, *ri, Ds, -0.5 * ax * occ, opt.threads, g);
       }
@@ -229,11 +230,11 @@ Matrix scf_gradient(const Molecule& mol, const bite::Basis& basis, const Options
       bite::coulomb_4c_gradient(basis, cj.size(), d.data(), d.data(), cj.data(), ax != 0 ? ck.data() : nullptr, nat, t.data(), e);
       add(1.0);
     }
-    if (ri_sr) {
+    if (ri_sr && !ri_sr->exchange_was_exact()) {
       Timer tk("gradient_ri_k");
       ri_exchange_gradient(basis, *ri_sr, Ds, -0.5 * bx * occ, opt.threads, g);
     }
-    if (bx != 0 && !ri_sr) {  // short-range exchange of a range-separated hybrid: erfc(omega r)/r
+    if (bx != 0 && (!ri_sr || ri_sr->exchange_was_exact())) {  // short-range exchange of a range-separated hybrid: erfc(omega r)/r
       bite::ExecOptions es = e;
       es.omega = -model.exchange_omega();
       const double* ds = d.data() + (wf.unrestricted ? nn : 0);

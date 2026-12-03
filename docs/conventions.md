@@ -227,10 +227,11 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | RI tensor B and the per-thread RI-K buffers | 3/4 (buffers first) | B on disk or recomputed per build (`spill`); exact K beyond two passes |
 | stored four-centre integrals (`Stored`, `Auto`) | all; when on disk 3/4 as read buffer | on disk, read back every build (`spill`); `Never` or a failure: Direct |
 | XC AO values on the grid | 1/4 | recomputed per build |
-| RI gradient (Y, d(P|Q)) | all | `std::invalid_argument` naming `memory_mb` (to be changed) |
+| RI gradient (Y: nocc nbf naux, d(P\|Q)) | not checked (always held) | B not in core: streamed from its batches (disk or recomputed) for (ij\|P); when the energy's K came from the exact builder, the four-index exchange gradient |
 | MP2 integrals: (pq\|jb) blocks, n^2 o v per spin pair | all, less the amplitudes | on disk in `scratch_dir` (`MOBlock`: `mo_eri_half`, one integral pass, then the first index in batches), read in row batches; `spill = Never` or no room: in memory over the limit. MP2's CPHF uses AO J/K builds (no MO integrals; memory as for the SCF's J/K) |
-| closed-shell CCSD (default for RHF) | all, less an estimate of the rest (`ccsd_vvvv_budget`) | blocks with occupied/virtual columns only (never nmo^4); the AO tensor shared by all blocks while it fits, else `mo_eri`; (ac\|bd) (v^4) on disk (`MOBlock`) and applied row by row in the residual and the Lambda pass (`Tape::lin`); the other blocks (largest ov^3) stay in memory |
-| UHF / spin-orbital CC and MPn MO integrals (nmo^4, spin-orbital (2 nmo)^4) | all | no AO tensor: bite's `mo_eri` per block instead of `coulomb_4c` + transform (same integrals to rounding, slower); the MO blocks themselves still run over the limit, one line at verbosity 1 |
+| closed-shell CCSD (default for RHF) | all, less an estimate of the rest (`ccsd_vvvv_budget`, `ccsd_ovvv_on_disk`) | main's route (all nmo^4 once) while it fits with everything else; else blocks with occupied/virtual columns (`MOSource`), (ac\|bd) on disk and applied row by row, then (ia\|bc) on disk too, streamed by its occupied index in the residual, the Lambda pass (`Tape::lin`) and (T) (occupied blocks) |
+| UHF CCSD (spin blocks) | all | main's route (three nmo^4 spin-pair blocks) while it fits, else each block from occupied/virtual columns (`MOSource`); all blocks, vvvv included, stay in memory |
+| spin-orbital CC and MPn | not checked | the three nmo^4 spin-pair blocks of `mo_integrals` (no AO tensor when it does not fit) and the blocks cut from them; the (2 nmo)^4 tensor is gone |
 | local and DF correlation | not checked | runs over the limit |
 
 | integral-direct J/K (`bite::build_jk` buffers) | 3/4 | fewer buffers alive at once (same results) |

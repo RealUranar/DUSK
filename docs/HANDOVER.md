@@ -78,6 +78,22 @@ Test: water def2-SVP CCSD(T) + density with (ac|bd) on disk (asserted by the bud
 1.7e-16 from the in-memory run; all cc tests incl. closed-shell = spin-orbital pass. Not done: ovvv (ov^3) and (T) stay in
 memory; UHF / spin-orbital CC and MPn still hold nmo^4. Not timed.
 
+Part 6 (2026-12-03, benchmark / review / cycles, Lukas: "benchmark, review, revise, two implementation cycles, repeat"):
+- Benchmark 1 (job 2034294, c3a19ca: main f51d3a4 vs branch at default memory_mb, and the disk routes; script and
+  `summary.py` in `bench/results/2026-12-03_memory_limits/`) and benchmark 2 (job 2034640, c20b548, adds a UHF CCSD(T)
+  A/B and butane CCSD(T) with ovvv on disk) were queued; results go into that folder and `docs/performance.md`.
+- Its smoke run found a real bug: MP2 relaxed CPHF stalled on alanine (frozen core 6) because the J/K builders screen
+  the small CG trial vectors away (absolute threshold); fixed by scaling X to max 1 (c3a19ca, test fails without it).
+- Script edits had turned five CRLF files into LF; restored (c3a19ca). Edits now go through a line-ending-keeping helper.
+- Reviews: in-memory (ac|bd) back to one einsum (00f8a1f, the smoke run had CCSD(T) butane 29.7 s vs 20.3 s on main);
+  MP2 RHF reads its block once; CC keeps main's integral route while it fits (94f689b; the per-block route transformed
+  the AO tensor about 60 times for UHF).
+- Cycle 1 (fc0825c): closed-shell (ia|bc) on disk, streamed einsums (`Streamed`, `Tape::lin`), (T) over occupied blocks.
+- Cycle 2 (c20b548): UHF CC blocks from occupied/virtual columns. Cycle 3: the spin-orbital path (cc.cpp, MPn) cuts its
+  blocks straight from the spin-pair integrals, no (2 nmo)^4 tensor (bit-identical). Cycle 4: the RI gradient no longer
+  throws when B is not in core (fitted_pairs streams B; exact-K gradient when the energy's K was exact: finite
+  difference 3e-10).
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

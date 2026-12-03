@@ -221,12 +221,25 @@ std::vector<bite::ShellPair> RIBuilder::pairs() const {
 }
 
 void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
-  if (!in_core()) throw std::logic_error("RIBuilder::fitted_pairs: the fitted tensor is not in core");
   const MklThreads guard(threads_);
   const std::size_t n = basis_.nbf(), na = fitter_.naux(), r = W.cols;
   const int nt = team(threads_);
   b.assign(r * r * na, 0.0);
   if (r == 0) return;
+  if (!in_core()) {  // B batch by batch (read from disk or recomputed, as for K), all Q at once: Z is n r naux doubles
+    std::vector<double> z(n * r * na, 0.0), t(r * r * na);
+    std::vector<std::vector<double>> work;
+    double read_seconds = 0;
+    std::size_t read_batches = 0;
+    for (std::size_t i = 0; i < batches_.size(); ++i) {
+      load_batch(i, read_seconds, read_batches);
+      half_transform(buf_.data(), na, batches_[i].rows, 0, na, W.data(), r, r, z.data(), nt, work);
+    }
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * na), (int)n, 1.0, W.data(), (int)r, z.data(),
+                (int)(r * na), 0.0, t.data(), (int)(r * na));
+    b = std::move(t);  // [i][j][Q], the layout of b
+    return;
+  }
   // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu W(mu, i) Z[mu][j][q]
   const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * r), 1, na);
   std::vector<double> z(n * r * nq), t(r * r * nq);
@@ -423,6 +436,7 @@ bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, st
   // crossover is calibrated on that one system. Upgrade: Q-blocked B batches, so that one pass always suffices.
   constexpr std::size_t kMaxPasses = 2;
   const std::size_t passes = (rank + direct_columns(rank) - 1) / direct_columns(rank);
+  last_exact_ = false;
   if (in_core() || !exact_ || passes <= kMaxPasses) return false;
   // B on disk: one computation, then reads. Keep RI while the passes read cost at most kMaxPasses computations (the
   // same time budget as above); before the first read is measured, try it.
@@ -434,6 +448,7 @@ bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, st
   }
   Timer tm("exact_k");
   exact_->build(D, nullptr, &K);
+  last_exact_ = true;
   return true;
 }
 

@@ -116,7 +116,8 @@ class RIBuilder final : public JKBuilder {
   /// The significant shell pairs, the ones B has rows for (every other pair is an exact zero of the fitted integrals).
   std::vector<bite::ShellPair> pairs() const;
   /// b[(i r + j) naux + Q] = sum_{mu nu} W(mu, i) W(nu, j) B[mu nu][Q] for the r columns of W (nbf x r), from the tensor
-  /// the energy was built with; r^2 naux doubles. Needs the tensor in core (std::logic_error otherwise).
+  /// the energy was built with; r^2 naux doubles. B not in core: from its batches (read from disk or recomputed, as for K),
+  /// with n r naux doubles more for the half-transformed Z.
   void fitted_pairs(const Matrix& W, std::vector<double>& b);
 
   /// For every target function mu, the B rows (mu nu) of a batch of shell pairs and their nu (both triangles).
@@ -162,8 +163,12 @@ class RIBuilder final : public JKBuilder {
   SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
+  bool last_exact_ = false;
 
  public:
+  /// The K of the last build came from the exact builder (more than two passes over B), not from density fitting: its
+  /// gradient is the four-index one (src/scf/gradient.cpp).
+  bool exchange_was_exact() const { return last_exact_; }
   /// All batches of B are on disk (direct path only); for tests.
   bool on_disk() const { return disk_ && offset_.size() == batches_.size(); }
   /// The scratch file holding B, empty when there is none; for tests.

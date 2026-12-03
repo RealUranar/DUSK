@@ -410,16 +410,13 @@ TEST_CASE("gradient: unsupported combinations throw") {
     scf.options().grid_level = 2;  // an option the model was built for changed
     CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
   }
-  {  // density-fitted exchange with a memory budget the fitted tensor does not fit; fine with the tensor in memory
+  {  // density-fitted exchange with a memory budget the fitted tensor does not fit: no error any more (test below)
     Options o = gopt();
     o.memory_mb = 0.01;
     SCF scf(mol, load_basis(mol, "sto-3g"), o);
     scf.set_aux_basis(load_basis(mol, kAux));
     const Result r = scf.run();
-    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
-    scf.options().memory_mb = 100;
-    const Result r1 = scf.run();
-    CHECK_NOTHROW(scf.gradient(r1));
+    CHECK_NOTHROW(scf.gradient(r));
   }
   {  // a perturbation with a strength; fine again at strength 0
     SCF scf(mol, load_basis(mol, "sto-3g"), gopt());
@@ -629,4 +626,29 @@ TEST_CASE("slow-gradient: UHF and RHF finite differences, more directions and mo
   const Matrix g = gradient(c);
   CHECK(std::abs(fd_check("CH3 UHF/def2-SVP", c, g, 2)) < 5e-8);
   CHECK(covariance_error(c, g) < 1e-8);
+}
+
+// RI-JK with a memory_mb the fitted tensor does not fit (water def2-SVP, 0.01 MB: one column of Z per pass). Tolerances
+// fixed before the run. spill Always: B on disk, K stays RI-K (jk test "many passes stay RI"), and the gradient streams B
+// (RIBuilder::fitted_pairs): equal to the in-core one within 1e-9. spill Never: K comes from the exact builder (jk test
+// "more than two passes gives the exact K"), so the gradient takes the four-index exchange gradient: against the finite
+// difference of that energy within 5e-8 (the RI-JK tolerance above).
+TEST_CASE("gradient: RI-JK with the fitted tensor not in memory: B on disk, or the exact K, each with its own gradient") {
+  const Job core{water_d(), "def2-svp", gopt(), false, kAux};
+  const Matrix g0 = gradient(core);
+  Job disk = core;
+  disk.opt.memory_mb = 0.01;
+  disk.opt.spill = Spill::Always;
+  const Matrix g1 = gradient(disk);
+  double dev = 0;
+  for (std::size_t k = 0; k < g0.a.size(); ++k) dev = std::max(dev, std::abs(g0.a[k] - g1.a[k]));
+  MESSAGE("RI-JK gradient, B in core - B on disk: ", dev);
+  CHECK(dev < 1e-9);
+  Job exact = disk;
+  exact.opt.spill = Spill::Never;
+  const Matrix g2 = gradient(exact);
+  CHECK(std::abs(fd_check("RI-J + exact K (B not in memory)", exact, g2, 3)) < 5e-8);
+  double dk = 0;
+  for (std::size_t k = 0; k < g0.a.size(); ++k) dk = std::max(dk, std::abs(g0.a[k] - g2.a[k]));
+  CHECK(dk > 1e-7);  // a different energy than RI-K: the exact-K route was really taken
 }

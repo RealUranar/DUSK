@@ -4,6 +4,30 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## Issue #46: which unrelaxed CCSD(T) density (2026-12-03, branch `issue-46-triples-density`)
+
+Done: `triples_density` is now the derivative of the orbital-invariant (semicanonical) (T) (occupied-occupied and
+virtual-virtual (T) blocks, formulae above `triples_energy` in `src/post/cc.cpp`), the pyscf `for_grad=True` / ORCA AUTOCI
+density; `CCOptions::triples_semicanonical = false` keeps the old one (Fock diagonal only). Argument in `include/dusk/cc.hpp`
+and the user guide: like CCSD the invariant (T) does not depend on rotations among occupied or among virtual orbitals, so it
+is a function of f + V and its fixed-orbital derivative is the response density; the canonical formula with the diagonal of
+f is not invariant. Independent check `tools/check_cc_t_invariance.py` (pyscf only, water cc-pVDZ, NoSpherA2 geometry):
+E(x) with V added after the SCF, (T) in the semicanonical basis of f + x V vs with the diagonal of f + x V; for a V with
+only oo/vv couplings and for z: for_grad=True matches the semicanonical FD to 3e-12 / 3e-11, for_grad=False the diagonal
+FD to 4e-12 / 4e-11, the two differ by 2.6e-5 / 2.0e-4. ORCA 6.1 AUTOCI vs pyscf for_grad=True: occupations 5.8e-7
+(for_grad=False 1.05e-4). DUSK vs pyscf for_grad=True: occupations 9.6e-13, |gamma_MO| 7e-11; vs ORCA 5.8e-7.
+`frozen_orbital_perturbation` evaluates (T) in the semicanonical basis of f + V (gradient turned back), so the DUSK FD
+tests check the new definition (water oo/vv V: 5.6e-12; old option against the diagonal (T): 1.7e-13). Relaxed density:
+with the invariant (T) `cc_relaxed.cpp` runs without the canonical oo/vv conditions (`in.canonical = false`) and gives the
+same `D_relaxed` as the old route to 1.9e-12 (water, OH def2-SVP) while the unrelaxed densities differ by 2e-4: the new
+blocks reproduce the (T) orbital gradient computed from the integral derivatives. Fast tests 21/21; slow CC density tests (`-tc="slow-cc: *density*"`)
+9/9: pyscf for_grad=True refs within 2.3e-11 (occupations), FD of the unrelaxed CCSD(T) density 3.3e-9, relaxed
+CCSD(T) dipoles against the field FD 2.6e-9 (incl. CH3 with its degenerate e' pairs, now without the degeneracy check). Built in WSL against BITE main f3438fc (main fd57504 does not compile against the
+shared WSL install e74ca0e: `StoredJK::create_streaming`; the i46 clone has its own f3438fc install).
+Open: NoSpherA2 side (`CcsdDensity.DuskTriplesDensityIsTheFixedOrbitalOne`, `ccsd_t_occ_water.good`, wiki row) must move to
+the new definition; the oo-block pass recomputes every triple (3x the (T) energy, a `shortcut:` comment); MP4 density
+(`mpn.cpp`) still uses the diagonal-only (T) derivative (not looked at); no Windows/cluster run.
+
 ## NEXT (2026-12-02 evening): five follow-up branches merged into `main`
 
 Merged on Lukas's word (archive `dusk-unmerged-2026-12-02b.zip`, each branch verified alone on c86917d against BITE
@@ -370,7 +394,8 @@ or one gemm, small molecules only; RHF and UHF references with exact integrals (
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #3, 2026-12-01): dE_(T)/dt as a constant source in
   the Lambda equations, dE_(T)/df (denominator diagonal, f_ia) added to the density; both typed by hand in
   `triples_energy` (`src/post/cc.cpp`), not on the tape. Definition of pyscf's `make_rdm1` (no off-diagonal
-  occupied-occupied / virtual-virtual (T) terms, no orbital response). RHF and UHF, with and without frozen core (an RHF or UHF job with `triples_density`
+  occupied-occupied / virtual-virtual (T) terms, no orbital response). SUPERSEDED 2026-12-03 by issue #46 (section at
+  the top): the default now has those terms (pyscf for_grad=True); the numbers below are of the old definition. RHF and UHF, with and without frozen core (an RHF or UHF job with `triples_density`
   or `frozen_orbital_perturbation` runs the spin-orbital path: the closed-shell and spin-blocked ones have neither).
   Against pyscf 2.15.1 (`tests/ref/cc_t_density.inc`; water def2-SVP/SVPD, OH, CH3): energies within 8e-12 Eh, MO
   density elements 6e-11, natural occupations 2e-11, dipole 2.3e-10 a.u. Against central differences of the CCSD(T)

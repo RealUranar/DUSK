@@ -296,6 +296,14 @@ namespace ccdetail {
 // With `grad`: X = dE/dC = (2C + V)/d and Y = dE/dV = C/d are antisymmetric like C, so over all ordered ijk
 //   dE = 1/4 sum X_ijkabc [ sum_e dt_jk^ae <ei||bc> - sum_m dt_im^bc <ma||jk> ] + 1/4 sum Y_ijkabc [ dt_i^a <jk||bc> + df_ia t_jk^bc ]
 // and dE/de_i = -1/6 sum over the triples with i of sum_abc C (C + V)/d^2, dE/de_a = +1/2 sum_{i<j<k} sum_bc of the same.
+// Off-diagonal Fock elements (grad->fock_blocks; issue #46). The orbital-invariant (T) energy is the semicanonical one,
+// for any f: E = 1/36 <C| Dt^-1 |C + V> with (Dt x)_ijk^abc = sum_l (f_il x_ljk + f_jl x_ilk + f_kl x_ijl) - sum_d
+// (f_ad x_ijk^dbc + ...), C and V independent of f_oo and f_vv. With t = Dt^-1 C, z = Dt^-1 (C + V) (= C/d and
+// (C + V)/d where the blocks are diagonal) dE = -1/36 <t| dDt |z>, so
+//   dE/df_il = -1/12 sum_{jk abc} t_ijk^abc z_ljk^abc = -1/6 sum_{j<k} sum_abc t_ijk z_ljk,
+//   dE/df_ad = +1/12 sum_{ijk bc} t_ijk^abc z_ijk^dbc = +1/2 sum_{i<j<k} sum_bc t_ijk^abc z_ijk^dbc,
+// whose diagonals are dE/de_i and dE/de_a above. The vv block comes with the loop over i<j<k; the oo block pairs two
+// triples that share j<k and takes a second loop over (j<k, every i), which costs three times the energy.
 double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, const Tensor& goovv,
                       const Tensor& fov, const Vec& eo, const Vec& ev, TriplesGrad* grad, std::vector<Vec>* t3) {
   const std::size_t o = eo.size(), v = ev.size(), vv = v * v;
@@ -306,9 +314,11 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
     grad->t1 = tn::make(t1.dim), grad->t2 = tn::make(t2.dim), grad->fov = tn::make(t1.dim);
     grad->eo.assign(o, 0.0), grad->ev.assign(v, 0.0);
     if (grad->ints) grad->gvovv = tn::make(gvovv.dim), grad->govoo = tn::make(govoo.dim), grad->goovv = tn::make(goovv.dim);
+    if (grad->fock_blocks) grad->foo = tn::make({o, o}), grad->fvv = tn::make({v, v});
   }
+  const bool blocks = grad && grad->fock_blocks;
   Vec conn(v * v * v), disc(v * v * v), h(v * v * v);
-  Matrix Xm(v, vv), Ym(v, vv);
+  Matrix Xm(v, vv), Ym(v, vv), Zm(blocks ? v : 0, blocks ? vv : 0);
   double e = 0;
   for (std::size_t i = 0; i < o; ++i)
     for (std::size_t j = i + 1; j < o; ++j)
@@ -328,6 +338,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
                 qa += conn[n] * (conn[n] + disc[n]) / (d * d);
                 Xm.a[n] = (2 * conn[n] + disc[n]) / d;
                 Ym.a[n] = conn[n] / d;
+                if (blocks) Zm.a[n] = (conn[n] + disc[n]) / d;
               }
             }
           if (grad) grad->ev[a] += 0.5 * qa;
@@ -335,6 +346,10 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
         }
         if (!grad) continue;
         grad->eo[i] -= q / 6, grad->eo[j] -= q / 6, grad->eo[k] -= q / 6;
+        if (blocks) {  // dE/df_ad += 1/2 sum_bc t^abc z^dbc
+          const Matrix G = la::gemm(Ym, false, Zm, true);
+          for (std::size_t n = 0; n < v * v; ++n) grad->fvv.d[n] += 0.5 * G.a[n];
+        }
         // all six orders (x, y, z) of the triple, X and Y carrying the sign of the permutation
         const std::size_t all[6][3] = {{i, j, k}, {j, k, i}, {k, i, j}, {j, i, k}, {k, j, i}, {i, k, j}};
         for (int p = 0; p < 6; ++p) {
@@ -367,6 +382,31 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
           }
         }
       }
+  if (blocks) {  // dE/df_il = -1/6 sum_{j<k} sum_abc t_ijk z_ljk: rows i of t and z per pair j<k (rows j, k zero)
+    // shortcut: the C and V of every triple are computed a second time here (three times the energy's work), upgrade by keeping them from the first loop when memory allows
+    const std::size_t vvv = v * vv;
+    Matrix Tr(o, vvv), Zr(o, vvv);
+    for (std::size_t j = 0; j < o; ++j)
+      for (std::size_t k = j + 1; k < o; ++k) {
+        for (std::size_t r : {j, k}) {
+          std::fill_n(Tr.a.begin() + r * vvv, vvv, 0.0);
+          std::fill_n(Zr.a.begin() + r * vvv, vvv, 0.0);
+        }
+        for (std::size_t i = 0; i < o; ++i) {
+          if (i == j || i == k) continue;
+          triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h);
+          for (std::size_t a = 0; a < v; ++a)
+            for (std::size_t bc = 0; bc < vv; ++bc) {
+              const std::size_t n = a * vv + bc;
+              const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[bc / v] - ev[bc % v];
+              Tr(i, n) = conn[n] / d;
+              Zr(i, n) = (conn[n] + disc[n]) / d;
+            }
+        }
+        const Matrix G = la::gemm(Tr, false, Zr, true);
+        for (std::size_t n = 0; n < o * o; ++n) grad->foo.d[n] -= G.a[n] / 6;
+      }
+  }
   return e / 6.0;
 }
 
@@ -425,6 +465,52 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
 namespace {
 using ccdetail::TriplesGrad;
 using ccdetail::triples_energy;
+
+// x with index `axis` turned by the orthogonal U: x'[..q..] = sum_p U(p, q) x[..p..]; back: x[..p..] = sum_q U(p, q) x'[..q..]
+Tensor turn(const Tensor& x, std::size_t axis, const Matrix& U, bool back = false) {
+  std::size_t outer = 1, inner = 1;
+  for (std::size_t k = 0; k < axis; ++k) outer *= x.dim[k];
+  for (std::size_t k = axis + 1; k < x.dim.size(); ++k) inner *= x.dim[k];
+  const std::size_t n = x.dim[axis];
+  Tensor y = tn::make(x.dim);
+  for (std::size_t o = 0; o < outer; ++o)
+    for (std::size_t p = 0; p < n; ++p)
+      for (std::size_t q = 0; q < n; ++q) {
+        const double u = back ? U(q, p) : U(p, q);  // y[q] += u x[p]
+        if (u == 0.0) continue;
+        const double* src = x.d.data() + (o * n + p) * inner;
+        double* dst = y.d.data() + (o * n + q) * inner;
+        for (std::size_t m = 0; m < inner; ++m) dst[m] += u * src[m];
+      }
+  return y;
+}
+// turn every axis of x: `kinds` names them ('o' with Uo, 'v' with Uv)
+Tensor turn_all(Tensor x, const char* kinds, const Matrix& Uo, const Matrix& Uv, bool back = false) {
+  for (std::size_t k = 0; kinds[k]; ++k) x = turn(x, k, kinds[k] == 'o' ? Uo : Uv, back);
+  return x;
+}
+// U (columns: eigenvectors) diagonalising the symmetric block f (n x n) per spin (spin[p] of each row), e its diagonal
+Matrix semicanonical(const Tensor& f, const std::vector<int>& spin, Vec& e) {
+  const std::size_t n = spin.size();
+  Matrix U(n, n);
+  e.assign(n, 0.0);
+  for (int s = 0; s < 2; ++s) {
+    std::vector<std::size_t> idx;
+    for (std::size_t p = 0; p < n; ++p)
+      if (spin[p] == s) idx.push_back(p);
+    if (idx.empty()) continue;
+    Matrix F(idx.size(), idx.size());
+    for (std::size_t p = 0; p < idx.size(); ++p)
+      for (std::size_t q = 0; q < idx.size(); ++q) F(p, q) = 0.5 * (f.d[idx[p] * n + idx[q]] + f.d[idx[q] * n + idx[p]]);
+    Vec w;
+    const Matrix X = la::eigh(F, w);
+    for (std::size_t p = 0; p < idx.size(); ++p) {
+      e[idx[p]] = w[p];
+      for (std::size_t q = 0; q < idx.size(); ++q) U(idx[q], idx[p]) = X(q, p);
+    }
+  }
+  return U;
+}
 }  // namespace
 
 CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
@@ -522,13 +608,32 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
 
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
   tg.ints = opt.relaxed_density;
+  tg.fock_blocks = opt.triples_semicanonical;
   if (opt.triples) {
     Timer tm("cc_triples");
     Vec eo(no), ev(nv);
     for (std::size_t i = 0; i < no; ++i) eo[i] = fock(i, i);
     for (std::size_t a = 0; a < nv; ++a) ev[a] = fock(no + a, no + a);
+    TriplesGrad* g = opt.triples_density ? &tg : nullptr;
     // shortcut: the (T) numerator is built per i<j<k from gemm with v^2 x v^2 slices of dense spin-orbital tensors, O(o^3 v^4), upgrade with spin blocking when it costs minutes
-    res.e_triples = triples_energy(t1, t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, opt.triples_density ? &tg : nullptr);
+    if (opt.triples_semicanonical && !vmo[0].a.empty()) {
+      // f + V has occupied-occupied and virtual-virtual off-diagonal elements: (T) in the basis that diagonalises
+      // those blocks (orbital-invariant (T), see CCOptions::triples_semicanonical); its derivatives turned back
+      std::vector<int> spo(no), spv(nv);
+      for (std::size_t p = 0; p < no; ++p) spo[p] = so[p].spin;
+      for (std::size_t a = 0; a < nv; ++a) spv[a] = so[no + a].spin;
+      const Matrix Uo = semicanonical(T.v[c.foo], spo, eo), Uv = semicanonical(T.v[c.fvv], spv, ev);
+      res.e_triples = triples_energy(turn_all(t1, "ov", Uo, Uv), turn_all(t2, "oovv", Uo, Uv), turn_all(T.v[c.vovv], "vovv", Uo, Uv),
+                                     turn_all(T.v[c.ovoo], "ovoo", Uo, Uv), turn_all(T.v[c.oovv], "oovv", Uo, Uv),
+                                     turn_all(T.v[c.fov], "ov", Uo, Uv), eo, ev, g);
+      if (g) {
+        tg.t1 = turn_all(tg.t1, "ov", Uo, Uv, true), tg.t2 = turn_all(tg.t2, "oovv", Uo, Uv, true);
+        tg.fov = turn_all(tg.fov, "ov", Uo, Uv, true);
+        tg.foo = turn_all(tg.foo, "oo", Uo, Uv, true), tg.fvv = turn_all(tg.fvv, "vv", Uo, Uv, true);
+      }
+    } else {
+      res.e_triples = triples_energy(t1, t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, g);
+    }
     res.e_total += res.e_triples;
   }
   if (!opt.density) return res;
@@ -584,9 +689,16 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
         gam(i, no + a) = gov.d[i * nv + a];
         gam(no + a, i) = gvo.d[i * nv + a];
       }
-    if (opt.triples_density) {  // dE_(T)/df: diagonal elements (denominator) and f_ia (disconnected triples)
+    if (opt.triples_density && opt.triples_semicanonical) {  // dE_(T)/df: full occupied-occupied and virtual-virtual blocks
+      for (std::size_t i = 0; i < no; ++i)
+        for (std::size_t j = 0; j < no; ++j) gam(i, j) += tg.foo.d[i * no + j];
+      for (std::size_t a = 0; a < nv; ++a)
+        for (std::size_t b = 0; b < nv; ++b) gam(no + a, no + b) += tg.fvv.d[a * nv + b];
+    } else if (opt.triples_density) {  // canonical formula: diagonal elements (denominator) only
       for (std::size_t i = 0; i < no; ++i) gam(i, i) += tg.eo[i];
       for (std::size_t a = 0; a < nv; ++a) gam(no + a, no + a) += tg.ev[a];
+    }
+    if (opt.triples_density) {  // and f_ia (disconnected triples)
       for (std::size_t i = 0; i < no; ++i)
         for (std::size_t a = 0; a < nv; ++a) gam(i, no + a) += tg.fov.d[i * nv + a];
     }
@@ -614,7 +726,10 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
     for (const auto& [types, var] : blocks) in.gamma2.push_back({types, &T.g[var]});
     if (opt.triples_density) {
       in.gamma2.push_back({"vovv", &tg.gvovv}), in.gamma2.push_back({"ovoo", &tg.govoo}), in.gamma2.push_back({"oovv", &tg.goovv});
-      in.canonical = true;
+      // the invariant (T) leaves L invariant to occupied-occupied and virtual-virtual rotations: the off-diagonal
+      // density blocks already make it stationary there (the same B as the canonical conditions, without degeneracy
+      // limits); the canonical formula needs those rotations fixed by f_pq = 0
+      in.canonical = !opt.triples_semicanonical;
     }
     res.D_relaxed = ccrelax::relaxed_density(in);
   }

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """pyscf references of tests/test_cc_t_density.cpp: the unrelaxed CCSD(T) one-particle density (pyscf 2.15.1, Linux).
 
-Definition (the one dusk::cc implements with CCOptions::triples_density):
+Definition (the one dusk::cc implements with CCOptions::triples_density and the default triples_semicanonical):
   - Lagrangian L = E_CCSD(t) + E_(T)(t) + lambda * Omega(t); the Lambda equations have dE_(T)/dt as an extra source
     (pyscf: ccsd_t_lambda_slow for RHF, uccsd_t_lambda for UHF);
-  - density = dL/df with the orbitals fixed (no orbital response). E_(T) depends on the Fock matrix through the
-    diagonal elements in the triples denominator and through f_ia in the disconnected triples; the occupied-occupied
-    and virtual-virtual off-diagonal elements do not enter the non-iterative (T) energy, so (T) adds nothing there
-    (pyscf: ccsd_t_rdm_slow.make_rdm1 / uccsd_t_rdm.make_rdm1, for_grad=False).
+  - density = dL/df with the orbitals fixed (no orbital response), E_(T) the orbital-invariant (semicanonical) (T):
+    it depends on the Fock matrix through the triples denominator, including the occupied-occupied and
+    virtual-virtual off-diagonal elements, and through f_ia in the disconnected triples (pyscf:
+    ccsd_t_rdm_slow / uccsd_t_rdm _gamma1_intermediates with for_grad=True; issue #46, tools/check_cc_t_invariance.py).
+    Until issue #46 these references used for_grad=False (diagonal elements only).
 
-Molecules: water (tests/ref/geom/water.xyz) RHF, OH (O at origin, H at (0, 0, 0.9697) A, doublet) UHF, CH3 (planar,
-C-H 1.079 A, doublet) UHF; basis sets from data/basis (spherical), exact integrals, tightly converged.
+Molecules: water (tests/ref/geom/water.xyz) RHF, water at NoSpherA2's / ORCA's geometry (tests/ref/geom/water_orca.xyz)
+RHF, OH (O at origin, H at (0, 0, 0.9697) A, doublet) UHF, CH3 (planar, C-H 1.079 A, doublet) UHF; basis sets from
+data/basis (spherical), exact integrals, tightly converged.
 frozen=<n> freezes the n lowest canonical orbitals per spin; make_rdm1 fills them in as occupied (HF block).
 
 Per case: E_HF, CCSD correlation energy, (T), dipole about the origin (a.u., nuclei included), the natural
@@ -23,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 from pyscf import cc, gto, lib, scf
-from pyscf.cc import ccsd_t_lambda_slow, ccsd_t_rdm_slow, uccsd_t_lambda, uccsd_t_rdm
+from pyscf.cc import ccsd_rdm, ccsd_t_lambda_slow, ccsd_t_rdm_slow, uccsd_rdm, uccsd_t_lambda, uccsd_t_rdm
 
 ROOT = Path(__file__).resolve().parent.parent
 BOHR_PER_ANGSTROM = 1.0 / 0.529177210903
@@ -59,10 +61,11 @@ def solve(mf, uhf, frozen):
     assert mycc.converged
     e_t = mycc.ccsd_t()
     eris = mycc.ao2mo()
-    lam, rdm = (uccsd_t_lambda, uccsd_t_rdm) if uhf else (ccsd_t_lambda_slow, ccsd_t_rdm_slow)
+    lam, rdm, base = (uccsd_t_lambda, uccsd_t_rdm, uccsd_rdm) if uhf else (ccsd_t_lambda_slow, ccsd_t_rdm_slow, ccsd_rdm)
     conv, l1, l2 = lam.kernel(mycc, eris, mycc.t1, mycc.t2, max_cycle=200, tol=1e-10, verbose=0)
     assert conv
-    dm = rdm.make_rdm1(mycc, mycc.t1, mycc.t2, l1, l2, eris)  # MO basis, frozen orbitals included
+    # make_rdm1 of these modules has no for_grad argument: its two steps, MO basis, frozen orbitals included
+    dm = base._make_rdm1(mycc, rdm._gamma1_intermediates(mycc, mycc.t1, mycc.t2, l1, l2, eris, for_grad=True), True)
     dm = [np.asarray(dm[0]), np.asarray(dm[1])] if uhf else [0.5 * np.asarray(dm)] * 2
     return mycc.e_corr, e_t, dm
 
@@ -90,7 +93,7 @@ def run(name, basis, uhf, spin, frozen):
 
 
 CASES = [  # molecule, basis, UHF, 2S, frozen core
-    ("water", "def2-svp", False, 0, 0), ("water", "def2-svp", False, 0, 1),
+    ("water", "def2-svp", False, 0, 0), ("water", "def2-svp", False, 0, 1), ("water_orca", "cc-pvdz", False, 0, 0),
     ("oh", "def2-svp", True, 1, 0), ("oh", "def2-svp", True, 1, 1),
     ("water", "def2-svpd", False, 0, 1), ("ch3", "def2-svp", True, 1, 1),
 ]

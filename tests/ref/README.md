@@ -79,3 +79,8 @@ pyscf's RHF program (`ccsd_t_lambda_slow`, `ccsd_t_rdm_slow`) and UHF program (`
 on water to 3.4e-11 (density elements and (T) energy).
 The finite-difference derivative is that of the energy for a one-electron operator added after the SCF with the orbitals kept
 (`CCOptions::frozen_orbital_perturbation`): the unrelaxed density has no orbital response, so a field through the SCF is not its derivative.
+Regenerated 2026-12-03 (issue #46) with `for_grad=True` (the orbital-invariant (T): occupied-occupied and virtual-virtual (T) blocks) and
+a 7th case, water cc-pVDZ all electrons at NoSpherA2's geometry (`geom/water_orca.xyz`); same tolerances; RHF vs UHF program 3.5e-11
+(def2-SVP) and 1.7e-11 (cc-pVDZ). `cc_t_orca_autoci.inc`: the spin-summed natural occupations of ORCA 6.1 AUTOCI-CCSD(T)'s unrelaxed
+density for that case (NoSpherA2 `tests/ccsd_water/water_ccsdt_autoci.json`, extracted by `tools/check_cc_t_invariance.py`), tolerance
+1e-5 fixed before the run (pyscf `for_grad=True` vs ORCA 5.8e-7, `for_grad=False` vs ORCA 1.05e-4).

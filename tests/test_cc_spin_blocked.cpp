@@ -149,8 +149,9 @@ TEST_CASE("cc: a UHF job with triples_density or frozen_orbital_perturbation is 
 }
 
 // UHF <ab||cd> streamed from disk (Tape::stream_leaf, the six nonzero spin blocks from (ac|bd) rows): the same CCSD,
-// (T) and density as with everything in memory. OH def2-SVP, memory_mb 2: the per-block route (main's needs about 6 MB)
-// and less than <ab||cd> needs (asserted). Tolerances of this file, fixed before the run.
+// (T) and density as with everything in memory. OH def2-SVP, memory_mb 7.5: the per-block route (main's needs about
+// 14 MB) and less than <ab||cd> needs, but room for ovvv, vovv and vvvo (asserted); memory_mb 2: those three streamed
+// too, (T) reads vovv from them. Tolerances of this file, fixed before the run.
 TEST_CASE("cc: UHF CCSD(T) and density with <ab||cd> streamed from disk equal the in-memory run") {
   const Molecule mol = make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2);
   Options o = tight(true);
@@ -164,15 +165,18 @@ TEST_CASE("cc: UHF CCSD(T) and density with <ab||cd> streamed from disk equal th
   const std::size_t nv[2] = {hf.wfn.nmo - no[0], hf.wfn.nmo - no[1]};
   const double vvvv = 8.0 * (std::pow(nv[0], 4.0) + std::pow(nv[1], 4.0) + std::pow(nv[0] * nv[1], 2.0));
   REQUIRE(vvvv <= ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options()));
-  scf.options().memory_mb = 2;
-  REQUIRE(vvvv > ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options()));
-  const CCResult b = cc(scf, hf, co);
-  double dd = 0;
-  for (int s = 0; s < 2; ++s)
-    for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
-  MESSAGE("UHF <ab||cd> in memory - streamed: CCSD ", a.e_ccsd_corr - b.e_ccsd_corr, ", (T) ", a.e_triples - b.e_triples,
-          ", density ", dd);
-  CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kPathEnergyTol);
-  CHECK(std::abs(a.e_triples - b.e_triples) < kPathEnergyTol);
-  CHECK(dd < kPathDensityTol);
+  for (const double mb : {7.5, 2.0}) {
+    scf.options().memory_mb = mb;
+    REQUIRE(vvvv > ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options()));
+    REQUIRE(ccdetail::ccsd_uhf_ovvv_on_disk(no, nv, scf.options()) == (mb == 2.0));
+    const CCResult b = cc(scf, hf, co);
+    double dd = 0;
+    for (int s = 0; s < 2; ++s)
+      for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
+    MESSAGE("UHF memory_mb ", mb, ", in memory - streamed: CCSD ", a.e_ccsd_corr - b.e_ccsd_corr, ", (T) ",
+            a.e_triples - b.e_triples, ", density ", dd);
+    CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kPathEnergyTol);
+    CHECK(std::abs(a.e_triples - b.e_triples) < kPathEnergyTol);
+    CHECK(dd < kPathDensityTol);
+  }
 }

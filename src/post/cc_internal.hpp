@@ -65,6 +65,9 @@ bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt);
 /// doubles) after an estimate of the other blocks and the working set; when the per-block route is taken and <ab||cd>
 /// needs more, it is streamed from disk (unless spill is Never). May be negative.
 double ccsd_uhf_vvvv_budget(const std::size_t* no, const std::size_t* nv, const Options& opt);
+/// UHF: true when also the blocks with one occupied index (ovvv, vovv, vvvo, about 1.5 O V^3 in spin orbitals) do not fit
+/// what memory_mb leaves (and spill is not Never): they are streamed too, and (T) reads its vovv from them after CCSD.
+bool ccsd_uhf_ovvv_on_disk(const std::size_t* no, const std::size_t* nv, const Options& opt);
 
 struct SpinOrbitalAmplitudes {
   std::vector<double> t1;  ///< [i][a]

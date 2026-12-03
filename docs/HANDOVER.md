@@ -97,6 +97,14 @@ Part 6 (2026-12-03, benchmark / review / cycles, Lukas: "benchmark, review, revi
 - Benchmarks: Lukas, 2026-12-03 night: "just do the work on the main node"; the Slurm jobs were cancelled and the
   benchmark of d109f27 against main runs on the head node (runs-head4.txt). Scratch on /home.old/lukas/dusk-scratch
   (local XFS, 336 GB free; Lukas: never the NFS home, "the maximally worst case"; the 70 GB root is not to be filled).
+- Results in `docs/performance.md` (newest section): at the default memory_mb no difference to main except MP2 relaxed
+  0.56 x (CPHF from J/K). Review 4 (890469d) after it: the Auto rule must never change the method (RI kept RI-K with a
+  usable disk; it had switched to the exact K by timing, 1.5e-3 Eh), the stored rule decides on build 2 (build 1 is a
+  guess density). Cycle 6 (12ab3f4): vvvv on disk reordered once, (T) blocks sized for the threads; CC on disk 1.59 x
+  (vvvv) and 2.13 x (vvvv and ovvv) of in memory.
+- Open (docs/TODO.md, first section): ovvv read six times per residual (fuse), UHF blocks other than vvvv, the
+  spin-orbital nmo^4 blocks, MP2 amplitudes and the CC working set, local and DF correlation; a quiet-node (Slurm)
+  repeat of the benchmark; the branch is not pushed (review first, Lukas's word).
 
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 

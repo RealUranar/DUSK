@@ -14,7 +14,8 @@ four-centre integrals (`SpilledJK` on bite's streaming StoredJK; DUSK moved to B
   do not fit, main's route when they do; UHF <ab||cd> streamed from disk (2026-12-03, `Tape::stream_leaf`). Open: the
   other UHF blocks and the spin-orbital blocks stay in memory; MP2 amplitudes
   (o^2 v^2 per spin pair) and the CC working set (about 30 o^2 v^2) stay in memory; local and DF correlation not
-  checked; streamed ovvv is read six times per residual (fusing the contractions would read it once). BITE has what
+  checked; streamed ovvv is read six times per residual (fusing the contractions would read it once; benchmark: about
+  +5 s of 34 s on butane with ovvv on disk). BITE has what
   the rest needs since f3438fc (`mo_eri`, `mo_eri_half`; BITE #36 / DUSK #45, BITE #37 / DUSK #44).
 - RI gradient (2026-12-03): no throw; B streamed for (ij|P), the exact-K gradient when K came from the exact builder.
   Its Y (nocc nbf naux) is always held.

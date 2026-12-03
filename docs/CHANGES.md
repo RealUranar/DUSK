@@ -3,6 +3,24 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-03
+
+- Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the
+  orbital-invariant (semicanonical) (T), with occupied-occupied and virtual-virtual off-diagonal (T) blocks: the density
+  of pyscf `ccsd_t_rdm_slow` / `uccsd_t_rdm` with `for_grad=True` and of ORCA AUTOCI-CCSD(T). Water cc-pVDZ (NoSpherA2's
+  geometry, all electrons): natural occupations within 9.6e-13 of pyscf and 5.8e-7 of ORCA 6.1 (the old density: 1.05e-4
+  off ORCA; smallest occupation 4.77e-5, was 1.26e-4). Why: the canonical (T) formula with the Fock diagonal is not
+  invariant to occupied-occupied / virtual-virtual rotations; the invariant (T) is, and finite differences
+  (`tools/check_cc_t_invariance.py`, pyscf only; test "cc: triples density water RHF is the derivative of the
+  semicanonical (T) for an oo/vv coupling") show each density is the derivative of its own (T) definition (3e-12, 6e-12),
+  the two differing by 2.6e-5 to 2.0e-4 in Tr(D V). New `CCOptions::triples_semicanonical` (default true; false = the old
+  density). `frozen_orbital_perturbation` now evaluates (T) in the semicanonical basis of f + V. `D_relaxed` unchanged
+  (invariant vs canonical route 1.9e-12; the invariant one no longer needs the degenerate-orbital check). Cost: the
+  density's (T) step does a second pass over the triples (~3x the (T) energy). NoSpherA2's pinned gap test
+  (`CcsdDensity.DuskTriplesDensityIsTheFixedOrbitalOne`) and `ccsd_t_occ_water.good` must change. Tests "cc: triples
+  density ..." and "cc: relaxed-density triples is the same for the invariant and the canonical (T) density"
+  [branch issue-46-triples-density].
+
 ## 2026-12-02
 
 - Local CCSD density (issue #10): the 1e-3 au dipole error of the truncated local CCSD density (water dimer, lno 1e-6)

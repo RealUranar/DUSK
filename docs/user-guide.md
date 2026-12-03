@@ -252,20 +252,31 @@ dusk::CCResult t = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true}
 t.D;                                        // unrelaxed CCSD(T) density (t.e_total is the CCSD(T) energy as before)
 ```
 
-What "unrelaxed CCSD(T) density" means here (the definition of pyscf's `ccsd_t_rdm_slow.make_rdm1` /
-`uccsd_t_rdm.make_rdm1`): the Lambda equations are solved with the derivative of the (T) energy with respect to the
-amplitudes as an extra source, and the density is the derivative of E_CCSD + E_(T) + Lambda * residual with respect
-to the Fock matrix with the orbitals held fixed. The (T) energy formula contains the Fock matrix only through the
-orbital energies in the triples denominator and through f_ia, so (T) changes the diagonal occupied and virtual
-elements and the occupied-virtual block directly, and everything else through Lambda. There is no orbital response:
+What "unrelaxed CCSD(T) density" means here: the Lambda equations are solved with the derivative of the (T) energy
+with respect to the amplitudes as an extra source, and the density is the derivative of E_CCSD + E_(T) + Lambda *
+residual with respect to the Fock matrix with the orbitals held fixed. E_(T) is the orbital-invariant (T): the usual
+canonical formula evaluated in the semicanonical basis, the one that diagonalises the occupied-occupied and the
+virtual-virtual blocks of the Fock matrix. Like the CCSD energy it does not change when the occupied orbitals are
+rotated among themselves or the virtual ones among themselves, so it is a function of the Hamiltonian alone, and the
+response of the CCSD(T) energy to a one-electron operator at fixed orbitals is its derivative. That derivative has,
+besides the diagonal (the triples denominator) and the occupied-virtual block (f_ia in the disconnected triples),
+occupied-occupied and virtual-virtual off-diagonal (T) elements. This is the density of pyscf's
+`ccsd_t_rdm_slow` / `uccsd_t_rdm` with `for_grad=True` and of ORCA's `AUTOCI-CCSD(T)` unrelaxed density (water
+cc-pVDZ: natural occupations within 6e-7 of ORCA 6.1), the density of analytic CCSD(T) gradients. Before issue #46
+dusk dropped the off-diagonal blocks (pyscf `for_grad=False`): that is the derivative of the canonical formula with
+the Fock diagonal, which is not invariant to those rotations; the natural occupations differ by up to 1.1e-4 (water
+cc-pVDZ; the smallest one 1.26e-4 instead of 4.8e-5). It is still available with `.triples_semicanonical = false`
+(`tools/check_cc_t_invariance.py` shows by finite differences that each density is the derivative of its own (T)
+energy: 3e-12 for both, while they differ by 2.6e-5 to 2.0e-4 in Tr(D V)). There is no orbital response:
 this is not the orbital-relaxed density, and its dipole is not the derivative of the CCSD(T) energy in a real
 electric field (that derivative also contains the response of the Hartree-Fock orbitals). It is the derivative for a
 one-electron operator that is added after the SCF with the orbitals kept
 (`CCOptions::frozen_orbital_perturbation`, a symmetric AO matrix; this is how the tests check the density by finite
-differences). RHF and UHF, with or without frozen core (on either reference it runs the spin-orbital equations on
+differences; the perturbed (T) is evaluated in the semicanonical basis of f + V). RHF and UHF, with or without frozen core (on either reference it runs the spin-orbital equations on
 full spin-orbital tensors, as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
 `triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
-products per occupied triple than the (T) energy alone, and the Lambda equations are those of the CCSD density with a
+products per occupied triple than the (T) energy alone and, for the occupied-occupied block, a second pass over the
+triples (about three times the (T) energy's work), and the Lambda equations are those of the CCSD density with a
 constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
 almost all of it CCSD and Lambda).
 
@@ -288,14 +299,16 @@ The relaxed density is the one a finite-field calculation reproduces: put a smal
 (`electric_field`, `SCF::set_strength`), rerun SCF and `cc`, and the central difference of the total energy is the
 dipole of `D_relaxed`, not of `D` (water in def2-SVP: the unrelaxed CCSD dipole is off by 1.9e-3 a.u., the unrelaxed
 CCSD(T) one by 1e-4). It contains the response of the Hartree-Fock orbitals (one Z-vector / CPHF solve as for the
-relaxed MP2 density), with a frozen core also the rotations between core and correlated occupied orbitals, and for
-CCSD(T) the rotations among occupied and among virtual orbitals, because the (T) energy is defined in canonical
-orbitals. RHF and UHF, with or without frozen core (on an RHF reference it runs the spin-orbital equations, as
+relaxed MP2 density), with a frozen core also the rotations between core and correlated occupied orbitals. The
+orbital-invariant (T) needs nothing for the rotations among occupied and among virtual orbitals; with
+`.triples_semicanonical = false` those are fixed by the canonical conditions instead, and the relaxed density comes out
+the same either way (test "cc: relaxed-density triples is the same for the invariant and the canonical (T) density"). RHF and UHF, with or without frozen core (on an RHF reference it runs the spin-orbital equations, as
 `triples_density` does). Checked against central differences of the energy in a field
 (steps 4e-3 and 2e-3 a.u., Richardson): water RHF and OH UHF in def2-SVP agree to 2e-9 a.u. for CCSD and CCSD(T).
 `relaxed_density` without `density`, or together with `frozen_orbital_perturbation`, throws `std::invalid_argument`.
-For CCSD(T), two orbitals of one spin that are degenerate within 1e-6 Eh are only accepted when the (T) energy is
-stationary for their rotation (degeneracy by symmetry in a totally symmetric state); otherwise `std::runtime_error`.
+With `.triples_semicanonical = false`, two orbitals of one spin that are degenerate within 1e-6 Eh are only accepted
+when the (T) energy is stationary for their rotation (degeneracy by symmetry in a totally symmetric state); otherwise
+`std::runtime_error`. The default has no such limit.
 Cost on top of the unrelaxed density: one more reverse pass that also differentiates with respect to the integrals,
 and two dense arrays of (2 nmo)^4 numbers (the symmetrised two-particle derivative and the integrals with one general
 index) next to the ones `cc` already holds, plus a Z-vector solve. Time and memory of this step were not measured

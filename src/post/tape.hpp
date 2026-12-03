@@ -6,6 +6,8 @@
 #include <functional>
 #include <cstddef>
 #include <initializer_list>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -234,6 +236,61 @@ inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, 
   return C;
 }
 
+// A constant tensor not held in memory: slices(k0, nk) gives the rows k0 .. k0+nk-1 of its first axis as a tensor
+// [nk][...]; `batch` rows are read at a time.
+struct Streamed {
+  std::vector<std::size_t> dim;
+  std::function<Tensor(std::size_t, std::size_t)> slices;
+  std::size_t batch = 1;
+};
+
+// The rows k0 .. k0+nk-1 of axis `axis` of X, and their sum back into `out` (the inverse).
+inline Tensor slice_axis(const Tensor& X, std::size_t axis, std::size_t k0, std::size_t nk) {
+  std::size_t outer = 1, inner = 1;
+  for (std::size_t d = 0; d < axis; ++d) outer *= X.dim[d];
+  for (std::size_t d = axis + 1; d < X.dim.size(); ++d) inner *= X.dim[d];
+  std::vector<std::size_t> dim = X.dim;
+  dim[axis] = nk;
+  Tensor Y = make(dim);
+  for (std::size_t o = 0; o < outer; ++o)
+    std::copy_n(X.d.data() + (o * X.dim[axis] + k0) * inner, nk * inner, Y.d.data() + o * nk * inner);
+  return Y;
+}
+inline void add_axis(Tensor& out, std::size_t axis, std::size_t k0, const Tensor& part) {
+  std::size_t outer = 1, inner = 1;
+  for (std::size_t d = 0; d < axis; ++d) outer *= out.dim[d];
+  for (std::size_t d = axis + 1; d < out.dim.size(); ++d) inner *= out.dim[d];
+  const std::size_t nk = part.dim[axis];
+  for (std::size_t o = 0; o < outer; ++o) {
+    const double* s = part.d.data() + o * nk * inner;
+    double* d = out.d.data() + (o * out.dim[axis] + k0) * inner;
+    for (std::size_t m = 0; m < nk * inner; ++m) d[m] += s[m];
+  }
+}
+
+// einsum(spec, C, X) for a streamed C, one batch of its first axis at a time: the batch's share of X (if X carries
+// that index) and of the output (if the output carries it, else the shares are summed).
+inline Tensor streamed_einsum(const std::string& spec, const Streamed& C, const Tensor& X) {
+  Timer tm("tn_streamed");
+  const std::size_t comma = spec.find(','), arrow = spec.find("->");
+  const std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1), sc = spec.substr(arrow + 2);
+  const char kl = sa[0];
+  std::vector<std::size_t> od;
+  for (char L : sc) od.push_back(sa.find(L) != std::string::npos ? C.dim[sa.find(L)] : X.dim[sb.find(L)]);
+  Tensor out = make(od);
+  const std::size_t xa = sb.find(kl), oa = sc.find(kl);
+  for (std::size_t k0 = 0; k0 < C.dim[0]; k0 += C.batch) {
+    const std::size_t nk = std::min(C.batch, C.dim[0] - k0);
+    const Tensor Ck = C.slices(k0, nk);
+    Tensor Xk;
+    if (xa != std::string::npos) Xk = slice_axis(X, xa, k0, nk);
+    const Tensor part = einsum(spec, Ck, xa != std::string::npos ? &Xk : &X, 1.0);
+    if (oa == std::string::npos) axpy(1.0, part.d, out.d);
+    else add_axis(out, oa, k0, part);
+  }
+  return out;
+}
+
 /// Values of every intermediate and the recorded operations; backward() fills g with d(out)/d(var).
 struct Tape {
   struct Op {
@@ -245,6 +302,7 @@ struct Tape {
   };
   std::vector<Tensor> v, g;
   std::vector<char> nograd;  // leaves whose derivative is not wanted (the integrals)
+  std::map<int, std::shared_ptr<const Streamed>> streamed;  // constants not in memory (v[id] empty), see stream_leaf
   std::vector<Op> ops;
 
   int leaf(Tensor t, bool grad = true) {
@@ -260,7 +318,30 @@ struct Tape {
     ops.clear();
     g.clear();
   }
+  /// A constant read in slices of its first axis instead of held (integrals on disk): ein() with it as one operand
+  /// streams it (streamed_einsum) and records a lin node whose adjoint streams it again. No perm() of it.
+  int stream_leaf(std::shared_ptr<const Streamed> s) {
+    const int id = leaf(Tensor{}, false);
+    streamed[id] = std::move(s);
+    return id;
+  }
   int ein(const std::string& spec, int a, int b, double alpha = 1.0) {
+    if (streamed.count(a) || (b >= 0 && streamed.count(b))) {
+      if (b < 0 || (streamed.count(a) && streamed.count(b))) throw std::logic_error("tn::Tape::ein: unsupported use of a streamed constant");
+      const std::size_t comma = spec.find(','), arrow = spec.find("->");
+      std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1);
+      const std::string sc = spec.substr(arrow + 2);
+      int s = a, x = b;
+      if (!streamed.count(a)) std::swap(sa, sb), s = b, x = a;  // the streamed operand first
+      const std::string fwd = sa + "," + sb + "->" + sc, adj = sa + "," + sc + "->" + sb;
+      const std::shared_ptr<const Streamed> S = streamed.at(s);
+      auto scaled = [alpha](Tensor t) {
+        if (alpha != 1.0) scale(t.d, alpha);
+        return t;
+      };
+      return lin(x, [S, fwd, scaled](const Tensor& X) { return scaled(streamed_einsum(fwd, *S, X)); },
+                 [S, adj, scaled](const Tensor& G) { return scaled(streamed_einsum(adj, *S, G)); });
+    }
     Tensor c = tn::einsum(spec, v[a], b >= 0 ? &v[b] : nullptr, alpha);
     const int o = leaf(std::move(c), true);
     ops.push_back({spec, a, b, o, alpha, {}, {}});

@@ -36,65 +36,11 @@
 namespace dusk {
 namespace {
 
+using tn::Streamed;
 using tn::Tape;
 using tn::Tensor;
 using Vec = std::vector<double>;
 using Pair = std::pair<int, double>;
-
-// A constant tensor not held in memory: slices(k0, nk) gives the rows k0 .. k0+nk-1 of its first axis as a tensor
-// [nk][...]; `batch` rows are read at a time.
-struct Streamed {
-  std::vector<std::size_t> dim;
-  std::function<Tensor(std::size_t, std::size_t)> slices;
-  std::size_t batch = 1;
-};
-
-// The rows k0 .. k0+nk-1 of axis `axis` of X, and their sum back into `out` (the inverse).
-Tensor slice_axis(const Tensor& X, std::size_t axis, std::size_t k0, std::size_t nk) {
-  std::size_t outer = 1, inner = 1;
-  for (std::size_t d = 0; d < axis; ++d) outer *= X.dim[d];
-  for (std::size_t d = axis + 1; d < X.dim.size(); ++d) inner *= X.dim[d];
-  std::vector<std::size_t> dim = X.dim;
-  dim[axis] = nk;
-  Tensor Y = tn::make(dim);
-  for (std::size_t o = 0; o < outer; ++o)
-    std::copy_n(X.d.data() + (o * X.dim[axis] + k0) * inner, nk * inner, Y.d.data() + o * nk * inner);
-  return Y;
-}
-void add_axis(Tensor& out, std::size_t axis, std::size_t k0, const Tensor& part) {
-  std::size_t outer = 1, inner = 1;
-  for (std::size_t d = 0; d < axis; ++d) outer *= out.dim[d];
-  for (std::size_t d = axis + 1; d < out.dim.size(); ++d) inner *= out.dim[d];
-  const std::size_t nk = part.dim[axis];
-  for (std::size_t o = 0; o < outer; ++o) {
-    const double* s = part.d.data() + o * nk * inner;
-    double* d = out.d.data() + (o * out.dim[axis] + k0) * inner;
-    for (std::size_t m = 0; m < nk * inner; ++m) d[m] += s[m];
-  }
-}
-
-// einsum(spec, C, X) for a streamed C, one batch of its first axis at a time: the batch's share of X (if X carries
-// that index) and of the output (if the output carries it, else the shares are summed).
-Tensor streamed_einsum(const std::string& spec, const Streamed& C, const Tensor& X) {
-  Timer tm("cc_streamed");
-  const std::size_t comma = spec.find(','), arrow = spec.find("->");
-  const std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1), sc = spec.substr(arrow + 2);
-  const char kl = sa[0];
-  std::vector<std::size_t> od;
-  for (char L : sc) od.push_back(sa.find(L) != std::string::npos ? C.dim[sa.find(L)] : X.dim[sb.find(L)]);
-  Tensor out = tn::make(od);
-  const std::size_t xa = sb.find(kl), oa = sc.find(kl);
-  for (std::size_t k0 = 0; k0 < C.dim[0]; k0 += C.batch) {
-    const std::size_t nk = std::min(C.batch, C.dim[0] - k0);
-    const Tensor Ck = C.slices(k0, nk);
-    Tensor Xk;
-    if (xa != std::string::npos) Xk = slice_axis(X, xa, k0, nk);
-    const Tensor part = tn::einsum(spec, Ck, xa != std::string::npos ? &Xk : &X, 1.0);
-    if (oa == std::string::npos) tn::axpy(1.0, part.d, out.d);
-    else add_axis(out, oa, k0, part);
-  }
-  return out;
-}
 
 struct Consts {  // tape variables of the constants
   int foo, fvv, fov, f1;  // Fock blocks f_ki, f_ac, f_kc and f_ai (stored [i][a]: the source of the T1 equation)
@@ -103,8 +49,8 @@ struct Consts {  // tape variables of the constants
   std::function<Tensor(const Tensor&)> vvvv;  // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd (symmetric: its own adjoint)
   int voov, vovo, src;               // [a][k][i][c] = (ai|kc), [a][k][c][i] = (ki|ac), [i][j][a][b] = (ia|jb)
   int wovov, wovvv, wovoo;           // 2 (kc|ld) - (kd|lc), [k][d][a][c] = 2 (kd|ac) - (kc|ad), [l][c][k][i] = 2 (lc|ki) - (kc|li)
-  // ovvv and wovvv on disk (then the two leaves above are -1): read in slices of their first (occupied) index
-  std::shared_ptr<Streamed> s_ovvv, s_wovvv;
+  // ovvv on disk: the two leaves above are streamed (Tape::stream_leaf), read in slices of their first (occupied) index
+  std::shared_ptr<const Streamed> s_ovvv;
 };
 struct Res {
   int E, Om1, Om2;
@@ -115,16 +61,6 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   auto ei = [&](const char* s, int a, int b) { return T.ein(s, a, b, 1.0); };
   auto pm = [&](const char* s, int a) { return T.perm(s, a); };
   auto ad = [&](std::initializer_list<Pair> l) { return T.add(l); };
-  // a contraction with ovvv / wovvv: a tape einsum on the leaf, or streamed from disk (adjoint: the same with the
-  // output and the variable's labels swapped)
-  auto cein = [&](const char* spec, int leaf, const std::shared_ptr<Streamed>& s, int x) {
-    if (leaf >= 0) return T.ein(spec, leaf, x, 1.0);
-    const std::string sp = spec;
-    const std::size_t comma = sp.find(','), arrow = sp.find("->");
-    const std::string adj = sp.substr(0, comma) + "," + sp.substr(arrow + 2) + "->" + sp.substr(comma + 1, arrow - comma - 1);
-    return T.lin(x, [s, sp](const Tensor& X) { return streamed_einsum(sp, *s, X); },
-                 [s, adj](const Tensor& G) { return streamed_einsum(adj, *s, G); });
-  };
 
   const int tau = ad({{t2, 1}, {ei("ia,jb->ijab", t1, t1), 1}});
   const int theta = ad({{t2, 2}, {pm("ijab->ijba", t2), -1}});
@@ -137,23 +73,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int X1 = ad({{ei("kc,ic->ki", Fov, t1), 1}, {ei("kc,ic->ki", c.fov, t1), -2}});
   r.Om1 = ad({{c.f1, 1}, {ei("ki,ka->ia", X1, t1), 1}, {ei("ic,ac->ia", t1, Fvv), 1}, {ei("ka,ki->ia", t1, Foo), -1},
               {ei("kc,ikac->ia", Fov, theta), 1}, {ei("kcai,kc->ia", c.ovvo, t1), 2}, {ei("kiac,kc->ia", c.oovv, t1), -1},
-              {cein("kdac,ikcd->ia", c.wovvv, c.s_wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
+              {ei("kdac,ikcd->ia", c.wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
 
   const int Loo = ad({{Foo, 1}, {ei("kc,ic->ki", c.fov, t1), 1}, {ei("lcki,lc->ki", c.wovoo, t1), 1}});
-  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {cein("kdac,kd->ac", c.wovvv, c.s_wovvv, t1), 1}});
+  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {ei("kdac,kd->ac", c.wovvv, t1), 1}});
   const int Woooo = ad({{c.oooo, 1}, {ei("lcki,jc->klij", c.ovoo, t1), 1}, {ei("kclj,ic->klij", c.ovoo, t1), 1},
                         {ei("kcld,ijcd->klij", c.ovov, tau), 1}});
   const int Z = ad({{t2, 0.5}, {ei("id,la->ilda", t1, t1), 1}});
-  const int Wvoov = ad({{c.voov, 1}, {cein("kcad,id->akic", c.ovvv, c.s_ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
+  const int Wvoov = ad({{c.voov, 1}, {ei("kcad,id->akic", c.ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
                         {ei("ldkc,ilda->akic", c.ovov, Z), -1}, {ei("ldkc,ilad->akic", c.wovov, t2), 0.5}});
-  const int Wvovo = ad({{c.vovo, 1}, {cein("kdac,id->akci", c.ovvv, c.s_ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
+  const int Wvovo = ad({{c.vovo, 1}, {ei("kdac,id->akci", c.ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
                         {ei("lckd,ilda->akci", c.ovov, Z), -1}});
 
   // the terms that enter as X_ijab + X_jiba
   const int Q = ei("kibc,jc->kijb", c.oovv, t1);
   // (kc|ai) t_jc from the T1-dressed (ia|jk), and sum_cd (kd|ac) tau_ijcd: the t1 part of W_vvvv
-  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {cein("kdac,ijcd->kaij", c.ovvv, c.s_ovvv, tau), 1}});
-  const int X2 = ad({{cein("iacb,jc->ijab", c.ovvv, c.s_ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
+  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {ei("kdac,ijcd->kaij", c.ovvv, tau), 1}});
+  const int X2 = ad({{ei("iacb,jc->ijab", c.ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
                      {ei("iajk,kb->ijab", c.ovoo, t1), -1}, {ei("kaij,kb->ijab", M, t1), -1},
                      {ei("ac,ijcb->ijab", Lvv, t2), 1}, {ei("ki,kjab->ijab", Loo, t2), -1},
                      {ei("akic,kjcb->ijab", Wvoov, theta), 1}, {ei("akci,kjcb->ijab", Wvovo, t2), -1},
@@ -388,11 +324,11 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
         std::copy_n(ovvv_disk->rows_at(k0, nk), t.d.size(), t.d.begin());
         return t;
       };
-      c.s_ovvv = std::make_shared<Streamed>(Streamed{{no, nv, nv, nv}, rows, batch});
-      c.s_wovvv = std::make_shared<Streamed>(
+      c.s_ovvv = std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, rows, batch});
+      c.ovvv = T.stream_leaf(c.s_ovvv);
+      c.wovvv = T.stream_leaf(std::make_shared<const Streamed>(
           Streamed{{no, nv, nv, nv}, [rows, two_minus](std::size_t k0, std::size_t nk) { return two_minus(rows(k0, nk), "kcad", "kdac"); },
-                   batch});
-      c.ovvv = c.wovvv = -1;
+                   batch}));
     } else {
       const Tensor ovvv = block("ovvv");
       c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
@@ -765,7 +701,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (opt.triples) {
     Timer tm("cc_triples");
     const Vec eo(eps.begin() + nfc, eps.begin() + nocc), ev(eps.begin() + nocc, eps.end());
-    OvvvRows rows{c.ovvv >= 0 ? &T.v[c.ovvv] : nullptr, {}, c.s_ovvv ? c.s_ovvv->batch : 1};
+    OvvvRows rows{c.s_ovvv ? nullptr : &T.v[c.ovvv], {}, c.s_ovvv ? c.s_ovvv->batch : 1};
     if (c.s_ovvv)
       rows.rows = [s = c.s_ovvv](std::size_t k0, std::size_t nk, double* dst) {
         const Tensor t = s->slices(k0, nk);

@@ -24,6 +24,7 @@
 #include <optional>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -383,6 +384,14 @@ double triples(const std::array<Tensor, 2>& t1, const TriplesBlocks& I, const st
 
 }  // namespace
 
+namespace ccdetail {
+double ccsd_uhf_vvvv_budget(const std::size_t* no, const std::size_t* nv, const Options& opt) {
+  // spin-orbital counts; the other blocks about 3 O V^3 / 2 + 3 O^2 V^2 / 4 + O^3 V, the working set about 30 O^2 V^2 / 4
+  const double O = static_cast<double>(no[0] + no[1]), V = static_cast<double>(nv[0] + nv[1]);
+  return opt.memory_mb * 1048576.0 - 8 * (1.5 * O * V * V * V + 0.75 * O * O * V * V + O * O * O * V) - 8 * 7.5 * O * O * V * V;
+}
+}  // namespace ccdetail
+
 CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
   const Wavefunction& w = hf.wfn;
   const std::size_t n = w.nmo, nfc = static_cast<std::size_t>(opt.frozen_core);
@@ -479,11 +488,62 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
     static const std::pair<Const, const char*> kTypes[] = {{OOVV, "oovv"}, {OOOV, "ooov"}, {OVVV, "ovvv"}, {VOVV, "vovv"},
                                                            {VVVV, "vvvv"}, {OVVO, "ovvo"}, {OOVO, "oovo"}, {OVOV, "ovov"},
                                                            {VVVO, "vvvo"}, {OVOO, "ovoo"}, {OOOO, "oooo"}};
+    // <ab||cd> on disk when it does not fit (per-block route only): all six spin blocks that are not zero by spin are
+    // streamed leaves (Tape::stream_leaf), each a-slice made from the rows of (ac|bd) of its spin pair (MOBlock).
+    const std::size_t nvs[2] = {nv[0], nv[1]};
+    const double vb = ccdetail::ccsd_uhf_vvvv_budget(no, nvs, scf.options());
+    const bool vvvv_disk = !mo && scf.options().spill != Spill::Never &&
+                           8.0 * (std::pow(nv[0], 4.0) + std::pow(nv[1], 4.0) + std::pow(nv[0] * nv[1], 2.0)) > vb;
+    std::map<int, std::shared_ptr<MOBlock>> vrows;  // spin pair (s0, s1) -> (ac|bd), a and c of s0, b and d of s1
+    auto rows_of = [&](int s0, int s1) {
+      auto& p = vrows[s0 * 2 + s1];
+      if (!p) p = std::make_shared<MOBlock>(scf.basis(), scf.options(), std::max(vb, 0.0) / 4, Cs[s0][1], Cs[s0][1], Cs[s1][1], Cs[s1][1]);
+      return p;
+    };
+    auto vvvv_streamed = [&](const int* sp) {
+      const bool direct = sp[0] == sp[2] && sp[1] == sp[3], exchange = sp[0] == sp[3] && sp[1] == sp[2];
+      const std::shared_ptr<MOBlock> R = rows_of(sp[0], sp[1]);  // direct: (ac|bd) [a][c][b][d]; exchange: (ad|bc) [a][d][b][c]
+      const std::size_t na = nv[sp[0]], nb = nv[sp[1]];
+      tn::Streamed s;
+      s.dim = {na, nb, nv[sp[2]], nv[sp[3]]};
+      s.batch = R->batch(std::max(vb, 0.0) / 12);
+      s.slices = [R, na, nb, direct, exchange](std::size_t k0, std::size_t nk) {
+        (void)na;
+        Tensor t = tn::make({nk, nb, direct ? na : nb, direct ? nb : na});
+        const double* r = R->rows_at(k0, nk);
+        const std::size_t row = R->row_size();
+        for (std::size_t a = 0; a < nk; ++a) {
+          const double* ra = r + a * row;
+          double* x = t.d.data() + a * nb * t.dim[2] * t.dim[3];
+          // direct: x[b][c][d] = R[c][b][d] (c and a of one spin);  exchange: x[b][c][d] -= R[d][b][c] (d and a of one spin)
+          for (std::size_t b = 0; b < nb; ++b)
+            for (std::size_t c = 0; c < t.dim[2]; ++c)
+              for (std::size_t d = 0; d < t.dim[3]; ++d) {
+                double v = 0;
+                if (direct) v += ra[(c * nb + b) * nb + d];
+                if (exchange) v -= ra[(d * nb + b) * nb + c];
+                x[(b * t.dim[2] + c) * t.dim[3] + d] = v;
+              }
+        }
+        return t;
+      };
+      return T.stream_leaf(std::make_shared<const tn::Streamed>(std::move(s)));
+    };
     for (const auto& [k, types] : kTypes) {
       LeafDef& d = defs[k];
       d.rank = 4;
       if (types[0] == types[1]) d.asym.push_back({0, 1});
       if (types[2] == types[3]) d.asym.push_back({2, 3});
+      if (k == VVVV && vvvv_disk) {  // every nonzero spin block stored (a streamed leaf cannot be permuted)
+        for (int m = 0; m < 16; ++m) {
+          const int sp[4] = {(m >> 3) & 1, (m >> 2) & 1, (m >> 1) & 1, m & 1};
+          if (sp[0] + sp[1] != sp[2] + sp[3]) continue;
+          std::string name(4, 'a');
+          for (int x = 0; x < 4; ++x) name[x] = sp[x] ? 'b' : 'a';
+          d.block[name] = vvvv_streamed(sp);
+        }
+        continue;
+      }
       for (int m = 0; m < 16; ++m) {
         const int sp[4] = {(m >> 3) & 1, (m >> 2) & 1, (m >> 1) & 1, m & 1};
         if (sp[0] + sp[1] != sp[2] + sp[3]) continue;  // zero by spin

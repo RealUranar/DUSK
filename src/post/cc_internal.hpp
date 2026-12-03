@@ -61,6 +61,10 @@ double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt);
 /// True when also (ia|bc) (o v^3, with its 2A - A form) does not fit what memory_mb leaves (and spill is not Never): it
 /// then goes to disk and is read in slices of i in the residual, the Lambda pass and (T).
 bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt);
+/// UHF CCSD (spin blocks): bytes of memory_mb left for <ab||cd> (aaaa, bbbb, abab: nv_a^4 + nv_b^4 + nv_a^2 nv_b^2
+/// doubles) after an estimate of the other blocks and the working set; when the per-block route is taken and <ab||cd>
+/// needs more, it is streamed from disk (unless spill is Never). May be negative.
+double ccsd_uhf_vvvv_budget(const std::size_t* no, const std::size_t* nv, const Options& opt);
 
 struct SpinOrbitalAmplitudes {
   std::vector<double> t1;  ///< [i][a]

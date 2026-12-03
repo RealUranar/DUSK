@@ -60,7 +60,9 @@ std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<c
         }
     const double top = l <= 2 * locc ? std::min(kFLaux[l] * eff, hi) : (eff > 1e7 ? hi : eff);
     const double beta = l < 2 * locc + 1 ? kBetaSmall : kBetaBig[std::min(l, 9)];
-    const int n = static_cast<int>(std::ceil(std::log(top / lo) / std::log(beta))) + 1;
+    // a series whose top equals its bottom (a single primitive: a_eff is its exponent) is one function; the last bits of
+    // a_eff must not round it up to two
+    const int n = static_cast<int>(std::ceil(std::log(top / lo) / std::log(beta) - 1e-9)) + 1;
     for (int i = n - 1; i >= 0; --i) out.push_back({l, lo * std::pow(beta, i)});
   }
   return out;

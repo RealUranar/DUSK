@@ -222,6 +222,11 @@ TEST_CASE("jk: AutoAux for water def2-SVP against def2-universal-jkfit") {
         if (i) CHECK((e[i] - e[i - 1]) / e[i] > 1e-10);
       }
     }
+  // O's d shell is one primitive, so its l = 4 series starts and ends at twice its exponent: one function (Linux made it
+  // two when a_eff came out a few ulps above the exponent)
+  int n4 = 0;
+  for (const auto& s : aa.input_shells()) n4 += s.atom == 0 && s.l == 4;
+  CHECK(n4 == 1);
 }
 
 TEST_CASE("jk: Auto policy picks RI with an aux basis, Stored when it fits, Direct otherwise") {

@@ -387,30 +387,30 @@ SOIntegrals so_integrals(SCF& scf, const Wavefunction& w, int nfc, const char* w
   const std::size_t nso = so.size(), nv = r.nv = nso - no;
   if (no == 0 || nv == 0) throw std::invalid_argument(std::string(who) + ": no correlated electrons or no virtual orbitals");
 
-  // shortcut: the full antisymmetrised <pq||rs> over all spin orbitals (2 nmo)^4 and its blocks in memory, upgrade to spin-blocked or DF integrals beyond about 60 spatial orbitals
+  // the blocks of <pq||rs> straight from the spin-pair MO integrals (no (2 nmo)^4 tensor): <pq||rs> = (pr|qs) - (ps|qr),
+  // each term where the spins allow it
+  // shortcut: the three nmo^4 spin-pair blocks of mo_integrals in memory, upgrade to per-block integrals (MOSource) as
+  // in cc_uhf.cpp when they do not fit memory_mb
   MOIntegrals mo = mo_integrals(scf.basis(), w, scf.options());
-  Vec G(nso * nso * nso * nso);
-  for (std::size_t p = 0; p < nso; ++p)
-    for (std::size_t q = 0; q < nso; ++q)
-      for (std::size_t r_ = 0; r_ < nso; ++r_)
-        for (std::size_t s = 0; s < nso; ++s) {
-          double x = 0;
-          if (so[p].spin == so[r_].spin && so[q].spin == so[s].spin)
-            x += mo(so[p].spin, so[q].spin, so[p].mo, so[r_].mo, so[q].mo, so[s].mo);
-          if (so[p].spin == so[s].spin && so[q].spin == so[r_].spin)
-            x -= mo(so[p].spin, so[q].spin, so[p].mo, so[s].mo, so[q].mo, so[r_].mo);
-          G[((p * nso + q) * nso + r_) * nso + s] = x;
-        }
   auto block = [&](const char* types) {
     std::size_t off[4], dim[4];
     for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? 0 : no, dim[k] = types[k] == 'o' ? no : nv;
     Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
-    std::size_t idx = 0;
-    for (std::size_t p = 0; p < dim[0]; ++p)
+    const std::size_t slab = dim[1] * dim[2] * dim[3];
+#pragma omp parallel for schedule(static) if (t.d.size() >= 262144)
+    for (std::ptrdiff_t pp = 0; pp < (std::ptrdiff_t)dim[0]; ++pp) {
+      const SpinOrbital& P = so[off[0] + (std::size_t)pp];
+      double* out = t.d.data() + (std::size_t)pp * slab;
       for (std::size_t q = 0; q < dim[1]; ++q)
         for (std::size_t r_ = 0; r_ < dim[2]; ++r_)
-          for (std::size_t s = 0; s < dim[3]; ++s)
-            t.d[idx++] = G[(((off[0] + p) * nso + off[1] + q) * nso + off[2] + r_) * nso + off[3] + s];
+          for (std::size_t s = 0; s < dim[3]; ++s) {
+            const SpinOrbital &Q = so[off[1] + q], &R = so[off[2] + r_], &S = so[off[3] + s];
+            double x = 0;
+            if (P.spin == R.spin && Q.spin == S.spin) x += mo(P.spin, Q.spin, P.mo, R.mo, Q.mo, S.mo);
+            if (P.spin == S.spin && Q.spin == R.spin) x -= mo(P.spin, Q.spin, P.mo, S.mo, Q.mo, R.mo);
+            *out++ = x;
+          }
+    }
     return t;
   };
   r.oovv = block("oovv"), r.ooov = block("ooov"), r.ovvv = block("ovvv"), r.vovv = block("vovv"), r.vvvv = block("vvvv");

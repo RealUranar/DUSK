@@ -100,6 +100,11 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   std::array<Vec, 2> tSS;
   for (int s = 0; s < 2; ++s) {
     const Spin& S = sp[s];
+    if (s == 1 && !w.unrestricted) {  // RHF: the beta amplitudes and energy equal the alpha ones (x + x = 2 x exactly)
+      tSS[1] = tSS[0];
+      e_ss *= 2;
+      break;
+    }
     tSS[s].assign(nss[s], 0.0);
     rows(*K[s][s], nfc, S.nact, [&](int pi, const double* row) {
       std::size_t idx = static_cast<std::size_t>(pi - nfc) * S.nact * S.nv * S.nv;
@@ -187,12 +192,21 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   std::array<Vec, 2> L;
   for (int s = 0; s < 2; ++s) {
     const Spin& S = sp[s];
+    if (s == 1 && !w.unrestricted) {  // RHF: both spins alike
+      L[1] = L[0];
+      break;
+    }
     L[s].assign(static_cast<std::size_t>(n) * n, 0.0);
-    // same-spin then opposite-spin block (one pass each: for RHF both are the same object, whose read buffer is shared)
+    // same-spin then opposite-spin block, one pass each; RHF: one block, so one pass with both amplitudes (on disk the
+    // block is read once instead of twice)
+    const bool fused = !w.unrestricted;
     for (const int o : {s, 1 - s}) {
+      if (fused && o != s) break;
       const Spin& O = sp[o];
       const bool same = o == s;
-      auto t = [&](int i, int j, int a, int b) { return same ? tss(s, i, j, a, b) : tos(s, i, j, a, b); };
+      auto t = [&](int i, int j, int a, int b) {
+        return fused ? tss(s, i, j, a, b) + tos(s, i, j, a, b) : same ? tss(s, i, j, a, b) : tos(s, i, j, a, b);
+      };
       rows(*K[s][o], 0, n, [&](int q, const double* row) {
         for (int i = 0; i < S.nact; ++i) {  // L[q][i] = 2 sum (q a|j b) t_ij^ab
           double v = 0;

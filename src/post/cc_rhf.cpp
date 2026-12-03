@@ -556,7 +556,6 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
     const double others = 8 * (2 * o * v * v * v + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
     const double vvvv_bytes = 8 * v * v * v * v, vvvv_budget = ccdetail::ccsd_vvvv_budget(no, nv, scf.options());
     const bool vvvv_in_memory = vvvv_bytes <= vvvv_budget || scf.options().spill == Spill::Never;
-    std::shared_ptr<MOBlock> vb;
     {
       const MOSource source(scf.basis(), scf.options(), others + (vvvv_in_memory ? vvvv_bytes : 0.0));
       auto block = [&](const char* types) {
@@ -567,13 +566,19 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
         t.d = source(*C[0], *C[1], *C[2], *C[3]);
         return t;
       };
-      vb = vvvv_in_memory ? std::make_shared<MOBlock>(nv, nv * nv * nv, source(Cv, Cv, Cv, Cv))
-                          : std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Cv, Cv, Cv, Cv);
+      // in memory: permuted once to [a][b][c][d], one dgemm per application (as before); on disk: row by row
+      std::function<Tensor(const Tensor&)> vvvv;
+      if (vvvv_in_memory) {
+        auto vv = std::make_shared<const Tensor>(tn::permute(block("vvvv"), "acbd", "abcd"));
+        vvvv = [vv](const Tensor& x) { return tn::einsum("abcd,ijcd->ijab", *vv, &x, 1.0); };
+      } else {
+        vvvv = vvvv_from_rows(std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Cv, Cv, Cv, Cv), no, nv,
+                              std::max(vvvv_budget, 0.0));
+      }
       Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
       for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
       for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
-      c = load_constants(T, block, vvvv_from_rows(vb, no, nv, std::max(vvvv_budget, 0.0)), no, nv, std::move(foo),
-                         std::move(fvv));
+      c = load_constants(T, block, std::move(vvvv), no, nv, std::move(foo), std::move(fvv));
     }
   }
   const std::size_t base = T.v.size();

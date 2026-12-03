@@ -634,6 +634,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
   {
     Timer tm("cc_amplitudes");
     ccdetail::Diis diis;
+    if (ovvv_disk) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
     double eprev = 0;
     bool ok = false;
     for (int it = 1; it <= opt.max_iter && !ok; ++it) {
@@ -711,6 +712,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
   {
     Timer tm("cc_lambda");
     ccdetail::Diis diis;
+    if (ovvv_disk) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
     bool ok = false;
     for (int it = 1; it <= opt.max_iter; ++it) {
       for (int s = 0; s < 2; ++s) T.v[vl1[s]] = l1[s];

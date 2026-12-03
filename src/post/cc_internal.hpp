@@ -5,7 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
+
+#include "core/scratch.hpp"
 
 #include "dusk/cc.hpp"
 #include "post/mo_integrals.hpp"
@@ -114,23 +120,36 @@ double triples_energy(const tn::Tensor& t1, const tn::Tensor& t2, const tn::Tens
                       const tn::Tensor& goovv, const tn::Tensor& fov, const std::vector<double>& eo,
                       const std::vector<double>& ev, TriplesGrad* grad = nullptr, std::vector<std::vector<double>>* t3 = nullptr);
 
-// Pulay DIIS on flat vectors; the error vector is the Jacobi step.
+// Pulay DIIS on flat vectors; the error vector is the Jacobi step. The overlaps <e_i|e_j> are kept, so a step reads each
+// stored vector once: the error vectors for the new overlaps, the amplitudes for the combination.
 struct Diis {
   using Vec = std::vector<double>;
-  std::vector<Vec> x, e;
+  /// set before the first next(): the history in scratch files there instead of in memory (Options::scratch_dir; no
+  /// room on disk: in memory)
+  std::optional<std::string> disk_dir;
+
   Vec next(const Vec& xn, const Vec& en) {
-    x.push_back(xn);
-    e.push_back(en);
-    if (x.size() > 8) x.erase(x.begin()), e.erase(e.begin());
+    x.push_back(store(xn));
+    e.push_back(store(en));
+    for (std::size_t i = 0; i + 1 < e.size(); ++i) {  // the new row of overlaps
+      const Vec ei = load(e[i]);
+      double s = 0;
+      for (std::size_t k = 0; k < en.size(); ++k) s += ei[k] * en[k];
+      ov[i].push_back(s);
+    }
+    {
+      double s = 0;
+      for (std::size_t k = 0; k < en.size(); ++k) s += en[k] * en[k];
+      ov.push_back(Vec(e.size() - 1, 0.0));
+      for (std::size_t i = 0; i + 1 < e.size(); ++i) ov.back()[i] = ov[i].back();
+      ov.back().push_back(s);
+    }
+    if (x.size() > 8) drop();
     while (x.size() >= 2) {
       const std::size_t n = x.size();
       std::vector<Vec> B(n + 1, Vec(n + 2, 0.0));  // augmented system [B | rhs]
       for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-          double s = 0;
-          for (std::size_t k = 0; k < e[i].size(); ++k) s += e[i][k] * e[j][k];
-          B[i][j] = B[j][i] = s;
-        }
+        for (std::size_t j = 0; j < n; ++j) B[i][j] = ov[i][j];
       const double scale = std::max(B[n - 1][n - 1], 1e-300);
       for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j) B[i][j] /= scale;
@@ -161,14 +180,50 @@ struct Diis {
         for (std::size_t i = 0; i < n; ++i) sum += c[i];
         if (std::isfinite(sum) && std::abs(sum - 1.0) < 1e-8) {
           Vec out(xn.size(), 0.0);
-          for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * x[i][k];
+          for (std::size_t i = 0; i < n; ++i) {
+            const Vec xi = load(x[i]);
+            for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * xi[k];
+          }
           return out;
         }
       }
-      x.erase(x.begin()), e.erase(e.begin());  // drop the oldest vector and try again
+      drop();  // drop the oldest vector and try again
     }
     return xn;
+  }
+
+ private:
+  struct Slot {
+    Vec mem;
+    std::unique_ptr<ScratchFile> file;
+    std::size_t n = 0;
+  };
+  std::vector<Slot> x, e;
+  std::vector<Vec> ov;  // ov[i][j] = <e_i|e_j>
+
+  Slot store(const Vec& v) {
+    Slot s;
+    s.n = v.size();
+    if (disk_dir) try {
+        s.file = std::make_unique<ScratchFile>(*disk_dir, v.size() * sizeof(double));
+        s.file->append(v.data(), v.size());
+        return s;
+      } catch (const std::runtime_error&) {  // no room: in memory
+        s.file.reset();
+      }
+    s.mem = v;
+    return s;
+  }
+  static Vec load(Slot& s) {
+    if (!s.file) return s.mem;
+    Vec v(s.n);
+    s.file->read(0, v.data(), s.n);
+    return v;
+  }
+  void drop() {
+    x.erase(x.begin()), e.erase(e.begin());
+    ov.erase(ov.begin());
+    for (Vec& r : ov) r.erase(r.begin());
   }
 };
 

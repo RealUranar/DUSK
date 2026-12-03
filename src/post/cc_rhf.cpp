@@ -451,14 +451,16 @@ struct Amplitudes {
 };
 
 // Jacobi + DIIS on the amplitude equations, starting from t1 = 0, t2 = MP2. The tape keeps the last residual.
+// diis_dir: the DIIS history on disk there (Diis::disk_dir)
 Amplitudes solve_amplitudes(Tape& T, const Consts& c, std::size_t base, const Vec& D1, const Vec& D2, std::size_t no,
-                            std::size_t nv, const CCOptions& opt) {
+                            std::size_t nv, const CCOptions& opt, std::optional<std::string> diis_dir = std::nullopt) {
   Amplitudes r;
   r.t1 = tn::make({no, nv}), r.t2 = T.v[c.src];
   Tensor &t1 = r.t1, &t2 = r.t2;
   for (std::size_t m = 0; m < t2.d.size(); ++m) t2.d[m] /= D2[m];
   Timer tm("cc_amplitudes");
   ccdetail::Diis diis;
+  diis.disk_dir = diis_dir;
   double eprev = 0;
   bool ok = false;
   for (int it = 1; it <= opt.max_iter && !ok; ++it) {
@@ -494,7 +496,8 @@ struct Lambda {
 
 // Lambda: stationarity of L = E + lam . Omega in t, Jacobi + DIIS on lam = lam + sym(dL/dt) / D. Afterwards T.g holds
 // dL/d(everything) at the converged lam (the last backward pass).
-Lambda solve_lambda(Tape& T, const Amplitudes& amp, const Vec& D1, const Vec& D2, std::size_t no, std::size_t nv, const CCOptions& opt) {
+Lambda solve_lambda(Tape& T, const Amplitudes& amp, const Vec& D1, const Vec& D2, std::size_t no, std::size_t nv, const CCOptions& opt,
+                    std::optional<std::string> diis_dir = std::nullopt) {
   const Tensor &t1 = amp.t1, &t2 = amp.t2;
   auto swap_pairs = [&](const Tensor& A, std::size_t i, std::size_t j, std::size_t a, std::size_t b) {
     return A.d[((j * no + i) * nv + b) * nv + a];
@@ -513,6 +516,7 @@ Lambda solve_lambda(Tape& T, const Amplitudes& amp, const Vec& D1, const Vec& D2
   r.L = T.add({{amp.out.E, 1}, {r.Llam, 1}});
   Timer tm("cc_lambda");
   ccdetail::Diis diis;
+  diis.disk_dir = diis_dir;
   bool ok = false;
   for (int it = 1; it <= opt.max_iter; ++it) {
     T.v[r.vl1] = l1, T.v[r.vl2] = l2;
@@ -729,7 +733,10 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   res.e_hf = hf.energy;
 
   // ---- amplitudes ----
-  Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt);
+  // memory this tight (the blocks with one occupied index on disk): the DIIS history on disk too
+  const std::optional<std::string> diis_dir =
+      ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options()) ? std::optional<std::string>(scf.options().scratch_dir) : std::nullopt;
+  Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt, diis_dir);
   Tensor &t1 = amp.t1, &t2 = amp.t2;
   res.iterations = amp.iterations;
   res.e_ccsd_corr = amp.e;
@@ -751,7 +758,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (!opt.density) return res;
 
   // ---- Lambda: stationarity of L in t ----
-  const Lambda lam = solve_lambda(T, amp, D1, D2, no, nv, opt);
+  const Lambda lam = solve_lambda(T, amp, D1, D2, no, nv, opt, diis_dir);
   res.iterations_lambda = lam.iterations;
 
   // ---- density: dL/df_pq at the converged t and lam is the spin-summed gamma_pq (T.g holds it from the last pass) ----

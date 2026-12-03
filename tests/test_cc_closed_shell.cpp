@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <vector>
 
 #include "doctest.h"
 
@@ -84,6 +86,36 @@ TEST_CASE("cc: an RHF job with triples_density or frozen_orbital_perturbation is
   const CCResult p = cc(scf, hf, {.density = false, .frozen_orbital_perturbation = &V});
   CHECK(std::abs(p.e_hf - plain.e_hf) > 1e-5);
   CHECK(std::abs(p.e_ccsd_corr - plain.e_ccsd_corr) > 1e-9);
+}
+
+// DIIS with its history on disk: bitwise the same steps as in memory (same overlaps, same sums), two files per stored
+// iteration (at most 8), none left afterwards; a missing directory keeps the history in memory.
+TEST_CASE("cc: DIIS history on disk gives the same steps as in memory") {
+  const auto dir = std::filesystem::temp_directory_path() / "dusk_diis_test";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directory(dir);
+  auto files = [&] { return std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator{}); };
+  {
+    ccdetail::Diis mem, disk, none;
+    disk.disk_dir = dir.string();
+    none.disk_dir = (dir / "missing").string();
+    unsigned s = 12345;
+    auto rnd = [&] { return (s = s * 1103515245u + 12345u) / 4294967296.0 - 0.5; };
+    std::vector<double> x(40, 0.0);
+    for (int it = 1; it <= 12; ++it) {
+      std::vector<double> e(x.size());
+      for (double& v : e) v = rnd() / it;  // shrinking error vectors
+      std::vector<double> xn = x;
+      for (std::size_t k = 0; k < x.size(); ++k) xn[k] += e[k];
+      const std::vector<double> a = mem.next(xn, e), b = disk.next(xn, e), c = none.next(xn, e);
+      CHECK(a == b);
+      CHECK(a == c);
+      CHECK(files() == 2 * std::min(it, 8));
+      x = a;
+    }
+  }
+  CHECK(files() == 0);
+  std::filesystem::remove_all(dir);
 }
 
 // (ac|bd) on disk (MOBlock) and applied row by row in the residual and in the Lambda pass: the same CCSD, (T) and density

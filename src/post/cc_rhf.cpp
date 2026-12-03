@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,7 +43,8 @@ using Pair = std::pair<int, double>;
 struct Consts {  // tape variables of the constants
   int foo, fvv, fov, f1;  // Fock blocks f_ki, f_ac, f_kc and f_ai (stored [i][a]: the source of the T1 equation)
   int ovov, oovv, ovvo, ovvv, ovoo;  // (ia|jb), (ij|ab), (ia|bj), (ia|bc), (ia|jk)
-  int oooo, vvvv;                    // [k][l][i][j] = (ki|lj), [a][b][c][d] = (ac|bd)
+  int oooo;                          // [k][l][i][j] = (ki|lj)
+  std::function<Tensor(const Tensor&)> vvvv;  // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd (symmetric: its own adjoint)
   int voov, vovo, src;               // [a][k][i][c] = (ai|kc), [a][k][c][i] = (ki|ac), [i][j][a][b] = (ia|jb)
   int wovov, wovvv, wovoo;           // 2 (kc|ld) - (kd|lc), [k][d][a][c] = 2 (kd|ac) - (kc|ad), [l][c][k][i] = 2 (lc|ki) - (kc|li)
 };
@@ -87,7 +90,7 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
                      {ei("ac,ijcb->ijab", Lvv, t2), 1}, {ei("ki,kjab->ijab", Loo, t2), -1},
                      {ei("akic,kjcb->ijab", Wvoov, theta), 1}, {ei("akci,kjcb->ijab", Wvovo, t2), -1},
                      {ei("bkci,kjac->ijab", Wvovo, t2), -1}});
-  r.Om2 = ad({{c.src, 1}, {ei("klij,klab->ijab", Woooo, tau), 1}, {ei("abcd,ijcd->ijab", c.vvvv, tau), 1}, {X2, 1},
+  r.Om2 = ad({{c.src, 1}, {ei("klij,klab->ijab", Woooo, tau), 1}, {T.lin(tau, c.vvvv, c.vvvv), 1}, {X2, 1},
               {pm("ijab->jiba", X2), 1}});
 
   r.E = ad({{ei("ia,ia->", c.fov, t1), 2}, {ei("iajb,ijab->", c.wovov, tau), 1}});
@@ -246,50 +249,82 @@ double triples(const Tensor& t1, const Tensor& t2, const Tensor& ovvv, const Ten
   return e / 3.0;
 }
 
-// The tape constants from all (pq|rs) over n orbitals (row-major n^4): active occupied orbitals off_o .. off_o+no-1,
-// virtual orbitals off_v .. off_v+nv-1; foo (no x no) and fvv (nv x nv) are the Fock blocks, f_ov is zero.
+// The tape constants from the integral blocks: block("ovvo") etc. gives (pq|rs) with p, q, r, s in the active occupied
+// ('o', no of them) or virtual ('v', nv) orbitals as a tensor [p][q][r][s]; vvvv applies (ac|bd) (see Consts). foo
+// (no x no) and fvv (nv x nv) are the Fock blocks, f_ov is zero.
+Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, std::function<Tensor(const Tensor&)> vvvv,
+                      std::size_t no, std::size_t nv, Tensor foo, Tensor fvv) {
+  Consts c;
+  // 2 A - A with two axes swapped
+  auto two_minus = [](const Tensor& A, const char* from, const char* to) {
+    Tensor X = tn::permute(A, from, to);
+    for (std::size_t m = 0; m < X.d.size(); ++m) X.d[m] = 2 * A.d[m] - X.d[m];
+    return X;
+  };
+  c.foo = T.leaf(std::move(foo));
+  c.fvv = T.leaf(std::move(fvv));
+  c.fov = T.leaf(tn::make({no, nv}));
+  c.f1 = T.leaf(tn::make({no, nv}));
+  {
+    const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovvv = block("ovvv"), ovoo = block("ovoo");
+    c.wovov = T.leaf(two_minus(ovov, "kdlc", "kcld"), false);
+    c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
+    c.wovoo = T.leaf(two_minus(ovoo, "kcli", "lcki"), false);
+    c.voov = T.leaf(tn::permute(ovvo, "kcai", "akic"), false);
+    c.vovo = T.leaf(tn::permute(oovv, "kiac", "akci"), false);
+    c.src = T.leaf(tn::permute(ovov, "iajb", "ijab"), false);
+    c.ovov = T.leaf(ovov, false), c.oovv = T.leaf(oovv, false), c.ovvo = T.leaf(ovvo, false);
+    c.ovvv = T.leaf(ovvv, false), c.ovoo = T.leaf(ovoo, false);
+  }
+  c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
+  c.vvvv = std::move(vvvv);
+  return c;
+}
+
+// The same from all (pq|rs) over n orbitals (row-major n^4): active occupied orbitals off_o .. off_o+no-1, virtual
+// orbitals off_v .. off_v+nv-1; vvvv held in memory.
 Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, std::size_t no, std::size_t off_v, std::size_t nv,
                       Tensor foo, Tensor fvv) {
-  Consts c;
-  {
-    auto block = [&](const char* types) {  // (pq|rs) with p, q, r, s in the active occupied ('o') or virtual ('v') orbitals
-      std::size_t off[4], dim[4];
-      for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? off_o : off_v, dim[k] = types[k] == 'o' ? no : nv;
-      Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
-      std::size_t idx = 0;
-      for (std::size_t p = 0; p < dim[0]; ++p)
-        for (std::size_t q = 0; q < dim[1]; ++q)
-          for (std::size_t r = 0; r < dim[2]; ++r) {
-            const double* row = &g[(((off[0] + p) * n + off[1] + q) * n + off[2] + r) * n + off[3]];
-            for (std::size_t s = 0; s < dim[3]; ++s) t.d[idx++] = row[s];
-          }
-      return t;
-    };
-    // 2 A - A with two axes swapped
-    auto two_minus = [](const Tensor& A, const char* from, const char* to) {
-      Tensor X = tn::permute(A, from, to);
-      for (std::size_t m = 0; m < X.d.size(); ++m) X.d[m] = 2 * A.d[m] - X.d[m];
-      return X;
-    };
-    c.foo = T.leaf(std::move(foo));
-    c.fvv = T.leaf(std::move(fvv));
-    c.fov = T.leaf(tn::make({no, nv}));
-    c.f1 = T.leaf(tn::make({no, nv}));
-    {
-      const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovvv = block("ovvv"), ovoo = block("ovoo");
-      c.wovov = T.leaf(two_minus(ovov, "kdlc", "kcld"), false);
-      c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
-      c.wovoo = T.leaf(two_minus(ovoo, "kcli", "lcki"), false);
-      c.voov = T.leaf(tn::permute(ovvo, "kcai", "akic"), false);
-      c.vovo = T.leaf(tn::permute(oovv, "kiac", "akci"), false);
-      c.src = T.leaf(tn::permute(ovov, "iajb", "ijab"), false);
-      c.ovov = T.leaf(ovov, false), c.oovv = T.leaf(oovv, false), c.ovvo = T.leaf(ovvo, false);
-      c.ovvv = T.leaf(ovvv, false), c.ovoo = T.leaf(ovoo, false);
+  auto block = [&](const char* types) {
+    std::size_t off[4], dim[4];
+    for (int k = 0; k < 4; ++k) off[k] = types[k] == 'o' ? off_o : off_v, dim[k] = types[k] == 'o' ? no : nv;
+    Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
+    std::size_t idx = 0;
+    for (std::size_t p = 0; p < dim[0]; ++p)
+      for (std::size_t q = 0; q < dim[1]; ++q)
+        for (std::size_t r = 0; r < dim[2]; ++r) {
+          const double* row = &g[(((off[0] + p) * n + off[1] + q) * n + off[2] + r) * n + off[3]];
+          for (std::size_t s = 0; s < dim[3]; ++s) t.d[idx++] = row[s];
+        }
+    return t;
+  };
+  auto vv = std::make_shared<const Tensor>(tn::permute(block("vvvv"), "acbd", "abcd"));
+  return load_constants(T, block, [vv](const Tensor& x) { return tn::einsum("abcd,ijcd->ijab", *vv, &x, 1.0); }, no, nv,
+                        std::move(foo), std::move(fvv));
+}
+
+// X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd from the rows of B = (ac|bd) [a][c][b][d] (in memory or on disk), read in
+// batches within budget_bytes: per a one dgemm (o^2 x v^2) x (v^2 x v) after the row is reordered to [b][c][d].
+std::function<Tensor(const Tensor&)> vvvv_from_rows(std::shared_ptr<MOBlock> B, std::size_t no, std::size_t nv, double budget_bytes) {
+  return [B, no, nv, budget_bytes](const Tensor& x) {
+    Timer tm("cc_vvvv");
+    const std::size_t v = nv, vv = v * v, vvv = vv * v, oo = no * no;
+    Tensor out = tn::make({no, no, nv, nv});
+    Vec M(vvv);
+    const std::size_t nb = B->batch(budget_bytes);
+    for (std::size_t a0 = 0; a0 < v; a0 += nb) {
+      const std::size_t na = std::min(nb, v - a0);
+      const double* R = B->rows_at(a0, na);
+      for (std::size_t a = a0; a < a0 + na; ++a) {
+        const double* Ra = R + (a - a0) * vvv;  // [c][b][d]
+        for (std::size_t c = 0; c < v; ++c)
+          for (std::size_t b = 0; b < v; ++b) std::copy_n(Ra + c * vv + b * v, v, M.data() + b * vv + c * v);
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)v, (int)vv, 1.0, x.d.data(), (int)vv, M.data(),
+                    (int)vv, 0.0, out.d.data() + a * v, (int)vv);
+      }
     }
-    c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
-    c.vvvv = T.leaf(tn::permute(block("vvvv"), "acbd", "abcd"), false);
-  }
-  return c;
+    return out;
+  };
 }
 
 // Jacobi denominators from the diagonal orbital energies eo (no) and ev (nv).
@@ -420,6 +455,13 @@ Matrix density_from_gradients(const Tape& T, const Consts& c, std::size_t no, st
 
 namespace ccdetail {
 
+double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt) {
+  const double o = static_cast<double>(no), v = static_cast<double>(nv);
+  // the other blocks (ovvv, wovvv; seven o^2 v^2; oooo; ovoo, wovoo) and the working set of the iterations
+  const double others = 8 * (2 * o * v * v * v + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
+  return opt.memory_mb * 1048576.0 - others - 8 * 30 * o * o * v * v;
+}
+
 ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g, std::size_t no, std::size_t nv,
                                                    const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
                                                    const std::vector<double>* central, bool want_density) {
@@ -501,15 +543,38 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
   Consts c;
   {
     Timer tm("cc_integrals");
-    // shortcut: all nmo^4 MO integrals and the blocks cut from them in memory, upgrade to occupied/virtual blocks from an integral-direct or DF transformation (waits for bite's whole-tensor mo_eri)
-    Vec g;
+    // the blocks with occupied / virtual columns straight from the AO tensor or bite::mo_eri, never all nmo^4; (ac|bd)
+    // (v^4, the largest) in memory when it fits what memory_mb leaves, else on disk (MOBlock) and applied row by row
+    auto cols = [&](std::size_t c0, std::size_t nc) {
+      Matrix M(w.C[0].rows, nc);
+      for (std::size_t r = 0; r < M.rows; ++r)
+        for (std::size_t k = 0; k < nc; ++k) M(r, k) = w.C[0](r, c0 + k);
+      return M;
+    };
+    const Matrix Co = cols(nfc, no), Cv = cols(nocc, nv);
+    const double o = static_cast<double>(no), v = static_cast<double>(nv);
+    const double others = 8 * (2 * o * v * v * v + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
+    const double vvvv_bytes = 8 * v * v * v * v, vvvv_budget = ccdetail::ccsd_vvvv_budget(no, nv, scf.options());
+    const bool vvvv_in_memory = vvvv_bytes <= vvvv_budget || scf.options().spill == Spill::Never;
+    std::shared_ptr<MOBlock> vb;
     {
-      g = mo_eri(scf.basis(), scf.options(), w.C[0], w.C[0], w.C[0], w.C[0]);
+      const MOSource source(scf.basis(), scf.options(), others + (vvvv_in_memory ? vvvv_bytes : 0.0));
+      auto block = [&](const char* types) {
+        const Matrix* C[4];
+        std::size_t dim[4];
+        for (int k = 0; k < 4; ++k) C[k] = types[k] == 'o' ? &Co : &Cv, dim[k] = types[k] == 'o' ? no : nv;
+        Tensor t = tn::make({dim[0], dim[1], dim[2], dim[3]});
+        t.d = source(*C[0], *C[1], *C[2], *C[3]);
+        return t;
+      };
+      vb = vvvv_in_memory ? std::make_shared<MOBlock>(nv, nv * nv * nv, source(Cv, Cv, Cv, Cv))
+                          : std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Cv, Cv, Cv, Cv);
+      Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
+      for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
+      for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
+      c = load_constants(T, block, vvvv_from_rows(vb, no, nv, std::max(vvvv_budget, 0.0)), no, nv, std::move(foo),
+                         std::move(fvv));
     }
-    Tensor foo = tn::make({no, no}), fvv = tn::make({nv, nv});
-    for (std::size_t i = 0; i < no; ++i) foo.d[i * no + i] = eps[nfc + i];
-    for (std::size_t a = 0; a < nv; ++a) fvv.d[a * nv + a] = eps[nocc + a];
-    c = load_constants(T, g, n, nfc, no, nocc, nv, std::move(foo), std::move(fvv));
   }
   const std::size_t base = T.v.size();
 

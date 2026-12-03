@@ -55,6 +55,21 @@ bool ao_route(std::size_t nbf, double ao_copies, double mo_bytes, const Options&
 std::vector<double> mo_eri(const bite::Basis& basis, const Options& opt, const Matrix& C1, const Matrix& C2,
                            const Matrix& C3, const Matrix& C4);
 
+/// Several MO blocks of one basis: while the AO route fits memory_mb (three nbf^4 tensors: the AO tensor kept, its copy
+/// and the first quarter transform, plus `blocks_bytes` of MO blocks held at the same time), the AO tensor is computed
+/// once and every block is transformed from it; otherwise each block comes from bite::mo_eri without the AO tensor.
+class MOSource {
+ public:
+  MOSource(const bite::Basis& basis, const Options& opt, double blocks_bytes);
+  std::vector<double> operator()(const Matrix& C1, const Matrix& C2, const Matrix& C3, const Matrix& C4) const;
+  bool ao_route() const { return !ao_.empty(); }
+
+ private:
+  const bite::Basis& basis_;
+  const Options& opt_;
+  std::vector<double> ao_;
+};
+
 /// One block (pq|rs) for the coefficient columns C1..C4, row-major [p][q][r][s], read in rows of p. In memory (mo_eri)
 /// when it fits `budget_bytes`; otherwise on disk in Options::scratch_dir: bite::mo_eri_half writes the half-transformed
 /// rows [mu][q][r][s] to a scratch file in one integral pass, then the first index is transformed in batches of p that
@@ -64,6 +79,8 @@ class MOBlock {
  public:
   MOBlock(const bite::Basis& basis, const Options& opt, double budget_bytes, const Matrix& C1, const Matrix& C2,
           const Matrix& C3, const Matrix& C4);
+  /// A block already in memory: rows x row doubles.
+  MOBlock(std::size_t rows, std::size_t row, std::vector<double> data);
   ~MOBlock();
   MOBlock(MOBlock&&) noexcept;
   MOBlock& operator=(MOBlock&&) noexcept;

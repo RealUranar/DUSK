@@ -3,6 +3,7 @@
 // derivatives (adjoint pass), so no second set of equations has to be typed in.
 #pragma once
 
+#include <functional>
 #include <cstddef>
 #include <initializer_list>
 #include <stdexcept>
@@ -240,6 +241,7 @@ struct Tape {
     int a, b, out;
     double alpha;
     std::vector<std::pair<int, double>> terms;  // non-empty: out = sum coef * v[var]
+    std::function<Tensor(const Tensor&)> adjoint;  // set: out = F(v[a]) for a linear F (lin), g[a] += F^T(g[out])
   };
   std::vector<Tensor> v, g;
   std::vector<char> nograd;  // leaves whose derivative is not wanted (the integrals)
@@ -261,10 +263,17 @@ struct Tape {
   int ein(const std::string& spec, int a, int b, double alpha = 1.0) {
     Tensor c = tn::einsum(spec, v[a], b >= 0 ? &v[b] : nullptr, alpha);
     const int o = leaf(std::move(c), true);
-    ops.push_back({spec, a, b, o, alpha, {}});
+    ops.push_back({spec, a, b, o, alpha, {}, {}});
     return o;
   }
   int perm(const std::string& spec, int a, double alpha = 1.0) { return ein(spec, a, -1, alpha); }
+  /// out = F(v[a]) for a linear map F given as a function (for operands that are not tensors in memory, e.g. integrals
+  /// read from disk); `adjoint` is F^T for the backward pass (F itself when F is symmetric).
+  int lin(int a, const std::function<Tensor(const Tensor&)>& F, std::function<Tensor(const Tensor&)> adjoint) {
+    const int o = leaf(F(v[a]), true);
+    ops.push_back({"", a, -1, o, 1.0, {}, std::move(adjoint)});
+    return o;
+  }
   int add(std::initializer_list<std::pair<int, double>> terms) { return sum(std::vector<std::pair<int, double>>(terms)); }
   /// add() for a list made at run time (at least one term)
   int sum(const std::vector<std::pair<int, double>>& terms) {
@@ -290,7 +299,7 @@ struct Tape {
       }
     }
     const int o = leaf(std::move(c), true);
-    ops.push_back({"", -1, -1, o, 1.0, terms});
+    ops.push_back({"", -1, -1, o, 1.0, terms, {}});
     return o;
   }
 
@@ -320,6 +329,10 @@ struct Tape {
             else axpy(coef, go.d, g[var].d);
           }
         }
+        continue;
+      }
+      if (op.adjoint) {
+        if (!nograd[op.a]) acc(op.a, op.adjoint(go));
         continue;
       }
       const auto arrow = op.spec.find("->");

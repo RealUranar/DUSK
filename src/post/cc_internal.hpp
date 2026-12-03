@@ -54,6 +54,11 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
                                                    const Matrix& foo, const Matrix& fvv, const CCOptions& opt,
                                                    const std::vector<double>* central = nullptr, bool want_density = false);
 
+/// Bytes of memory_mb that closed-shell CCSD leaves for (ac|bd) (v^4 doubles) after an estimate of everything else it
+/// holds: the other integral blocks and about 30 o^2 v^2 of amplitudes, intermediates, DIIS history and the tape.
+/// (ac|bd) goes to disk when it needs more (unless Options::spill is Never). May be negative.
+double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt);
+
 struct SpinOrbitalAmplitudes {
   std::vector<double> t1;  ///< [i][a]
   std::vector<double> t2;  ///< [i][j][a][b], antisymmetric

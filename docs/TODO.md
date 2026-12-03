@@ -11,11 +11,12 @@ measured cheaper than recomputing it (`spill`, `keep_on_disk`), else it is recom
 four-centre integrals (`SpilledJK` on bite's streaming StoredJK; DUSK moved to BITE f3438fc). Open:
 - Post-HF: done 2026-12-03, the AO nbf^4 tensor is avoided when it does not fit (`mo_integrals` / `mo_eri` in
   `src/post/mo_integrals.cpp` switch to `bite::mo_eri`). MP2 (2026-12-03): only (pq|jb) blocks, n^2 o v, on disk when
-  they do not fit (`MOBlock`), CPHF from AO J/K builds; its amplitudes (o^2 v^2 per spin pair) stay in memory. Open: MPn
-  and CC still hold full nmo^4 blocks (and CC the (2 nmo)^4 spin-orbital tensor); local and DF correlation are not
-  checked. Next: CC blocks on disk per first
-  index (vvvv per a, ovvv per i, (T) per i), the MP2 CPHF from AO J/K builds instead of the n^4 integrals. BITE has
-  what it needs since f3438fc: `mo_eri` and `mo_eri_half` (half-transformed block per bra shell, one integral pass;
+  they do not fit (`MOBlock`), CPHF from AO J/K builds; its amplitudes (o^2 v^2 per spin pair) stay in memory.
+  Closed-shell CCSD (2026-12-03): o/v blocks only, (ac|bd) on disk when it does not fit; ovvv (ov^3) and the working set
+  stay in memory, the budget is an estimate. Open: UHF and spin-orbital CC and MPn still hold full nmo^4 blocks (and the
+  (2 nmo)^4 spin-orbital tensor); (T) reads ovvv from memory; local and DF correlation are not checked. Next: ovvv on
+  disk per occupied index (residual and (T)), the UHF CC blocks like the closed-shell ones. BITE has what it needs since
+  f3438fc: `mo_eri` and `mo_eri_half` (half-transformed block per bra shell, one integral pass;
   BITE #36, evaluated and closed as DUSK #45 on 2026-12-03: 1.8e-15 against the dense coulomb_4c transform).
 - RI gradient: throws when its Y does not fit (`src/scf/gradient.cpp:44`); batch or spill it.
 - A same-sitting cluster A/B of `spill` Never vs Always on gly15 HF RI with a small `memory_mb` and `scratch_dir` on

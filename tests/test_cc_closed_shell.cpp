@@ -8,6 +8,7 @@
 
 #include "common.hpp"
 #include "dusk/cc.hpp"
+#include "post/cc_internal.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -83,4 +84,31 @@ TEST_CASE("cc: an RHF job with triples_density or frozen_orbital_perturbation is
   const CCResult p = cc(scf, hf, {.density = false, .frozen_orbital_perturbation = &V});
   CHECK(std::abs(p.e_hf - plain.e_hf) > 1e-5);
   CHECK(std::abs(p.e_ccsd_corr - plain.e_ccsd_corr) > 1e-9);
+}
+
+// (ac|bd) on disk (MOBlock) and applied row by row in the residual and in the Lambda pass: the same CCSD, (T) and density
+// as with it in memory. Water def2-SVP, o = 5, v = 19: (ac|bd) 1.04 MB; memory_mb 4 leaves less (asserted). Tolerances
+// fixed before the run: energies 1e-10, density elements 1e-9 (those of this file).
+TEST_CASE("cc: closed-shell CCSD(T) and density with (ac|bd) on disk equal the in-memory run") {
+  const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water.xyz", 0, 1);
+  Options o = tight(false);
+  o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
+  SCF scf(mol, load_basis(mol, "def2-svp"), o);
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const CCOptions co{.conv_energy = 1e-13, .conv_residual = 1e-12};
+  const CCResult a = cc(scf, hf, co);
+  const std::size_t no = static_cast<std::size_t>(hf.wfn.nalpha), nv = hf.wfn.nmo - no;
+  REQUIRE(8.0 * nv * nv * nv * nv <= ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));  // default: in memory
+  scf.options().memory_mb = 4;
+  REQUIRE(8.0 * nv * nv * nv * nv > ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));   // now on disk
+  const CCResult b = cc(scf, hf, co);
+  double dd = 0;
+  for (int s = 0; s < 2; ++s)
+    for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
+  MESSAGE("(ac|bd) in memory - on disk: CCSD ", a.e_ccsd_corr - b.e_ccsd_corr, ", (T) ", a.e_triples - b.e_triples,
+          ", density ", dd);
+  CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kEnergyTol);
+  CHECK(std::abs(a.e_triples - b.e_triples) < kEnergyTol);
+  CHECK(dd < kDensityTol);
 }

@@ -68,6 +68,16 @@ SCF's options instead of the MO integrals (the old shortcut said so). Tests: MOB
 within 1.1e-16, unrelaxed and relaxed densities within 1e-10; the existing MP2 tests (pyscf energies, finite-difference
 dipoles of the relaxed density, RHF = UHF paths) pass unchanged. Amplitudes stay in memory. Not timed.
 
+Part 5 (2026-12-03): closed-shell CCSD. `cc_closed_shell` builds its blocks with occupied / virtual columns (`MOSource`:
+the AO tensor computed once and shared while three nbf^4 plus the blocks fit, else `mo_eri`), never the nmo^4 tensor.
+(ac|bd) is an `MOBlock` (memory or disk, by `ccdetail::ccsd_vvvv_budget`: memory_mb less an estimate of the other blocks
+and about 30 o^2 v^2 of working set) and is applied row by row (`vvvv_from_rows`: per a, the row reordered to [b][c][d]
+and one dgemm), through a new tape node `Tape::lin(a, F, F^T)` whose backward pass calls F^T (F itself here, (ac|bd) is
+symmetric). `load_constants` takes a block function; the n^4 overload used by DF and local correlation wraps it.
+Test: water def2-SVP CCSD(T) + density with (ac|bd) on disk (asserted by the budget): CCSD 5.6e-17, (T) 5.6e-18, density
+1.7e-16 from the in-memory run; all cc tests incl. closed-shell = spin-orbital pass. Not done: ovvv (ov^3) and (T) stay in
+memory; UHF / spin-orbital CC and MPn still hold nmo^4. Not timed.
+
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 
 `bench_post` RHF alanine/def2-SVP "SCF not converged". Cause: its `Convergence::energy` = 1e-13 is below the

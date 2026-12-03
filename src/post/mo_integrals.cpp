@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 #include <bite/drivers.hpp>
@@ -141,6 +142,20 @@ MOBlock::MOBlock(const bite::Basis& basis, const Options& opt, double budget_byt
     if (opt.verbosity >= 1) std::printf("     post-HF: MO block not on disk (%s): held in memory\n", err.what());
     mem_ = mo_eri(basis, opt, C1, C2, C3, C4);
   }
+}
+
+MOBlock::MOBlock(std::size_t rows, std::size_t row, std::vector<double> data)
+    : rows_(rows), row_(row), mem_(std::move(data)) {
+  if (mem_.size() != rows_ * row_) throw std::logic_error("MOBlock: data size is not rows x row");
+}
+
+MOSource::MOSource(const bite::Basis& basis, const Options& opt, double blocks_bytes) : basis_(basis), opt_(opt) {
+  if (dusk::ao_route(basis.nbf(), 3, blocks_bytes, opt)) ao_ = ao_eri(basis);
+}
+
+std::vector<double> MOSource::operator()(const Matrix& C1, const Matrix& C2, const Matrix& C3, const Matrix& C4) const {
+  if (!ao_.empty()) return transform_eri(ao_, basis_.nbf(), C1, C2, C3, C4);
+  return direct_block(basis_, opt_, C1, C2, C3, C4);
 }
 
 MOBlock::~MOBlock() = default;

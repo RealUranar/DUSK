@@ -118,7 +118,11 @@ void SpilledJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std:
       }
       const double ts = seconds_since(t0);
       if (meter_.mode() != Spill::Auto) return;
-      if (meter_.t_compute() == 0) {  // the first build also integral-direct, on the same densities: like with like
+      // The second build also integral-direct, on the same densities (like with like), and the decision on it: the
+      // first build (a guess density) is not representative (sucrose def2-SVP: direct 0.54 s there, 3.6 s on later
+      // full builds). Afterwards every streamed build against that direct build.
+      if (++builds_ == 1) return;
+      if (builds_ == 2) {
         std::vector<Matrix> Jd, Kd;
         const auto t1 = std::chrono::steady_clock::now();
         direct_->build(D, J ? &Jd : nullptr, K ? &Kd : nullptr);

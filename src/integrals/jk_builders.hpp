@@ -45,8 +45,9 @@ std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double
 /// Stored four-centre integrals that do not fit Options::memory_mb, kept on disk (Options::spill, scratch_dir): a streaming
 /// StoredJK reads them back on every build with a buffer of 3/4 of memory_mb (at least one shell-quartet block). The file
 /// is Options::eri_file when one is given (omega 0; opened if valid, else written; never removed), else a scratch file
-/// (removed with the builder). Under Spill::Auto the first build is done both ways on the same densities, streamed and by
-/// `direct`, and timed (SpillMeter: compute = that direct build); every later streamed build is checked against it again,
+/// (removed with the builder). Under Spill::Auto the second build is done both ways on the same densities, streamed and
+/// by `direct` (the first, of a guess density, is not representative), and decides (SpillMeter); every later streamed
+/// build is checked against that direct one,
 /// so a file that drops out of the page cache goes back to `direct` after one slow build (the check is lenient for
 /// incremental builds, whose direct cost would be lower). A drop is for good. Creating, opening or reading the file fails
 /// (no room, no directory, I/O): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
@@ -67,6 +68,7 @@ class SpilledJK final : public JKBuilder {
   std::unique_ptr<StoredJK> stored_;
   std::filesystem::path file_;
   SpillMeter meter_;
+  int builds_ = 0;  ///< streamed builds so far (Spill::Auto measures the second one both ways)
 };
 
 /// Density-fitted J and K (Coulomb metric), (mu nu|la si) ~ sum_Q B[mu nu][Q] B[la si][Q], B = (mu nu|P) M^-1/2.
@@ -78,8 +80,9 @@ class SpilledJK final : public JKBuilder {
 /// that fits half the budget; when that needs more than two passes over the integrals, K comes from `exact` (an
 /// integral-direct builder for the same omega) if one was given. B on disk (Options::spill, scratch_dir): on the direct
 /// path the first pass writes the batches to a scratch file and later passes read them back, as long as reading is
-/// measured cheaper than computing (keep_on_disk); with B on disk the exact K takes over only when the passes read
-/// cost more than two computations of B. No room or a failed write: back to recomputing, with one line at verbosity 1.
+/// measured cheaper than computing (keep_on_disk), else recomputed. With a usable disk K stays RI-K however many passes
+/// (the spill choice never changes the result); the exact K takes over only without one (spill Never, no room, a failed
+/// write or read), decided by memory as before. One line at verbosity 1 for every drop.
 /// K for factors W of D (orbitals: D = C C^T; any symmetric D: eigenvectors V sqrt|lam|, split by sign):
 /// Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q] (one small dgemm per mu on its gathered rows, OpenMP over mu, sequential
 /// MKL), then K += +-Z Z^T (sequential dsyrk per column slice into per-thread K); cost 2 rank naux (B rows, both
@@ -157,13 +160,14 @@ class RIBuilder final : public JKBuilder {
   // B on disk (direct path, Options::spill): the first pass over the batches writes them, later passes read them back
   // while keep_on_disk holds; a drop is for good (no flapping). Seconds are per full pass over all batches.
   void load_batch(std::size_t i, double& read_seconds, std::size_t& read_batches);
-  void drop_disk(const std::string& why);
+  void drop_disk(const std::string& why, bool failure = false);  ///< failure: no room or I/O, not a timing decision
   bool open_disk();  ///< creates the scratch file if wanted and not there yet; false (and dropped) if it cannot
   std::string scratch_dir_;
   SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
   bool last_exact_ = false;
+  bool disk_failed_ = false;  ///< the disk could not be used (no room, I/O): the exact K may take over, as without spill
 
  public:
   /// The K of the last build came from the exact builder (more than two passes over B), not from density fitting: its

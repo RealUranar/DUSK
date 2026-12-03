@@ -388,7 +388,7 @@ void RIBuilder::load_batch(std::size_t i, double& read_seconds, std::size_t& rea
       ++read_batches;
       return;
     } catch (const std::runtime_error& e) {
-      drop_disk(e.what());
+      drop_disk(e.what(), true);
     }
   }
   const bool first = meter_.wanted() && i == offset_.size();  // computed for the first time: timed and written
@@ -403,7 +403,7 @@ void RIBuilder::load_batch(std::size_t i, double& read_seconds, std::size_t& rea
     Timer tm("ri_btensor_write");
     offset_.push_back(disk_->append(buf_.data(), buf_.size()));
   } catch (const std::runtime_error& e) {
-    drop_disk(e.what());
+    drop_disk(e.what(), true);
   }
 }
 
@@ -414,13 +414,14 @@ bool RIBuilder::open_disk() {
     for (const Batch& x : batches_) rows += x.nrow;
     disk_ = std::make_unique<ScratchFile>(scratch_dir_, rows * fitter_.naux() * sizeof(double));
   } catch (const std::runtime_error& e) {
-    drop_disk(e.what());
+    drop_disk(e.what(), true);
   }
   return disk_ != nullptr;
 }
 
-void RIBuilder::drop_disk(const std::string& why) {
+void RIBuilder::drop_disk(const std::string& why, bool failure) {
   if (!why.empty()) meter_.drop(why);  // empty: the meter dropped itself and said why
+  disk_failed_ = disk_failed_ || failure;
   disk_.reset();
   offset_.clear();
 }
@@ -438,14 +439,10 @@ bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, st
   const std::size_t passes = (rank + direct_columns(rank) - 1) / direct_columns(rank);
   last_exact_ = false;
   if (in_core() || !exact_ || passes <= kMaxPasses) return false;
-  // B on disk: one computation, then reads. Keep RI while the passes read cost at most kMaxPasses computations (the
-  // same time budget as above); before the first read is measured, try it.
-  if (open_disk()) {
-    if (meter_.mode() == Spill::Always || meter_.t_read() == 0 ||
-        passes * meter_.t_read() <= kMaxPasses * meter_.t_compute())
-      return false;
-    drop_disk("exact K is cheaper than " + std::to_string(passes) + " reads of B");
-  }
+  // With a usable disk the method stays RI-K whatever the timing (spill never changes the result): B from disk, or
+  // recomputed once reading lost to computing (the meter dropped it). The exact K only without a usable disk (spill
+  // Never, no room, an I/O failure), decided by memory alone as before.
+  if (meter_.mode() != Spill::Never && !disk_failed_ && (meter_.dropped() || open_disk())) return false;
   Timer tm("exact_k");
   exact_->build(D, nullptr, &K);
   last_exact_ = true;

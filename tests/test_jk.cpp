@@ -1274,3 +1274,44 @@ TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept 
   MESSAGE("E(stored in memory) - E(stored on disk) = ", e0 - e1);
   CHECK(std::abs(e0 - e1) < 1e-10);
 }
+
+// The spill choice never changes the result: with a usable disk K stays RI-K under Auto however many passes (B from disk,
+// or recomputed if reading loses), so the energy is the in-core RI energy; only without a usable disk (here a scratch
+// directory that does not exist) does the exact K take over, as without spill. Tolerance fixed before the run: 1e-10.
+TEST_CASE("jk: spill Auto keeps RI-K (the result does not depend on timing); exact K only without a usable disk") {
+  const Molecule mol = water();
+  const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+  SCF hf(mol, basis, with(JKMethod::Direct));
+  const Result r = hf.run();
+  REQUIRE(r.converged);
+  const std::vector<Matrix> C = {occupied_block(r.wfn.C[0], r.wfn.nalpha)};
+  const std::vector<Matrix> D = {la::gemm(C[0], false, C[0], true)};
+  RIBuilder core(basis, aux, with(JKMethod::RI), 0.0);
+  Built ref;
+  core.build_occ(C, D, &ref.J, &ref.K);
+  Options a = with(JKMethod::RI);
+  a.memory_mb = 0.01;  // one column of Z per pass: many passes
+  RIBuilder rb(basis, aux, a, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
+  for (int build = 0; build < 3; ++build) {
+    Built b;
+    rb.build_occ(C, D, &b.J, &b.K);
+    CHECK_FALSE(rb.exchange_was_exact());
+    CHECK(max_diff(b.K, ref.K) < 1e-10);
+  }
+  Options none = a;
+  none.scratch_dir = "no/such/directory/dusk";
+  RIBuilder rn(basis, aux, none, 0.0, make_jk(basis, nullptr, with(JKMethod::Direct)));
+  Built bn;
+  rn.build_occ(C, D, &bn.J, &bn.K);
+  CHECK(rn.exchange_was_exact());
+  auto energy = [&](const Options& o) {
+    SCF scf(mol, basis, o);
+    scf.set_aux_basis(aux);
+    const Result res = scf.run();
+    REQUIRE(res.converged);
+    return res.energy;
+  };
+  const double e0 = energy(with(JKMethod::RI)), e1 = energy(a);
+  MESSAGE("RI energy in core - spill Auto with many passes: ", e0 - e1);
+  CHECK(std::abs(e0 - e1) < 1e-10);
+}

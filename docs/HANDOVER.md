@@ -92,7 +92,11 @@ Part 6 (2026-12-03, benchmark / review / cycles, Lukas: "benchmark, review, revi
 - Cycle 2 (c20b548): UHF CC blocks from occupied/virtual columns. Cycle 3: the spin-orbital path (cc.cpp, MPn) cuts its
   blocks straight from the spin-pair integrals, no (2 nmo)^4 tensor (bit-identical). Cycle 4: the RI gradient no longer
   throws when B is not in core (fitted_pairs streams B; exact-K gradient when the energy's K was exact: finite
-  difference 3e-10).
+  difference 3e-10). Cycle 5 (85928e1): streaming moved into the tape (`Tape::stream_leaf`: any constant leaf can be
+  read in slices; the closed-shell special case is gone); UHF <ab||cd> streamed from disk.
+- Benchmarks: Lukas, 2026-12-03 night: "just do the work on the main node"; the Slurm jobs were cancelled and the
+  benchmark of d109f27 against main runs on the head node (runs-head4.txt). Scratch on /home.old/lukas/dusk-scratch
+  (local XFS, 336 GB free; Lukas: never the NFS home, "the maximally worst case"; the 70 GB root is not to be filled).
 
 ## Issue #38 (2026-12-02, branch `issue-38-scf-convergence`, merged 2026-12-02)
 

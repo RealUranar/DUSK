@@ -51,8 +51,9 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   - `RI`: density fitting in the Coulomb metric with the auxiliary basis from `SCF::set_aux_basis` (throws without one). B is held in
     core when 8 * rows * naux bytes fit 3/4 of `memory_mb`, else integral-direct RI: B in batches, written to a scratch file by the
     first build and read back by later ones while that is measured cheaper (`spill`, below), otherwise recomputed every build. K falls
-    back to exact four-centre K if recomputing would need more than two passes over the integrals (with B on disk: if the reads of
-    all passes cost more than two computations of B).
+    back to exact four-centre K if recomputing would need more than two passes over the integrals, but only without a usable disk
+    (`spill = Never`, no room, an I/O failure); with one, K stays RI-K however many passes, so the spill choice never changes the
+    energy.
   - `Auto` (default): RI if an auxiliary basis was set, else Stored in memory if `bite::StoredJK::bytes_needed` fits
     `memory_mb`, else on disk as for `Stored` (Direct with `spill = Never`). Note: setting an auxiliary basis therefore
     switches an "exact" run to RI.
@@ -230,7 +231,7 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | RI gradient (Y: nocc nbf naux, d(P\|Q)) | not checked (always held) | B not in core: streamed from its batches (disk or recomputed) for (ij\|P); when the energy's K came from the exact builder, the four-index exchange gradient |
 | MP2 integrals: (pq\|jb) blocks, n^2 o v per spin pair | all, less the amplitudes | on disk in `scratch_dir` (`MOBlock`: `mo_eri_half`, one integral pass, then the first index in batches), read in row batches; `spill = Never` or no room: in memory over the limit. MP2's CPHF uses AO J/K builds (no MO integrals; memory as for the SCF's J/K) |
 | closed-shell CCSD (default for RHF) | all, less an estimate of the rest (`ccsd_vvvv_budget`, `ccsd_ovvv_on_disk`) | main's route (all nmo^4 once) while it fits with everything else; else blocks with occupied/virtual columns (`MOSource`), (ac\|bd) on disk and applied row by row, then (ia\|bc) on disk too, streamed by its occupied index in the residual, the Lambda pass (`Tape::lin`) and (T) (occupied blocks) |
-| UHF CCSD (spin blocks) | all | main's route (three nmo^4 spin-pair blocks) while it fits, else each block from occupied/virtual columns (`MOSource`); all blocks, vvvv included, stay in memory |
+| UHF CCSD (spin blocks) | all, less an estimate (`ccsd_uhf_vvvv_budget`) | main's route (three nmo^4 spin-pair blocks) while it fits, else each block from occupied/virtual columns (`MOSource`) and <ab\|\|cd> streamed from disk (`Tape::stream_leaf`, six spin blocks from (ac\|bd) rows) when it does not fit; the other blocks stay in memory |
 | spin-orbital CC and MPn | not checked | the three nmo^4 spin-pair blocks of `mo_integrals` (no AO tensor when it does not fit) and the blocks cut from them; the (2 nmo)^4 tensor is gone |
 | local and DF correlation | not checked | runs over the limit |
 
@@ -242,12 +243,13 @@ NOT counted: Fock/density matrices, the DIIS history (diis_size x 3 x spins x nb
 directory; on a cluster point it at node-local disk, e.g. `$TMP_JOBDIR`). Files are `dusk-<pid>-<n>.tmp`, deleted when the builder
 goes. `Auto` (default) writes the data once while computing it, times the computation, times each read pass, and keeps the file
 while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `SpillMeter` in `src/core/scratch.hpp`, re-checked after
-every read); the first time it does not, the data is recomputed for the rest of the builder's life. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
+every read); the first time it does not, the data is recomputed for the rest of the builder's life. The choice never changes
+the result: RI-K stays RI-K with a usable disk however many passes (the exact-K fallback only without one, by memory). `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
 benchmarks). Less than size + 10 % free, a directory that does not exist, or a failed write or read: recomputed, one line at
 verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs.
 Users: RI-K's B (written by the first build, timed against its own computation) and the stored four-centre integrals
-(`SpilledJK`: bite's `create_streaming` writes them; the first build is done both from disk and integral-direct on the same
-densities and the two times decide; with `eri_file` set, that file is opened or written and kept, otherwise a scratch file is
+(`SpilledJK`: bite's `create_streaming` writes them; the second build is done both from disk and integral-direct on the same
+densities and the two times decide (the first, of a guess density, is not representative); with `eri_file` set, that file is opened or written and kept, otherwise a scratch file is
 used and removed). Post-HF is next (bite's `mo_eri_half`, docs/TODO.md).
 Two `SCF` objects may live at once and run in two threads: timers and error messages are thread-local, nothing else is global except
 the basis directory (`set_basis_directory` is not synchronised).

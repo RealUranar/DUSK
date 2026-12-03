@@ -1,8 +1,50 @@
 # DUSK performance report
 
-The first section is the newest measurement (cluster, 2026-12-01). Below the line are the older reports, kept as they were written, each with its date and commit.
+The first section is the newest measurement (memory limits, 2026-12-03). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
 
-## Newest: cluster timing of 2026-12-01 (DUSK 530aece, BITE 78931c4)
+## Newest: memory limits (2026-12-03, branch `claude/memory-limits-9fa714`, BITE f3438fc)
+
+AKL007 head node (2 x Xeon 8160; others' load about 5, so a head-node run, not a quiet node; Lukas: "just do the work on
+the main node" for the night), 23 threads pinned to one socket, one process per run, n = 5 rounds, A and B interleaved
+(order alternating). Ratios are paired by round, mean with the half-width of the 95 % t-interval. Scratch files on
+`/home.old/lukas/dusk-scratch` (local XFS; not the NFS home). Script, raw lines and table: `bench/results/
+2026-12-03_memory_limits/` (`memlimit2.sbatch`, `memlimit_scf.sbatch`, `memlimit_stored.sbatch`, `summary.py`,
+`runs-head*.txt`). Peak memory is the process peak, the SCF included (it runs at the default memory_mb in the post-HF
+cases), so it hides the post-HF savings.
+
+Default memory_mb, main f51d3a4 (A) against the branch at d109f27 (B), def2-SVP:
+
+| case | A s | B s | B / A | energies |
+|---|---|---|---|---|
+| MP2 relaxed, alanine (frozen core 6) | 19.74 +- 0.90 | 11.06 +- 0.29 | **0.561 +- 0.029** | equal (all printed digits) |
+| CCSD(T) + density, butane (fc 4) | 14.96 +- 0.26 | 14.91 +- 0.15 | 0.996 +- 0.019: no difference | equal |
+| UHF CCSD(T), propane triplet (fc 3) | 15.04 +- 0.19 | 15.06 +- 0.28 | 1.001 +- 0.008: no difference | equal |
+| HF integral-direct, sucrose | 37.74 +- 0.56 | 37.06 +- 0.68 | 0.982 +- 0.030: no difference | equal |
+
+MP2 is faster because its CPHF now uses AO J/K builds instead of contracting the stored MO integrals.
+
+Under a memory limit (branch only; reference = everything in memory):
+
+| case (memory_mb) | route | time / reference | peak MB | energy |
+|---|---|---|---|---|
+| MP2 relaxed alanine (150, post-HF only) | (pq\|jb) blocks on disk | 0.992 +- 0.052: no difference | 501 vs 3560 | identical; density checksum 1.0e-12 of 54.4 |
+| CCSD(T) + density butane (800) | per-block integrals, (ac\|bd) on disk | 1.762 +- 0.007 | 2120 vs 2419 | equal |
+| CCSD(T) + density butane (450) | (ia\|bc) on disk too | 2.792 +- 0.021 | 1672 vs 2419 | equal |
+| HF RI-JK sucrose (1000) | Never: B recomputed, K exact (> 2 passes) | 7.36 +- 0.10 | 859 vs 2133 | RI-J + exact K, 1.5e-3 Eh off RI |
+| | Always: B on disk | 3.78 +- 0.05 | 1015 | RI-K (1.1e-12) |
+| | Auto (after the fix below) | 3.79 +- 0.05 | 1017 | RI-K (1.1e-12) |
+| HF stored sucrose (1000; 14.5 GB tensor) | Never: integral-direct | 3.46 +- 0.06 | 834 vs 14923 | equal (4e-12) |
+| | Always: streamed from disk | 2.74 +- 0.11 | 1058 | identical |
+| | Auto (after the fix below; runs-head6) | 3.22 +- 0.19 (Always 2.69 +- 0.07, Never 3.41 +- 0.03 in that run) | 1092 | identical |
+
+The first run of these arms (d109f27) showed the Auto rule as the worst arm in both SCF cases: RI 7.57 +- 0.04 (it
+dropped the disk and the exact K took over, so the timing also changed the method and the energy by 1.5e-3 Eh), stored
+5.12 +- 0.20 (it decided on the first build, a guess density, where the direct build took 0.54 s against 3.6 s later).
+Fixed: with a usable disk K stays RI-K (the spill choice never changes the result; the exact K only without a usable
+disk, by memory, as before); the stored rule decides on the second build. Its remaining cost against Always is the one
+measuring direct build per run (about 5 s here); deciding on both of the first two builds cost the same (3.21 +- 0.11).
+
+## Cluster timing of 2026-12-01 (DUSK 530aece, BITE 78931c4)
 
 ### Setup
 

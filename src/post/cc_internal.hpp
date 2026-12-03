@@ -131,8 +131,9 @@ struct Diis {
   Vec next(const Vec& xn, const Vec& en) {
     x.push_back(store(xn));
     e.push_back(store(en));
+    Vec buf;  // what a vector on disk is read into
     for (std::size_t i = 0; i + 1 < e.size(); ++i) {  // the new row of overlaps
-      const Vec ei = load(e[i]);
+      const Vec& ei = load(e[i], buf);
       double s = 0;
       for (std::size_t k = 0; k < en.size(); ++k) s += ei[k] * en[k];
       ov[i].push_back(s);
@@ -181,7 +182,7 @@ struct Diis {
         if (std::isfinite(sum) && std::abs(sum - 1.0) < 1e-8) {
           Vec out(xn.size(), 0.0);
           for (std::size_t i = 0; i < n; ++i) {
-            const Vec xi = load(x[i]);
+            const Vec& xi = load(x[i], buf);
             for (std::size_t k = 0; k < out.size(); ++k) out[k] += c[i] * xi[k];
           }
           return out;
@@ -214,11 +215,12 @@ struct Diis {
     s.mem = v;
     return s;
   }
-  static Vec load(Slot& s) {
+  // the stored vector itself in memory (no copy), else read into buf
+  static const Vec& load(Slot& s, Vec& buf) {
     if (!s.file) return s.mem;
-    Vec v(s.n);
-    s.file->read(0, v.data(), s.n);
-    return v;
+    buf.resize(s.n);
+    s.file->read(0, buf.data(), s.n);
+    return buf;
   }
   void drop() {
     x.erase(x.begin()), e.erase(e.begin());

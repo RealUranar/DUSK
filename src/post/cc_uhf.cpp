@@ -694,7 +694,13 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt) {
         if (sp[0] + sp[1] != sp[2] + sp[3]) continue;
         std::string name = {sp[1] ? 'b' : 'a', sp[0] ? 'b' : 'a', sp[2] ? 'b' : 'a', sp[3] ? 'b' : 'a'};  // exqr
         const tn::Streamed& S = *T.streamed.at(defs[VOVV].block.at(name));
-        tb.vovv[m] = tn::permute(tn::read(S, 0, S.dim[0]), "exqr", "xeqr");
+        Tensor whole = tn::make(S.dim);  // read in its batches: a read of all rows at once would leave the row block
+        const std::size_t row = whole.d.size() / std::max<std::size_t>(S.dim[0], 1);  // a buffer of the whole size
+        for (std::size_t k0 = 0; k0 < S.dim[0]; k0 += S.batch) {
+          const Tensor part = tn::read(S, k0, std::min(S.batch, S.dim[0] - k0));
+          std::copy(part.d.begin(), part.d.end(), whole.d.begin() + k0 * row);
+        }
+        tb.vovv[m] = tn::permute(whole, "exqr", "xeqr");
       }
     res.e_triples = triples(t1, tb, eo, ev, scf.options().threads);
     res.e_total += res.e_triples;

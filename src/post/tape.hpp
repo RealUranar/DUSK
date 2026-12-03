@@ -393,7 +393,6 @@ struct Tape {
       grp.push_back(t);
     }
     if (grp.empty()) return out;
-    // one pass over the root's batches; per batch the derived constants are made once
     // one pass over the root's batches for the contractions spec[w](C[w], X[w]) added into res[w]; per batch every
     // derived constant is made once
     auto pass = [root](const std::vector<const Streamed*>& C, const std::vector<std::string>& spec,

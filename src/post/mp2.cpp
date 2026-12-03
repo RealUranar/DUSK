@@ -228,11 +228,22 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   // J/K builds: with D^s = C_s X^s C_s^T, G^s = C_s^T (J[D^0] + J[D^1] - K[D^s]) C_s. The builder is an exact one for the
   // SCF's options (Options::jk, memory_mb, spill), so its memory follows the same limit as the SCF's.
   const std::unique_ptr<JKBuilder> jk = make_jk(scf.basis(), nullptr, scf.options());
+  // The builders screen by |D| times integral bounds against an absolute threshold: a trial vector of the late CG
+  // iterations (elements far below 1) would lose most of its contributions and A would no longer be exact. J and K are
+  // linear, so X is scaled to max |X| = 1 for the build and the result scaled back: the screening becomes relative.
   auto Gov = [&](const std::array<Vec, 2>& X, std::array<Vec, 2>& out) {
+    double xmax = 0;
+    for (int s = 0; s < 2; ++s)
+      for (double x : X[s]) xmax = std::max(xmax, std::abs(x));
+    if (xmax == 0) {
+      for (int s = 0; s < 2; ++s) out[s].assign(static_cast<std::size_t>(n) * n, 0.0);
+      return;
+    }
     std::vector<Matrix> D(2), J, Kx;
     for (int s = 0; s < 2; ++s) {
       Matrix Xs(n, n);
       Xs.a = X[s];
+      for (double& x : Xs.a) x /= xmax;
       D[s] = la::gemm(la::gemm(*sp[s].C, false, Xs, false), false, *sp[s].C, true);
     }
     jk->build(D, &J, &Kx);
@@ -241,6 +252,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       la::axpy(F, 1.0, J[1]);
       la::axpy(F, -1.0, Kx[s]);
       out[s] = la::gemm(la::gemm(*sp[s].C, true, F, false), false, *sp[s].C, false).a;
+      for (double& x : out[s]) x *= xmax;
     }
   };
 

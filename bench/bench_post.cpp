@@ -9,7 +9,8 @@
 //            s_cc_<stage>  inclusive seconds of the stages of cc(): integrals (AO integrals, MO transformation, blocks),
 //            amplitudes, triples, lambda, density (assembly of the AO density from the last Lambda pass)
 //   peak_mb  peak resident memory of the process
-// Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment.
+// Threads: OMP_NUM_THREADS / MKL_NUM_THREADS of the environment. BENCH_MEMORY_MB, BENCH_SPILL, BENCH_SCRATCH: the
+// post-HF memory limit (Options::memory_mb, spill, scratch_dir), applied after the SCF.
 #include "proc.hpp"
 
 #include <chrono>
@@ -50,6 +51,12 @@ int main(int argc, char** argv) {
     const Result hf = scf.run();
     if (!hf.converged) throw std::runtime_error("SCF not converged");
     tn::reference_kernels = variant == "old";
+    // the post-HF memory limit, applied after the SCF (which keeps the default): BENCH_MEMORY_MB, BENCH_SPILL
+    // (auto|never|always), BENCH_SCRATCH (Options::scratch_dir)
+    if (const char* e = std::getenv("BENCH_MEMORY_MB")) scf.options().memory_mb = std::atof(e);
+    if (const char* e = std::getenv("BENCH_SPILL"))
+      scf.options().spill = !std::strcmp(e, "never") ? Spill::Never : !std::strcmp(e, "always") ? Spill::Always : Spill::Auto;
+    if (const char* e = std::getenv("BENCH_SCRATCH")) scf.options().scratch_dir = e;
     TimerTable tab;
     double wall = 0;
     std::printf("%s %s %s %s nfc=%d %s flags=%s nbf=%zu", xyz.c_str(), bas.c_str(), ref.c_str(), method.c_str(), nfc, variant.c_str(),

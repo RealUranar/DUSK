@@ -298,3 +298,20 @@ TEST_CASE("mp2: integral blocks on disk equal the ones in memory, same MP2 energ
     }
   }
 }
+
+// The CPHF products come from AO J/K builds whose screening is absolute (|D| x integral bound < integral_threshold):
+// the trial vectors of the late CG iterations are scaled to max 1 first, else their contributions are screened away
+// and the Z-vector equations stall (found on alanine def2-SVP, frozen core 6). A coarse threshold shows it on water.
+// Tolerance fixed before the run: the relaxed density within 1e-6 of the tight-threshold one (the threshold's error).
+TEST_CASE("mp2: relaxed density converges with a coarse integral threshold (CPHF trial vectors scaled for J/K)") {
+  const Molecule mol = from_file("water.xyz");
+  SCF scf(mol, load_basis(mol, "def2-svp"), conv(false));
+  const Result hf = scf.run();
+  REQUIRE(hf.converged);
+  const MP2Result a = mp2(scf, hf);
+  scf.options().integral_threshold = 1e-8;  // J/K builds of the CPHF only (the SCF is done)
+  MP2Result b;
+  REQUIRE_NOTHROW(b = mp2(scf, hf));
+  MESSAGE("relaxed density, threshold 1e-14 - 1e-8: ", max_diff(a.D_relaxed[0], b.D_relaxed[0]));
+  CHECK(max_diff(a.D_relaxed[0], b.D_relaxed[0]) < 1e-6);
+}

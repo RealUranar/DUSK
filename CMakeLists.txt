@@ -152,7 +152,7 @@ target_compile_definitions(dusk_rijk PRIVATE DUSK_JK_ORBITALS)
 add_executable(dusk_post bench/bench_post.cpp)
 target_include_directories(dusk_post PRIVATE src)
 target_link_libraries(dusk_post PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)
-target_compile_definitions(dusk_post PRIVATE $<$<PLATFORM_ID:Windows>:NOMINMAX>)  # windows.h (bench/proc.hpp) before blas.hpp
+target_compile_definitions(dusk_post PRIVATE "$<$<PLATFORM_ID:Windows>:NOMINMAX;_CRT_SECURE_NO_WARNINGS>")  # windows.h (bench/proc.hpp) before blas.hpp; getenv
 add_executable(dusk_local bench/bench_local.cpp)
 target_include_directories(dusk_local PRIVATE src)
 target_link_libraries(dusk_local PRIVATE dusk::dusk $<$<PLATFORM_ID:Windows>:psapi>)

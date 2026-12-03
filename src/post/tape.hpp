@@ -242,7 +242,14 @@ struct Streamed {
   std::vector<std::size_t> dim;
   std::function<Tensor(std::size_t, std::size_t)> slices;
   std::size_t batch = 1;
+  // or (slices unset) made per slice from the same slices of `base`: read() gives them either way, and
+  // Tape::ein_streamed reads the base once for all constants made from it
+  std::shared_ptr<const Streamed> base;
+  std::function<Tensor(const Tensor&)> derive;
 };
+inline Tensor read(const Streamed& S, std::size_t k0, std::size_t nk) {
+  return S.base ? S.derive(read(*S.base, k0, nk)) : S.slices(k0, nk);
+}
 
 // The rows k0 .. k0+nk-1 of axis `axis` of X, and their sum back into `out` (the inverse).
 inline Tensor slice_axis(const Tensor& X, std::size_t axis, std::size_t k0, std::size_t nk) {
@@ -270,23 +277,30 @@ inline void add_axis(Tensor& out, std::size_t axis, std::size_t k0, const Tensor
 
 // einsum(spec, C, X) for a streamed C, one batch of its first axis at a time: the batch's share of X (if X carries
 // that index) and of the output (if the output carries it, else the shares are summed).
-inline Tensor streamed_einsum(const std::string& spec, const Streamed& C, const Tensor& X) {
-  Timer tm("tn_streamed");
+// its output (zero) for C of shape cdim, and the share of the batch Ck (rows k0.. of C) added into it
+inline Tensor streamed_out(const std::string& spec, const std::vector<std::size_t>& cdim, const Tensor& X) {
   const std::size_t comma = spec.find(','), arrow = spec.find("->");
   const std::string sa = spec.substr(0, comma), sb = spec.substr(comma + 1, arrow - comma - 1), sc = spec.substr(arrow + 2);
-  const char kl = sa[0];
   std::vector<std::size_t> od;
-  for (char L : sc) od.push_back(sa.find(L) != std::string::npos ? C.dim[sa.find(L)] : X.dim[sb.find(L)]);
-  Tensor out = make(od);
-  const std::size_t xa = sb.find(kl), oa = sc.find(kl);
+  for (char L : sc) od.push_back(sa.find(L) != std::string::npos ? cdim[sa.find(L)] : X.dim[sb.find(L)]);
+  return make(od);
+}
+inline void streamed_add(const std::string& spec, const Tensor& Ck, std::size_t k0, const Tensor& X, Tensor& out) {
+  const std::size_t comma = spec.find(','), arrow = spec.find("->");
+  const std::string sb = spec.substr(comma + 1, arrow - comma - 1), sc = spec.substr(arrow + 2);
+  const std::size_t xa = sb.find(spec[0]), oa = sc.find(spec[0]), nk = Ck.dim[0];
+  Tensor Xk;
+  if (xa != std::string::npos) Xk = slice_axis(X, xa, k0, nk);
+  const Tensor part = einsum(spec, Ck, xa != std::string::npos ? &Xk : &X, 1.0);
+  if (oa == std::string::npos) axpy(1.0, part.d, out.d);
+  else add_axis(out, oa, k0, part);
+}
+inline Tensor streamed_einsum(const std::string& spec, const Streamed& C, const Tensor& X) {
+  Timer tm("tn_streamed");
+  Tensor out = streamed_out(spec, C.dim, X);
   for (std::size_t k0 = 0; k0 < C.dim[0]; k0 += C.batch) {
     const std::size_t nk = std::min(C.batch, C.dim[0] - k0);
-    const Tensor Ck = C.slices(k0, nk);
-    Tensor Xk;
-    if (xa != std::string::npos) Xk = slice_axis(X, xa, k0, nk);
-    const Tensor part = einsum(spec, Ck, xa != std::string::npos ? &Xk : &X, 1.0);
-    if (oa == std::string::npos) axpy(1.0, part.d, out.d);
-    else add_axis(out, oa, k0, part);
+    streamed_add(spec, read(C, k0, nk), k0, X, out);
   }
   return out;
 }
@@ -299,6 +313,7 @@ struct Tape {
     double alpha;
     std::vector<std::pair<int, double>> terms;  // non-empty: out = sum coef * v[var]
     std::function<Tensor(const Tensor&)> adjoint;  // set: out = F(v[a]) for a linear F (lin), g[a] += F^T(g[out])
+    std::function<void(Tape&)> custom;              // set: the whole backward step of this op (ein_streamed)
   };
   std::vector<Tensor> v, g;
   std::vector<char> nograd;  // leaves whose derivative is not wanted (the integrals)
@@ -344,7 +359,7 @@ struct Tape {
     }
     Tensor c = tn::einsum(spec, v[a], b >= 0 ? &v[b] : nullptr, alpha);
     const int o = leaf(std::move(c), true);
-    ops.push_back({spec, a, b, o, alpha, {}, {}});
+    ops.push_back({spec, a, b, o, alpha, {}, {}, {}});
     return o;
   }
   int perm(const std::string& spec, int a, double alpha = 1.0) { return ein(spec, a, -1, alpha); }
@@ -352,8 +367,90 @@ struct Tape {
   /// read from disk); `adjoint` is F^T for the backward pass (F itself when F is symmetric).
   int lin(int a, const std::function<Tensor(const Tensor&)>& F, std::function<Tensor(const Tensor&)> adjoint) {
     const int o = leaf(F(v[a]), true);
-    ops.push_back({"", a, -1, o, 1.0, {}, std::move(adjoint)});
+    ops.push_back({"", a, -1, o, 1.0, {}, std::move(adjoint), {}});
     return o;
+  }
+  struct StreamTerm {
+    int c;             // a constant, streamed or in memory
+    std::string spec;  // "c,x->out", c first
+    int x;
+  };
+  /// ein(spec, c, x) for each term. The streamed constants among them must share one base stream (Streamed::base);
+  /// their terms are done in one pass through it, forward and adjoint, so each batch is read once for all of them.
+  std::vector<int> ein_streamed(const std::vector<StreamTerm>& terms) {
+    std::vector<int> out(terms.size());
+    std::vector<std::size_t> grp;
+    std::shared_ptr<const Streamed> root;
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+      if (!streamed.count(terms[t].c)) {
+        out[t] = ein(terms[t].spec, terms[t].c, terms[t].x);
+        continue;
+      }
+      std::shared_ptr<const Streamed> r = streamed.at(terms[t].c);
+      while (r->base) r = r->base;
+      if (root && r != root) throw std::logic_error("tn::Tape::ein_streamed: streamed constants of different streams");
+      root = r;
+      grp.push_back(t);
+    }
+    if (grp.empty()) return out;
+    // one pass over the root's batches; per batch the derived constants are made once
+    // one pass over the root's batches for the contractions spec[w](C[w], X[w]) added into res[w]; per batch every
+    // derived constant is made once
+    auto pass = [root](const std::vector<const Streamed*>& C, const std::vector<std::string>& spec,
+                       const std::vector<const Tensor*>& X, std::vector<Tensor>& res) {
+      Timer timer("tn_streamed");
+      for (std::size_t k0 = 0; k0 < root->dim[0]; k0 += root->batch) {
+        const std::size_t nk = std::min(root->batch, root->dim[0] - k0);
+        std::map<const Streamed*, Tensor> made;
+        made[root.get()] = read(*root, k0, nk);
+        std::function<const Tensor&(const Streamed*)> get = [&](const Streamed* S) -> const Tensor& {
+          auto it = made.find(S);
+          if (it != made.end()) return it->second;
+          Tensor d = S->derive(get(S->base.get()));
+          return made[S] = std::move(d);
+        };
+        for (std::size_t w = 0; w < C.size(); ++w) streamed_add(spec[w], get(C[w]), k0, *X[w], res[w]);
+      }
+    };
+    std::vector<const Streamed*> C;
+    std::vector<std::string> spec;
+    std::vector<const Tensor*> X;
+    std::vector<int> xs;
+    std::vector<Tensor> res;
+    for (std::size_t t : grp) {
+      C.push_back(streamed.at(terms[t].c).get());
+      spec.push_back(terms[t].spec);
+      X.push_back(&v[terms[t].x]);
+      xs.push_back(terms[t].x);
+      res.push_back(streamed_out(terms[t].spec, C.back()->dim, v[terms[t].x]));
+    }
+    pass(C, spec, X, res);
+    std::vector<int> outs;
+    for (std::size_t w = 0; w < grp.size(); ++w) outs.push_back(out[grp[w]] = leaf(std::move(res[w]), true));
+    // backward: g[x] += the adjoint contraction with g[out], again in one pass
+    std::vector<std::shared_ptr<const Streamed>> keep;  // the Streamed pointers above stay valid with the op
+    for (std::size_t t : grp) keep.push_back(streamed.at(terms[t].c));
+    ops.push_back({"", -1, -1, -1, 1.0, {}, {}, [keep, spec, xs, outs, pass](Tape& T) {
+      std::vector<const Streamed*> Ca;
+      std::vector<std::string> sa;
+      std::vector<const Tensor*> G;
+      std::vector<int> to;
+      std::vector<Tensor> r;
+      for (std::size_t w = 0; w < keep.size(); ++w) {
+        if (T.g[outs[w]].d.empty() || T.nograd[xs[w]]) continue;
+        const std::string& s = spec[w];
+        const std::size_t comma = s.find(','), arrow = s.find("->");
+        sa.push_back(s.substr(0, comma) + "," + s.substr(arrow + 2) + "->" + s.substr(comma + 1, arrow - comma - 1));
+        Ca.push_back(keep[w].get());
+        G.push_back(&T.g[outs[w]]);
+        to.push_back(xs[w]);
+        r.push_back(streamed_out(sa.back(), keep[w]->dim, T.g[outs[w]]));
+      }
+      if (Ca.empty()) return;
+      pass(Ca, sa, G, r);
+      for (std::size_t w = 0; w < r.size(); ++w) T.acc(to[w], std::move(r[w]));
+    }});
+    return out;
   }
   int add(std::initializer_list<std::pair<int, double>> terms) { return sum(std::vector<std::pair<int, double>>(terms)); }
   /// add() for a list made at run time (at least one term)
@@ -380,23 +477,28 @@ struct Tape {
       }
     }
     const int o = leaf(std::move(c), true);
-    ops.push_back({"", -1, -1, o, 1.0, terms, {}});
+    ops.push_back({"", -1, -1, o, 1.0, terms, {}, {}});
     return o;
   }
 
+  /// g[var] += t (in backward)
+  void acc(int var, Tensor&& t) {
+    if (nograd[var]) return;
+    if (g[var].d.empty()) g[var] = std::move(t);
+    else if (reference_kernels) for (std::size_t i = 0; i < t.d.size(); ++i) g[var].d[i] += t.d[i];
+    else axpy(1.0, t.d, g[var].d);
+  }
   /// `out` must be a scalar.
   void backward(int out) {
     Timer tm("tn_backward");  // its exclusive time: the sums of gradients
     g.assign(v.size(), Tensor{});
     g[out] = make({}, 1.0);
-    auto acc = [&](int var, Tensor&& t) {
-      if (nograd[var]) return;
-      if (g[var].d.empty()) g[var] = std::move(t);
-      else if (reference_kernels) for (std::size_t i = 0; i < t.d.size(); ++i) g[var].d[i] += t.d[i];
-      else axpy(1.0, t.d, g[var].d);
-    };
     for (std::size_t n = ops.size(); n-- > 0;) {
       const Op& op = ops[n];
+      if (op.custom) {
+        op.custom(*this);
+        continue;
+      }
       if (g[op.out].d.empty()) continue;
       const Tensor& go = g[op.out];
       if (!op.terms.empty()) {

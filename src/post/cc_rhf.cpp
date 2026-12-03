@@ -64,6 +64,13 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
 
   const int tau = ad({{t2, 1}, {ei("ia,jb->ijab", t1, t1), 1}});
   const int theta = ad({{t2, 2}, {pm("ijab->ijba", t2), -1}});
+  // the six products with (ia|bc): one pass through it when it is on disk (benchmark: six passes were 15 % of CCSD)
+  const std::vector<int> s = T.ein_streamed({{c.wovvv, "kdac,ikcd->ia", tau},
+                                             {c.wovvv, "kdac,kd->ac", t1},
+                                             {c.ovvv, "kcad,id->akic", t1},
+                                             {c.ovvv, "kdac,id->akci", t1},
+                                             {c.ovvv, "kdac,ijcd->kaij", tau},
+                                             {c.ovvv, "iacb,jc->ijab", t1}});
 
   const int Foo = ad({{c.foo, 1}, {ei("kcld,ilcd->ki", c.wovov, tau), 1}});
   const int Fvv = ad({{c.fvv, 1}, {ei("kcld,klad->ac", c.wovov, tau), -1}});
@@ -73,23 +80,23 @@ Res residual(Tape& T, const Consts& c, int t1, int t2) {
   const int X1 = ad({{ei("kc,ic->ki", Fov, t1), 1}, {ei("kc,ic->ki", c.fov, t1), -2}});
   r.Om1 = ad({{c.f1, 1}, {ei("ki,ka->ia", X1, t1), 1}, {ei("ic,ac->ia", t1, Fvv), 1}, {ei("ka,ki->ia", t1, Foo), -1},
               {ei("kc,ikac->ia", Fov, theta), 1}, {ei("kcai,kc->ia", c.ovvo, t1), 2}, {ei("kiac,kc->ia", c.oovv, t1), -1},
-              {ei("kdac,ikcd->ia", c.wovvv, tau), 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
+              {s[0], 1}, {ei("lcki,klac->ia", c.wovoo, tau), -1}});
 
   const int Loo = ad({{Foo, 1}, {ei("kc,ic->ki", c.fov, t1), 1}, {ei("lcki,lc->ki", c.wovoo, t1), 1}});
-  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {ei("kdac,kd->ac", c.wovvv, t1), 1}});
+  const int Lvv = ad({{Fvv, 1}, {ei("kc,ka->ac", c.fov, t1), -1}, {s[1], 1}});
   const int Woooo = ad({{c.oooo, 1}, {ei("lcki,jc->klij", c.ovoo, t1), 1}, {ei("kclj,ic->klij", c.ovoo, t1), 1},
                         {ei("kcld,ijcd->klij", c.ovov, tau), 1}});
   const int Z = ad({{t2, 0.5}, {ei("id,la->ilda", t1, t1), 1}});
-  const int Wvoov = ad({{c.voov, 1}, {ei("kcad,id->akic", c.ovvv, t1), 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
+  const int Wvoov = ad({{c.voov, 1}, {s[2], 1}, {ei("kcli,la->akic", c.ovoo, t1), -1},
                         {ei("ldkc,ilda->akic", c.ovov, Z), -1}, {ei("ldkc,ilad->akic", c.wovov, t2), 0.5}});
-  const int Wvovo = ad({{c.vovo, 1}, {ei("kdac,id->akci", c.ovvv, t1), 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
+  const int Wvovo = ad({{c.vovo, 1}, {s[3], 1}, {ei("lcki,la->akci", c.ovoo, t1), -1},
                         {ei("lckd,ilda->akci", c.ovov, Z), -1}});
 
   // the terms that enter as X_ijab + X_jiba
   const int Q = ei("kibc,jc->kijb", c.oovv, t1);
   // (kc|ai) t_jc from the T1-dressed (ia|jk), and sum_cd (kd|ac) tau_ijcd: the t1 part of W_vvvv
-  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {ei("kdac,ijcd->kaij", c.ovvv, tau), 1}});
-  const int X2 = ad({{ei("iacb,jc->ijab", c.ovvv, t1), 1}, {ei("kijb,ka->ijab", Q, t1), -1},
+  const int M = ad({{ei("kcai,jc->kaij", c.ovvo, t1), 1}, {s[4], 1}});
+  const int X2 = ad({{s[5], 1}, {ei("kijb,ka->ijab", Q, t1), -1},
                      {ei("iajk,kb->ijab", c.ovoo, t1), -1}, {ei("kaij,kb->ijab", M, t1), -1},
                      {ei("ac,ijcb->ijab", Lvv, t2), 1}, {ei("ki,kjab->ijab", Loo, t2), -1},
                      {ei("akic,kjcb->ijab", Wvoov, theta), 1}, {ei("akci,kjcb->ijab", Wvovo, t2), -1},
@@ -328,11 +335,10 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
         std::copy_n(ovvv_disk->rows_at(k0, nk), t.d.size(), t.d.begin());
         return t;
       };
-      c.s_ovvv = std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, rows, batch});
+      c.s_ovvv = std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, rows, batch, nullptr, {}});
       c.ovvv = T.stream_leaf(c.s_ovvv);
-      c.wovvv = T.stream_leaf(std::make_shared<const Streamed>(
-          Streamed{{no, nv, nv, nv}, [rows, two_minus](std::size_t k0, std::size_t nk) { return two_minus(rows(k0, nk), "kcad", "kdac"); },
-                   batch}));
+      c.wovvv = T.stream_leaf(std::make_shared<const Streamed>(Streamed{
+          {no, nv, nv, nv}, {}, batch, c.s_ovvv, [two_minus](const Tensor& s) { return two_minus(s, "kcad", "kdac"); }}));
     } else {
       const Tensor ovvv = block("ovvv");
       c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);

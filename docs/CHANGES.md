@@ -3,6 +3,18 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- MP4 unrelaxed density (`mpn`, issue #46 follow-up): checked, not changed. Its occupied-occupied and virtual-virtual
+  blocks were already the fixed-orbital derivative of the orbital-invariant MPn energy (full t3 t3 blocks of the
+  triples, not the diagonal-only form): finite differences within 6e-13 a.u. for MP3, MP4(SDQ) and MP4; the
+  diagonal-only variant would miss them by 4.7e-5 and ORCA by 4.6e-5 in the occupations. Test "mpn: oo and vv density
+  blocks are the derivative of the orbital-invariant MPn energy".
+- CCSD(T) density (`triples_density`): the occupied-occupied (T) block reads t and z of every triple kept from the
+  energy loop instead of computing each triple three more times, when they fit what `Options::memory_mb` leaves
+  (2 v^3 doubles per occupied triple i<j<k, spin orbitals; otherwise the old recomputation, one line at verbosity >= 1).
+  Same density to 1.5e-21 (test "cc: triples density with the triples kept equals the recomputed one").
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the

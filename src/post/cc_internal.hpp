@@ -114,6 +114,8 @@ struct TriplesGrad {
   // (T) energy with respect to every element of the occupied-occupied and virtual-virtual Fock blocks, taken at the
   // given (diagonal) blocks; their diagonals are eo and ev (formulae above triples_energy in cc.cpp)
   bool fock_blocks = false;
+  // bytes the oo block may use to keep t and z of every triple (16 v^3 per i<j<k); less: they are recomputed
+  double keep_bytes = 0;
   tn::Tensor foo, fvv;
   // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks
   bool ints = false;

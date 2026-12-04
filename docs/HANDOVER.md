@@ -4,6 +4,20 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## NEXT (2026-12-04, usage ran out): local main cecff9a is NOT pushed and NOT fully tested
+
+Merged locally into main (origin/main is 9c28911): AutoAux fix (5fc263f), dusk_cli driver, robustness reporting
+(Result::ignored_options), heavy-element grid + Z^3 cutoff (energies of heavy atoms move), response products (#40),
+CASCI/FCI (#42), incremental Vxc (#28), (T)-density follow-ups (#46), correctness sweep write-up
+(bench/results/2026-12-04_sweep/, docs/crosscheck.md). Each branch: implemented, adversarially reviewed, fixed, fast set
+passing in its own worktree. Full test of the merged tree was RUNNING when usage ended: Windows result in
+C:/Users/Lukas/AppData/Local/Temp/claude/b4ba8e42f4cf41eb/9f966003-a091-4963-8f9b-698716424889/scratchpad/wintest_result.txt
+(fast + slow ctest), Linux/MKL in akl007 ~/agent-work/dusk/2026-12-04_int/result.txt (tree ~/source/dusk-linux/dusk-int1204,
+built from a tar of 4e296a2). Before pushing: both green, then push and check GitHub CI (macOS untested). Close #40, #42,
+#28 (partly) after the push. Round two (workflow wf_f162c70f-cd4: TDA/RPA #41, D3, fixed costs #30, RI-K response #29, BITE
+submodule #36) was running in worktrees under .claude/worktrees/ (branches worktree-wf_f162c70f-cd4-*); check each
+branch's state (git log 4e296a2..branch, git status in its worktree) - unfinished and unreviewed unless its fix commit exists.
+
 ## Issue #46: which unrelaxed CCSD(T) density (2026-12-03, branch `issue-46-triples-density`)
 
 Done: `triples_density` is now the derivative of the orbital-invariant (semicanonical) (T) (occupied-occupied and

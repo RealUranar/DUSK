@@ -1062,6 +1062,17 @@ TEST_CASE("solver: options the second-order solver ignored are reported in Resul
   const Result on = run(water(), "sto-3g", o);
   REQUIRE(on.converged);
   CHECK(on.ignored_options == std::vector<std::string>{"level_shift", "damping"});
+  {  // a second run() of a converged SCF: iteration 1 never counts as converged (no dE yet), so one second-order step
+     // is taken before iteration 2 passes; that step did ignore level_shift and damping, and the report says so
+    SCF warm(water(), load_basis(water(), "sto-3g"), o);
+    const Result first = warm.run();
+    REQUIRE(first.converged);
+    const Result again = warm.run();
+    REQUIRE(again.converged);
+    CHECK(again.iterations == 2);
+    CHECK(std::abs(again.energy - first.energy) < 1e-10);
+    CHECK(again.ignored_options == std::vector<std::string>{"level_shift", "damping"});
+  }
   o.second_order = SecondOrder::Off;
   SCF scf(water(), load_basis(water(), "sto-3g"), o);
   const Result off = scf.run();

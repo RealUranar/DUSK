@@ -276,8 +276,8 @@ differences; the perturbed (T) is evaluated in the semicanonical basis of f + V)
 full spin-orbital tensors, as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
 `triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
 products per occupied triple than the (T) energy alone and, for the occupied-occupied block, a second pass over the
-triples (about three times the (T) energy's work), and the Lambda equations are those of the CCSD density with a
-constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
+triples (see "Memory of the CCSD(T) density" below), and the Lambda equations are those of the CCSD density with a
+constant extra term (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
 almost all of it CCSD and Lambda).
 
 Which coupled-cluster density is which:
@@ -288,6 +288,14 @@ Which coupled-cluster density is which:
 | `c.D`, unrelaxed CCSD(T) | `triples_density` | the same, for the CCSD(T) energy |
 | `c.D_relaxed`, relaxed CCSD | `relaxed_density` | in the Hamiltonian during the SCF (a real field): dE_CCSD/dx |
 | `c.D_relaxed`, relaxed CCSD(T) | `relaxed_density` and `triples_density` | the same, for the CCSD(T) energy |
+
+#### Memory of the CCSD(T) density (2026-12-04)
+
+The occupied-occupied (T) block needs every triple again after the energy loop. While 2 o^3 v^3 / 6 doubles (o, v the
+active occupied and virtual spin orbitals) fit `Options::memory_mb` less an estimate of 8 nso^4 bytes for the rest of
+the spin-orbital path, they are kept from that loop; otherwise each triple is computed three more times (one line at
+verbosity >= 1). Both give the same density to rounding. Water dimer cc-pVDZ, 2 frozen: 3.3 GB kept, the (T) step
+0.57 [0.34, 0.79] of its old time (n = 5, `docs/performance.md`). Lower `memory_mb` to trade the memory for time.
 
 ```cpp
 dusk::CCResult r = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true, .relaxed_density = true});

@@ -1,0 +1,11 @@
+dusk_post_old run=0 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=9.209 peak_mb=154 s_cc_integrals=0.049 s_cc_amplitudes=1.769 s_cc_triples=4.833 s_cc_lambda=2.527 s_cc_density=0.000
+dusk_post_new run=0 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=6.603 peak_mb=208 s_cc_integrals=0.045 s_cc_amplitudes=1.916 s_cc_triples=2.154 s_cc_lambda=2.452 s_cc_density=0.000
+dusk_post_new run=1 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=5.545 peak_mb=208 s_cc_integrals=0.039 s_cc_amplitudes=1.642 s_cc_triples=1.514 s_cc_lambda=2.325 s_cc_density=0.000
+dusk_post_old run=1 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=6.438 peak_mb=154 s_cc_integrals=0.041 s_cc_amplitudes=1.672 s_cc_triples=2.796 s_cc_lambda=1.898 s_cc_density=0.000
+dusk_post_old run=2 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=5.426 peak_mb=154 s_cc_integrals=0.045 s_cc_amplitudes=1.694 s_cc_triples=2.216 s_cc_lambda=1.448 s_cc_density=0.000
+dusk_post_new run=2 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=4.221 peak_mb=208 s_cc_integrals=0.030 s_cc_amplitudes=1.211 s_cc_triples=1.034 s_cc_lambda=1.920 s_cc_density=0.000
+dusk_post_new run=3 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=6.371 peak_mb=208 s_cc_integrals=0.042 s_cc_amplitudes=1.835 s_cc_triples=1.999 s_cc_lambda=2.460 s_cc_density=0.000
+dusk_post_old run=3 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=9.056 peak_mb=154 s_cc_integrals=0.042 s_cc_amplitudes=1.750 s_cc_triples=4.488 s_cc_lambda=2.750 s_cc_density=0.000
+dusk_post_old run=4 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=17.382 peak_mb=154 s_cc_integrals=0.071 s_cc_amplitudes=2.705 s_cc_triples=9.899 s_cc_lambda=4.672 s_cc_density=0.000
+dusk_post_new run=4 e_t=-0.00306295843973 dsum=11.220620772070 dipole=-0.0000000000,-0.0000000000,-0.7634229469 wall=14.535 peak_mb=208 s_cc_integrals=0.110 s_cc_amplitudes=3.195 s_cc_triples=5.841 s_cc_lambda=5.351 s_cc_density=0.000
+DONE

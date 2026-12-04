@@ -13,7 +13,9 @@ covers it. Commits and branches in brackets.
 - CCSD(T) density (`triples_density`): the occupied-occupied (T) block reads t and z of every triple kept from the
   energy loop instead of computing each triple three more times, when they fit what `Options::memory_mb` leaves
   (2 v^3 doubles per occupied triple i<j<k, spin orbitals; otherwise the old recomputation, one line at verbosity >= 1).
-  Same density to 1.5e-21 (test "cc: triples density with the triples kept equals the recomputed one").
+  Same density to 1.5e-21 (test "cc: triples density with the triples kept equals the recomputed one"). Water dimer
+  cc-pVDZ, 2 frozen: the (T) step 0.57 [0.34, 0.79] of its old time, the whole call 0.68 (n = 5, loaded machine),
+  peak memory 1.6 -> 4.9 GB (`docs/performance.md`).
 
 ## 2026-12-03
 

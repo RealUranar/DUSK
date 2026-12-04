@@ -430,6 +430,20 @@ OH UHF, def2-SVP; test "mpn: ..."): energies within 3e-8 Eh, dipole within 8e-7 
 Spin-orbital equations for RHF and UHF, all MO integrals in memory and, for MP4, the connected triples of all
 occupied triples (o^3 v^3 / 6 numbers in spin orbitals): small molecules only. No speed work yet.
 
+#### Which MP4 density (issue #46 follow-up, 2026-12-04)
+
+The MPn energies are orbital-invariant (the canonical formulae in the semicanonical basis of the Fock matrix, like the
+(T) of `CCOptions::triples_semicanonical`), and the occupied-occupied and virtual-virtual blocks of `r.D` are their
+derivative at fixed orbitals, the fourth-order triples included: their t3 t3 term has full occupied-occupied and
+virtual-virtual blocks, not only the diagonal of the canonical denominator. This was already so before issue #46;
+nothing changed. Test "mpn: oo and vv density blocks are the derivative of the orbital-invariant MPn energy" (water RHF
+def2-SVP, all electrons and frozen core, a V that couples occupied with occupied and virtual with virtual orbitals;
+finite differences of the MPn energy of the orbitals rotated to diagonalise f + x V): MP3, MP4(SDQ) and MP4 within
+6e-13 a.u., the triples part of the derivative 2.7e-4. Keeping only the diagonal of the t3 t3 term (tried once, not
+in the code) misses that finite difference by 4.7e-5 and ORCA's AutoCI natural occupations by 4.6e-5 (dipole by
+1.7e-4 a.u.), so ORCA reports the invariant derivative as well; pyscf has no MP3 or MP4. There is no option for the
+diagonal-only variant.
+
 ### Atomic charges without an SCF (EEQ)
 
 ```cpp

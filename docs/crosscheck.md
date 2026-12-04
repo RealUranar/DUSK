@@ -411,3 +411,29 @@ Independent of pyscf: the products equal the central difference (h = 1e-4) of DU
 relative (HF, PBE, B3LYP, wB97X, TPSS; singlet, triplet, unrestricted on the methyl radical); Singlet / Triplet agree
 with `Unrestricted` on (X, X) / (X, -X) to 1e-10 (meta-GGA 1e-7, tolerances); the meta-GGA step error, estimated
 against twice the step, is 1.3e-9 (TPSS) and 1.4e-9 (r2SCAN) of the product.
+
+## Correctness sweep of 2026-12-04 (`bench/results/2026-12-04_sweep/`)
+
+Six areas, run through the new command-line driver `dusk_cli` against pyscf 2.15.1 and ORCA 6.1.1, each with a tolerance
+table written before any number was computed, every miss re-checked by two independent agents. About 880 external
+comparisons (HF 67 cases / 1198 values, DFT 168, correlated 342, densities 134, gradients 192, fields/charges/stability/D4
+and the rest 125); the driver's own check (`tools/check_dusk_cli.py`) adds 783.
+
+One DUSK bug: AutoAux gave a higher auxiliary angular momentum than the paper, ORCA and pyscf (H2O cc-pVDZ: a g shell on
+O, DF-CCSD 8.5e-5 Eh off); fixed the same day (`src/integrals/autoaux.cpp`, test "jk: AutoAux against pyscf, shell by
+shell"). Everything else agreed within its tolerance or was traced to the other side:
+- XeF2 def2-TZVP: pyscf 2.15.1 is 1.6e-6 Eh off DUSK and ORCA (which agree to 2.4e-8). pyscf's analytic ECP integrals
+  (libcint ECPscalar) are inaccurate in the F-F block; an independent quadrature of the Xe ECP matrix reproduces DUSK.
+- HSE06 analytic gradient vs finite differences (1.4e-5 Eh/bohr at grid 5): libxc's wPBEh exchange energy has about 130
+  small jumps at reduced gradients s = 0.007..0.02, so the energy is not smooth there; DUSK's gradient equals pyscf's to
+  1.1e-8, and pyscf's own finite difference shows the same offset.
+- DFT torque at grid levels 1-2 (up to 9e-5 Eh): the energy on a fixed-orientation Lebedev grid is not rotationally
+  invariant; the gradient matches the rotational derivative of DUSK's grid energy.
+- SCAN at the default grid level 3 is 4.4e-4 Eh from its converged value on water (grid assessment, not a bug; see the
+  grid section above for the radial counts SCAN needs).
+Typical agreement: HF/ECP energies 1e-11 to 3e-9 Eh, RI 3e-9 (same fitting basis), DFT at converged grids 2.5e-8
+(SCAN/HSE06/LC-wPBE up to 6.6e-7), MP2/CCSD/(T)/DF variants 1e-10, MP3/MP4 vs ORCA 2e-8, dipoles and Mulliken charges
+of SCF and correlated densities 1e-9, analytic gradients vs pyscf 3.4e-9 Eh/bohr, the disk/streamed post-HF paths at
+memory_mb 200 and 50 equal to in-memory to 1e-10. Not covered (no driver key or no reference): Cartesian basis
+functions, D3 (did not exist), ROHF-based correlation, gradients with fields or point charges, local-correlation
+densities, EEQ charges directly.

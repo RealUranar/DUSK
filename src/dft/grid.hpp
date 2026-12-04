@@ -25,7 +25,7 @@ Grid make_grid(const Molecule& mol, int level, int threads = 0, int radial_point
 /// out[3 B + x] += sum_g f[g] dw_g/dR_{B,x} for the grid `G` = make_grid(mol, ...): the derivative of the Becke weights
 /// with respect to the atom positions, every point moving rigidly with its own atom (Grid::atom). f: one value per grid
 /// point (e.g. the XC energy density), out: 3 * natom. The radial x angular weights do not depend on the geometry; the
-/// points make_grid dropped (weight < 1e-15) are taken as absent.
+/// points make_grid dropped (weight below 1e-15, 1e-15 / Z^3 beyond Ne) are taken as absent.
 /// shortcut: O(natom^2) per point with f != 0 (the full cell products); screen far atoms as make_grid does when
 /// gradients of large molecules are needed.
 void becke_weight_gradient(const Molecule& mol, const Grid& G, const std::vector<double>& f, int threads, double* out);

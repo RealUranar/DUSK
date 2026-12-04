@@ -123,15 +123,36 @@ TEST_CASE("dft: Lebedev rules and grid quadrature") {
   CHECK(worst < 1e-8);
 }
 
-TEST_CASE("dft: weight cutoff is divided by Z^3 beyond Ar only") {
+TEST_CASE("dft: weight cutoff is divided by Z^3 beyond Ne only") {
   // count check, not an energy: Kr level 5 has 284684 points with a flat 1e-15 cutoff (measured on main b7ad75b) and
-  // 290800 with none; the Z^3 rule keeps the core points the flat cut dropped. H-Ar grids must stay what they were:
-  // water level 5 has 636894 points on main.
+  // 290800 with none; the Z^3 rule keeps the core points the flat cut dropped. Ar: the same 284684 flat and 290800 none (measured
+  // 2026-12-04). H-Ne grids must stay what they were: water level 5 has 636894 points on main.
   const dft::Grid kr = dft::make_grid(make_mol({{36, {0, 0, 0}}}), 5, 0);
-  MESSAGE("Kr level 5: ", kr.size(), " points");
+  const dft::Grid ar = dft::make_grid(make_mol({{18, {0, 0, 0}}}), 5, 0);
+  MESSAGE("Kr level 5: ", kr.size(), " points, Ar: ", ar.size());
   CHECK(kr.size() > 284684);
   CHECK(kr.size() <= 290800);
+  CHECK(ar.size() > 284684u);
+  CHECK(ar.size() <= 290800u);
   CHECK(dft::make_grid(water(), 5, 0).size() == 636894);
+}
+
+TEST_CASE("dft: radial points per row and level") {
+  // the level's radial count of one atom per row (docs/conventions.md): a grid with that count given explicitly is the
+  // same grid (pruning goes by r, not by the count)
+  const int Zs[6] = {1, 10, 18, 36, 54, 80};
+  const int nrad[5][6] = {{30, 40, 50, 50, 70, 90}, {45, 60, 70, 70, 90, 110}, {60, 75, 90, 90, 110, 130},
+                          {90, 110, 130, 130, 130, 150}, {150, 150, 200, 200, 200, 200}};
+  for (int row = 0; row < 6; ++row) {
+    const Molecule m = make_mol({{Zs[row], {0, 0, 0}}}, 0, Zs[row] % 2 + 1);
+    for (int level = 1; level <= 5; ++level) {
+      const std::size_t n = dft::make_grid(m, level, 0).size();
+      CAPTURE(Zs[row]);
+      CAPTURE(level);
+      CHECK(n == dft::make_grid(m, level, 0, nrad[level - 1][row]).size());
+      CHECK(n != dft::make_grid(m, level, 0, nrad[level - 1][row] + 10).size());
+    }
+  }
 }
 
 TEST_CASE("dft: grid_radial_points replaces the level's radial count") {

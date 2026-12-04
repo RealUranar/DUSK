@@ -24,6 +24,19 @@ covers it. Commits and branches in brackets.
   the second-order solver (or SOSCF) took every step; the warning of 70e14a8 is printed from the same list. A run that
   took no step at all (stopped on its first iteration) no longer claims it used only the second-order solver. Energies
   unchanged. Test "solver: options the second-order solver ignored are reported in Result::ignored_options".
+- DFT grid for heavy elements (HANDOVER open work 12): `make_grid` has six rows for the radial count; Rb-Xe get
+  70 / 90 / 110 / 130 / 200 radial points on levels 1 to 5, Cs-Rn 90 / 110 / 130 / 150 / 200 (were 50 / 70 / 90 / 130 /
+  200, as K-Kr still are). Radial error of a spherical atom on level 1 / 3: Hg 1.1e-3 -> 3.7e-6 / 3.7e-6 -> 2.0e-7 Eh,
+  now no larger per atom than a light atom's on the same level. The weight cutoff 1e-15 / Z^3 now starts after Ne (was
+  after Ar): Cl and Ar lost up to 6e-8 Eh on level 5, 2.4e-7 with 400 radial points. H-Ne grids are bit-identical; H-Kr
+  radial counts unchanged. Angular orders not changed (the 1e-5 Eh angular error of CCl4 and [PdCl4]2- on levels 3 and 4
+  is not specific to heavy atoms). Measurements and the list of moved test energies: `docs/crosscheck.md`, "Grid for
+  heavy elements, rows 5 and 6"; DUSK matches pyscf for all-electron Hg, Pd, AgH, HI, HgH2, CH3I to 3e-10 Eh on
+  converged grids.
+- SCAN (open work 10): converged value for water/def2-SVP is -76.3273499 (+-1e-7); DUSK with 400 radial points is 5e-8
+  from pyscf (600, 5810); level 5 is 2.3e-5 Eh short, libxc 6.2.2 vs 7.1.2 is not a cause. Test "slow-reference: SCAN
+  water/def2-SVP with 400 radial points against pyscf's converged grid". `examples/run_scf` reads `DUSK_ECP` and
+  `DUSK_TIGHT`.
 
 ## 2026-12-03
 

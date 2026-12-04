@@ -230,14 +230,17 @@ std::vector<double> lebedev(int n) {
 Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
   if (radial_points < 0) throw std::invalid_argument("grid_radial_points must be >= 0");
-  // radial points for H-He, Li-Ne, Na and heavier; largest Lebedev rule (index into kLadder)
-  static constexpr int nrad[5][3] = {{30, 40, 50}, {45, 60, 70}, {60, 75, 90}, {90, 110, 130}, {150, 150, 200}};
-  static constexpr int kLadder[] = {50, 110, 194, 302, 434, 1454};
-  static constexpr int kmax[5] = {1, 2, 3, 4, 5};
-  // pruning region bounds in units of the Bragg radius (NWChem / occ values), per row
+  // radial points per level for H-He, Li-Ne, Na-Ar, K-Kr, Rb-Xe, Cs-Rn. Rb-Xe and Cs-Rn have more than K-Kr: with the
+  // K-Kr counts their atoms were off by up to 1.1e-3 Eh at level 1 (Hg) and 9.5e-6 at level 3 (Ba), with these each
+  // level's radial error per atom is at most that of the lighter rows (docs/crosscheck.md, "Grid for heavy elements").
+  // H-Ar and K-Kr have the counts they had
+  static constexpr int nrad[5][6] = {{30, 40, 50, 50, 70, 90}, {45, 60, 70, 70, 90, 110}, {60, 75, 90, 90, 110, 130},
+                                     {90, 110, 130, 130, 130, 150}, {150, 150, 200, 200, 200, 200}};
+  static constexpr int kLadder[] = {50, 110, 194, 302, 434, 1454};  // largest Lebedev rule of a level: kLadder[level]
+  // pruning region bounds in units of the Bragg radius (NWChem / occ values) for H-He, Li-Ne and Na onwards
   static constexpr double bounds[3][4] = {{0.25, 0.5, 1.0, 4.5}, {0.1667, 0.5, 0.9, 3.5}, {0.1, 0.4, 0.8, 2.5}};
   const bool prune = level < 5;
-  const int k = kmax[level - 1];
+  const int k = level;
   const int region_rule[5] = {0, std::max(0, std::min(1, k - 1)), k - 1, k, k - 1};
 
   const std::size_t na = mol.atoms.size();
@@ -250,7 +253,7 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   std::vector<double> cxyz, cw;
   std::vector<std::size_t> catom;
   for (std::size_t A = 0; A < na; ++A) {
-    const int Z = mol.atoms[A].Z, row = Z <= 2 ? 0 : Z <= 10 ? 1 : 2;
+    const int Z = mol.atoms[A].Z, row = Z <= 2 ? 0 : Z <= 10 ? 1 : Z <= 18 ? 2 : Z <= 36 ? 3 : Z <= 54 ? 4 : 5;
     const bool s_block = Z == 3 || Z == 4 || Z == 11 || Z == 12 || Z == 19 || Z == 20 || Z == 37 || Z == 38 ||
                          Z == 55 || Z == 56;
     const double alpha = s_block ? 7.0 : 5.0;  // Mura-Knowles scale
@@ -260,7 +263,7 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
       const double x = (i + 0.5) / n, x3 = x * x * x, r = -alpha * std::log(1 - x3);
       const double wr = 4 * std::numbers::pi * r * r * 3 * alpha * x * x / ((1 - x3) * n);
       int reg = 0;
-      while (reg < 4 && r >= bounds[row][reg] * R[A]) ++reg;
+      while (reg < 4 && r >= bounds[std::min(row, 2)][reg] * R[A]) ++reg;
       const auto& L = rules[kLadder[prune ? region_rule[reg] : k]];
       for (std::size_t g = 0; g < L.size(); g += 4) {
         cxyz.insert(cxyz.end(), {c[0] + r * L[g], c[1] + r * L[g + 1], c[2] + r * L[g + 2]});
@@ -312,11 +315,11 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   std::vector<double> xyz, w;
   std::vector<int> owner;
   for (std::ptrdiff_t k = 0; k < ncand; ++k) {
-    // also drops points whose Becke weight vanishes. Beyond Ar the cutoff is divided by Z^3 of the centre atom: the radial
-    // weights of a heavy core are tiny, and a flat 1e-15 cut 3e-7 Eh of Kr at level 5 (docs/crosscheck.md, #16). H-Ar keep
-    // 1e-15, so their grids are what they were
+    // also drops points whose Becke weight vanishes. Beyond Ne the cutoff is divided by Z^3 of the centre atom: the radial
+    // weights of a heavy core are tiny, and a flat 1e-15 cut 3e-7 Eh of Kr (#16), 9e-6 Eh of Hg and 6e-8 Eh of [PdCl4]2-'s
+    // Cl at level 5 (docs/crosscheck.md). H-Ne keep 1e-15, so their grids are what they were
     const double z = mol.atoms[catom[k]].Z;
-    if (wt[k] < (z > 18 ? 1e-15 / (z * z * z) : 1e-15)) continue;
+    if (wt[k] < (z > 10 ? 1e-15 / (z * z * z) : 1e-15)) continue;
     xyz.insert(xyz.end(), &cxyz[3 * k], &cxyz[3 * k] + 3);
     w.push_back(wt[k]);
     owner.push_back((int)catom[k]);

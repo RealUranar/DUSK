@@ -144,8 +144,8 @@ struct Options {
 
   int grid_level = 3;              ///< DFT grid, 1 (coarse) .. 5 (reference)
   /// DFT grid: radial points per atom instead of the level's count (60 / 75 / 90 at level 3, 150 / 150 / 200 at level 5);
-  /// the angular rules stay those of grid_level. 0 = from the level. SCAN needs more than level 5 gives: 200 to 300
-  /// reach 1e-6 Eh (docs/crosscheck.md). Not available through the C API struct.
+  /// the angular rules stay those of grid_level. 0 = from the level. SCAN needs more than level 5 gives: 300 to 400
+  /// (water: 2.5e-7 and 5e-8 Eh from the converged value, level 5 2.3e-5; docs/crosscheck.md). Not available through the C API struct.
   int grid_radial_points = 0;
   /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
   /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.

@@ -26,16 +26,39 @@ option(DUSK_WITH_LIBXC "Build libxc (FetchContent) and link it" ON)
 # for a parent that ships an executable without this source tree: install this directory, then set_basis_directory()
 set(DUSK_BASIS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data/basis" CACHE INTERNAL "DUSK's basis set directory")
 
+# BITE, in this order: a bite::bite target of the parent (NoSpherA2 adds BITE before DUSK), an installed BITE in
+# DUSK_BITE_PREFIX (or bite_DIR), the submodule extern/bite-src built as a subproject.
+set(DUSK_BITE_PREFIX "" CACHE PATH "installed BITE to use instead of the submodule extern/bite-src (empty: the submodule)")
+# prefix holding MKL's CMake package (micromamba env, oneAPI); the environment variable of the same name is the default
+set(_dusk_env_default "")
+if(DEFINED ENV{DUSK_ENV_PREFIX})
+  set(_dusk_env_default "$ENV{DUSK_ENV_PREFIX}")
+endif()
+set(DUSK_ENV_PREFIX "${_dusk_env_default}" CACHE PATH "prefix holding MKL's CMake package (lib/cmake/mkl; Windows Library/lib/cmake/mkl)")
 if(TARGET bite::bite)
   # the parent added BITE's source tree before this one: MKL, OpenMP and the C runtime are the parent's choice
   set(bite_BLAS "${BITE_BLAS}")
-else()
-  # prefix holding MKL's CMake package (micromamba env, oneAPI); the environment variable of the same name is the default
-  set(_dusk_env_default "")
-  if(DEFINED ENV{DUSK_ENV_PREFIX})
-    set(_dusk_env_default "$ENV{DUSK_ENV_PREFIX}")
+  get_target_property(bite_OPENMP_RUNTIME bite::bite BITE_OPENMP_RUNTIME_DLL)
+elseif(NOT DUSK_BITE_PREFIX AND NOT bite_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite-src/CMakeLists.txt")
+  # the submodule, with the choices tools/build.sh made for an installed BITE (cache: -DBITE_...=... wins).
+  # As a subproject BITE builds only its library (tests, benchmarks and the libcint reference default to OFF).
+  if(APPLE)
+    set(BITE_OPENMP SYSTEM CACHE STRING "")
+    set(BITE_BLAS ACCELERATE CACHE STRING "")
+  elseif(DUSK_ENV_PREFIX)
+    set(BITE_OPENMP IOMP CACHE STRING "")
+    set(BITE_BLAS MKL CACHE STRING "")
+    set(BITE_ENV_PREFIX "${DUSK_ENV_PREFIX}" CACHE PATH "")
   endif()
-  set(DUSK_ENV_PREFIX "${_dusk_env_default}" CACHE PATH "prefix holding MKL's CMake package (lib/cmake/mkl; Windows Library/lib/cmake/mkl)")
+  block()
+    if(DUSK_SHARED)
+      set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # the static BITE goes into the shared DUSK
+    endif()
+    add_subdirectory(extern/bite-src)
+  endblock()
+  set(bite_BLAS "${BITE_BLAS}")
+  get_target_property(bite_OPENMP_RUNTIME bite::bite BITE_OPENMP_RUNTIME_DLL)
+else()
   # bite's package config finds MKL (static, lp64, intel_thread) and carries the OpenMP flags + libiomp5md
   # through bite::bite; with a prefix given, point it at that env instead of the path it was built with.
   if(DUSK_ENV_PREFIX)
@@ -45,11 +68,10 @@ else()
       set(MKL_DIR "${DUSK_ENV_PREFIX}/lib/cmake/mkl" CACHE PATH "MKL CMake package directory")
     endif()
   endif()
-  set(DUSK_BITE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite" CACHE PATH "bite install prefix")
   find_package(bite CONFIG QUIET PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
   if(NOT bite_FOUND)
-    message(FATAL_ERROR "BITE not found in '${DUSK_BITE_PREFIX}'. Install it there, or pass -DDUSK_BITE_PREFIX=<BITE install prefix> "
-                        "(or add BITE before DUSK as a subproject). See docs/building.md.")
+    message(FATAL_ERROR "BITE not found: no submodule in extern/bite-src (git submodule update --init) and no BITE install in "
+                        "'${DUSK_BITE_PREFIX}' (-DDUSK_BITE_PREFIX=<BITE install prefix>). See docs/building.md.")
   endif()
 endif()
 

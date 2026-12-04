@@ -20,6 +20,10 @@ covers it. Commits and branches in brackets.
   input file, one JSON object out; unknown keys are errors. docs/user-guide.md section 13. Checked by
   `tools/check_dusk_cli.py` (783 comparisons against pyscf, ORCA, dftd4 and finite differences, none outside its
   tolerance); not part of ctest [branch worktree-wf_e1fcca6e-9da-1].
+- `Result::ignored_options`: the stabiliser and DIIS options set away from their defaults that a run did not use because
+  the second-order solver (or SOSCF) took every step; the warning of 70e14a8 is printed from the same list. A run that
+  took no step at all (stopped on its first iteration) no longer claims it used only the second-order solver. Energies
+  unchanged. Test "solver: options the second-order solver ignored are reported in Result::ignored_options".
 
 ## 2026-12-03
 

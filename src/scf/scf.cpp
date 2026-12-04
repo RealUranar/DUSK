@@ -411,6 +411,7 @@ Result SCF::Impl::run() {
   // is promised it, so it is the reference density of every Hessian taken afterwards
   std::vector<Matrix> Deval;
   bool diis_ran = false;    // an iteration took the DIIS branch: level_shift, damping and the DIIS options were used
+  bool newton_ran = false;  // an iteration took a second-order or SOSCF step
   bool qn_gave_up = false;  // SOSCF gave up: the next DIIS iteration does not hand back to it (NoSpherA2)
   // the stabilisers of this run: the options, raised by a rescue, each off for good below its commutator threshold
   double shift = opt.level_shift, fixed_damp = opt.damping, shift_off = opt.level_shift_off, damp_off = opt.damping_off;
@@ -660,6 +661,7 @@ Result SCF::Impl::run() {
     // one second-order step and one SOSCF step from the orbitals C with D, F and E built from them; second_step returns
     // true when the run ends (TRAH stalled)
     auto second_step = [&]() {
+      newton_ran = true;
       if (opt.check_hessian && !checked) {
         Timer tso("second_order");
         checked = true;
@@ -692,6 +694,7 @@ Result SCF::Impl::run() {
       return false;
     };
     auto soscf_step = [&]() {
+      newton_ran = true;
       if (E < bestE) bestE = E, bestC = C, bestD = D;  // the accepted SOSCF steps, for the hand-over below
       std::optional<Timer> tqn(std::in_place, "soscf");
       const Soscf::Outcome o = qn.step(E, it, C, F);
@@ -881,20 +884,22 @@ Result SCF::Impl::run() {
     std::printf("     note: energy threshold %.1e is below the resolution of the energy (%.1e Eh = %.0f x machine epsilon x |E|): "
                 "met with |dE| = %.1e, the other four criteria met\n", c.energy, resolution(r.energy), kEnergyResolutionUlps,
                 r.criteria.energy);
-  if (opt.verbosity >= 1 && !diis_ran) {
-    // the second-order solver took every step (SecondOrder::On, or a warm start that never fell back to DIIS): the
-    // stabilisers and DIIS options the caller changed were not used (not an error: the values are valid)
+  if (newton_ran && !diis_ran) {
+    // the second-order solver (or SOSCF) took every step (SecondOrder::On, or a warm start that never fell back to DIIS):
+    // the stabilisers and DIIS options the caller changed were not used (not an error: the values are valid). A run that
+    // took no step at all (converged on its first iteration) used neither and is not reported.
     const Options def;
     std::string names;
     auto note = [&](bool set, const char* name) {
-      if (set) names += (names.empty() ? "" : ", ") + std::string(name);
+      if (set) r.ignored_options.push_back(name), names += (names.empty() ? "" : ", ") + std::string(name);
     };
     note(opt.level_shift != def.level_shift, "level_shift"), note(opt.damping != def.damping, "damping");
     note(opt.diis_size != def.diis_size, "diis_size"), note(opt.adiis != def.adiis, "adiis");
     note(opt.adiis_threshold != def.adiis_threshold, "adiis_threshold");
     note(opt.level_shift_off != def.level_shift_off, "level_shift_off"), note(opt.damping_off != def.damping_off, "damping_off");
     note(opt.damping_eases != def.damping_eases, "damping_eases"), note(opt.rescues != def.rescues, "rescues");
-    if (!names.empty()) std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
+    if (opt.verbosity >= 1 && !names.empty())
+      std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
   }
   if (opt.verbosity >= 1 && !r.converged && near_dep)
     std::printf("     not converged with a nearly singular overlap matrix: try Options::linear_dependence = 1e-5\n");

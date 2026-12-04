@@ -29,6 +29,8 @@
 
 namespace dusk {
 
+class FockModel;  // internal (src/scf/fock.hpp)
+
 struct Molecule {
   std::vector<bite::Atom> atoms;  ///< positions in bohr
   int charge = 0;
@@ -222,6 +224,8 @@ class SCF {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+  /// Internal (dusk/response.hpp): the Fock model of the last run(), after the checks of SCF::gradient that concern it
+  friend FockModel& response_model(SCF& scf, const Result& r);
 };
 
 struct ScanPoint {

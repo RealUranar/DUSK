@@ -36,11 +36,19 @@ class DirectJK final : public JKBuilder {
     exec_.omega = omega;
   }
 
-  void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override {
+  void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override { run(D, J, K, exec_); }
+  void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override {
+    bite::ExecOptions e = exec_;
+    e.nonsymmetric_k = true;
+    run(D, J, K, e);
+  }
+
+ private:
+  void run(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K, const bite::ExecOptions& e) {
     const std::size_t n = basis_.nbf(), nd = D.size(), nn = n * n;
     std::vector<double> d(nd * nn), j(J ? nd * nn : 0), k(K ? nd * nn : 0);
     for (std::size_t s = 0; s < nd; ++s) std::copy(D[s].a.begin(), D[s].a.end(), d.begin() + s * nn);
-    bite::build_jk(basis_, nd, d.data(), J ? j.data() : nullptr, K ? k.data() : nullptr, exec_);
+    bite::build_jk(basis_, nd, d.data(), J ? j.data() : nullptr, K ? k.data() : nullptr, e);
     auto split = [&](const std::vector<double>& v, std::vector<Matrix>& out) {
       out.assign(nd, Matrix(n, n));
       for (std::size_t s = 0; s < nd; ++s) std::copy(v.begin() + s * nn, v.begin() + (s + 1) * nn, out[s].a.begin());
@@ -49,7 +57,6 @@ class DirectJK final : public JKBuilder {
     if (K) split(k, *K);
   }
 
- private:
   const bite::Basis& basis_;
   bite::ExecOptions exec_;
 };
@@ -83,6 +90,11 @@ class CallbackJK final : public JKBuilder {
 };
 
 }  // namespace
+
+void JKBuilder::build_nonsymmetric(const std::vector<Matrix>&, std::vector<Matrix>*, std::vector<Matrix>*) {
+  throw std::invalid_argument("J/K of a non-symmetric density: the host builder of SCF::set_jk_builder takes symmetric "
+                              "densities only");
+}
 
 OneElectron one_electron(const bite::Basis& basis, std::span<const bite::PointCharge> nuclei, const Options& opt) {
   const auto e = exec(opt);

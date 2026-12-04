@@ -3,6 +3,16 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- New `dusk::response_products` (`include/dusk/response.hpp`, issue #40): the first-order Fock / Kohn-Sham matrix change
+  (J, exact exchange with the functional's coefficients incl. range separation, XC kernel) for trial densities, restricted
+  singlet and triplet and unrestricted, non-symmetric trials included (K through bite's `nonsymmetric_k`; RI-K from the
+  whole fitted tensor, refused above the memory limit), with the SCF's own builders and grid. Meta-GGA and VV10 kernels
+  by central difference (step error about 1e-9 relative). `tests/test_response.cpp`: TDA/RPA excitation energies against
+  pyscf to 1e-8 Eh (HF, LDA, GGA, hybrids, RI), 2.5e-7 (wB97X), 6e-7 (TPSS), 4e-6 (r2SCAN); docs/crosscheck.md.
+- Internal: `JKBuilder::build_nonsymmetric` (Direct, Stored, spilled, RI); the host callback of `set_jk_builder` refuses it.
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the
@@ -171,7 +181,8 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
+un_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

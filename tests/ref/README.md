@@ -84,3 +84,11 @@ a 7th case, water cc-pVDZ all electrons at NoSpherA2's geometry (`geom/water_orc
 (def2-SVP) and 1.7e-11 (cc-pVDZ). `cc_t_orca_autoci.inc`: the spin-summed natural occupations of ORCA 6.1 AUTOCI-CCSD(T)'s unrelaxed
 density for that case (NoSpherA2 `tests/ccsd_water/water_ccsdt_autoci.json`, extracted by `tools/check_cc_t_invariance.py`), tolerance
 1e-5 fixed before the run (pyscf `for_grad=True` vs ORCA 5.8e-7, `for_grad=False` vs ORCA 1.05e-4).
+
+## Linear-response products (`response_pyscf.json` -> `response_pyscf.inc`, 2026-12-04, issue #40)
+
+`tools/gen_response_refs.py` with pyscf 2.15.1 on the cluster head node (4 threads), then `--inc` locally. Water and the
+methyl radical, def2-SVP, grid (150, 974) unpruned: traces of J/K of a non-symmetric density (exact, density-fitted,
+wB97X exchange) and the lowest TDA/RPA excitation energies of the full A, B matrices (HF, SVWN5, PBE, B3LYP, CAM-B3LYP,
+wB97X, TPSS, r2SCAN, B3LYP RI-JK; UKS methyl: HF, PBE, B3LYP, wB97X, TPSS). The RI case is built from `gen_response`
+(pyscf's `get_ab` uses exact integrals for a density-fitted mf). Results: `docs/crosscheck.md`.

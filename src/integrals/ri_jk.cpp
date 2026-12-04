@@ -485,6 +485,54 @@ void RIBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std:
   if (!exact_instead(D, rtot, *K)) exchange(W, seg, D.size(), *K);
 }
 
+void RIBuilder::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  build(D, J, K);  // J and the K of the symmetric parts (build symmetrises)
+  if (!K) return;
+  if (last_exact_) {  // the symmetric part came from the exact builder: so does the rest
+    exact_->build_nonsymmetric(D, nullptr, K);
+    return;
+  }
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), q0 = fitter_.info().ndropped, nq = na - q0;
+  std::vector<std::size_t> anti;
+  for (std::size_t s = 0; s < D.size(); ++s)
+    for (std::size_t i = 0; i < n * n && (anti.empty() || anti.back() != s); ++i)
+      if (D[s].a[i] != D[s].a[(i % n) * n + i / n]) anti.push_back(s);
+  if (anti.empty() || nq == 0) return;
+  // shortcut: the antisymmetric part of K from the whole fitted tensor B[mu][nu][Q] (fitted_pairs of the identity) and
+  // one copy contracted with D, 2 nbf^2 naux doubles; refused above the budget. Upgrade: Q blocks as in exchange(), when
+  // non-symmetric RI-K is needed beyond small molecules.
+  const double need = 16.0 * (double)n * (double)n * (double)na;
+  if (need > budget_)
+    throw std::invalid_argument("RI-K of a non-symmetric density needs " + std::to_string((long long)(need / kMB)) +
+                                " MB (the fitted three-index tensor, twice), more than 3/4 of Options::memory_mb allows: "
+                                "raise memory_mb, or use JKMethod::Direct or Stored");
+  Timer tm("ri_k_nonsymmetric");
+  const MklThreads guard(threads_);
+  Matrix I(n, n);
+  for (std::size_t i = 0; i < n; ++i) I(i, i) = 1;
+  std::vector<double> b;
+  fitted_pairs(I, b);  // b[(mu n + nu) na + Q] = B[mu nu][Q]
+  for (std::size_t r = 0; r < n * n; ++r) std::copy_n(b.data() + r * na + q0, nq, b.data() + r * nq);  // drop the dropped Q
+  b.resize(n * n * nq);
+  std::vector<double> t(n * n * nq);
+  Matrix A(n, n), Ka(n, n);
+  for (std::size_t s : anti) {
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) A(i, j) = 0.5 * (D[s](i, j) - D[s](j, i));
+    // t[mu][k][Q] = sum_l A[l][k] B[mu l][Q], then Ka[mu][nu] = sum_{k Q} t[mu][k][Q] B[nu k][Q]
+    for (std::size_t m = 0; m < n; ++m)
+      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)n, (int)nq, (int)n, 1.0, A.data(), (int)n,
+                  b.data() + m * n * nq, (int)nq, 0.0, t.data() + m * n * nq, (int)nq);
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)n, (int)n, (int)(n * nq), 1.0, t.data(), (int)(n * nq),
+                b.data(), (int)(n * nq), 0.0, Ka.data(), (int)n);
+    for (std::size_t i = 0; i < n; ++i)  // exactly antisymmetric, as bite's
+      for (std::size_t j = 0; j < i; ++j) {
+        const double v = 0.5 * (Ka(i, j) - Ka(j, i));
+        (*K)[s](i, j) += v, (*K)[s](j, i) -= v;
+      }
+  }
+}
+
 void RIBuilder::build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
                           std::vector<Matrix>* K) {
   const MklThreads guard(threads_);

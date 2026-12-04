@@ -32,6 +32,10 @@ class JKBuilder {
   }
   /// True if a full build from orbitals is cheaper than an incremental build from a density difference (rank 2 nocc).
   virtual bool prefers_orbitals() const { return false; }
+  /// As build() for any square densities: J of the symmetric part (all J depends on), K of D as passed (bite's
+  /// ExecOptions::nonsymmetric_k: K[D] = K[(D + D^T)/2] + K[(D - D^T)/2], the second part antisymmetric). Builders
+  /// that cannot (the host callback of SCF::set_jk_builder) throw std::invalid_argument.
+  virtual void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K);
 };
 
 /// `aux` is the density-fitting basis or null. JKMethod::RI without `aux` throws std::invalid_argument. Stored integrals

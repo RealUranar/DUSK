@@ -10,7 +10,9 @@ covers it. Commits and branches in brackets.
   strings with a direct (Knowles-Handy) sigma and a thick-restart Davidson for several roots at fixed Ms; per root the
   energy, `<S^2>`, alpha/beta/spin-summed RDM1 and RDM2 (pyscf's and NoSpherA2's `CiRdm2` convention), the AO spin
   densities with the core, natural orbitals and occupations; `rotate_rdms` for the natural-orbital basis NoSpherA2's
-  `.ci_rdm2` needs (user guide, "CASCI and full CI"). CI vectors must fit `Options::memory_mb` (refused otherwise).
+  `.ci_rdm2` needs (user guide, "CASCI and full CI"). CI vectors and string tables must fit `Options::memory_mb`
+  (refused otherwise); 2 frozen_core + active_electrons must be the reference's electron count. New
+  `SCF::perturbation_count()`.
   Against pyscf 2.15.1 (7 cases, `tools/gen_ci_refs.py`): energies within 6.2e-11 Eh, RDM elements within 1.9e-9.
   Tests "ci: ..." and "slow-ci: ...". Not done: item 5 (CI-XCW: perturbed CI energy and its density derivative), the
   NoSpherA2 `tests/ci_occ/` cases.
@@ -183,8 +185,7 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
-un_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

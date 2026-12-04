@@ -445,14 +445,17 @@ for (const dusk::CIRoot& x : r.roots) { x.energy; x.s_squared; x.dm1[0]; x.dm2_t
 The reference is any converged restricted calculation (RHF, ROHF, RKS: only its orbitals C are used; UHF and
 references with perturbations of non-zero strength are refused). Orbitals are taken in the column order of C: the first
 `frozen_core` doubly occupied in every determinant, the next `active_orbitals` active (default: all the rest), the rest
-empty. The active-space Hamiltonian is built from the exact four-centre integrals (`bite::mo_eri` or the AO tensor, by
+empty; `2 frozen_core + active_electrons` must be the electron count of the reference and the core may not reach into
+its open shells (no charged active spaces; std::invalid_argument otherwise). The active-space Hamiltonian is built from the exact four-centre integrals (`bite::mo_eri` or the AO tensor, by
 Options::memory_mb as for MP2/CC), the core Hamiltonian (ECPs included) and the core Fock matrix; `CIResult::e_core`
 is the nuclear repulsion plus the core energy, `CIResult::Fc` and `CIResult::eri` are the active one- and two-electron
 integrals. Determinants are alpha x beta strings at fixed Ms = `spin` / 2 (default: that of the reference), so the
 roots are the lowest states of every S >= |Ms| (a triplet appears among Ms = 0 roots; `spin = 2` gives triplets and
 higher only); `<S^2>` of each root tells them apart. Davidson with a direct sigma build (Knowles-Handy); the CI
-vectors (about 2 x 20 + 3 nroots vectors of all determinants) must fit Options::memory_mb, else std::runtime_error
-with the number of determinants; the sigma build then works in blocks of alpha strings in what is left. Up to 63
+vectors (2 x max(20, 4 nroots) + 3 nroots + 2 vectors of all determinants; when short of memory the Davidson space
+shrinks down to 2 nroots + 1, `CIResult::davidson_space`) and the string link tables must fit Options::memory_mb, else
+std::runtime_error with the number of determinants, also above 2^31 - 1 determinants; the sigma build then works in
+blocks of alpha strings in what is left. Up to 63
 active orbitals. `conv_residual` (1e-9) bounds |H c - E c| per root; energies are then exact to ~1e-15, RDM elements
 to ~1e-9.
 

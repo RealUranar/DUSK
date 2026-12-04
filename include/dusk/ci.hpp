@@ -65,6 +65,7 @@ struct CIResult {
   int frozen_core = 0, active_orbitals = 0, active_electrons = 0, nalpha = 0, nbeta = 0;  ///< active-space alpha, beta electrons
   std::size_t determinants = 0;  ///< alpha strings x beta strings
   int iterations = 0;            ///< Davidson iterations
+  int davidson_space = 0;        ///< largest Davidson subspace (CI vectors), 2 nroots + 1 .. max(20, 4 nroots) by memory_mb
   Matrix Fc;                     ///< core Fock matrix in the active orbitals (the one-electron part of the CI)
   std::vector<double> eri;       ///< active (tu|vw), n^4, row-major
   std::vector<CIRoot> roots;     ///< ascending energy
@@ -73,10 +74,11 @@ struct CIResult {
 /// `ref` must be a converged run() of `scf` with a restricted (Restricted or RestrictedOpen) reference; Hartree-Fock or
 /// Kohn-Sham orbitals both work, the CI uses only C. Throws std::invalid_argument for an unrestricted reference, a
 /// reference with perturbations of non-zero strength (their energy is not a one-electron operator the CI could
-/// carry), an active space outside the orbitals, electrons that do not fit it, a spin of the wrong parity,
+/// carry), an active space outside the orbitals, electrons that do not fit it, 2 frozen_core + active_electrons other
+/// than the reference's electron count or a core reaching into its open shells, a spin of the wrong parity,
 /// nroots < 1 or more roots than determinants, and more than 63 active orbitals; std::runtime_error when the CI
-/// vectors (Davidson subspace and sigma buffers) do not fit Options::memory_mb, with the space size in the message,
-/// or the Davidson does not converge within max_iter.
+/// vectors (Davidson subspace, sigma buffers, string tables) do not fit Options::memory_mb or exceed 2^31 - 1
+/// determinants, with the space size in the message, or the Davidson does not converge within max_iter.
 CIResult ci(SCF& scf, const Result& ref, const CIOptions& options = {});
 
 /// The RDMs of `root` in rotated active orbitals phi'_k = sum_t phi_t U(t, k) (U orthogonal, n x n), e.g. root.U for

@@ -186,6 +186,7 @@ class SCF {
   std::size_t add_perturbation(std::shared_ptr<Perturbation> p, double strength = 1.0);
   void set_strength(std::size_t index, double strength);
   double strength(std::size_t index) const;
+  std::size_t perturbation_count() const;  ///< perturbations added so far
 
   /// Runs to convergence or Options::max_iterations. A later run() restarts from the previous orbitals and reuses the
   /// J/K builder, the DFT grid and the one-electron matrices unless set_aux_basis, set_ecp or an option they depend on

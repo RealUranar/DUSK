@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -148,8 +149,11 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
   const Options& so = scf.options();
   if (!ref.converged) throw std::invalid_argument("ci: the reference SCF did not converge");
   if (w.unrestricted && !w.restricted_open) throw std::invalid_argument("ci: the reference must be restricted (RHF, ROHF, RKS), not unrestricted");
-  if (auto it = ref.components.find("perturbation"); it != ref.components.end() && it->second != 0.0)
-    throw std::invalid_argument("ci: the reference has perturbations of non-zero strength; the CI Hamiltonian cannot carry them");
+  // the strengths (as SCF::gradient checks them): a term with zero energy can still have polarised the orbitals
+  bool perturbed = false;
+  if (auto it = ref.components.find("perturbation"); it != ref.components.end() && it->second != 0.0) perturbed = true;
+  for (std::size_t i = 0; i < scf.perturbation_count(); ++i) perturbed = perturbed || scf.strength(i) != 0.0;
+  if (perturbed) throw std::invalid_argument("ci: the reference has perturbations of non-zero strength; the CI Hamiltonian cannot carry them");
   const int nmo = static_cast<int>(w.nmo), nfc = opt.frozen_core;
   if (nfc < 0 || nfc > nmo) throw std::invalid_argument("ci: frozen_core outside the orbitals");
   const int n = opt.active_orbitals < 0 ? nmo - nfc : opt.active_orbitals;
@@ -161,7 +165,13 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
     throw std::invalid_argument("ci: " + std::to_string(nel) + " active electrons and spin " + std::to_string(spin) + " (na - nb) do not give integer na, nb >= 0");
   const int na = (nel + spin) / 2, nb = (nel - spin) / 2;
   if (nb < 0 || na > n) throw std::invalid_argument("ci: " + std::to_string(na) + " alpha electrons do not fit " + std::to_string(n) + " active orbitals");
+  // the core holds doubly occupied orbitals of the reference and the CI the molecule's own electrons (as in pyscf)
+  if (2 * nfc + nel != w.nalpha + w.nbeta || nfc > std::min(w.nalpha, w.nbeta))
+    throw std::invalid_argument("ci: 2 x " + std::to_string(nfc) + " core + " + std::to_string(nel) + " active electrons are not the " +
+                                std::to_string(w.nalpha + w.nbeta) + " electrons of the reference, or the core reaches into its open shells");
   const double ndet_d = binom(n, na) * binom(n, nb);
+  if (ndet_d > static_cast<double>(std::numeric_limits<int>::max()))  // the BLAS calls take the vector length as int
+    throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet_d)) + " determinants: more than 2^31 - 1 per CI vector");
   if (opt.nroots < 1 || opt.nroots > ndet_d) throw std::invalid_argument("ci: nroots must be between 1 and the number of determinants");
   const int nroots = opt.nroots;
   const std::size_t n2 = static_cast<std::size_t>(n) * n;
@@ -171,10 +181,14 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
   //      the rest (at least one alpha string). The MO integral transformation follows its own rule (mo_integrals.hpp). ----
   const double budget = so.memory_mb * kMB, vec = 8.0 * ndet_d, nbs = binom(n, nb);
   const double block_min = 2.0 * 8.0 * n2 * nbs;  // T and G for one alpha string
-  const double fixed = 8.0 * n2 * n2 * (5.0 + 4.0 * nroots);
+  // the string link tables: per link three ints and a sign; the strings themselves
+  const double links = (13.0 * na * (n - na + 1) + 8.0) * binom(n, na) + (13.0 * nb * (n - nb + 1) + 8.0) * nbs;
+  const double fixed = 8.0 * n2 * n2 * (5.0 + 4.0 * nroots) + links;
   int maxs = static_cast<int>(std::min(ndet_d, std::max(20.0, 4.0 * nroots)));
   auto need = [&](int ms) { return vec * (2.0 * ms + 3.0 * nroots + 2.0) + block_min + fixed; };
-  while (maxs > std::min<double>(ndet_d, 2 * nroots) && need(maxs) > budget) --maxs;
+  // at least 2 nroots + 1: the nroots + 1 start vectors (the random one included) and a thick restart that keeps one
+  // vector more than nroots; with 2 nroots and no random vector a missing symmetry gave wrong roots (review of #42)
+  while (maxs > std::min<double>(ndet_d, 2 * nroots + 1) && need(maxs) > budget) --maxs;
   if (need(maxs) > budget)
     throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet_d)) + " determinants (CAS(" + std::to_string(nel) + "," +
                              std::to_string(n) + ")) need at least " + std::to_string(static_cast<long long>(need(maxs) / kMB)) +
@@ -220,7 +234,7 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
   const Strings A(n, na), B(n, nb);
   const Space sp{n, A, B};
   const std::size_t N = sp.size(), nbc = B.count;
-  res.determinants = N;
+  res.determinants = N, res.davidson_space = maxs;
   // alpha strings per block: T and G (2 n^2 m nb doubles) in what the vectors leave
   const std::size_t mblk = std::clamp<std::size_t>(static_cast<std::size_t>((budget - need(maxs) + block_min) / block_min), 1, A.count);
   if (so.verbosity >= 1)
@@ -338,7 +352,7 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
       v[order[k]] = 1;
       add(v.data());
     }
-    if (nunit < N && maxs > 2 * nroots) {
+    if (nunit < N) {  // N > maxs >= 2 nroots + 1: there is room
       // one deterministic pseudo-random vector: a component in every symmetry, so no low state is missed because
       // the lowest diagonal determinants all belong to other irreducible representations
       u64 st = 0x9E3779B97F4A7C15ull;

@@ -301,7 +301,7 @@ TEST_CASE("ci: a single determinant gives the SCF energy and a zero cumulant") {
 TEST_CASE("ci: sigma in blocks of alpha strings and a smaller Davidson space (small memory_mb) give the same numbers") {
   Run W(water(), "sto-3g", false);
   const CIResult a = ci(*W.scf, W.hf, cas(0, -1, -1, 0, 4));
-  // 0.63 MB: T and G for 4 of the 21 alpha strings at a time; 0.53 MB: one string at a time and a Davidson space of 12
+  // 0.63 MB: T and G for 3 of the 21 alpha strings at a time; 0.53 MB: one string at a time and a Davidson space of 11
   // instead of 20 (the budget rule in src/post/ci.cpp)
   for (double mb : {0.63, 0.53}) {
     W.scf->options().memory_mb = mb;
@@ -317,12 +317,53 @@ TEST_CASE("ci: sigma in blocks of alpha strings and a smaller Davidson space (sm
   }
 }
 
+// review of #42: with the Davidson space at its floor (memory_mb just enough) the roots must still be the lowest ones;
+// at 2 nroots without the pseudo-random start vector a replica of the solver missed states (5e-4 to 4e-2 Eh)
+TEST_CASE("ci: the smallest Davidson space (2 nroots + 1, smallest memory_mb) finds the lowest roots") {
+  Run W(water(), "sto-3g", false);
+  const double mb0 = W.scf->options().memory_mb;
+  const CIResult all = ci(*W.scf, W.hf, cas(0, -1, -1, 0, 8));  // default memory: Davidson space 32
+  REQUIRE(all.davidson_space == 32);
+  for (int nr : {1, 2, 4, 5, 7, 8}) {
+    CAPTURE(nr);
+    // bisect memory_mb for the smallest budget ci accepts (below it: std::runtime_error before any integral)
+    double lo = 0.01, hi = 4.0;
+    W.scf->options().memory_mb = lo;
+    CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(0, -1, -1, 0, nr)), std::runtime_error);
+    for (int it = 0; it < 30; ++it) {
+      const double mid = 0.5 * (lo + hi);
+      W.scf->options().memory_mb = mid;
+      try {
+        (void)ci(*W.scf, W.hf, cas(0, -1, -1, 0, nr));
+        hi = mid;
+      } catch (const std::runtime_error&) {
+        lo = mid;
+      }
+    }
+    W.scf->options().memory_mb = hi;
+    const CIResult r = ci(*W.scf, W.hf, cas(0, -1, -1, 0, nr));
+    CHECK(r.davidson_space == 2 * nr + 1);
+    double de = 0;
+    for (int k = 0; k < nr; ++k) de = std::max(de, std::abs(r.roots[k].energy - all.roots[k].energy));
+    MESSAGE("nroots ", nr, ": memory_mb ", hi, ", Davidson space ", r.davidson_space, ", ", r.iterations, " iterations, max |dE| ", de);
+    CHECK(de < kEnergyTol);
+    if (nr == 4) compare("water_fci_sto3g", W, cas(0, -1, -1, 0, 4));  // RDMs too, against pyscf
+  }
+  W.scf->options().memory_mb = mb0;
+}
+
 TEST_CASE("ci: refused inputs") {
   Run W(water(), "sto-3g", false);
   CHECK_THROWS_AS(ci(*W.scf, W.hf, {.nroots = 0}), std::invalid_argument);
   CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(2, 6, 6, 0, 1)), std::invalid_argument);   // 2 + 6 > 7 orbitals
   CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(0, 7, 10, 1, 1)), std::invalid_argument);  // parity
-  CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(0, 3, 8, 0, 1)), std::invalid_argument);   // 4 alpha in 3 orbitals
+  CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(1, 3, 8, 0, 1)), std::invalid_argument);   // 4 alpha in 3 orbitals
+  CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(2, 5, 8, 0, 1)), std::invalid_argument);   // 4 + 8 electrons: not water's 10
+  CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(0, 6, 8, 0, 1)), std::invalid_argument);   // 8 electrons, no core
+  {
+    Run T(ch2(3), "sto-3g", true);  // ROHF: 3 doubly occupied, 2 open shells
+    CHECK_THROWS_AS(ci(*T.scf, T.hf, cas(4, 3, 0, 0, 1)), std::invalid_argument);  // the core takes an open shell
+  }
   CHECK_THROWS_AS(ci(*W.scf, W.hf, cas(0, 7, 10, 0, 442)), std::invalid_argument);  // 441 determinants
   Options u = tight(true);
   SCF us(water(), load_basis(water(), "sto-3g"), u);
@@ -332,6 +373,18 @@ TEST_CASE("ci: refused inputs") {
   fs.add_perturbation(electric_field(fs, {0, 0, 0.01}, {0, 0, 0}));
   const Result fr = fs.run();
   CHECK_THROWS_AS(ci(fs, fr, {}), std::invalid_argument);
+  // a term with zero energy that still polarises the orbitals (only F): refused by its strength
+  SCF zs(water(), load_basis(water(), "sto-3g"), tight());
+  zs.add_perturbation(callback_perturbation([](const Matrix&, Matrix& F) {
+    F(0, 1) += 0.01, F(1, 0) += 0.01;
+    return 0.0;
+  }));
+  const Result zr = zs.run();
+  REQUIRE(zr.converged);
+  CHECK_THROWS_AS(ci(zs, zr, {}), std::invalid_argument);
+  zs.set_strength(0, 0.0);
+  const Result z0 = zs.run();
+  CHECK_NOTHROW(ci(zs, z0, {}));
   // full CI of water in cc-pVDZ: 1.8e9 determinants do not fit memory_mb
   Run B(water(), "cc-pvdz", false);
   CHECK_THROWS_AS(ci(*B.scf, B.hf, {}), std::runtime_error);

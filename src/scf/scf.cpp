@@ -991,6 +991,7 @@ void SCF::set_strength(std::size_t i, double strength) {
   t.p->strength_changed(strength);
 }
 double SCF::strength(std::size_t i) const { return impl_->terms.at(i).strength; }
+std::size_t SCF::perturbation_count() const { return impl_->terms.size(); }
 Result SCF::run() {
   Result r = impl_->run();
   last_timers() = impl_->timers;  // copy for scf_last_timers(); the public header stays unchanged

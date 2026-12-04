@@ -84,3 +84,12 @@ a 7th case, water cc-pVDZ all electrons at NoSpherA2's geometry (`geom/water_orc
 (def2-SVP) and 1.7e-11 (cc-pVDZ). `cc_t_orca_autoci.inc`: the spin-summed natural occupations of ORCA 6.1 AUTOCI-CCSD(T)'s unrelaxed
 density for that case (NoSpherA2 `tests/ccsd_water/water_ccsdt_autoci.json`, extracted by `tools/check_cc_t_invariance.py`), tolerance
 1e-5 fixed before the run (pyscf `for_grad=True` vs ORCA 5.8e-7, `for_grad=False` vs ORCA 1.05e-4).
+
+## AutoAux (`autoaux_pyscf.txt`, 61 element/basis pairs, 2026-12-04)
+`tools/gen_autoaux_refs.py` (pyscf 2.15.1, cluster env `~/source/dusk-pyscf/env`): `pyscf.df.autoaux._auto_aux_element` on DUSK's
+own `data/basis` blocks of H B C N O F Na Si Cl K Ca Ti Fe Cu Zn Br Rb Sr Ag I Cs Ba Au in def2-SVP and def2-TZVP, and of those up to
+Br (no K) in cc-pVDZ; one line per shell (basis, Z, l, exponent). For the def2 ECP elements (Z > 36) pyscf is called with a stand-in Z
+of the same l_val and l_inc, l_val from the valence outside the ECP as the paper prescribes (pyscf ignores ECPs). Test
+"jk: AutoAux against pyscf, shell by shell ...": same shells per l, exponents to 1e-10 relative (fixed before the run; DUSK
+matches to 0). ORCA 6.1.1 (`--orca`, AuxC basis printed by `PrintBasis`, def2 ECPs from the keyword) has the same shells per l as
+pyscf for 17 cases (def2-SVP: H O Cl K Ca Fe Br Rb Sr Ag I Cs Ba Au; cc-pVDZ: O Ca Cu), exponents to 1.8e-9 (ORCA prints 10 decimals).

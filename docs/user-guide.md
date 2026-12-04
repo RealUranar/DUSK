@@ -725,9 +725,11 @@ antisymmetric combination A - B.
 - **Non-symmetric trials.** J and fxc depend only on the symmetric part (an antisymmetric matrix changes no
   density). K is that of the matrix as passed: exact builders (Direct, Stored, spilled to disk) use bite's
   `nonsymmetric_k`; RI-K takes the antisymmetric part from the whole fitted tensor, which needs 16 nbf^2 naux bytes
-  within 3/4 of `Options::memory_mb` and is refused with `std::invalid_argument` otherwise (a shortcut for small
-  and medium molecules). A host builder (`SCF::set_jk_builder`) gets symmetric matrices only, so non-symmetric
-  trials there need a functional without exact exchange.
+  next to the B tensor held in core, all within 3/4 of `Options::memory_mb`, and is refused with
+  `std::invalid_argument` otherwise (a shortcut for small and medium molecules). A host builder
+  (`SCF::set_jk_builder`) gets symmetric matrices only, so non-symmetric trials there need a functional without
+  exact exchange. A matrix with max|X - X^T| <= 1e-12 max|X| (for example C_o U C_v^T plus its transpose from two
+  separate products) counts as symmetric: its symmetric part is used, and the K change is below 1e-12 relative.
 - **Builders.** Exact four-index or density fitting, whatever the SCF used (no separate response basis; RI-J plus
   exact K is not offered). Range-separated hybrids (CAM-B3LYP, wB97X) add the short-range K with the SCF's omega.
 - **fxc.** LDA and GGA: analytic (libxc second derivatives). Meta-GGA, and the VV10 part of any functional: central

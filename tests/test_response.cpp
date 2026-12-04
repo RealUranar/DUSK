@@ -251,6 +251,14 @@ TEST_CASE("response: host J/K builder, refusals") {
     CHECK(max_diff(A.K[t], B.K[t]) <= 1e-9 * la::maxabs(A.K[t]));
   }
   CHECK_THROWS_AS(products(hooked, r1, {p.X}, ResponseSpin::Singlet), std::invalid_argument);  // antisymmetric K
+  // symmetric up to rounding (2e-15 relative, below the 1e-12 of la::nearly_symmetric): taken as symmetric
+  const Matrix Xa = antisymmetric_part(p.X);
+  Matrix near = Xs;
+  for (std::size_t i = 0; i < near.a.size(); ++i) near.a[i] += 1e-15 * la::maxabs(Xs) / la::maxabs(Xa) * Xa.a[i];
+  REQUIRE(max_diff(near, transpose(near)) > 0);
+  ResponseProducts Pn;
+  CHECK_NOTHROW(Pn = products(hooked, r1, {near}, ResponseSpin::Singlet));
+  CHECK(max_diff(Pn.K[0], B.K[0]) <= 1e-12 * la::maxabs(B.K[0]));
   CHECK_THROWS_AS(products(plain, r1, {Xs}, ResponseSpin::Singlet), std::invalid_argument);    // another object's Result
   CHECK_THROWS_AS(products(plain, r0, {Xs}, ResponseSpin::Unrestricted), std::invalid_argument);  // odd count
   CHECK_THROWS_AS(products(plain, r0, {Matrix(3, 3)}, ResponseSpin::Singlet), std::invalid_argument);
@@ -275,7 +283,47 @@ TEST_CASE("response: host J/K builder, refusals") {
   rscf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
   const Result rr = rscf.run();
   CHECK_NOTHROW(products(rscf, rr, {Xs}, ResponseSpin::Singlet));
+  CHECK_NOTHROW(products(rscf, rr, {near}, ResponseSpin::Singlet));
   CHECK_THROWS_AS(products(rscf, rr, {p.X}, ResponseSpin::Singlet), std::invalid_argument);
+}
+
+TEST_CASE("response: RI with many trials equals one trial at a time (K split into the builder's density count)") {
+  const Molecule mol = testing_dusk::water();
+  const auto basis = load_basis(mol, "def2-svp");
+  const Probe p = probe(mol, basis);
+  // distinct trials: symmetric, non-symmetric and transposed mixtures
+  std::vector<Matrix> trial;
+  for (int t = 0; t < 6; ++t) {
+    Matrix X = t % 3 == 2 ? transpose(p.X) : p.X;
+    for (double& v : X.a) v *= 1.0 + 0.5 * t;
+    if (t % 3 == 1) X = la::gemm(X, false, p.X, true);  // X p.X^T, non-symmetric too
+    if (t == 3) X = la::gemm(p.X, false, p.X, true);    // symmetric
+    trial.push_back(X);
+  }
+  for (bool unrestricted : {false, true}) {
+    Options o = testing_dusk::tight(unrestricted);
+    o.jk = JKMethod::RI;
+    o.method = "b3lyp";
+    o.grid_level = 2;
+    SCF scf(mol, basis, o);
+    scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    const ResponseSpin spin = unrestricted ? ResponseSpin::Unrestricted : ResponseSpin::Singlet;
+    const std::size_t per = unrestricted ? 2 : 1;
+    const auto all = products(scf, r, trial, spin);
+    for (std::size_t t = 0; t < trial.size(); t += per) {
+      const std::vector<Matrix> one(trial.begin() + t, trial.begin() + t + per);
+      const auto P = products(scf, r, one, spin);
+      for (std::size_t s = 0; s < per; ++s) {
+        CAPTURE(unrestricted);
+        CAPTURE(t + s);
+        CHECK(max_diff(all.J[t + s], P.J[s]) <= 1e-12 * la::maxabs(P.J[s]));
+        CHECK(max_diff(all.K[t + s], P.K[s]) <= 1e-12 * la::maxabs(P.K[s]));
+        CHECK(max_diff(all.fxc[t + s], P.fxc[s]) <= 1e-12 * la::maxabs(P.fxc[s]));
+      }
+    }
+  }
 }
 
 namespace {

@@ -151,6 +151,7 @@ class RIBuilder final : public JKBuilder {
 
   const bite::Basis& basis_;
   int threads_;
+  std::size_t nd_;  ///< densities per K pass, as thread_bytes_ is sized: 1 restricted, 2 otherwise
   std::size_t thread_bytes_;
   double budget_;  ///< bytes for B (in core) or for the batches and Z (direct): 3/4 of memory_mb less thread_bytes_
   std::size_t temp_bytes_, kept_ = 0;

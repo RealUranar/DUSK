@@ -36,7 +36,8 @@ struct ResponseProducts {
 /// symmetric trial matrices only.
 /// Non-symmetric trial matrices (C_occ x C_vir^T of TDA/RPA) are allowed: J and fxc depend on the symmetric part only,
 /// K is that of the matrix as passed (its antisymmetric part by bite's nonsymmetric_k, or for RI-K from the whole
-/// fitted tensor, which must fit 3/4 of Options::memory_mb: 16 nbf^2 naux bytes).
+/// fitted tensor: 16 nbf^2 naux bytes, which together with the B tensor held in core must fit 3/4 of
+/// Options::memory_mb). A matrix with max|X - X^T| <= 1e-12 max|X| counts as symmetric (its symmetric part is used).
 /// fxc: LDA and GGA analytic (libxc's second derivatives). Meta-GGA (and the VV10 part of any functional): central
 /// difference of the XC potential along the symmetric part of each trial, step 1e-4 / max|dD| (docs/user-guide.md
 /// states its measured accuracy).
@@ -45,7 +46,8 @@ struct ResponseProducts {
 /// nbf x nbf, a non-symmetric trial with exact exchange and a host J/K builder, non-symmetric RI-K over the memory
 /// limit, and a perturbation (SCF::add_perturbation) whose response is not zero (not included here); std::logic_error
 /// when an option that rebuilds the integrals or the grid changed after run().
-/// Cost: one J/K build of all trial matrices at once (two with range-separated exchange), one XC kernel pass per trial
+/// Cost: one J/K build of all trial matrices at once (two with range-separated exchange; RI-K in passes of one density,
+/// two for an unrestricted reference, as its per-thread buffers are sized), one XC kernel pass per trial
 /// (two XC evaluations per trial for a meta-GGA).
 ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin);
 

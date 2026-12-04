@@ -18,15 +18,9 @@ Matrix symmetric_part(const Matrix& X) {
   return s;
 }
 
-bool is_symmetric(const Matrix& X) {
-  for (std::size_t i = 0; i < X.rows; ++i)
-    for (std::size_t j = 0; j < i; ++j)
-      if (X(i, j) != X(j, i)) return false;
-  return true;
-}
-
-// J and/or K of all densities, in chunks of two for a host builder (its contract), else in one call
-void jk_all(JKBuilder& b, bool host, bool nonsym, const std::vector<Matrix>& d, std::vector<Matrix>* J,
+// J and/or K of all densities, in chunks of two for a host builder (its contract), else in one call (the RI builder
+// splits it into the number of densities its buffers were sized for)
+void jk_all(JKBuilder& b, bool host, bool nonsym, std::span<const Matrix> d, std::vector<Matrix>* J,
             std::vector<Matrix>* K) {
   const std::size_t step = host ? 2 : std::max<std::size_t>(d.size(), 1);
   if (J) J->clear();
@@ -61,7 +55,7 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
   bool nonsym = false;
   for (std::size_t t = 0; t < nt; ++t) {
     sym[t] = symmetric_part(trial[t]);
-    nonsym = nonsym || !is_symmetric(trial[t]);
+    nonsym = nonsym || !la::nearly_symmetric(trial[t]);
   }
   // the model's own convention for the perturbation check: restricted = one alpha density
   {
@@ -79,10 +73,9 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
     if (want_j || want_k) {
       // a host builder gets the symmetric parts when K is not needed (J depends on nothing else)
       const bool ns = nonsym && want_k;
-      jk_all(*fm.jk(), host, ns, ns ? std::vector<Matrix>(trial.begin(), trial.end()) : sym, want_j ? &J : nullptr,
-             want_k ? &K : nullptr);
+      jk_all(*fm.jk(), host, ns, ns ? trial : std::span<const Matrix>(sym), want_j ? &J : nullptr, want_k ? &K : nullptr);
     }
-    if (fm.jk_short()) jk_all(*fm.jk_short(), host, nonsym, std::vector<Matrix>(trial.begin(), trial.end()), nullptr, &KS);
+    if (fm.jk_short()) jk_all(*fm.jk_short(), host, nonsym, nonsym ? trial : std::span<const Matrix>(sym), nullptr, &KS);
     for (std::size_t t = 0; t < nt; ++t) {
       if (want_j) {
         if (unr) {

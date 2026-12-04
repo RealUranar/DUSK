@@ -42,5 +42,13 @@ inline double maxabs(const Matrix& A) {
   for (double v : A.a) m = std::max(m, std::abs(v));
   return m;
 }
+/// max|A - A^T| <= 1e-12 max|A|: symmetric up to the rounding of a product built in two halves (C_o U C_v^T + its
+/// transpose); the antisymmetric rest then changes K by less than 1e-12 relative.
+inline bool nearly_symmetric(const Matrix& A) {
+  double d = 0;
+  for (std::size_t i = 0; i < A.rows; ++i)
+    for (std::size_t j = 0; j < i; ++j) d = std::max(d, std::abs(A(i, j) - A(j, i)));
+  return d <= 1e-12 * maxabs(A);
+}
 
 }  // namespace dusk::la

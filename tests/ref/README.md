@@ -84,3 +84,14 @@ a 7th case, water cc-pVDZ all electrons at NoSpherA2's geometry (`geom/water_orc
 (def2-SVP) and 1.7e-11 (cc-pVDZ). `cc_t_orca_autoci.inc`: the spin-summed natural occupations of ORCA 6.1 AUTOCI-CCSD(T)'s unrelaxed
 density for that case (NoSpherA2 `tests/ccsd_water/water_ccsdt_autoci.json`, extracted by `tools/check_cc_t_invariance.py`), tolerance
 1e-5 fixed before the run (pyscf `for_grad=True` vs ORCA 5.8e-7, `for_grad=False` vs ORCA 1.05e-4).
+
+## CASCI / full CI (`ci_pyscf.inc`, 7 cases, 2026-12-04, issue #42)
+Written by `tools/gen_ci_refs.py` (pyscf 2.15.1 `mcscf.CASCI` with `fci.direct_spin1`; its docstring gives the definition, the
+orbital-phase rule and what is stored); included as C++ initialisers by `tests/test_ci.cpp`. Tolerances fixed before the first
+comparison (issue #42): energies 1e-9 Eh; RDM elements, `<S^2>` and natural occupations 1e-8; densities and pair densities at points
+1e-8 relative to max(1, |value|); sum rules 1e-9; single-determinant cumulant 1e-12. Spaces up to 4000 determinants are diagonalised
+exactly in the generator and the RDMs are those of the exact eigenvectors: pyscf's Davidson vectors (conv_tol 1e-14,
+conv_tol_residual 1e-10) were up to 7.8e-9 off in dm2 (CH2) and DUSK differed from them by 2.5e-8 in the MO-basis RDMs of
+water/sto-3g full CI, from the exact ones by 6.6e-10. Larger spaces (LiH 29241, water CAS(8,12) 245025 determinants): pyscf's Davidson
+with two extra roots, invariants only (energies, `<S^2>`, occupations, point values). The orbital check |phi_t(R0)| applies only to
+cases with unique orbitals (LiH has degenerate pi orbitals). Sto-3g "SP" shells are split into s and p shells for pyscf.

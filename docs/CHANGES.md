@@ -67,6 +67,18 @@ covers it. Commits and branches in brackets.
   difference (`docs/performance-xc.md` (C)). Off with `incremental_fock = false`. Tests "dft: incremental Vxc has the
   same E_xc and stays within its bound", "dft: incremental Vxc falls back to a full pass once its bound passes 1e-9",
   "dft: SCF energies with and without the incremental Fock build (J/K and Vxc) agree" [branch of issue #28].
+- MP4 unrelaxed density (`mpn`, issue #46 follow-up): checked, not changed. Its occupied-occupied and virtual-virtual
+  blocks were already the fixed-orbital derivative of the orbital-invariant MPn energy (full t3 t3 blocks of the
+  triples, not the diagonal-only form): finite differences within 6e-13 a.u. for MP3, MP4(SDQ) and MP4; the
+  diagonal-only variant would miss them by 4.7e-5 and ORCA by 4.6e-5 in the occupations. Test "mpn: oo and vv density
+  blocks are the derivative of the orbital-invariant MPn energy".
+- CCSD(T) density (`triples_density`): the occupied-occupied (T) block reads t and z of every triple kept from the
+  energy loop instead of computing each triple three more times, when they fit what `Options::memory_mb` leaves after
+  the tensors the path holds (`CCResult::triples_kept`)
+  (2 v^3 doubles per occupied triple i<j<k, spin orbitals; otherwise the old recomputation, one line at verbosity >= 1).
+  Same density to 1.5e-21 (test "cc: triples density with the triples kept equals the recomputed one"). Water dimer
+  cc-pVDZ, 2 frozen: the (T) step 0.57 [0.34, 0.79] of its old time, the whole call 0.68 (n = 5, loaded machine),
+  peak memory 1.6 -> 4.9 GB (`docs/performance.md`).
 
 ## 2026-12-03
 

@@ -9,8 +9,12 @@
 // Density: L = E + 1/4 l1 (<ij||ab> + Fd t) + 1/4 l2 (L(t) + Fd u) + ls (S(t) + F1 s), with Fd, F1 the Fock part of the
 // residuals (full f_oo, f_vv blocks, = -D2, -D1 for canonical orbitals). Its derivative with respect to f_oo, f_vv
 // at stationary l (a triangular system, solved by the Jacobi sweeps of cc.cpp) plus the explicit triples part
-// 1/12 sum t3 t3 is dE/df at fixed orbitals. ORCA's AutoCI density (tests/ref/orca_mpn.json) is that in the oo and
-// vv blocks, and in the ov block (found by fitting its density, 2026-12-01; not a derivative of the energy):
+// 1/12 sum t3 t3 is dE/df at fixed orbitals. That is the derivative of the orbital-invariant MPn energy (the canonical
+// formulae in the semicanonical basis of f, as the invariant (T) of cc.cpp, issue #46): the t3 t3 part has full oo and
+// vv blocks, -1/12 sum t3_ikl t3_jkl and +1/12 sum t3^acd t3^bcd, not only the diagonal of the canonical denominator.
+// Checked by finite differences of the rotated-orbital energy in tests/test_mpn.cpp (2026-12-04: 6e-13; keeping only
+// the diagonal of the t3 t3 part misses that by 4.7e-5 and ORCA's occupations by 4.6e-5). ORCA's AutoCI density
+// (tests/ref/orca_mpn.json) is that in the oo and vv blocks, and in the ov block (found by fitting its density, 2026-12-01; not a derivative of the energy):
 //   MP4(SDQ): D_ia = D_ai = 1/2 sum_me u_imae s_me;   MP4 adds 1/8 sum_ijab u_ijab t3_ijkabc to D_kc.
 // MP3 has no ov block.
 #include "dusk/mpn.hpp"

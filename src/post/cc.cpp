@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -303,7 +304,8 @@ namespace ccdetail {
 //   dE/df_il = -1/12 sum_{jk abc} t_ijk^abc z_ljk^abc = -1/6 sum_{j<k} sum_abc t_ijk z_ljk,
 //   dE/df_ad = +1/12 sum_{ijk bc} t_ijk^abc z_ijk^dbc = +1/2 sum_{i<j<k} sum_bc t_ijk^abc z_ijk^dbc,
 // whose diagonals are dE/de_i and dE/de_a above. The vv block comes with the loop over i<j<k; the oo block pairs two
-// triples that share j<k and takes a second loop over (j<k, every i), which costs three times the energy.
+// triples that share j<k and takes a second loop over (j<k, every i): over the t and z kept from the first loop (2 v^3
+// doubles per triple, TriplesGrad::keep_bytes), else recomputed there, three times per triple.
 double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, const Tensor& govoo, const Tensor& goovv,
                       const Tensor& fov, const Vec& eo, const Vec& ev, TriplesGrad* grad, std::vector<Vec>* t3) {
   const std::size_t o = eo.size(), v = ev.size(), vv = v * v;
@@ -317,7 +319,24 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
     if (grad->fock_blocks) grad->foo = tn::make({o, o}), grad->fvv = tn::make({v, v});
   }
   const bool blocks = grad && grad->fock_blocks;
-  Vec conn(v * v * v), disc(v * v * v), h(v * v * v);
+  const std::size_t vvv = v * vv, ntri = o * (o - 1) * (o - 2) / 6;
+  // t and z of every triple kept for the oo pass when they fit grad->keep_bytes less this function's own buffers (the
+  // slices, the derivative tensors and the rows of the oo pass); otherwise that pass recomputes them
+  bool keep = false;
+  if (blocks) {
+    double own = 8.0 * double(o * v * vv + o * o * vv + o * o * o * v + 2 * o * vvv + o * o * o);
+    for (const Tensor* x : {&grad->t1, &grad->t2, &grad->fov, &grad->gvovv, &grad->govoo, &grad->goovv}) own += 8.0 * double(x->d.size());
+    const double need = 16.0 * double(ntri) * double(vvv);
+    keep = need + own <= grad->keep_bytes;
+    if (!keep && grad->verbose)
+      std::printf("     (T) density: the triples need %.0f MB, more than memory_mb leaves: recomputed for the occupied block\n",
+                  need / 1048576.0);
+  }
+  if (grad) grad->kept = keep;
+  Vec Tk(keep ? ntri * vvv : 0), Zk(keep ? ntri * vvv : 0);
+  std::vector<std::size_t> id(keep ? o * o * o : 0);  // position of the triple i<j<k in Tk, Zk
+  std::size_t ntk = 0;
+  Vec conn(vvv), disc(vvv), h(vvv);
   Matrix Xm(v, vv), Ym(v, vv), Zm(blocks ? v : 0, blocks ? vv : 0);
   double e = 0;
   for (std::size_t i = 0; i < o; ++i)
@@ -346,6 +365,12 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
         }
         if (!grad) continue;
         grad->eo[i] -= q / 6, grad->eo[j] -= q / 6, grad->eo[k] -= q / 6;
+        if (keep) {
+          id[(i * o + j) * o + k] = ntk;
+          std::copy(Ym.a.begin(), Ym.a.end(), Tk.begin() + ntk * vvv);
+          std::copy(Zm.a.begin(), Zm.a.end(), Zk.begin() + ntk * vvv);
+          ++ntk;
+        }
         if (blocks) {  // dE/df_ad += 1/2 sum_bc t^abc z^dbc
           const Matrix G = la::gemm(Ym, false, Zm, true);
           for (std::size_t n = 0; n < v * v; ++n) grad->fvv.d[n] += 0.5 * G.a[n];
@@ -383,8 +408,8 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
         }
       }
   if (blocks) {  // dE/df_il = -1/6 sum_{j<k} sum_abc t_ijk z_ljk: rows i of t and z per pair j<k (rows j, k zero)
-    // shortcut: the C and V of every triple are computed a second time here (three times the energy's work), upgrade by keeping them from the first loop when memory allows
-    const std::size_t vvv = v * vv;
+    // shortcut: when t and z of all triples (o^3 v^3 / 3 doubles) do not fit keep_bytes, the C and V of every triple are
+    // computed again here, three times per triple, upgrade with blocks of kept triples when such jobs take long
     Matrix Tr(o, vvv), Zr(o, vvv);
     for (std::size_t j = 0; j < o; ++j)
       for (std::size_t k = j + 1; k < o; ++k) {
@@ -394,6 +419,12 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
         }
         for (std::size_t i = 0; i < o; ++i) {
           if (i == j || i == k) continue;
+          if (keep) {  // the kept triple of {i, j, k} in ascending order; (j, i, k) is odd, (j, k, i) even
+            const std::size_t at = id[i < j ? (i * o + j) * o + k : i < k ? (j * o + i) * o + k : (j * o + k) * o + i];
+            const double sg = j < i && i < k ? -1.0 : 1.0;
+            for (std::size_t n = 0; n < vvv; ++n) Tr(i, n) = sg * Tk[at * vvv + n], Zr(i, n) = sg * Zk[at * vvv + n];
+            continue;
+          }
           triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h);
           for (std::size_t a = 0; a < v; ++a)
             for (std::size_t bc = 0; bc < vv; ++bc) {
@@ -609,6 +640,18 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
   tg.ints = opt.relaxed_density;
   tg.fock_blocks = opt.triples_semicanonical;
+  tg.verbose = scf.options().verbosity >= 1;
+  {  // memory_mb less what this path holds while the triples run (triples_energy subtracts its own buffers)
+    // shortcut: the SCF's own holdings (stored integrals) are not counted, upgrade when SCF reports what it keeps
+    auto bytes = [](const Tensor& x) { return 8.0 * double(x.d.size()); };
+    double held = 8.0 * double(D1.size() + D2.size()) + bytes(t1) + bytes(t2);
+    for (const Tensor& x : T.v) held += bytes(x);
+    for (const Tensor& x : T.g) held += bytes(x);
+    for (const auto& x : mo.v) held += 8.0 * double(x.size());
+    if (opt.triples_semicanonical && !vmo[0].a.empty())  // the turned copies passed to triples_energy
+      held += bytes(t1) + bytes(t2) + bytes(T.v[c.vovv]) + bytes(T.v[c.ovoo]) + bytes(T.v[c.oovv]) + bytes(T.v[c.fov]);
+    tg.keep_bytes = scf.options().memory_mb * 1048576.0 - held;
+  }
   if (opt.triples) {
     Timer tm("cc_triples");
     Vec eo(no), ev(nv);
@@ -635,6 +678,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
       res.e_triples = triples_energy(t1, t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, g);
     }
     res.e_total += res.e_triples;
+    res.triples_kept = tg.kept;
   }
   if (!opt.density) return res;
 

@@ -2,7 +2,29 @@
 
 The first section is the newest measurement (memory limits, 2026-12-03). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
 
-## Newest: memory limits (2026-12-03, branch `claude/memory-limits-9fa714`, BITE f3438fc)
+## CCSD(T) density: triples kept for the occupied block (2026-12-04, issue #46 follow-up, BITE f3438fc)
+
+The occupied-occupied block of the invariant (T) density (`triples_density`) needs, per pair j<k, the t and z of all
+triples (i, j, k). Before: recomputed in a second pass, three times per triple. Now: t and z kept from the energy loop
+(2 v^3 doubles per occupied triple i<j<k in spin orbitals) when they fit `memory_mb` less what the path holds (8 nso^4 bytes at the time of this timing; since then counted from
+the live tensors), else the old
+pass. Same numbers: e_t and the density checksum identical in every pair below, the test "cc: triples density with
+the triples kept equals the recomputed one" 1.5e-21. `dusk_post ... cc <nfc> new T`, Windows, 8 threads
+(`OMP_NUM_THREADS` = `MKL_NUM_THREADS` = 8), BENCH_MEMORY_MB 16000, old (9c28911) and new binaries alternated, n = 5
+pairs each, ratios new/old per pair with a 95 % t-interval. The machine was fully loaded by other agents' tests the
+whole time (CPU 100 %), so the intervals are wide; files in `bench/results/2026-12-04_t_density_keep/`.
+
+| Case | s_cc_triples old -> new (median) | triples new/old | wall new/old | peak memory |
+|---|---|---|---|---|
+| water dimer cc-pVDZ, 2 frozen (o 16, v 76 spin orbitals; (T) is 70 % of the old run) | 150 -> 81 s | 0.57 [0.34, 0.79] | 0.68 [0.45, 0.91] | 1.6 -> 4.9 GB |
+| water cc-pVDZ (o 10, v 38) | 4.5 -> 2.0 s | 0.50 [0.42, 0.58] | 0.78 [0.69, 0.87] | 154 -> 208 MB |
+
+The expected ratio from the work count is about 4/7 (the energy loop with its gradient products costs about four
+C/V constructions per triple, the old pass three more). Amplitudes: no difference (1.00 [0.78, 1.22], 1.19 [0.77,
+1.61]). The kept triples cost memory: 2 o^3 v^3 / 6 doubles (3.9 GB = 3.66 GiB for the dimer); when they do not fit, nothing is
+faster than before.
+
+## Memory limits (2026-12-03, branch `claude/memory-limits-9fa714`, BITE f3438fc)
 
 AKL007 head node (2 x Xeon 8160; others' load about 5, so a head-node run, not a quiet node; Lukas: "just do the work on
 the main node" for the night), 23 threads pinned to one socket, one process per run, n = 5 rounds, A and B interleaved

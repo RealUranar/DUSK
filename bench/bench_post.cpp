@@ -1,6 +1,6 @@
 // dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|cc> <frozen_core> <variant> <flags>
 // One post-HF call on a tightly converged HF reference; one line of output. Run one call per process (peak memory).
-//   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density;  - = none
+//   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density, T = (T) + density with the (T) part;  - = none
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
 //            so = cc with the equations on full spin-orbital tensors (CCOptions::spin_adapted = false), not the
 //                 closed-shell (restricted) or spin-blocked (unrestricted) ones
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
       }
       std::printf(" e_hf=%.13f e_ss=%.14f e_os=%.14f dsum=%.12f", r.e_hf, r.e_same_spin, r.e_opposite_spin, dsum);
     } else {
-      CCOptions co{.frozen_core = nfc, .triples = has('t'), .density = has('d')};
+      CCOptions co{.frozen_core = nfc, .triples = has('t') || has('T'), .density = has('d') || has('T'), .triples_density = has('T')};
       co.spin_adapted = variant == "new";
       const auto t0 = std::chrono::steady_clock::now();
       CCResult r;
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
         for (double x : r.D[s].a) dsum += x * x;
       std::printf(" e_hf=%.13f e_ccsd=%.14f e_t=%.14f dsum=%.12f it=%d itl=%d", r.e_hf, r.e_ccsd_corr, r.e_triples, dsum, r.iterations,
                   r.iterations_lambda);
-      if (has('d')) {  // what the density is checked by: electron count Tr(D S) - N and the dipole moment (origin 0)
+      if (co.density) {  // what the density is checked by: electron count Tr(D S) - N and the dipole moment (origin 0)
         const std::size_t n = basis.nbf();
         double tr = -(hf.wfn.nalpha + hf.wfn.nbeta);
         for (int s = 0; s < 2; ++s)

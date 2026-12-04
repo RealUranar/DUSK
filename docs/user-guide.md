@@ -315,8 +315,8 @@ differences; the perturbed (T) is evaluated in the semicanonical basis of f + V)
 full spin-orbital tensors, as `frozen_orbital_perturbation` does); frozen-core orbitals keep occupation 1.
 `triples_density` without `triples` and `density` throws `std::invalid_argument`. Cost: the (T) step does a few more matrix
 products per occupied triple than the (T) energy alone and, for the occupied-occupied block, a second pass over the
-triples (about three times the (T) energy's work), and the Lambda equations are those of the CCSD density with a
-constant extra term; no additional large arrays (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
+triples (see "Memory of the CCSD(T) density" below), and the Lambda equations are those of the CCSD density with a
+constant extra term (water in def2-SVPD, 41 basis functions: 27 s on 2 threads, 2.2 GB,
 almost all of it CCSD and Lambda).
 
 Which coupled-cluster density is which:
@@ -327,6 +327,16 @@ Which coupled-cluster density is which:
 | `c.D`, unrelaxed CCSD(T) | `triples_density` | the same, for the CCSD(T) energy |
 | `c.D_relaxed`, relaxed CCSD | `relaxed_density` | in the Hamiltonian during the SCF (a real field): dE_CCSD/dx |
 | `c.D_relaxed`, relaxed CCSD(T) | `relaxed_density` and `triples_density` | the same, for the CCSD(T) energy |
+
+#### Memory of the CCSD(T) density (2026-12-04)
+
+The occupied-occupied (T) block needs every triple again after the energy loop. While 2 o^3 v^3 / 6 doubles (o, v the
+active occupied and virtual spin orbitals) fit `Options::memory_mb` less what the spin-orbital path holds at that point
+(integral blocks, amplitudes, the tape, the (T) slices and derivatives; not the SCF's own stored integrals), they are
+kept from that loop; otherwise each triple is computed three more times (one line at verbosity >= 1;
+`CCResult::triples_kept` says which ran). Both give the same density to rounding. Water dimer cc-pVDZ, 2 frozen: 3.9 GB
+kept (peak 1.6 -> 4.9 GB), the (T) step
+0.57 [0.34, 0.79] of its old time (n = 5, `docs/performance.md`). Lower `memory_mb` to trade the memory for time.
 
 ```cpp
 dusk::CCResult r = dusk::cc(scf, hf, {.frozen_core = 1, .triples_density = true, .relaxed_density = true});
@@ -523,6 +533,19 @@ determinants, "slow-ci"): energies within 6.2e-11 Eh, `<S^2>` 1e-14, MO-basis RD
 pair densities at points 2.8e-10 (relative), all against tolerances of 1e-9 Eh and 1e-8. Not yet: CASSCF, spin
 adaptation or spin penalty, point-group symmetry, the CI energy with a one-electron perturbation and its density
 derivative (CI-XCW, item 5 of issue #42).
+#### Which MP4 density (issue #46 follow-up, 2026-12-04)
+
+The MPn energies are orbital-invariant (the canonical formulae in the semicanonical basis of the Fock matrix, like the
+(T) of `CCOptions::triples_semicanonical`), and the occupied-occupied and virtual-virtual blocks of `r.D` are their
+derivative at fixed orbitals, the fourth-order triples included: their t3 t3 term has full occupied-occupied and
+virtual-virtual blocks, not only the diagonal of the canonical denominator. This was already so before issue #46;
+nothing changed. Test "mpn: oo and vv density blocks are the derivative of the orbital-invariant MPn energy" (water RHF
+def2-SVP, all electrons and frozen core, a V that couples occupied with occupied and virtual with virtual orbitals;
+finite differences of the MPn energy of the orbitals rotated to diagonalise f + x V): MP3, MP4(SDQ) and MP4 within
+6e-13 a.u., the triples part of the derivative 2.7e-4. Keeping only the diagonal of the t3 t3 term (tried once, not
+in the code) misses that finite difference by 4.7e-5 and ORCA's AutoCI natural occupations by 4.6e-5 (dipole by
+1.7e-4 a.u.), so ORCA reports the invariant derivative as well; pyscf has no MP3 or MP4. There is no option for the
+diagonal-only variant.
 
 ### Atomic charges without an SCF (EEQ)
 

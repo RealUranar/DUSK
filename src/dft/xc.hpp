@@ -47,7 +47,14 @@ class XC {
 
   /// D: one ALPHA density (restricted, closed shell) or alpha and beta densities. Returns E_xc and sets
   /// Vxc[s] = dE_xc / dD_s (restricted: derivative with respect to the total density = the alpha Fock term).
-  double evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc);
+  /// incremental: Vxc as the Vxc of the last evaluate plus its change, where per grid block the part of a basis function
+  /// whose rigorous bound is negligible is left out (a block where every function is negligible is skipped). E_xc,
+  /// the density and the potential at the points are computed in full either way, so E_xc does not change; Vxc is off
+  /// by at most incremental_bound() in every element. Falls back to a full pass after a pass with other spins, or once
+  /// that bound has grown past 1e-9.
+  double evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool incremental = false);
+  /// Bound on max |Vxc - exact Vxc| over the elements after the last evaluate (0 after a full pass).
+  double incremental_bound() const;
   /// dVxc[s] = first-order change of Vxc[s] (as evaluate returns it) at D for the symmetric change dD, same spin
   /// convention. LDA and GGA: libxc's second derivatives (fxc). Meta-GGA: central difference of evaluate along dD.
   /// The VV10 part is a central difference of its potential along dD for every family.

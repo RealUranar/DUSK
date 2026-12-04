@@ -210,6 +210,49 @@ TEST_CASE("dft: AO cache and thread count do not change E_xc, Vxc or the respons
     }
 }
 
+TEST_CASE("dft: incremental Vxc has the same E_xc and stays within its bound") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::size_t n = basis.nbf();
+  std::mt19937 gen(11);
+  std::uniform_real_distribution<double> u(-1, 1);
+  auto random_sym = [&](double scale) {
+    Matrix M(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j <= i; ++j) M(i, j) = M(j, i) = scale * u(gen);
+    return M;
+  };
+  for (const char* method : {"lda", "pbe", "r2scan", "scan-l"})
+    for (int ns : {1, 2}) {
+      std::vector<Matrix> D(ns, r.wfn.D[0]);
+      if (ns == 2) la::axpy(D[1], -0.1, r.wfn.D[0]);
+      dft::XC inc(mol, basis, method, 3, 4, 1000), full(mol, basis, method, 3, 4, 1000);
+      std::vector<Matrix> Vi, Vf;
+      inc.evaluate(D, Vi);
+      // two SCF-like steps; the second one's change is small enough that parts are left out
+      for (double scale : {1e-4, 1e-7}) {
+        for (int s = 0; s < ns; ++s) la::axpy(D[s], 1.0, random_sym(scale));
+        const double Ei = inc.evaluate(D, Vi, true), Ef = full.evaluate(D, Vf);
+        double dmax = 0;
+        for (int s = 0; s < ns; ++s)
+          for (std::size_t i = 0; i < Vf[s].a.size(); ++i) dmax = std::max(dmax, std::abs(Vi[s].a[i] - Vf[s].a[i]));
+        MESSAGE(std::string(method), " nspin ", ns, " step ", scale, ": E_inc - E_full = ", Ei - Ef, ", max |Vinc - Vfull| ",
+                dmax, ", bound ", inc.incremental_bound());
+        CHECK(Ei == Ef);  // the density and E_xc are computed in full either way
+        CHECK(dmax <= inc.incremental_bound() + 1e-13);  // + rounding of the sum of the changes
+        CHECK(inc.incremental_bound() < 2e-9);
+        if (scale < 1e-6) CHECK(inc.incremental_bound() > 0);  // something was left out
+      }
+      // a full pass is the full result again
+      inc.evaluate(D, Vi);
+      CHECK(inc.incremental_bound() == 0);
+      for (int s = 0; s < ns; ++s) CHECK(Vi[s].a == Vf[s].a);
+    }
+}
+
 TEST_CASE("dft: Vxc is the derivative of E_xc") {
   const Molecule mol = water();
   const auto basis = load_basis(mol, "def2-svp");

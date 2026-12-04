@@ -59,6 +59,7 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   const std::size_t n = H_.rows;
   const double w = uhf_ ? 1.0 : 2.0;  // restricted: the stored spin density stands for both spins
   const bool occ = Cocc && jk_->prefers_orbitals() && (!jk_sr_ || jk_sr_->prefers_orbitals());
+  const bool xc_incremental = !full;  // the SCF's schedule of full rebuilds, whatever the J/K builder prefers
   full = full || occ;
   std::vector<Matrix> dd = D, J, K, KS;
   if (!full)
@@ -84,7 +85,7 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   double exc = 0;
   if (xc_) {
     Timer tm("xc");
-    exc = xc_->evaluate(D, Vxc_);
+    exc = xc_->evaluate(D, Vxc_, xc_incremental);
   }
   Matrix Jt = Jacc_[0];
   if (uhf_) la::axpy(Jt, 1.0, Jacc_[1]); else la::axpy(Jt, 1.0, Jacc_[0]);

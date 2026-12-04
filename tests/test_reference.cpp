@@ -188,3 +188,20 @@ void compare_pyscf_orca(bool slow) {
 
 TEST_CASE("reference: pyscf and ORCA (pyscf_orca.json): HF and DFT, exact and RI, ECP, field, point charges") { compare_pyscf_orca(false); }
 TEST_CASE("slow-reference: pyscf and ORCA (pyscf_orca.json), alanine and the cases that take more than ~2 s") { compare_pyscf_orca(true); }
+
+// SCAN on water/def2-SVP needs more radial points than grid level 5 has (150): level 5 is 2.3e-5 Eh above the converged
+// value, 400 radial points are within 1e-8 of 1000 (docs/crosscheck.md, "SCAN on converged grids", 2026-12-04). Reference:
+// pyscf 2.15.1 on (600, 5810), no pruning, no density or weight cutoff (tools/heavy_grid_refs.py, case water:scan:600:5810).
+// Tolerance 5e-7 Eh, set before that pyscf value was computed.
+TEST_CASE("slow-reference: SCAN water/def2-SVP with 400 radial points against pyscf's converged grid") {
+  const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / "water.xyz", 0, 1);
+  Options o = testing_dusk::tight();
+  o.method = "scan";
+  o.grid_level = 5;
+  o.grid_radial_points = 400;
+  const Result r = SCF(mol, load_basis(mol, "def2-svp"), o).run();
+  constexpr double pyscf = -76.32734989414158;
+  MESSAGE("SCAN water, 400 radial points: DUSK - pyscf (600, 5810) = ", r.energy - pyscf);
+  CHECK(r.converged);
+  CHECK(std::abs(r.energy - pyscf) < 5e-7);
+}

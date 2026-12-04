@@ -42,7 +42,9 @@ against ORCA with a grid.
    5e-6 Eh, so the test reports the SCAN case and does not assert it. Settled by a denser radial grid
    (`Options::grid_radial_points`, section "Grid convergence" below): DUSK's level 5 is the unconverged value, 200 to
    300 radial points reach pyscf's -76.3273498 to 1e-7 Eh. r2SCAN does not have the problem
-   (3e-8 Eh from pyscf, 1.5e-7 Eh from ORCA).
+   (3e-8 Eh from pyscf, 1.5e-7 Eh from ORCA). 2026-12-04 (section "SCAN on converged grids" below): pyscf's
+   (400, 1454) was itself 1.4e-7 Eh short; on (1000, 1454) and (600, 5810) pyscf and DUSK with 400 radial points
+   agree to 1e-8 and 5e-8 Eh; the libxc versions (6.2.2 / 7.1.2) agree. Now asserted with 400 radial points.
 2. **ORCA's PBE is not libxc's PBE**: ORCA uses mu = 0.21952 and beta = 0.066725 (its output prints them), libxc
    0.2195149727645171 and 0.06672455060314922. On water that is 1.4e-5 Eh, on alanine 6.5e-5 Eh. With libxc's
    constants set in ORCA (`%method XMuePBE ... CBetaPBE ... end`) ORCA agrees with pyscf to 2e-8 Eh and with DUSK to
@@ -175,6 +177,129 @@ Eh) and not DUSK level 5 (-76.3273727): level 5's 150 radial points are 2.3e-5 E
 4 and 5 agree to 7e-7" only showed that the angular part is converged. r2SCAN does not care (4e-9 between 150 and 400).
 The defaults stay as they are; `Options::grid_radial_points` (0 = from the level) requests more radial points, e.g.
 200 to 300 for SCAN. The reference test's SCAN case stays reported, not asserted.
+
+## Grid for heavy elements, rows 5 and 6 (2026-12-04, HANDOVER open work 12)
+
+Windows, DUSK on BITE f3438fc, PBE, tight convergence, restricted closed shells. All-electron cases beyond Kr use
+pyscf's dyall-v2z (uncontracted, used non-relativistically: grid tests only) for the heavy atom and def2-SVP for H, C,
+O, Cl; ECP cases def2-SVP with its ECP. Basis file, geometries and pyscf references: `tools/heavy_grid_refs.py`
+(pyscf runs in `/home/lukas/agent-work/dusk/2026-12-04_heavy-grid/` on the head node). The variations (radial count,
+angular order, pruning, weight cutoff) were temporary switches, not in the code. Energies in Eh.
+
+**Correctness first.** DUSK on grid level 5 with 400 radial points against pyscf 2.15.1 on (400, 1454), no pruning,
+`small_rho_cutoff` 0, weight cutoff 1e-300: water 2.7e-9, CO 3.6e-9; all-electron Hg 0, Pd 0, AgH 1.5e-10, HI 7e-11,
+HgH2 1e-10, CH3I 2.7e-10 (Hg: -18412.7182176697), Fe(CO)5 1.8e-8 (pyscf's grid electron count is 3.5e-8 above 96
+there); ECP AgH 0, HI -1.5e-9, HgH2 0, CH3I 1.7e-9. Heavy all-electron DFT
+is right to 3e-10 Eh (Fe(CO)5 2e-8) once both grids are converged. Note for pyscf users: pyscf's `grids.cutoff` defaults to a flat
+1e-15 as DUSK's did (W1 below: 1e-6 to 1e-5 Eh for heavy all-electron atoms in DUSK; not measured in pyscf).
+
+**R1, radial error of a spherical atom, E(n radial points) - E(converged)** (the angular rule integrates a closed-shell
+atom exactly, so this is the radial error alone; converged = 600 points, level 5, no weight cutoff where it mattered):
+
+| atom (Z) | 50 | 70 | 90 | 110 | 130 | 150 |
+|---|---|---|---|---|---|---|
+| Ne (10) | +4.8e-8 | -5e-10 | 0 | 0 | 0 | 0 |
+| Mg (12) | +4.7e-8 | +1.5e-8 | -2e-10 | 0 | | |
+| Ar (18) | -4.1e-6 | -3.5e-9 | +5e-10 | 0 | 0 | 0 |
+| Ca (20) | -2.9e-5 | -2e-10 | -1.5e-9 | 0 | | |
+| Zn (30) | +2.1e-5 | -6.9e-7 | +3.1e-8 | +3e-10 | 0 | 0 |
+| Kr (36) | +1.5e-5 | +2.1e-6 | -5.7e-8 | -2e-9 | 0 | 0 |
+| Sr (38) | +6.6e-4 | -1.1e-5 | +2.4e-7 | -4e-10 | 0 | 0 |
+| Pd (46) | | -1.0e-5 | -4.1e-7 | +2.7e-9 | -1.1e-8 | -3.2e-9 |
+| Cd (48) | -2.4e-4 | -9.0e-6 | -2.8e-7 | +6.8e-8 | -3e-10 | 0 |
+| Xe (54) | -2.9e-4 | +1.6e-5 | +2.7e-7 | +1.5e-7 | -4.9e-8 | -2.0e-8 |
+| Ba (56) | +5.7e-4 | +2.6e-5 | -9.5e-6 | -8.7e-7 | +1e-9 | -6e-9 |
+| Yb (70) | -2.8e-4 | -8.3e-5 | +6.3e-6 | +2.6e-7 | -1.0e-7 | 0 |
+| Hg (80) | +1.1e-3 | -1.6e-5 | +3.7e-6 | +3.3e-7 | -2.0e-7 | -1.6e-9 |
+| Rn (86) | -2.5e-4 | +8.0e-5 | +7.9e-7 | +4.7e-7 | -2.8e-7 | -8.5e-9 |
+
+All rows from Na on had 50 / 70 / 90 / 130 / 200 radial points on levels 1 to 5. For comparison, the whole-grid error
+per atom of the light molecules (E_n - E_ref divided by the atom count, worst of water and CO) is 4.4e-5 / 2.6e-6 /
+3.4e-7 / 1.3e-7 on levels 1 to 4. K-Kr stays inside that (2.9e-5 / 2.1e-6 / 5.7e-8 / 0); Rb-Xe did not (6.6e-4 at
+level 1, 1.6e-5 at level 2, 4.1e-7 at level 3) and Cs-Rn was far off (1.1e-3, 8.3e-5, 9.5e-6, 2.8e-7 on levels 1 to
+4). **Changed:** `make_grid` has six rows; Rb-Xe get 70 / 90 / 110 / 130 / 200 radial points, Cs-Rn 90 / 110 / 130 /
+150 / 200 (H-Kr unchanged). Worst atom of the table per level after the change: Rb-Xe 1.6e-5 / 4.1e-7 / 1.5e-7 /
+4.9e-8, Cs-Rn 9.5e-6 / 8.7e-7 / 2.8e-7 / 8.5e-9, each below the light per-atom value of its level. Level 5 (200
+points) was already within 3e-9 for every atom of the table. The extra cost is in the radial count of these atoms only
+(1.15 to 1.8 times their radial points on levels 1 to 4; Rb-Xe level 4 unchanged). Mura-Knowles errors change sign from count to count, so the table
+was chosen from the measured counts only; one or two elements per block were measured, not every element.
+
+Molecules, all-electron (E_n - E_ref, ref = level 5 with 400 radial points or level 5 without weight cutoff), old ->
+new table:
+
+| case | level 1 | level 2 | level 3 | level 4 |
+|---|---|---|---|---|
+| HgH2 | +1.05e-3 -> -7.3e-5 | -1.7e-5 -> -4.4e-6 | +3.1e-6 -> -8.4e-7 | -1.9e-7 -> +1.1e-8 |
+| AgH | | | -7.0e-7 -> -2.6e-7 | -1.4e-9 (same) |
+| HI | | | +4e-11 -> -9.7e-8 | -3.9e-8 (same) |
+| CH3I | | | +1.43e-6 -> +1.30e-6 | +2.9e-7 (same) |
+| HgH2, ECP | | | -6.2e-7 -> -6.7e-7 | +1.7e-8 -> +1.5e-8 |
+
+**A1, angular error: not specific to heavy atoms, not changed.** Molecules whose level 3 and 4 errors are angular
+(the same with 200 radial points and the same unpruned):
+
+| case | level 3 | level 4 | heavy atom one Lebedev step up (L3 / L4) | all atoms one step up (L3 / L4) |
+|---|---|---|---|---|
+| Fe(CO)5 | -1.4e-6 | -5.6e-6 | -5.4e-7 / -1.6e-6 | -5.6e-6 / +3e-9 |
+| [PdCl4]2- | -3.1e-5 | -7.5e-6 | -5.7e-5 / -1.2e-6 | |
+| [PdCl4]2-, ECP | -3.2e-5 | -7.3e-6 | -5.8e-5 / -1.7e-6 | -8.2e-6 / +3.3e-7 |
+| [PtCl4]2- | -2.8e-5 | -8.1e-6 | -5.1e-5 / -3.7e-6 | |
+| CCl4 (no heavy atom) | +3.9e-5 | +1.2e-5 | | +1.1e-5 / - |
+| Cl2 | +1.1e-6 | -1.6e-6 | | |
+
+CCl4, made of C and Cl only, has the same 1e-5 Eh per molecule on levels 3 and 4 as the Pd and Pt complexes, ECP or
+all-electron alike: the angular error of levels 3 and 4 is that of compact molecules with Na-Ar and heavier atoms
+(the 194 / 434-point maximum rules), not of the heavy core. One more Lebedev step for the heavy atom alone helps on
+level 4 (four of four cases) and makes level 3 worse in three of four (it removes a cancellation with the Cl and C
+errors). So no row-dependent angular order was added. Open: a per-row angular order from Na on (levels 3 and 4), which
+would also move the Na-Ar results; the Lebedev ladder has nothing between 434 and 1454 points.
+
+**W1, weight cutoff, level 5** (E with the cutoff - E without any): flat 1e-15 costs Hg +9.0e-6, HgH2 +9.0e-6, AgH
++1.0e-6, Pd +9.5e-7 (the 4e-6 Eh estimated for Hg in HANDOVER item 12 is 9e-6 measured); the Z^3 cutoff of #16 leaves
+at most 1e-10 for all of them. For Na-Ar the flat cutoff still cost: Ar +1.8e-8 (+8.8e-8 with 600 radial points),
+CCl4 +5.7e-8, [PdCl4]2- (ECP) +5.8e-8 (+2.4e-7 with 400 radial points), [PtCl4]2- +5.8e-8; Ne at 600 points +7.8e-9.
+**Changed:** the Z^3 division now starts after Ne (Z > 10, was Z > 18); [PtCl4]2- with it is 2e-10 from no cutoff.
+H-Ne keep the flat 1e-15. The electron count was not re-measured (#16: the flat cutoff moved it by 1e-8 only; the
+energy is the sharper measure); pyscf's grid electron count for Hg with no cutoff is 80 + 4e-14.
+
+**Effect on the existing tests.** Every DFT SCF of the test suite (all suites but cc and mpn, fast and slow, 520 SCF
+runs) logged with the old and the new grid (temporary log, not in the code): the 462 runs of molecules made of H-Ne only
+are bit-identical; of the 58 others 30 moved. HI with ECP: +4.7e-7 Eh on level 3 (seven runs, e.g. -298.2789989845 ->
+-298.2789985137) and +2.2e-7 on level 2 (five runs); I2 with ECP level 3 -595.3876388398 -> -595.3876383863 (+4.5e-7);
+Ar and Ar2 (VV10, wB97X-V, B97M-V) on level 5 -1.6e-8 to -5.5e-8 (e.g. B97M-V Ar2 -1054.7959011263 -> -1054.7959011810),
+on level 4 below 1.3e-9; H2S PBE level 5 -1.1e-8 (-399.0832484863 -> -399.0832484975). Unchanged: every level 4 and 5
+iodine and Yb case, H2S on levels 2 and 3 (to 1e-10). All 287 test cases pass with both grids (17433 assertions), the
+fast set on the final build 269 of 269, so every moved energy stays within its unchanged tolerance.
+
+## SCAN on converged grids (2026-12-04, HANDOVER open work 10)
+
+Water/def2-SVP (`tests/ref/geom/water.xyz`), SCAN = `mgga_x_scan,mgga_c_scan`, tight convergence, Eh:
+
+| program, grid | E |
+|---|---|
+| DUSK level 4 / 5 (150 radial points) | -76.3273734041 / -76.3273727418 |
+| DUSK level 5, 400 / 1000 radial points | -76.3273499475 / -76.3273499505 |
+| pyscf level 9 (pruned) | -76.3273501371 |
+| pyscf (400, 1454) / (600, 1454) / (1000, 1454) | -76.3273498095 / -76.3273499539 / -76.3273499574 |
+| pyscf (600, 5810) | -76.3273498941 |
+| ORCA 6.1.1, AngularGrid 7, IntAcc 8 (2026-11-29) | -76.3273610 |
+
+The converged value is -76.32734990 +- 1e-7 (radial converged to 4e-9 from 600 points in pyscf and from 400 in DUSK;
+1454 -> 5810 angular moves pyscf by 6e-8). DUSK with 400 radial points is 1e-8 from pyscf (1000, 1454) and 5e-8 from
+pyscf (600, 5810). So no program is wrong: DUSK's level 5 has too few radial points for SCAN (2.3e-5 Eh), pyscf's
+(400, 1454) was 1.4e-7 short (the "pyscf finest grid" of 2026-11-29), ORCA's fine grid 1.1e-5. The cause is SCAN
+itself: its switching function of alpha = (tau - tau_W) / tau_unif is not smooth at alpha = 1, so the integrand has
+radial structure that 150 points do not resolve; r2SCAN regularises it and converges by 150 points (4e-9).
+
+Checked and ruled out: the libxc version. DUSK builds libxc 6.2.2, pyscf 2.15.1 has 7.1.2; SCAN (x + c) evaluated by
+both on 400 points (rho 1e-14 to 1e3, s 0.05 to 3, alpha 0.1 to 2.1) differs by at most 1.3e-9 relative in e_xc, all
+of it at rho < 1e-10, |delta(rho e_xc)| <= 1.8e-12. DUSK's libxc 6.2.2 uses dens_threshold 1e-15 for both SCAN parts (tau and sigma
+thresholds 1e-20); the point comparison covers 7.1.2's thresholds down to rho = 1e-14, and pyscf's `small_rho_cutoff`
+was 0 in every run.
+
+The test "slow-reference: SCAN water/def2-SVP with 400 radial points against pyscf's converged grid" asserts DUSK
+against pyscf (600, 5810) to 5e-7 Eh (set before that pyscf value was computed); the level 5 case of
+`pyscf_orca.json` stays reported only. Defaults unchanged: use `grid_radial_points` 300 to 400 for SCAN.
 
 ## Convergence robustness, issue 18 (2026-12-01, Linux, 2 threads)
 

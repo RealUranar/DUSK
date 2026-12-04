@@ -83,13 +83,26 @@ Frequently used fields:
 | `stability_check` | false | lowest orbital-Hessian eigenvalue after convergence; follows saddle points downhill |
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
-| `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 200 to 300 where level 5 has 150 |
+| `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 300 to 400 where level 5 has 150 |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
 | `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1, again if the run does not converge: raise it to 1e-5. Nothing else changes |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 
-For SCAN, set `grid_radial_points` to 200 to 300: level 5's 150 radial points leave 2.3e-5 Eh on water (r2SCAN and the GGAs do not need it).
+For SCAN, set `grid_radial_points` to 300 to 400: level 5's 150 radial points leave 2.3e-5 Eh on water, 400 points are within
+1e-8 Eh of pyscf's converged grid (r2SCAN and the GGAs do not need it).
+
+#### Grid levels and heavy elements (2026-12-04)
+
+The radial count of a grid level depends on the row of the atom: H-He, Li-Ne, Na-Ar, K-Kr, Rb-Xe, Cs-Rn
+(`src/dft/grid.cpp`, `make_grid`). Rb-Xe and Cs-Rn have more radial points on levels 1 to 4 than the rows above them
+(Rb-Xe 70 / 90 / 110 / 130, Cs-Rn 90 / 110 / 130 / 150; level 5 has 200 from Na on), so that their radial error per atom
+is no larger than a light atom's on the same level; before, Hg was 1e-3 Eh off on level 1 and 4e-6 on level 3. With an
+ECP the same counts apply (by Z). Points whose weight is below 1e-15 / Z^3 are dropped from Na on (H-Ne: 1e-15). Grids
+of H-Kr are unchanged by the radial part; the cutoff change moves Na-Ar results by up to 6e-8 Eh on level 5 and 1e-9 on level 4.
+Not changed: the angular orders. Compact molecules with Na-Ar or heavier atoms (CCl4, [PdCl4]2-) keep 1e-5 Eh of
+angular error on levels 3 and 4; use level 5 for reference values. Measurements: [crosscheck.md](crosscheck.md),
+"Grid for heavy elements, rows 5 and 6".
 
 The full list with every value's effect: `include/dusk/options.hpp` and [conventions.md](conventions.md).
 

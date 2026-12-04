@@ -3,6 +3,13 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- `Result::ignored_options`: the stabiliser and DIIS options set away from their defaults that a run did not use because
+  the second-order solver (or SOSCF) took every step; the warning of 70e14a8 is printed from the same list. A run that
+  took no step at all (stopped on its first iteration) no longer claims it used only the second-order solver. Energies
+  unchanged. Test "solver: options the second-order solver ignored are reported in Result::ignored_options".
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the

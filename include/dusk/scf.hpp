@@ -101,6 +101,10 @@ struct Result {
   double s_squared = 0.0;
   int stability_follows = 0;     ///< saddle points followed downhill (Options::stability_check)
   int rescues = 0;               ///< rescues of a lost run (Options::rescues)
+  /// Options set away from their defaults that this run did not use because the second-order solver (or SOSCF) took
+  /// every step: level_shift, damping, diis_size, adiis, adiis_threshold, level_shift_off, damping_off, damping_eases,
+  /// rescues. Also printed as a warning at verbosity >= 1. Empty when a DIIS iteration ran or no step was taken.
+  std::vector<std::string> ignored_options;
   /// |H v - FD| / |FD| of the Hessian check (Options::check_hessian); NaN when no second-order step was taken
   double hessian_check = std::numeric_limits<double>::quiet_NaN();
   /// Run stamp: which run() made this Result. Different for every run() of every SCF object in the process (a counter,

@@ -67,8 +67,8 @@ struct Options {
   double level_shift = 0.0;        ///< hartree, added to the virtual orbitals
   /// Under SecondOrder::On (and a warm start under Auto) the second-order solver takes the steps: level_shift, damping,
   /// level_shift_off, damping_off, damping_eases, rescues, diis_size, adiis and adiis_threshold act only in iterations that
-  /// run DIIS (Auto: the first phase; On: only after a fall-back). If none did, a non-default value of them is
-  /// reported once at the end of the run (verbosity >= 1); the numbers are not changed.
+  /// run DIIS (Auto: the first phase; On: only after a fall-back). If none did, the ones set away from their defaults
+  /// are listed in Result::ignored_options and printed at the end of the run (verbosity >= 1); the numbers are not changed.
   SecondOrder second_order = SecondOrder::Auto;
   /// With SecondOrder::Auto, a run that starts from orbitals (a previous run of the same SCF object, SCF::set_guess)
   /// goes straight to the second-order solver, as NoSpherA2 does (back to DIIS if it does not halve the commutator

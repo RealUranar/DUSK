@@ -91,6 +91,14 @@ Frequently used fields:
 
 For SCAN, set `grid_radial_points` to 200 to 300: level 5's 150 radial points leave 2.3e-5 Eh on water (r2SCAN and the GGAs do not need it).
 
+### Options the second-order solver ignores
+
+`level_shift`, `damping`, `diis_size`, `adiis`, `adiis_threshold`, `level_shift_off`, `damping_off`, `damping_eases` and
+`rescues` act only in DIIS iterations. When the second-order solver (or SOSCF) took every step of a run
+(`second_order = On` without a fall-back, or a warm start under `Auto` that stayed there), those of them set away from
+their defaults are listed in `Result::ignored_options` and printed as a warning at `verbosity` >= 1. The energy is not
+affected; a run that took no step at all (converged or stopped on its first iteration) reports nothing.
+
 The full list with every value's effect: `include/dusk/options.hpp` and [conventions.md](conventions.md).
 
 ## 4. Density functionals

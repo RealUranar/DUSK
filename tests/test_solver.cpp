@@ -1054,3 +1054,26 @@ TEST_CASE("slow-solver: hessian_df alanine def2-SVP second-order solver, wall ti
             " (single run, no interval, indicative only)");
   }
 }
+
+TEST_CASE("solver: options the second-order solver ignored are reported in Result::ignored_options") {
+  Options o = tight();
+  o.level_shift = 0.2, o.damping = 0.3;
+  o.second_order = SecondOrder::On;
+  const Result on = run(water(), "sto-3g", o);
+  REQUIRE(on.converged);
+  CHECK(on.ignored_options == std::vector<std::string>{"level_shift", "damping"});
+  o.second_order = SecondOrder::Off;
+  SCF scf(water(), load_basis(water(), "sto-3g"), o);
+  const Result off = scf.run();
+  REQUIRE(off.converged);
+  CHECK(off.ignored_options.empty());  // DIIS used them
+  // a run that ends on its first iteration took no step of either solver: nothing was ignored by second order
+  o.max_iterations = 1;
+  const Result one = run(water(), "sto-3g", o);
+  CHECK(one.iterations == 1);
+  CHECK(one.ignored_options.empty());
+  o.max_iterations = Options{}.max_iterations;
+  o.second_order = SecondOrder::On;
+  o.level_shift = o.damping = 0;
+  CHECK(run(water(), "sto-3g", o).ignored_options.empty());  // defaults are not reported
+}

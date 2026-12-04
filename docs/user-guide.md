@@ -909,7 +909,7 @@ fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 chec
 
 Mulliken charges and dipoles of water (RHF), OH (UHF) and HI (def2-SVP with its ECP) agree with pyscf 2.15.1
 (`mulliken_pop`, `dip_moment`) to 2e-8; that run is not part of the script (pyscf is on the cluster).
-## 13. Linear-response products (TDHF, TDDFT, CPKS; issue #40)
+## 14. Linear-response products (TDHF, TDDFT, CPKS; issue #40)
 
 `dusk::response_products` returns the first-order change of the Fock (Kohn-Sham) matrix for trial density changes,
 the building block of TDA / RPA excitation energies, coupled-perturbed equations and stability analyses. It works on

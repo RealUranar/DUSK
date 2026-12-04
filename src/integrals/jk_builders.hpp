@@ -32,6 +32,7 @@ class StoredJK final : public JKBuilder {
 
   void save(const std::filesystem::path& file) const;
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   std::size_t bytes() const;
 
  private:
@@ -56,6 +57,7 @@ class SpilledJK final : public JKBuilder {
   SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::size_t bytes, std::unique_ptr<JKBuilder> direct);
   ~SpilledJK() override;
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   /// The integrals are read from disk (not dropped); for tests.
   bool on_disk() const { return stored_ != nullptr; }
   /// The file the integrals are in, empty when dropped; for tests.
@@ -88,6 +90,8 @@ class SpilledJK final : public JKBuilder {
 /// MKL), then K += +-Z Z^T (sequential dsyrk per column slice into per-thread K); cost 2 rank naux (B rows, both
 /// triangles) + rank naux nbf^2 flops; temporaries: Z of at most min(memory_mb / 4, 256 MB) in core, nthreads x nbf^2
 /// doubles per density. K is exactly symmetric, J and K are linear in D.
+/// build_nonsymmetric: the antisymmetric part of K from the whole fitted tensor (2 nbf^2 naux doubles, refused above
+/// the budget); exact when the symmetric part was (exact_instead).
 /// omega != 0 selects the range-separated operator (one fitter per omega), the same for metric and integrals.
 class RIBuilder final : public JKBuilder {
  public:
@@ -95,6 +99,7 @@ class RIBuilder final : public JKBuilder {
   RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega,
             std::unique_ptr<JKBuilder> exact = nullptr, bool single = false);
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   void build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
                  std::vector<Matrix>* K) override;
   bool prefers_orbitals() const override { return true; }
@@ -146,6 +151,7 @@ class RIBuilder final : public JKBuilder {
 
   const bite::Basis& basis_;
   int threads_;
+  std::size_t nd_;  ///< densities per K pass, as thread_bytes_ is sized: 1 restricted, 2 otherwise
   std::size_t thread_bytes_;
   double budget_;  ///< bytes for B (in core) or for the batches and Z (direct): 3/4 of memory_mb less thread_bytes_
   std::size_t temp_bytes_, kept_ = 0;

@@ -1036,6 +1036,20 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   Timer tm("gradient");
   return scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);
 }
+FockModel& response_model(SCF& scf, const Result& r) {
+  SCF::Impl& I = *scf.impl_;
+  const auto refuse = [](const std::string& what) { throw std::invalid_argument("response_products: " + what); };
+  if (!I.fock || I.fock_key != I.model_key() || I.opt.integral_threshold != I.h_threshold)
+    throw std::logic_error("response_products: call run() first, and do not change the method, integral or grid options after it");
+  if (r.run_stamp == 0 || r.run_stamp != I.run_stamp)
+    refuse("the Result is not the one this SCF object's last run() returned (its integrals and grid would not match)");
+  const Wavefunction& wf = r.wfn;
+  const std::size_t n = I.basis.nbf();
+  if (wf.nbf != n || wf.unrestricted != (I.opt.reference != Reference::Restricted)) refuse("the Result does not belong to this SCF object");
+  if (wf.restricted_open) refuse("Reference::RestrictedOpen is not covered; use Reference::Unrestricted");
+  return *I.fock;
+}
+
 const TimerTable& scf_last_timers() { return last_timers(); }
 const Molecule& SCF::molecule() const { return impl_->mol; }
 const bite::Basis& SCF::basis() const { return impl_->basis; }

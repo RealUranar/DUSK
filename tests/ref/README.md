@@ -93,3 +93,10 @@ of the same l_val and l_inc, l_val from the valence outside the ECP as the paper
 "jk: AutoAux against pyscf, shell by shell ...": same shells per l, exponents to 1e-10 relative (fixed before the run; DUSK
 matches to 0). ORCA 6.1.1 (`--orca`, AuxC basis printed by `PrintBasis`, def2 ECPs from the keyword) has the same shells per l as
 pyscf for 17 cases (def2-SVP: H O Cl K Ca Fe Br Rb Sr Ag I Cs Ba Au; cc-pVDZ: O Ca Cu), exponents to 1.8e-9 (ORCA prints 10 decimals).
+## Linear-response products (`response_pyscf.json` -> `response_pyscf.inc`, 2026-12-04, issue #40)
+
+`tools/gen_response_refs.py` with pyscf 2.15.1 on the cluster head node (4 threads), then `--inc` locally. Water and the
+methyl radical, def2-SVP, grid (150, 974) unpruned: traces of J/K of a non-symmetric density (exact, density-fitted,
+wB97X exchange) and the lowest TDA/RPA excitation energies of the full A, B matrices (HF, SVWN5, PBE, B3LYP, CAM-B3LYP,
+wB97X, TPSS, r2SCAN, B3LYP RI-JK; UKS methyl: HF, PBE, B3LYP, wB97X, TPSS). The RI case is built from `gen_response`
+(pyscf's `get_ab` uses exact integrals for a density-fitted mf). Results: `docs/crosscheck.md`.

@@ -353,3 +353,61 @@ Not changed: a higher default threshold (1e-5 fixes this case) moves the energy 
 cases of `tests/test_hard.cpp`; judging the density change in the orthonormal basis (X^-1 dD X^-T) would remove the
 AO-basis amplification but alters the iteration count of every run, so it needs its own measurement across the
 suites. Practical advice: with a basis this dependent raise `linear_dependence` to 1e-5 or 1e-6.
+
+## Linear-response products, issue #40 (2026-12-04)
+
+`dusk::response_products` (include/dusk/response.hpp) against pyscf 2.15.1, `tests/test_response.cpp`, references
+`tests/ref/response_pyscf.json` / `.inc` from `tools/gen_response_refs.py` (cluster head node). Water and the methyl
+radical (UKS), def2-SVP; DUSK grid level 5, pyscf (150, 974) unpruned. Only invariant quantities are compared (no AO
+order or MO phase enters). Tolerances fixed before the numbers were seen.
+
+**J and K of a non-symmetric density** (X = S^-1 T S^-1 V S^-1, traces with Y = T S^-1 V; no SCF, no grid), relative
+to pyscf's `get_jk(hermi=0)`, tolerance 1e-10 (RI 1e-9):
+
+| builder | J | K | antisymmetric part of K (relative to the K trace) |
+|---|---|---|---|
+| Direct | 4.0e-15 | 1.8e-16 | 1.1e-17 |
+| Stored | 4.0e-15 | 0 | 1.4e-17 |
+| RI (def2-universal-jkfit) | 2.5e-15 | 1.1e-15 | 3.1e-18 |
+| wB97X exchange (ax K + bx K_erfc vs pyscf hyb K + (alpha - hyb) K_lr) | | 1.2e-15 | |
+
+The antisymmetric part is 0.24 % of the K trace of this X.
+
+**TDA and RPA excitation energies** from the full A + B and A - B matrices built with one product per occupied-virtual
+pair, against the full diagonalisation of pyscf's matrices (`tdscf` `get_ab`; pyscf's own Davidson agrees with it to
+3e-13 Eh). Largest difference over the lowest 6 roots (8 for the methyl radical), Eh; tolerance 1e-7 (HF), 1e-5
+(LDA, GGA, hybrids, RI), 3e-5 (meta-GGA):
+
+| case | singlet TDA | singlet RPA | triplet TDA | triplet RPA |
+|---|---|---|---|---|
+| water HF | 2.8e-9 | 2.8e-9 | 2.3e-9 | 2.2e-9 |
+| water SVWN5 | 8.4e-9 | 8.6e-9 | 9.5e-9 | 9.6e-9 |
+| water PBE | 5.8e-9 | 5.8e-9 | 7.0e-9 | 7.1e-9 |
+| water B3LYP | 4.4e-9 | 4.6e-9 | 5.3e-9 | 5.3e-9 |
+| water CAM-B3LYP | 1.3e-9 | 1.3e-9 | 1.5e-9 | 1.5e-9 |
+| water wB97X | 8.7e-8 | 7.6e-8 | 2.0e-7 | 2.5e-7 |
+| water TPSS | 2.9e-8 | 2.9e-8 | 3.6e-8 | 4.2e-8 |
+| water r2SCAN | 8.1e-7 | 7.8e-7 | 3.2e-6 | 4.0e-6 |
+| water B3LYP, RI-JK | 4.4e-9 | 4.5e-9 | 5.3e-9 | 5.2e-9 |
+| methyl UHF | 7.1e-10 | 7.2e-10 | | |
+| methyl UKS PBE | 1.9e-8 | 1.9e-8 | | |
+| methyl UKS B3LYP | 1.4e-8 | 1.4e-8 | | |
+| methyl UKS wB97X | 2.5e-7 | 2.7e-7 | | |
+| methyl UKS TPSS | 5.1e-7 | 5.6e-7 | | |
+
+(UKS: the unrestricted spectrum, in the singlet columns.) The asymmetry of the assembled A + B and A - B, a measure
+of the finite-difference meta-GGA kernel, is 4e-10 (TPSS) and 4e-9 (r2SCAN) of the largest element, 1e-16 for the
+analytic kernels. wB97X is grid-limited: pyscf's own lowest six singlet TDA energies move by 9.0e-8 Eh from (150, 974) to
+(250, 1454) (B3LYP: 8.9e-10), the size of the DUSK - pyscf difference. r2SCAN's larger difference is the grid: its energy is the least grid-converged functional of this
+table ("What the comparison found" above).
+
+Found on the way: **pyscf's `get_ab` takes exact four-index integrals even for a density-fitted `mf`** (6e-6 in a
+column of A for B3LYP / def2-universal-jkfit, against its own `gen_response`, which is density-fitted and is what its
+Davidson solver uses). The first version of the RI reference was therefore a mix (DF ground state, exact response)
+and differed from DUSK by 1.3e-5 Eh; the generator now builds the RI A and B from `gen_response` (checked against
+`get_ab` to 1e-9 on the exact HF and B3LYP cases), and the difference is 4e-9 Eh.
+
+Independent of pyscf: the products equal the central difference (h = 1e-4) of DUSK's own Fock matrix to 1.3e-9
+relative (HF, PBE, B3LYP, wB97X, TPSS; singlet, triplet, unrestricted on the methyl radical); Singlet / Triplet agree
+with `Unrestricted` on (X, X) / (X, -X) to 1e-10 (meta-GGA 1e-7, tolerances); the meta-GGA step error, estimated
+against twice the step, is 1.3e-9 (TPSS) and 1.4e-9 (r2SCAN) of the product.

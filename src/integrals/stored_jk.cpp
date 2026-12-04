@@ -137,8 +137,31 @@ void SpilledJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std:
   direct_->build(D, J, K);
 }
 
+void SpilledJK::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  if (stored_) {
+    try {
+      stored_->build_nonsymmetric(D, J, K);
+      return;
+    } catch (const std::runtime_error& err) {  // a read error, as in build()
+      drop(err.what());
+    }
+  }
+  direct_->build_nonsymmetric(D, J, K);
+}
+
 void StoredJK::save(const std::filesystem::path& file) const { p_->jk->save(file); }
 std::size_t StoredJK::bytes() const { return p_->jk->bytes(); }
+
+void StoredJK::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  p_->exec.nonsymmetric_k = true;
+  try {
+    build(D, J, K);
+  } catch (...) {
+    p_->exec.nonsymmetric_k = false;
+    throw;
+  }
+  p_->exec.nonsymmetric_k = false;
+}
 
 void StoredJK::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
   const std::size_t n = p_->jk->nbf(), nd = D.size(), nn = n * n;

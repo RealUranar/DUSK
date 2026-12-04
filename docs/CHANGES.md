@@ -37,6 +37,16 @@ covers it. Commits and branches in brackets.
   from pyscf (600, 5810); level 5 is 2.3e-5 Eh short, libxc 6.2.2 vs 7.1.2 is not a cause. Test "slow-reference: SCAN
   water/def2-SVP with 400 radial points against pyscf's converged grid". `examples/run_scf` reads `DUSK_ECP` and
   `DUSK_TIGHT`.
+- New `dusk::response_products` (`include/dusk/response.hpp`, issue #40): the first-order Fock / Kohn-Sham matrix change
+  (J, exact exchange with the functional's coefficients incl. range separation, XC kernel) for trial densities, restricted
+  singlet and triplet and unrestricted, non-symmetric trials included (K through bite's `nonsymmetric_k`; RI-K from the
+  whole fitted tensor, refused above the memory limit), with the SCF's own builders and grid. Meta-GGA and VV10 kernels
+  by central difference (step error about 1e-9 relative). `tests/test_response.cpp`: TDA/RPA excitation energies against
+  pyscf to 1e-8 Eh closed-shell and 2e-8 Eh open-shell (HF, LDA, GGA, hybrids, RI), 2.5e-7 (wB97X), 6e-7 (TPSS), 4e-6 (r2SCAN); docs/crosscheck.md.
+- Internal: `JKBuilder::build_nonsymmetric` (Direct, Stored, spilled, RI); the host callback of `set_jk_builder` refuses it.
+- Internal: the RI builder computes K for at most the number of densities its per-thread buffers were sized for (1
+  restricted, 2 otherwise) per pass; a longer list (MP2 relaxed density: 2 on a restricted reference; response trials)
+  is split, so `memory_mb` holds. Results change by rounding only.
 
 ## 2026-12-03
 
@@ -206,7 +216,7 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examples\run_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor
@@ -228,8 +238,7 @@ covers it. Commits and branches in brackets.
   dimension 1000 (`la::kSerialDim`; `DUSK_SERIAL_DENSE=<dim>` overrides it for measurements). Threaded dsyevd waits at every
   barrier: sucrose HF/def2-SVP at 8 threads, diagonalisations of one run 2.15 s threaded, 0.12 s serial (measured on a host
   loaded by another job); the gemms stay threaded (they gain: 0.21 s against 0.30 s serial). NoSpherA2's SCF runs these serial
-  too. `examples
-un_scf` reads `DUSK_VERBOSITY` and `DUSK_THREADS`.
+  too. `examples\run_scf` reads `DUSK_VERBOSITY` and `DUSK_THREADS`.
 - DFT grid: the Becke cell products visit the other atoms nearest-first and stop below 1e-30, instead of the full O(natom^2)
   product per point. Sucrose level 3: point count, weight sum and a smooth integral equal to 16 digits (test "dft: Becke
   weights of sucrose ..."); gly15 (108 atoms) grid build 5.44 -> 1.74 s at level 3, 2.69 -> 0.86 s at level 2 (test

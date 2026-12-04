@@ -840,3 +840,52 @@ fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 chec
 
 Mulliken charges and dipoles of water (RHF), OH (UHF) and HI (def2-SVP with its ECP) agree with pyscf 2.15.1
 (`mulliken_pop`, `dip_moment`) to 2e-8; that run is not part of the script (pyscf is on the cluster).
+## 13. Linear-response products (TDHF, TDDFT, CPKS; issue #40)
+
+`dusk::response_products` returns the first-order change of the Fock (Kohn-Sham) matrix for trial density changes,
+the building block of TDA / RPA excitation energies, coupled-perturbed equations and stability analyses. It works on
+the converged `Result` of the same `SCF` object, with the J/K builders and the grid that SCF used:
+
+```cpp
+#include <dusk/response.hpp>
+
+dusk::Result r = scf.run();
+// TDA/RPA trial of the pair (i, a): X = c_i c_a^T (non-symmetric is fine)
+std::vector<dusk::Matrix> trial = {X1, X2, X3};
+dusk::ResponseProducts p = dusk::response_products(scf, r, trial, dusk::ResponseSpin::Singlet);
+// dF = p.J[t] - p.K[t] + p.fxc[t];  C^T dF C gives the (A + B) or A column of the pair
+```
+
+| `ResponseSpin` | trials | spin density change | returned |
+|---|---|---|---|
+| `Singlet` | one X each (restricted reference) | dD_alpha = dD_beta = X | alpha (= beta) change |
+| `Triplet` | one X each (restricted reference) | dD_alpha = X, dD_beta = -X | alpha change (beta: minus it) |
+| `Unrestricted` | pairs: `trial[2t]` alpha, `trial[2t+1]` beta | as given | per spin |
+
+Conventions are those of `Wavefunction::D`: a restricted dD_alpha is half the change of the total density, and
+`J = J[dD_alpha + dD_beta]`, `K = ax K[dD_s] + bx K_erfc(omega)[dD_s]` (the functional's exact-exchange coefficients,
+as in the Fock build), `fxc` the XC kernel applied to dD. With X = c_j c_b^T the singlet product projected on
+(i, a) is 2 (ia|jb) - ax (ij|ab) + f_xc, pyscf's singlet A coupling; c_j c_b^T + c_b c_j^T gives A + B, the
+antisymmetric combination A - B.
+
+- **Non-symmetric trials.** J and fxc depend only on the symmetric part (an antisymmetric matrix changes no
+  density). K is that of the matrix as passed: exact builders (Direct, Stored, spilled to disk) use bite's
+  `nonsymmetric_k`; RI-K takes the antisymmetric part from the whole fitted tensor, which needs 16 nbf^2 naux bytes
+  next to the B tensor held in core, all within 3/4 of `Options::memory_mb`, and is refused with
+  `std::invalid_argument` otherwise (a shortcut for small and medium molecules). A host builder
+  (`SCF::set_jk_builder`) gets symmetric matrices only, so non-symmetric trials there need a functional without
+  exact exchange. A matrix with max|X - X^T| <= 1e-12 max|X| (for example C_o U C_v^T plus its transpose from two
+  separate products) counts as symmetric: its symmetric part is used, and the K change is below 1e-12 relative.
+- **Builders.** Exact four-index or density fitting, whatever the SCF used (no separate response basis; RI-J plus
+  exact K is not offered). Range-separated hybrids (CAM-B3LYP, wB97X) add the short-range K with the SCF's omega.
+- **fxc.** LDA and GGA: analytic (libxc second derivatives). Meta-GGA, and the VV10 part of any functional: central
+  difference of the XC potential along each trial, step 1e-4 / max|dD|; its step error, estimated against twice the
+  step, is 1.3e-9 (TPSS) and 1.4e-9 (r2SCAN) of the product on water. Two XC evaluations per trial.
+- **Refused**: ROHF, `Singlet`/`Triplet` on an unrestricted reference, a `Result` that is not the object's last
+  `run()`, active perturbations with a second derivative.
+
+Verification (`tests/test_response.cpp`): the products equal the central difference of DUSK's own Fock matrix
+(`FockModel::build`) to 1.3e-9 relative for HF, PBE, B3LYP, wB97X and TPSS, singlet, triplet and unrestricted; traces
+of J and K of a non-symmetric density agree with pyscf's `get_jk(hermi=0)` (exact, density-fitted, wB97X exchange);
+TDA and RPA excitation energies built from the products agree with pyscf's `tdscf` `get_ab`, see
+[crosscheck.md](crosscheck.md#linear-response-products-issue-40-2026-12-04).

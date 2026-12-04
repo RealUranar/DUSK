@@ -55,6 +55,8 @@ class FockModel {
   /// The builders of J and K(1/r), and of K(erfc(omega r)/r) (null without short-range exchange)
   JKBuilder* jk() { return jk_.get(); }
   JKBuilder* jk_short() { return jk_sr_.get(); }
+  /// J/K come from the host callback of SCF::set_jk_builder (at most two densities per call, symmetric only)
+  bool host_jk() const { return hooked_; }
 
   int builds = 0, responses = 0;  ///< Fock builds of densities and of trial density changes
   int responses_df = 0;           ///< of responses, those with the density-fitting builders of Options::hessian_df
@@ -65,7 +67,7 @@ class FockModel {
  private:
   const Matrix& H_;
   const std::vector<Term>& terms_;
-  bool uhf_;
+  bool uhf_, hooked_ = false;
   double enuc_, ax_ = 1, bx_ = 0;
   std::unique_ptr<JKBuilder> jk_, jk_sr_;
   // Options::hessian_df: RI builders for response() only, made at the first response (a run without second order never pays)
@@ -77,5 +79,8 @@ class FockModel {
   std::unique_ptr<dft::XC> xc_;
   std::vector<Matrix> Jacc_, Kacc_, KSacc_, Vxc_, Dbuilt_;
 };
+
+/// The Fock model of scf's last run(), for dusk/response.hpp; throws as response_products documents.
+FockModel& response_model(SCF& scf, const Result& r);
 
 }  // namespace dusk

@@ -15,6 +15,7 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
                      const bite::Basis* hessian_aux)
     : H_(H), terms_(terms), uhf_(unrestricted), enuc_(mol.nuclear_repulsion()), basis_(&basis), haux_(nullptr), opt_(opt) {
   const bool hooked = (bool)external_jk;
+  hooked_ = hooked;
   // redundant when the Fock builds are RI already: then the response uses them (a host J/K hook is never RI)
   if (opt.hessian_df && hessian_aux && (hooked || resolve_jk_method(basis, aux != nullptr, opt, 0.0) != JKMethod::RI))
     haux_ = hessian_aux;

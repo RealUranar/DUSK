@@ -159,8 +159,8 @@ void coulomb_rows(const float* B, std::size_t nrow, std::size_t naux, const doub
 
 RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega,
                      std::unique_ptr<JKBuilder> exact, bool single)
-    : basis_(basis), threads_(opt.threads),
-      thread_bytes_(thread_buffer_bytes(basis.nbf(), aux.nbf(), opt.reference == Reference::Restricted ? 1 : 2, opt.threads)),
+    : basis_(basis), threads_(opt.threads), nd_(opt.reference == Reference::Restricted ? 1 : 2),
+      thread_bytes_(thread_buffer_bytes(basis.nbf(), aux.nbf(), nd_, opt.threads)),
       // the per-thread buffers come first; if they leave nothing, B is direct with one row per batch and one column of Z per pass
       budget_(std::max(0.0, 0.75 * opt.memory_mb * kMB - static_cast<double>(thread_bytes_))),
       temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
@@ -450,6 +450,18 @@ bool RIBuilder::exact_instead(const std::vector<Matrix>& D, std::size_t rank, st
 }
 
 void RIBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  if (K && D.size() > nd_) {  // the private K buffers of exchange() hold nd_ densities per thread (thread_bytes_)
+    if (J) J->clear();
+    K->clear();
+    for (std::size_t i = 0; i < D.size(); i += nd_) {
+      const std::vector<Matrix> part(D.begin() + i, D.begin() + std::min(D.size(), i + nd_));
+      std::vector<Matrix> j, k;
+      build(part, J ? &j : nullptr, &k);
+      if (J) J->insert(J->end(), j.begin(), j.end());
+      K->insert(K->end(), k.begin(), k.end());
+    }
+    return;
+  }
   const MklThreads guard(threads_);
   if (J) coulomb(D, *J);
   if (!K) return;
@@ -483,6 +495,77 @@ void RIBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std:
     for (std::size_t m = 0; m < n; ++m) W(m, c) = cols[c][m];
   tfac.reset();
   if (!exact_instead(D, rtot, *K)) exchange(W, seg, D.size(), *K);
+}
+
+void RIBuilder::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), q0 = fitter_.info().ndropped, nq = na - q0;
+  std::vector<bool> anti(D.size(), false);
+  bool any = false;
+  for (std::size_t s = 0; K && nq > 0 && s < D.size(); ++s) {
+    anti[s] = !la::nearly_symmetric(D[s]);
+    any = any || anti[s];
+  }
+  // shortcut: the antisymmetric part of K from the whole fitted tensor B[mu][nu][Q] (fitted_pairs of the identity) and
+  // one copy contracted with D, 2 nbf^2 naux doubles; refused above the budget. Upgrade: Q blocks as in exchange(), when
+  // non-symmetric RI-K is needed beyond small molecules.
+  // Peak: those two copies, B held in core, and fitted_pairs' two blocks of temp_bytes_ (in core) or one batch of B
+  // rows, at most budget_ / 4 (direct); z_ is released first. budget_ is 3/4 of memory_mb less the thread buffers.
+  const double need = 16.0 * (double)n * (double)n * (double)na + 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() +
+                      (in_core() ? 2.0 * (double)temp_bytes_ : budget_ / 4);
+  const auto check = [&] {
+    if (need > budget_)
+      throw std::invalid_argument("RI-K of a non-symmetric density needs " + std::to_string((long long)(need / kMB)) +
+                                  " MB (the fitted three-index tensor, twice, next to B), more than 3/4 of "
+                                  "Options::memory_mb allows: raise memory_mb, or use JKMethod::Direct or Stored");
+  };
+  if (any && in_core()) check();  // before the symmetric build, so that a refusal costs nothing
+  // J and the K of the symmetric parts (build symmetrises), nd_ densities at a time so that last_exact_ belongs to them
+  if (J) J->clear();
+  if (K) K->clear();
+  bool fit = false;  // an antisymmetric part is left for the fitted tensor
+  for (std::size_t i = 0; i < D.size(); i += nd_) {
+    const std::size_t e = std::min(D.size(), i + nd_);
+    const std::vector<Matrix> part(D.begin() + i, D.begin() + e);
+    std::vector<Matrix> j, k;
+    build(part, J ? &j : nullptr, K ? &k : nullptr);
+    if (J) J->insert(J->end(), j.begin(), j.end());
+    if (!K) continue;
+    if (last_exact_) {  // the symmetric part came from the exact builder: so does the rest
+      exact_->build_nonsymmetric(part, nullptr, &k);
+      for (std::size_t s = i; s < e; ++s) anti[s] = false;
+    }
+    for (std::size_t s = i; s < e; ++s) fit = fit || anti[s];
+    K->insert(K->end(), k.begin(), k.end());
+  }
+  if (!fit) return;
+  if (!in_core()) check();
+  z_ = {};  // scratch of exchange(), refilled by the next build
+  Timer tm("ri_k_nonsymmetric");
+  const MklThreads guard(threads_);
+  Matrix I(n, n);
+  for (std::size_t i = 0; i < n; ++i) I(i, i) = 1;
+  std::vector<double> b;
+  fitted_pairs(I, b);  // b[(mu n + nu) na + Q] = B[mu nu][Q]
+  for (std::size_t r = 0; r < n * n; ++r) std::copy_n(b.data() + r * na + q0, nq, b.data() + r * nq);  // drop the dropped Q
+  b.resize(n * n * nq);
+  std::vector<double> t(n * n * nq);
+  Matrix A(n, n), Ka(n, n);
+  for (std::size_t s = 0; s < D.size(); ++s) {
+    if (!anti[s]) continue;
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) A(i, j) = 0.5 * (D[s](i, j) - D[s](j, i));
+    // t[mu][k][Q] = sum_l A[l][k] B[mu l][Q], then Ka[mu][nu] = sum_{k Q} t[mu][k][Q] B[nu k][Q]
+    for (std::size_t m = 0; m < n; ++m)
+      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)n, (int)nq, (int)n, 1.0, A.data(), (int)n,
+                  b.data() + m * n * nq, (int)nq, 0.0, t.data() + m * n * nq, (int)nq);
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)n, (int)n, (int)(n * nq), 1.0, t.data(), (int)(n * nq),
+                b.data(), (int)(n * nq), 0.0, Ka.data(), (int)n);
+    for (std::size_t i = 0; i < n; ++i)  // exactly antisymmetric, as bite's
+      for (std::size_t j = 0; j < i; ++j) {
+        const double v = 0.5 * (Ka(i, j) - Ka(j, i));
+        (*K)[s](i, j) += v, (*K)[s](j, i) -= v;
+      }
+  }
 }
 
 void RIBuilder::build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,

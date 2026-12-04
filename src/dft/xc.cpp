@@ -48,8 +48,8 @@ constexpr double kChunkBytes = 64.0 * 1048576;
 
 // Incremental evaluate: a function's part of a block's Vxc change is left out when its bound is at most kIncTheta; a
 // full pass follows once the bound on the accumulated error of any Vxc element exceeds kIncCap (100 x below the
-// commutator threshold of Convergence::tight). shortcut: both fixed (sucrose PBE: 1e-11 / 1e-8 leave out 10 % more of
-// the work than 1e-12 / 1e-9); tie them to the SCF thresholds if a looser convergence should buy more speed.
+// commutator threshold of Convergence::tight). shortcut: both fixed (sucrose PBE: 1e-11 / 1e-8 leave out about 5 % more
+// of the assembly work than 1e-12 / 1e-9); tie them to the SCF thresholds if a looser convergence should buy more speed.
 constexpr double kIncTheta = 1e-12, kIncCap = 1e-9;
 
 int family_of(int libxc_family) {

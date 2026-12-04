@@ -1,0 +1,22 @@
+water    lda      ri     default rks  it 7/7 conv 1/1  E_A -75.795221825589  E_B-E_A -8.5e-14
+water    pbe      ri     default rks  it 7/7 conv 1/1  E_A -76.272060990350  E_B-E_A +9.9e-14
+water    blyp     ri     default rks  it 7/7 conv 1/1  E_A -76.336562228295  E_B-E_A -7.1e-14
+water    b3lyp    ri     default rks  it 7/7 conv 1/1  E_A -76.358170581760  E_B-E_A -9.9e-14
+water    pbe0     ri     default rks  it 7/7 conv 1/1  E_A -76.276288940564  E_B-E_A -2.3e-13
+water    tpss     ri     default rks  it 7/7 conv 1/1  E_A -76.360092852000  E_B-E_A +2.4e-13
+water    r2scan   ri     default rks  it 7/7 conv 1/1  E_A -76.317364875445  E_B-E_A +1.4e-14
+water    scan-l   ri     default rks  it 8/8 conv 1/1  E_A -76.369965764926  E_B-E_A -3.0e-13
+water    wb97x-v  ri     default rks  it 8/8 conv 1/1  E_A -76.328996924939  E_B-E_A -2.0e-13
+water    pbe      direct tight   rks  it 9/9 conv 1/1  E_A -76.272034193405  E_B-E_A -1.4e-13
+water    pbe      ri     default uks  it 8/8 conv 1/1  E_A -75.817004384193  E_B-E_A +9.9e-14
+alanine  pbe      ri     default rks  it 16/16 conv 1/1  E_A -323.082878208029  E_B-E_A -1.5e-12
+alanine  pbe      ri     tight   rks  it 19/19 conv 1/1  E_A -323.082878208033  E_B-E_A -3.4e-12
+water    b3lyp    direct tight   rks  it 9/9 conv 1/1  E_A -76.358160447937  E_B-E_A -2.4e-13
+water    b3lyp    ri     default uks  it 8/8 conv 1/1  E_A -75.901830446237  E_B-E_A +4.3e-14
+alanine  b3lyp    ri     default rks  it 14/14 conv 1/1  E_A -323.454182093984  E_B-E_A +2.4e-12
+alanine  b3lyp    ri     tight   rks  it 17/17 conv 1/1  E_A -323.454182093986  E_B-E_A -3.6e-12
+water    r2scan   direct tight   rks  it 9/9 conv 1/1  E_A -76.317338108924  E_B-E_A -2.8e-14
+water    r2scan   ri     default uks  it 8/8 conv 1/1  E_A -75.866293676885  E_B-E_A -2.8e-14
+alanine  r2scan   ri     default rks  it 15/15 conv 1/1  E_A -323.280442663919  E_B-E_A +1.3e-12
+alanine  r2scan   ri     tight   rks  it 18/18 conv 1/1  E_A -323.280442663966  E_B-E_A +1.2e-12
+max |E_B - E_A| = 3.64e-12

@@ -3,6 +3,16 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- Incremental XC potential (issue #28): on the SCF's incremental iterations Vxc is the previous Vxc plus its change,
+  with a function's part of a grid block's change left out below a rigorous bound of 1e-12 per element; a full pass
+  follows once the tracked bound (`dft::XC::incremental_bound`) exceeds 1e-9. Density and E_xc stay full, so E_xc of
+  a density is unchanged; converged energies moved by < 1e-10 Eh (max 3.6e-12 on water/alanine tests, 7.6e-11 on
+  sucrose r2SCAN). Sucrose def2-SVP: XC 1.18x (PBE) and 1.14x (r2SCAN) faster; alanine def2-TZVP B3LYP: no
+  difference (`docs/performance-xc.md` (C)). Off with `incremental_fock = false`. Test "dft: incremental Vxc has the
+  same E_xc and stays within its bound" [branch of issue #28].
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the

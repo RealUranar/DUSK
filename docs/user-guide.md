@@ -150,6 +150,17 @@ HF density of water was compared with libxc called on pyscf's (150, 974) grid: B
 SCAN-L 1e-5 Eh (the last two limited by the grids of both programs). The second-order solver takes their
 response from a finite difference of the potential, as for every meta-GGA.
 
+### Incremental XC potential
+
+With `incremental_fock` (the default) the SCF iterations between full rebuilds (`full_rebuild_every`) build Vxc
+as the previous Vxc plus its change: per grid block, the part of the change that a basis function carries is
+left out when a rigorous bound puts it at or below 1e-12 per matrix element. The density, E_xc and the potential
+at the grid points are computed in full in every iteration, so the energy of a given density does not change; Vxc
+is off by at most a bound DUSK tracks (`dft::XC::incremental_bound`), and a full XC pass follows by itself once that
+bound exceeds 1e-9 (100 times below the commutator threshold of `Convergence::tight()`). Converged energies
+moved by less than 1e-10 Eh on the systems checked ([performance-xc.md](performance-xc.md), section (C)).
+`incremental_fock = false` switches it off together with the incremental J/K builds.
+
 ## 5. Density fitting
 
 Give an auxiliary basis and `jk = Auto` (the default) uses RI-J and RI-K:

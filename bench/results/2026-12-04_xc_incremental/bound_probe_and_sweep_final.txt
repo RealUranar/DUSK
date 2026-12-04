@@ -1,0 +1,15 @@
+PROBE sucrose def2-svp pbe ri default: E -1295.4956561748336 it 12 xc passes 13 incremental 10 max bound 8.45e-10 per pass 0:0.0e+00 0:0.0e+00 1:9.7e-11 1:2.0e-10 1:3.2e-10 1:4.4e-10 1:5.4e-10 1:6.9e-10 1:8.4e-10 0:0.0e+00 1:2.0e-10 1:3.8e-10 1:6.1e-10
+PROBE sucrose def2-svp r2scan ri default: E -1296.2777854060766 it 11 xc passes 12 incremental 9 max bound 7.98e-10 per pass 0:0.0e+00 0:0.0e+00 1:8.4e-11 1:1.8e-10 1:2.9e-10 1:4.1e-10 1:5.3e-10 1:6.6e-10 1:8.0e-10 0:0.0e+00 1:1.7e-10 1:3.6e-10
+PROBE alanine def2-tzvp b3lyp ri default: E -323.84041738484257 it 14 xc passes 15 incremental 12 max bound 4.43e-10 per pass 0:0.0e+00 0:0.0e+00 1:5.6e-11 1:9.6e-11 1:1.4e-10 1:1.9e-10 1:2.3e-10 1:2.9e-10 1:3.4e-10 0:0.0e+00 1:7.5e-11 1:1.7e-10 1:2.7e-10 1:3.6e-10 1:4.4e-10
+PROBE gly15 def2-svp pbe ri default: E -3190.6632595525743 it 14 xc passes 15 incremental 12 max bound 1.06e-09 per pass 0:0.0e+00 0:0.0e+00 1:1.4e-10 1:2.6e-10 1:3.9e-10 1:5.2e-10 1:6.4e-10 1:7.7e-10 1:8.9e-10 0:0.0e+00 1:1.8e-10 1:3.9e-10 1:6.1e-10 1:8.3e-10 1:1.1e-09
+PROBE sucrose def2-svp pbe ri tight: E -1295.4956561746546 it 16 xc passes 17 incremental 14 max bound 1.09e-09 per pass 0:0.0e+00 0:0.0e+00 1:9.7e-11 1:2.0e-10 1:3.2e-10 1:4.4e-10 1:5.4e-10 1:6.9e-10 1:8.4e-10 0:0.0e+00 1:2.0e-10 1:3.8e-10 1:6.1e-10 1:8.5e-10 1:1.1e-09 1:0.0e+00 1:3.4e-10
+SWEEP gly15 def2-svp pbe ri default rks: it 14/14 conv 1/1 E_A -3190.6632595530837 E_B -3190.6632595525743 dE +5.09e-10
+SWEEP gly15 def2-svp pbe ri tight rks: it 19/19 conv 1/1 E_A -3190.6632595526771 E_B -3190.6632595525994 dE +7.78e-11
+SWEEP sucrose def2-svp pbe ri tight rks: it 16/16 conv 1/1 E_A -1295.495656174716 E_B -1295.4956561746546 dE +6.14e-11
+SWEEP sucrose def2-svp r2scan ri default rks: it 11/11 conv 1/1 E_A -1296.2777854060657 E_B -1296.2777854060766 dE -1.09e-11
+SWEEP alanine def2-tzvp b3lyp ri default rks: it 14/14 conv 1/1 E_A -323.84041738484768 E_B -323.84041738484257 dE +5.12e-12
+SWEEP sucrose def2-svp r2scan ri tight uks+: it 17/17 conv 1/1 E_A -1295.9880493795351 E_B -1295.9880493795931 dE -5.80e-11
+SWEEP alanine def2-svp wb97x-v ri tight rks: it 16/16 conv 1/1 E_A -323.3546245037117 E_B -323.35462450371614 dE -4.43e-12
+SWEEP alanine def2-svp scan-l direct tight rks: it 20/20 conv 1/1 E_A -323.48168353965684 E_B -323.48168353965565 dE +1.19e-12
+max |dE| 5.09e-10
+DONE

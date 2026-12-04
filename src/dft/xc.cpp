@@ -46,6 +46,12 @@ constexpr double kNlRho = 1e-8;
 // 20 chunks per pass); measure if the scatter shows up for many threads.
 constexpr double kChunkBytes = 64.0 * 1048576;
 
+// Incremental evaluate: a function's part of a block's Vxc change is left out when its bound is at most kIncTheta; a
+// full pass follows once the bound on the accumulated error of any Vxc element exceeds kIncCap (100 x below the
+// commutator threshold of Convergence::tight). shortcut: both fixed (sucrose PBE: 1e-11 / 1e-8 leave out about 5 % more
+// of the assembly work than 1e-12 / 1e-9); tie them to the SCF thresholds if a looser convergence should buy more speed.
+constexpr double kIncTheta = 1e-12, kIncCap = 1e-9;
+
 int family_of(int libxc_family) {
   switch (libxc_family) {
     case XC_FAMILY_LDA: case XC_FAMILY_HYB_LDA: return 0;
@@ -144,6 +150,18 @@ struct XC::Impl {
   std::vector<std::size_t> chunk_end;  // accumulation chunks: blocks [chunk_end[i-1], chunk_end[i])
   std::vector<Matrix> kern_D;               // reference density of the kept response kernel
   std::vector<std::vector<double>> kern;    // per block, see response()
+  // incremental evaluate: Vref = the semi-local Vxc of the last evaluate; per block, vref = the potential quantities at
+  // its points that Vref holds, drop = this pass's bound of the left-out contributions per function (drop_kind 1: lost
+  // for good, 2: the block was skipped and keeps its old vref, so its error is redone next pass), sub_bf = the functions
+  // kept, bprof = per function max_p and sum_p of b_m(p)^2 (see evaluate); err_acc = per function, the lost bounds
+  // since the last full pass
+  std::vector<Matrix> Vref;
+  std::vector<std::vector<double>> vref, drop, bprof;
+  std::vector<std::vector<std::size_t>> sub_bf;
+  std::vector<char> drop_kind;
+  std::vector<double> err_acc;
+  double bound = 0;
+  bool incremental = false;  // the state above is kept (and counted against cache_mb) only when this is set
 
   // Fills the per-block lists of one grid and its accumulation chunks; returns the bytes of its AO values (nc components)
   double block_lists(const Grid& g, const std::vector<double>& R, int nc, std::vector<std::vector<std::size_t>>& sh,
@@ -173,8 +191,9 @@ struct XC::Impl {
   }
 
   Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb,
-       int radial_points, int nl_level)
-      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt, radial_points)), threads(nt) {
+       int radial_points, int nl_level, bool inc)
+      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt, radial_points)), threads(nt),
+        incremental(inc) {
     if (nl_level < 0 || nl_level > 5) throw std::invalid_argument("nl_grid_level must be 0 (automatic) or 1..5");
     // the laplacian needs the AO second derivatives; their six components are reduced to the laplacian at once
     deriv = f.family > 0 ? 1 : 0, lapl = f.laplacian, ncomp = lapl ? 5 : bite::ao_ncomp(deriv);
@@ -191,7 +210,18 @@ struct XC::Impl {
     const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12, lapl ? 2 : 0);
     const double bytes = block_lists(grid, R, ncomp, shells, bfs, chunk_end);
     cache_bytes = (std::size_t)bytes;
-    cache = bytes <= cache_mb * 1048576.0;
+    // the incremental state comes out of the AO cache budget: per point the potential quantities of two spins, Vref and
+    // the old Vref (two spins each), per block function bprof (2), drop (1) and sub_bf (1)
+    double inc_bytes = 0;
+    if (incremental) {
+      double nbf_blocks = 0;
+      for (const auto& bf : bfs) nbf_blocks += (double)bf.size();
+      const double n = (double)basis.nbf();
+      inc_bytes = 8.0 * (2.0 * (1 + 3 * deriv + (f.family == 2) + lapl) * grid.size() + 4 * n * n + 4 * nbf_blocks);
+      vref.resize(grid.nblocks()), drop.resize(grid.nblocks()), bprof.resize(grid.nblocks()), sub_bf.resize(grid.nblocks());
+    }
+    drop_kind.assign(grid.nblocks(), 0);
+    cache = bytes <= cache_mb * 1048576.0 - inc_bytes;
     if (cache) ao.resize(grid.nblocks());
     if (f.vv10_b != 0) {
       nl_grid = timed_grid(mol, nl_level > 0 ? nl_level : nl_grid_default(level), nt, 0);
@@ -229,8 +259,9 @@ struct XC::Impl {
 };
 
 XC::XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-       double cache_mb, int radial_points, int nl_grid_level)
-    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, radial_points, nl_grid_level)) {}
+       double cache_mb, int radial_points, int nl_grid_level, bool incremental)
+    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, radial_points, nl_grid_level,
+                                   incremental)) {}
 XC::~XC() = default;
 const Functional& XC::functional() const { return impl_->f; }
 const Grid& XC::grid() const { return impl_->grid; }
@@ -238,6 +269,7 @@ const Grid& XC::nl_grid() const { return impl_->nl_grid; }
 double XC::nl_energy() const { return impl_->e_nl; }
 double XC::electrons() const { return impl_->nelec; }
 std::size_t XC::ao_cache_bytes() const { return impl_->cache ? impl_->cache_bytes : 0; }
+double XC::incremental_bound() const { return impl_->bound; }
 
 namespace {
 
@@ -375,9 +407,10 @@ void report_cpu(const std::vector<std::array<double, 4>>& cpu) {
 
 }  // namespace
 
-// Runs body(tid, k, Vb) over the grid blocks; body writes the block's compact upper triangles Vb[s] (nb x nb each) and
-// returns false when the block contributes nothing. The triangles are added to V in block order: every element sees
-// the same summation order whatever the thread count, and V is exactly symmetric.
+// Runs body(tid, k, Vb) over the grid blocks; body writes the block's compact upper triangles Vb[s] (nb x nb each, nb =
+// the size of the ascending function list it returns: bfs[k] or a subset) and returns null when the block contributes
+// nothing. The triangles are added to V in block order: every element sees the same summation order whatever the
+// thread count, and V is exactly symmetric.
 template <class Body>
 static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vector<std::size_t>>& bfs,
                                        const std::vector<std::size_t>& chunk_end, std::size_t n, int ns, int threads,
@@ -388,7 +421,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
   std::size_t maxc = 0;
   for (std::size_t i = 0, c0 = 0; i < chunk_end.size(); c0 = chunk_end[i++]) maxc = std::max(maxc, chunk_end[i] - c0);
   std::vector<std::vector<double>> buf(maxc);
-  std::vector<char> used(maxc);
+  std::vector<const std::vector<std::size_t>*> used(maxc);
   talloc.reset();
   std::optional<Timer> tblocks(std::in_place, "xc_blocks");  // the parallel region, from outside
   OmpExceptions ex;  // bad_alloc of a block buffer, or a throwing body, ends the build with the exception, not the process
@@ -401,7 +434,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
 #pragma omp for schedule(dynamic, 1)
       for (std::ptrdiff_t k = (std::ptrdiff_t)c0; k < (std::ptrdiff_t)c1; ++k) {
         std::vector<double>& b = buf[k - c0];
-        used[k - c0] = 0;
+        used[k - c0] = nullptr;
         ex.run([&] {
           omp_fault_point(2);
           b.resize(ns * bfs[k].size() * bfs[k].size());
@@ -411,7 +444,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
       // scatter: this thread owns the global rows r with r % nth == tid
       for (std::size_t k = c0; k < c1; ++k) {
         if (!used[k - c0]) continue;
-        const std::vector<std::size_t>& bf = bfs[k];
+        const std::vector<std::size_t>& bf = *used[k - c0];
         const std::size_t nb = bf.size();
         for (int s = 0; s < ns; ++s)
           for (std::size_t i = 0; i < nb; ++i) {
@@ -436,7 +469,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
   return V;
 }
 
-double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
+double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool incremental) {
   Impl& I = *impl_;
   const int ns = (int)D.size();
   if (ns != 1 && ns != 2) throw std::invalid_argument("XC::evaluate: one or two spin densities");
@@ -449,23 +482,42 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
   const auto& funcs = I.fun[pol];
   const double cut = I.rho_zero[pol];
   const Grid& G = I.grid;
+  const std::size_t n = I.basis.nbf(), nv = ns * (1 + 3 * deriv + (fam == 2) + I.lapl);  // potential quantities per point
+  // incremental: only from a complete pass with the same spins, and a full pass once the bound has grown past kIncCap
+  std::vector<Matrix> Vold = std::move(I.Vref);  // a pass that throws leaves no reference
+  I.Vref.clear();
+  const bool inc = I.incremental && incremental && Vold.size() == (std::size_t)ns && Vold[0].rows == n && I.bound <= kIncCap;
 
-  Vxc = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) {
+  Vxc = over_blocks(*this, I.bfs, I.chunk_end, n, ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, lap, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau,
-        vlapl, gv, z1, vr1, vs1, vl1, vt1, Z;
+        vlapl, gv, z1, vr1, vs1, vl1, vt1, Z, sub;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
-    if (nb == 0) return false;
+    I.drop_kind[k] = 0;
+    if (nb == 0) return nullptr;
     const auto c0 = clk::now();
     const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv, I.lapl};
+    if (I.incremental && I.bprof[k].empty()) {  // b_m(p) = max over the AO components: max_p b_m^2, sum_p b_m^2 (fixed, like the AO values)
+      std::vector<double>& pr = I.bprof[k];
+      pr.assign(2 * nb, 0.0);
+      for (std::size_t p = 0; p < np; ++p)
+        for (std::size_t j = 0; j < nb; ++j) {
+          double b = 0;
+          for (int c = 0; c < I.ncomp; ++c) b = std::max(b, std::abs(B.phi(c)[p * nb + j]));
+          pr[j] = std::max(pr[j], b * b), pr[nb + j] += b * b;
+        }
+    }
     const auto c1 = clk::now();
     // restricted: the total density
     const double rmax = densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau, I.lapl ? &lap : nullptr);
     for (std::size_t p = 0; p < np; ++p) Nb[k] += B.w[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
-    if (rmax < cut) {  // libxc would return zeros at every point: no energy, no potential (exact)
+    // libxc would return zeros at every point: no energy, no potential (exact); incremental: the potential drops to zero
+    const bool zero = rmax < cut;
+    if (zero && !inc) {
+      if (I.incremental) I.vref[k].assign(nv * np, 0.0);
       cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
-      return false;
+      return nullptr;
     }
-    libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
+    if (!zero) libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
     const auto c2 = clk::now();
     zk.assign(np, 0.0), vrho.assign(ns * np, 0.0), vsigma.assign(nsig * np, 0.0), vtau.assign(ns * np, 0.0);
     lapl.assign(ns * np, 0.0), vl1.resize(ns * np), vlapl.assign(ns * np, 0.0);
@@ -473,6 +525,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
       for (int s = 0; s < ns; ++s) lapl[p * ns + s] = lap[s * np + p];  // libxc's layout
     z1.resize(np), vr1.resize(ns * np), vs1.resize(nsig * np), vt1.resize(ns * np);
     for (const auto& fn : funcs) {
+      if (zero) break;
       const int ff = family_of(fn.info->family);
       if (ff == 0) xc_lda_exc_vxc(&fn, np, rin.data(), z1.data(), vr1.data());
       if (ff == 1) xc_gga_exc_vxc(&fn, np, rin.data(), sigma.data(), z1.data(), vr1.data(), vs1.data());
@@ -488,7 +541,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
         for (std::size_t i = 0; i < ns * np; ++i) vlapl[i] += vl1[i];
     }
     const auto c3 = clk::now();
-    for (std::size_t p = 0; p < np; ++p) Eb[k] += B.w[p] * zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
+    for (std::size_t p = 0; !zero && p < np; ++p) Eb[k] += B.w[p] * zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
     // g_s = 2 vsigma_ss grad rho_s + vsigma_ab grad rho_other
     gv.assign(ns * 3 * np, 0.0);
     for (int s = 0; s < ns; ++s)
@@ -497,12 +550,100 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc) {
           gv[(s * 3 + c) * np + p] = pol ? 2 * vsigma[3 * p + 2 * s] * grad[(s * 3 + c) * np + p] +
                                                vsigma[3 * p + 1] * grad[((1 - s) * 3 + c) * np + p]
                                          : 2 * vsigma[p] * grad[c * np + p];
-    potential(B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr, I.lapl ? vlapl.data() : nullptr, Vb, Z);
+    // the potential quantities potential() is linear in: vrho, g, vtau, vlapl (those the functional has)
+    double* const vq[4] = {vrho.data(), gv.data(), vtau.data(), vlapl.data()};
+    const std::size_t vlen[4] = {ns * np, deriv ? ns * 3 * np : 0, fam == 2 ? ns * np : 0, I.lapl ? ns * np : 0};
+    const std::vector<std::size_t>* out = &I.bfs[k];
+    std::optional<Block> Bsub;
+    std::vector<double>* Rp = I.incremental ? &I.vref[k] : nullptr;
+    if (!inc) {
+      if (Rp) {
+        Rp->resize(nv * np);
+        for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++]) std::copy_n(vq[q], vlen[q], Rp->data() + at);
+      }
+    } else {
+      std::vector<double>& R = *Rp;
+      // the change of the potential since vref, and a rigorous bound on what it adds to block k's Vxc. With
+      // u_p = w_p (|dvrho| + 2 |dg|_1 + 1.5 |dvtau| + 8 |dvlapl|) (largest spin; the factors are those of potential())
+      // and b_m(p) = the largest |AO value or derivative| of function m at p: |dV_mn| <= sum_p u_p b_m b_n <= q_m q_n,
+      // q_m^2 = sum_p u_p b_m(p)^2 (Cauchy-Schwarz) <= min(sum_p u_p max_p b_m^2, max_p u_p sum_p b_m^2) (Hoelder;
+      // the two b profiles are kept per block, so a pass does not read the AO values for the bound)
+      for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++])
+        for (std::size_t i = 0; i < vlen[q]; ++i) vq[q][i] -= R[at + i];
+      double usum = 0, umax = 0;
+      for (std::size_t p = 0; p < np; ++p) {
+        double u = 0;
+        for (int s = 0; s < ns; ++s) {
+          double t = std::abs(vrho[p * ns + s]);
+          for (int c = 0; c < 3 * deriv; ++c) t += 2 * std::abs(gv[(s * 3 + c) * np + p]);
+          if (fam == 2) t += 1.5 * std::abs(vtau[p * ns + s]);
+          if (I.lapl) t += 8 * std::abs(vlapl[p * ns + s]);
+          u = std::max(u, t);
+        }
+        usum += B.w[p] * u, umax = std::max(umax, B.w[p] * u);
+      }
+      const std::vector<double>& pr = I.bprof[k];
+      std::vector<double>& qm = I.drop[k];
+      qm.resize(nb);
+      double Q = 0;
+      for (std::size_t j = 0; j < nb; ++j) qm[j] = std::sqrt(std::min(usum * pr[j], umax * pr[nb + j])), Q = std::max(Q, qm[j]);
+      std::vector<std::size_t>& kept = I.sub_bf[k];
+      kept.clear();
+      for (std::size_t j = 0; j < nb; ++j)
+        if (qm[j] * Q > kIncTheta) kept.push_back(j);
+      // a subset is gathered (one more pass over the block's AO values) only when it saves a fifth of the product
+      if (5 * kept.size() * kept.size() > 4 * nb * nb) {
+        kept.resize(nb);
+        for (std::size_t j = 0; j < nb; ++j) kept[j] = j;
+      }
+      if (kept.size() < nb) {
+        for (std::size_t j = 0; j < nb; ++j) qm[j] *= Q;  // the bound per function
+        for (const std::size_t j : kept) qm[j] = 0;
+        I.drop_kind[k] = kept.empty() ? 2 : 1;
+      }
+      if (kept.empty()) {  // vref stays: the next pass takes the change since then
+        cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2), cpu[tid][2] += secs(c2, c3), cpu[tid][3] += secs(c3, clk::now());
+        return nullptr;
+      }
+      // vref + dv: exactly what Vref holds after this pass
+      for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++])
+        for (std::size_t i = 0; i < vlen[q]; ++i) R[at + i] += vq[q][i];
+      if (kept.size() < nb) {
+        const std::size_t nk = kept.size();
+        sub.resize(I.ncomp * np * nk);
+        for (int c = 0; c < I.ncomp; ++c)
+          for (std::size_t p = 0; p < np; ++p) {
+            const double* src = B.phi(c) + p * nb;
+            double* dst = &sub[(c * np + p) * nk];
+            for (std::size_t j = 0; j < nk; ++j) dst[j] = src[kept[j]];
+          }
+        for (std::size_t& j : kept) j = I.bfs[k][j];
+        Bsub.emplace(Block{sub.data(), np, nk, kept, B.w, deriv, I.lapl});
+        out = &kept;
+      }
+    }
+    potential(Bsub ? *Bsub : B, ns, vrho.data(), gv.data(), fam == 2 ? vtau.data() : nullptr,
+              I.lapl ? vlapl.data() : nullptr, Vb, Z);
     const auto c4 = clk::now();
     cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2), cpu[tid][2] += secs(c2, c3), cpu[tid][3] += secs(c3, c4);
-    return true;
+    return out;
   });
   report_cpu(cpu);
+  if (inc) {
+    // Vxc = Vref + the change; the left-out parts: an element (m, n) is off by at most e_m + e_n
+    std::vector<double> cur(n, 0.0);
+    for (std::size_t k = 0; k < nblk; ++k)
+      for (std::size_t j = 0; I.drop_kind[k] && j < I.bfs[k].size(); ++j)
+        (I.drop_kind[k] == 1 ? I.err_acc : cur)[I.bfs[k][j]] += I.drop[k][j];
+    double m = 0;
+    for (std::size_t j = 0; j < n; ++j) m = std::max(m, I.err_acc[j] + cur[j]);
+    I.bound = 2 * m;
+    for (int s = 0; s < ns; ++s) la::axpy(Vxc[s], 1.0, Vold[s]);
+  } else {
+    I.err_acc.assign(n, 0.0);
+    I.bound = 0;
+  }
+  if (I.incremental) I.Vref = Vxc;
   double E = 0, N = 0;
   for (std::size_t k = 0; k < nblk; ++k) E += Eb[k], N += Nb[k];
   impl_->nelec = N;
@@ -677,11 +818,11 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
   bool same = I.kern_D.size() == D.size();
   for (int s = 0; same && s < ns; ++s) same = I.kern_D[s].a == D[s].a;
   if (!same) I.kern_D = D, I.kern.assign(G.nblocks(), {});
-  dV = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) {
+  dV = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, drho, dgrad, dtau, rin, sigma, tin, vr1, vs1, f1, f2,
         f3, vsigma, v2rr, v2rs, v2ss, dvr, gv, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
-    if (nb == 0) return false;
+    if (nb == 0) return nullptr;
     const auto c0 = clk::now();
     const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv};
     const auto c1 = clk::now();
@@ -694,7 +835,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
       if (densities(B, D, fac, false, Dl, X, rho, grad, tau) < cut) {  // libxc returns zeros at every point (exact)
         K.assign(1, 0.0);
         cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
-        return false;
+        return nullptr;
       }
       libxc_input(np, ns, rho, grad, tau, rin, sigma, tin);
       c2 = clk::now();
@@ -712,7 +853,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
       }
       for (int q = 0; q < 5; ++q) K.insert(K.end(), part[q]->begin(), part[q]->end());
     } else {
-      if (K.size() == 1) return false;
+      if (K.size() == 1) return nullptr;
       for (std::size_t q = 0, at = 0; q < 5; at += len[q++]) part[q]->assign(K.begin() + at, K.begin() + at + len[q]);
     }
     const auto c3 = clk::now();
@@ -760,7 +901,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
     const auto c4 = clk::now();
     cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, c2) + secs(c3, c3d), cpu[tid][2] += secs(c2, c3),
         cpu[tid][3] += secs(c3d, c4);
-    return true;
+    return &I.bfs[k];
   });
   report_cpu(cpu);
   if (I.f.vv10_b != 0) {
@@ -867,13 +1008,13 @@ double XC::Impl::nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::ve
     vr[i] = beta + F[m] + 1.5 * (U[m] * kap[m] / 6 + W[m] * dw0_dr);
     vs[i] = 1.5 * W[m] * dw0_dg;
   }
-  V = over_blocks(xc, nl_bfs, nl_chunk_end, basis.nbf(), ns, threads, [&](int, std::size_t k, double* Vb) {
+  V = over_blocks(xc, nl_bfs, nl_chunk_end, basis.nbf(), ns, threads, [&](int, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, vrb, gv, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = nl_bfs[k].size();
-    if (nb == 0) return false;
+    if (nb == 0) return nullptr;
     bool any = false;
     for (std::size_t p = 0; p < np; ++p) any = any || rho[p0 + p] >= kNlRho;
-    if (!any) return false;
+    if (!any) return nullptr;
     aobuf.resize(4 * np * nb);
     bite::ao_values(basis, nl_shells[k], np, &G.xyz[3 * p0], 1, aobuf.data());
     const Block B{aobuf.data(), np, nb, nl_bfs[k], &G.w[p0], 1};
@@ -884,7 +1025,7 @@ double XC::Impl::nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::ve
         for (int c = 0; c < 3; ++c) gv[(s * 3 + c) * np + p] = 2 * vs[p0 + p] * gr[3 * (p0 + p) + c];
       }
     potential(B, ns, vrb.data(), gv.data(), nullptr, nullptr, Vb, Z);
-    return true;
+    return &nl_bfs[k];
   });
   return E;
 }

@@ -1,0 +1,37 @@
+"""Final SCF energies, build A against build B (dusk_bench executables), same options, same thread count.
+usage: esweep.py <A dusk_bench> <B dusk_bench> [number of cases]"""
+import os, subprocess, sys
+from pathlib import Path
+
+A, B = sys.argv[1], sys.argv[2]
+G = str(Path(__file__).resolve().parents[2] / 'geom')
+hdr = subprocess.run([A, '--header'], capture_output=True, text=True).stdout.strip().split(',')
+
+cases = []
+for m in ['lda', 'pbe', 'blyp', 'b3lyp', 'pbe0', 'tpss', 'r2scan', 'scan-l', 'wb97x-v']:
+    cases.append(('water', 'def2-svp', m, 'ri', 'default', {}))
+for m in ['pbe', 'b3lyp', 'r2scan']:
+    cases.append(('water', 'def2-svp', m, 'direct', 'tight', {}))
+    cases.append(('water', 'def2-svp', m, 'ri', 'default', {'BENCH_UHF': '1', 'BENCH_CHARGE': '1', 'BENCH_MULT': '2'}))
+    cases.append(('alanine', 'def2-svp', m, 'ri', 'default', {}))
+    cases.append(('alanine', 'def2-svp', m, 'ri', 'tight', {}))
+if len(sys.argv) > 3:
+    cases = cases[: int(sys.argv[3])]
+
+def run(exe, c):
+    mol, bas, m, jk, conv, env = c
+    e = dict(os.environ, **env)
+    aux = 'def2-universal-jkfit' if jk == 'ri' else '-'
+    out = subprocess.run([exe, os.path.join(G, mol + '.xyz'), bas, m, jk, aux, '8', '3', '1', conv, '100000'],
+                         capture_output=True, text=True, env=e).stdout.strip().splitlines()
+    d = dict(zip(hdr, out[-1].split(',')))
+    return float(d['energy']), int(d['iterations']), int(d['converged'])
+
+worst = 0
+for c in cases:
+    ea, ia, ca = run(A, c)
+    eb, ib, cb = run(B, c)
+    worst = max(worst, abs(eb - ea))
+    tag = 'uks' if c[5] else 'rks'
+    print(f'{c[0]:8s} {c[2]:8s} {c[3]:6s} {c[4]:7s} {tag}  it {ia}/{ib} conv {ca}/{cb}  E_A {ea:.12f}  E_B-E_A {eb - ea:+.1e}', flush=True)
+print(f'max |E_B - E_A| = {worst:.2e}')

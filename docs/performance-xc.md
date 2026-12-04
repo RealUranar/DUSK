@@ -181,10 +181,96 @@ Every difference is below 1e-10 Eh (requirement for reordering: 1e-9). The 1-thr
 paths are bit-identical (E, Vxc and response for lda/pbe/r2scan, RKS and UKS: test `dft: AO cache and thread count do
 not change E_xc, Vxc or the response`). The density-skip of 3. is exact by construction (libxc's own threshold).
 
+## (C) Incremental Vxc with a rigorous bound (issue #28, 2026-12-04)
+
+What it does (`XC::evaluate(D, Vxc, incremental)`, called with `incremental = true` by `FockModel::build` on the SCF's
+incremental iterations, i.e. the `incremental_fock` / `full_rebuild_every` schedule of J/K):
+
+- The density, E_xc and the potential at the grid points (vrho, g = 2 vsigma grad rho, vtau, vlapl) are computed in
+  full every pass, so E_xc of a given density is bit-identical to a full pass (test).
+- Vxc = Vxc of the last pass + the change: per block, dv = v - vref (vref = the potential the stored Vxc holds for that
+  block's points). A rigorous bound on what basis function m adds to any element of the block's change:
+  |dV_mn| <= sum_p u_p b_m(p) b_n(p) <= q_m q_n, u_p = w_p (|dvrho| + 2 |dg|_1 + 1.5 |dvtau| + 8 |dvlapl|) (the factors
+  of the assembly), b_m(p) = max over value and derivatives of |chi_m(p)|, and
+  q_m^2 <= min(sum_p u_p max_p b_m^2, max_p u_p sum_p b_m^2) from two profiles per block computed once. Functions with
+  q_m max_n q_n <= 1e-12 are left out of that block's dsyr2k (the kept AO columns are gathered when that saves at
+  least a fifth of the product). A block where every function is left out is skipped and keeps its vref (its error is
+  re-bounded next pass, nothing accumulates); in an updated block the left-out bound is accumulated per function.
+- `XC::incremental_bound()` = 2 max_m (accumulated + current bound of m) bounds max |Vxc - exact Vxc|; once it exceeds
+  1e-9 the next pass is full. Full passes also come from the SCF schedule (every 8 iterations, second order, SOSCF,
+  confirmation and stability builds). Final code, 16 threads, RI, default convergence unless noted (probe print of
+  the bound after every XC pass, not committed): it grows by about 1e-10 per incremental pass and the largest value
+  before a full pass was 8.5e-10 (sucrose PBE), 8.0e-10 (sucrose r2SCAN), 4.4e-10 (alanine def2-TZVP B3LYP), 1.06e-9
+  (gly15 PBE) and 1.09e-9 (sucrose PBE tight): the cap is checked before a pass, so one pass can end past 1e-9.
+  Where compared (gly15 PBE, sucrose PBE tight), the probe build's energies equal the committed build's bit for bit.
+
+Why the density side is not incremental: an error delta rho in the density enters E_xc at first order (sum_p w v delta
+rho), an error in Vxc only through the converged density, i.e. at second order. A rigorous density-side screen at an
+energy error of 1e-10 Eh per pass leaves 4e-14 Eh per block of sucrose, which only functions with |chi| ~ 1e-11 meet:
+nothing to gain. Incremental Vxc therefore saves at most the assembly half of the XC work (density and assembly are
+both 2 np nb^2 flops per pass).
+
+Why not `bite::AOShellPairBounds` (BITE f3438fc): the quadrature only touches the grid points, so maxima over the
+block's own points (from the AO values that are computed anyway) are rigorous for the integral and tighter than an
+envelope over the enclosing box; and the envelope bounds the values only, while the GGA, meta-GGA and laplacian terms
+need the derivatives.
+
+Share of the assembly work (sum of np nk^2 over np nb^2) per XC pass, first version of the bound (Cauchy-Schwarz over
+the points, no fifth rule), 8 threads: sucrose PBE 1, 1, 0.64, 0.61, 0.58, 0.53, 0.47, 0.43, 0.39, 1, 0.30, 0.27, 0.22
+(bound at the end 6.3e-10); sucrose r2SCAN 0.66 to 0.26 from the fifth pass on; alanine def2-TZVP B3LYP 0.72 to 0.41.
+That version read all AO values of a block once more per pass for the bound and once for the gather: on alanine TZVP
+B3LYP it was no faster than main (assembly/density CPU ratio, below, 0.98x [0.92, 1.05]); the profile bound and the
+fifth rule fixed that (1.12x [1.07, 1.16]; sucrose PBE 1.19x -> 1.26x; n = 4, `bench/results/2026-12-04_xc_incremental/ab_var*`).
+
+### A/B (interleaved, fresh process per run, arm order alternating, n = 6 per arm)
+
+A = main build (D:/Claude_SCF/build/win-clang-release, 9c28911), B = this branch; RI (def2-universal-jkfit), grid 3,
+8 threads, memory_mb 100000 (AO cache on), default convergence. The machine was fully loaded by other sessions
+(Windows CPU load 100 % before most runs), so absolute times swing by 2-5x between rounds. Mean +- 95 % t half-width;
+ratios are geometric means of the per-round paired A/B ratios with 95 % t-intervals. "asm/dens" = CPU seconds of the
+Vxc assembly over those of the density in the same run: the density work is the same in both arms, so this ratio
+divides out most of the load and is the cleanest measure of the change.
+
+| case | wall_run A / B s | A/B wall | XC A / B s | A/B XC | A/B assembly CPU | asm/dens A / B | A/B asm/dens |
+|---|---|---|---|---|---|---|---|
+| sucrose def2-SVP PBE | 20.0 +- 10.1 / 17.4 +- 7.7 | 1.13 [1.03, 1.24] | 12.2 / 10.0 | 1.18 [1.04, 1.33] | 1.31 [1.16, 1.47] | 0.853 / 0.695 | 1.23 [1.20, 1.25] |
+| sucrose def2-SVP r2SCAN | 47.9 +- 13.7 / 40.6 +- 8.5 | 1.17 [0.97, 1.40] | 33.8 / 30.2 | 1.14 [1.01, 1.27] | 1.38 [1.25, 1.53] | 1.096 / 0.837 | 1.31 [1.29, 1.33] |
+| alanine def2-TZVP B3LYP | 3.44 +- 0.57 / 3.73 +- 1.11 | 0.94 [0.83, 1.07] | 2.12 / 2.34 | 0.93 [0.79, 1.09] | 1.03 [0.90, 1.17] | 0.802 / 0.745 | 1.08 [1.06, 1.09] |
+
+Energies (every run of an arm identical; iterations equal): sucrose PBE A -1295.4956561747601, B -1295.4956561747508
+(+9.3e-12); sucrose r2SCAN A -1296.2777854057701, B -1296.2777854058456 (-7.6e-11; main itself moves by 3e-10 between
+8 and 16 threads); alanine TZVP B3LYP A -323.84041738486439, B -323.8404173848603 (+4.1e-12).
+
+Reading: the assembly is 1.2-1.4x faster on sucrose (where it is half of the XC time), so XC is 1.14-1.18x faster and
+the PBE run 1.13x; on alanine def2-TZVP B3LYP the assembly gains 8 % of the density time, which is inside the noise of
+the XC and wall times (no difference). Expected and found: the gain grows with the molecule (more functions far from a
+block) and with the share of incremental iterations; it cannot exceed the assembly half of XC.
+
+### Energies of the existing tests
+
+Final energies, main build against this branch, same options and threads (`esweep.py`, `esweep_H.txt` there): water
+def2-SVP RI with lda, pbe, blyp, b3lyp, pbe0, tpss, r2scan, scan-l, wb97x-v; direct J/K with tight convergence for pbe,
+b3lyp, r2scan; UKS water cation for the same three; alanine def2-SVP with default and tight convergence: every
+iteration count equal, max |dE| 3.6e-12 Eh (alanine B3LYP tight). The numbers printed by the `dft:` test cases differ
+by at most 3e-13. The new test `dft: incremental Vxc has the same E_xc and stays within its bound` checks E_inc ==
+E_full and max |Vinc - Vfull| <= bound (lda, pbe, r2scan, scan-l; RKS and UKS; water): measured errors 4e-16 to 7e-13
+against bounds of 0 (nothing left out) to 1.1e-11.
+
+After the review (final code: state only with `incremental_fock`, counted against the AO cache budget), main against
+this branch, 16 threads, RI unless noted, same options (`bound_probe_and_sweep_final.txt` there): gly15 def2-SVP PBE
+default +5.09e-10 Eh (14/14 iterations), tight +7.8e-11; sucrose PBE tight +6.1e-11; sucrose r2SCAN default -1.1e-11;
+sucrose cation UKS r2SCAN tight -5.8e-11; alanine def2-TZVP B3LYP +5.1e-12; alanine def2-SVP wb97x-v tight -4.4e-12;
+alanine scan-l direct tight +1.2e-12. Every iteration count is equal. The 5e-10 on gly15 at the default convergence
+comes from the convergence path (at tight it is 8e-11), so the claim is < 1e-9 Eh, < 1e-10 at tight. New tests: the
+fall-back to a full pass once the bound passes 1e-9 (water PBE, steps of 1e-7: after 436 passes), and SCF energies
+with `incremental_fock` true against false (RI and stored J/K; RKS water PBE, UKS methyl r2SCAN; tolerance 1e-9 Eh,
+measured <= 1.1e-13, equal iterations).
+
 ## Needed from bite
 
-- A per-block shell-pair envelope max_{r in block} |chi_mu(r) chi_nu(r)| (and with one gradient), rigorous, for the
-  incremental-XC bound and for screening D blocks; the point_potential code already has the pair envelope.
+- (2026-12-04: not needed any more for incremental XC, see (C): the a posteriori maxima over the block's own points
+  are tighter.) A per-block shell-pair envelope max_{r in block} |chi_mu(r) chi_nu(r)| (and with one gradient),
+  rigorous, for screening D blocks; the point_potential code already has the pair envelope.
 - Optional: `ao_values` writing into a caller-given row stride (so a block's components could be packed with padding
   for aligned BLAS), and a variant returning only the value for the subset of functions significant above a threshold
   (a posteriori screening was measured not worth it for def2-SVP, see above, so low priority).

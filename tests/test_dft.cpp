@@ -19,6 +19,10 @@ using namespace testing_dusk;
 
 namespace {
 
+// steps of the cap test: kIncSteps random symmetric changes of D, each element up to kIncStep
+constexpr int kIncSteps = 1000;  // the bound grows about 2e-12 per step on water: it passes 1e-9 after about 450
+constexpr double kIncStep = 1e-7;
+
 Options ks(const char* method, int level, bool uhf = false) {
   Options o = tight(uhf);
   o.method = method;
@@ -228,6 +232,120 @@ TEST_CASE("dft: AO cache and thread count do not change E_xc, Vxc or the respons
       CHECK(std::abs(E[2] - E[0]) < 1e-10);
       CHECK(dmax < 1e-10);
       CHECK(rmax < 1e-8);  // r2scan: central difference of two evaluations, rounding divided by 2h
+    }
+}
+
+TEST_CASE("dft: incremental Vxc has the same E_xc and stays within its bound") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::size_t n = basis.nbf();
+  std::mt19937 gen(11);
+  std::uniform_real_distribution<double> u(-1, 1);
+  auto random_sym = [&](double scale) {
+    Matrix M(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j <= i; ++j) M(i, j) = M(j, i) = scale * u(gen);
+    return M;
+  };
+  for (const char* method : {"lda", "pbe", "r2scan", "scan-l", "wb97x-v"})
+    for (int ns : {1, 2}) {
+      std::vector<Matrix> D(ns, r.wfn.D[0]);
+      if (ns == 2) la::axpy(D[1], -0.1, r.wfn.D[0]);
+      dft::XC inc(mol, basis, method, 3, 4, 1000, 0, 0, true), full(mol, basis, method, 3, 4, 1000);
+      std::vector<Matrix> Vi, Vf;
+      inc.evaluate(D, Vi);
+      // SCF-like steps; the 1e-7 one is small enough that parts are left out (blocks skipped there are brought up to
+      // date by the next 1e-4 step); scale 0 multiplies D by 1e-10, which takes the outer blocks below libxc's density
+      // cutoff during an incremental pass (their potential drops to zero)
+      for (double scale : {1e-4, 1e-7, 1e-4, 0.0}) {
+        if (scale == 0)
+          for (int s = 0; s < ns; ++s)
+            for (double& x : D[s].a) x *= 1e-10;
+        for (int s = 0; scale > 0 && s < ns; ++s) la::axpy(D[s], 1.0, random_sym(scale));
+        const double Ei = inc.evaluate(D, Vi, true), Ef = full.evaluate(D, Vf);
+        double dmax = 0;
+        for (int s = 0; s < ns; ++s)
+          for (std::size_t i = 0; i < Vf[s].a.size(); ++i) dmax = std::max(dmax, std::abs(Vi[s].a[i] - Vf[s].a[i]));
+        MESSAGE(std::string(method), " nspin ", ns, " step ", scale, ": E_inc - E_full = ", Ei - Ef, ", max |Vinc - Vfull| ",
+                dmax, ", bound ", inc.incremental_bound());
+        CHECK(Ei == Ef);  // the density and E_xc are computed in full either way
+        CHECK(dmax <= inc.incremental_bound() + 1e-13);  // + rounding of the sum of the changes
+        CHECK(inc.incremental_bound() < 2e-9);
+        if (scale > 0 && scale < 1e-6) CHECK(inc.incremental_bound() > 0);  // something was left out
+      }
+      // a full pass is the full result again
+      inc.evaluate(D, Vi);
+      CHECK(inc.incremental_bound() == 0);
+      for (int s = 0; s < ns; ++s) CHECK(Vi[s].a == Vf[s].a);
+      // an XC made without incremental keeps no state: evaluate(..., true) is a full pass
+      full.evaluate(D, Vf, true);
+      CHECK(full.incremental_bound() == 0);
+      for (int s = 0; s < ns; ++s) CHECK(Vi[s].a == Vf[s].a);
+    }
+}
+
+TEST_CASE("dft: incremental Vxc falls back to a full pass once its bound passes 1e-9") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const std::size_t n = basis.nbf();
+  std::mt19937 gen(5);
+  std::uniform_real_distribution<double> u(-1, 1);
+  std::vector<Matrix> D{r.wfn.D[0]}, Vi, Vf;
+  dft::XC inc(mol, basis, "pbe", 3, 4, 1000, 0, 0, true), full(mol, basis, "pbe", 3, 4, 1000);
+  inc.evaluate(D, Vi);
+  // small steps until the tracked bound passes 1e-9; the pass after that must be full (bound 0, Vxc exact)
+  double last = 0;
+  int steps = 0, over = -1;
+  for (; steps < kIncSteps && over < 0; ++steps) {
+    Matrix M(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j <= i; ++j) M(i, j) = M(j, i) = kIncStep * u(gen);
+    la::axpy(D[0], 1.0, M);
+    inc.evaluate(D, Vi, true);
+    full.evaluate(D, Vf);
+    double dmax = 0;
+    for (std::size_t i = 0; i < Vf[0].a.size(); ++i) dmax = std::max(dmax, std::abs(Vi[0].a[i] - Vf[0].a[i]));
+    const double b = inc.incremental_bound();
+    CHECK(dmax <= b + 1e-13);
+    if (last > 1e-9) {  // the previous pass ended above the cap: this one was full
+      CHECK(b == 0);
+      CHECK(Vi[0].a == Vf[0].a);
+      over = steps;
+    }
+    last = b;
+  }
+  MESSAGE("pbe: the bound passed 1e-9 after ", over, " incremental steps of ", kIncStep);
+  CHECK(over > 0);
+}
+
+TEST_CASE("dft: SCF energies with and without the incremental Fock build (J/K and Vxc) agree") {
+  // RI: J/K are rebuilt from the orbitals in every iteration, so only Vxc is incremental and the iterations must agree;
+  // stored J/K: the incremental J/K path takes part too, one iteration more or less is allowed
+  for (bool ri : {true, false})
+    for (bool uks : {false, true}) {
+      const Molecule mol = uks ? methyl() : water();
+      const auto basis = load_basis(mol, "def2-svp");
+      Result res[2];
+      for (int k = 0; k < 2; ++k) {
+        Options o = ks(uks ? "r2scan" : "pbe", 3, uks);
+        o.incremental_fock = k == 0;
+        SCF scf(mol, basis, o);
+        if (ri) scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+        res[k] = scf.run();
+        REQUIRE(res[k].converged);
+      }
+      const std::string what = std::string(ri ? "RI " : "stored ") + (uks ? "UKS r2scan methyl" : "RKS pbe water");
+      MESSAGE(what, ": E(inc) - E(full) = ",
+              res[0].energy - res[1].energy, ", iterations ", res[0].iterations, " / ", res[1].iterations);
+      CHECK(std::abs(res[0].energy - res[1].energy) < 1e-9);
+      if (ri) CHECK(res[0].iterations == res[1].iterations);
+      else CHECK(std::abs(res[0].iterations - res[1].iterations) <= 1);
     }
 }
 

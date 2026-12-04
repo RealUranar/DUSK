@@ -292,9 +292,11 @@ Which coupled-cluster density is which:
 #### Memory of the CCSD(T) density (2026-12-04)
 
 The occupied-occupied (T) block needs every triple again after the energy loop. While 2 o^3 v^3 / 6 doubles (o, v the
-active occupied and virtual spin orbitals) fit `Options::memory_mb` less an estimate of 8 nso^4 bytes for the rest of
-the spin-orbital path, they are kept from that loop; otherwise each triple is computed three more times (one line at
-verbosity >= 1). Both give the same density to rounding. Water dimer cc-pVDZ, 2 frozen: 3.3 GB kept, the (T) step
+active occupied and virtual spin orbitals) fit `Options::memory_mb` less what the spin-orbital path holds at that point
+(integral blocks, amplitudes, the tape, the (T) slices and derivatives; not the SCF's own stored integrals), they are
+kept from that loop; otherwise each triple is computed three more times (one line at verbosity >= 1;
+`CCResult::triples_kept` says which ran). Both give the same density to rounding. Water dimer cc-pVDZ, 2 frozen: 3.9 GB
+kept (peak 1.6 -> 4.9 GB), the (T) step
 0.57 [0.34, 0.79] of its old time (n = 5, `docs/performance.md`). Lower `memory_mb` to trade the memory for time.
 
 ```cpp

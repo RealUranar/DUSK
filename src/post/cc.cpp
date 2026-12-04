@@ -320,8 +320,19 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   }
   const bool blocks = grad && grad->fock_blocks;
   const std::size_t vvv = v * vv, ntri = o * (o - 1) * (o - 2) / 6;
-  // t and z of every triple kept for the oo pass when they fit grad->keep_bytes; otherwise that pass recomputes them
-  const bool keep = blocks && 16.0 * double(ntri) * double(vvv) <= grad->keep_bytes;
+  // t and z of every triple kept for the oo pass when they fit grad->keep_bytes less this function's own buffers (the
+  // slices, the derivative tensors and the rows of the oo pass); otherwise that pass recomputes them
+  bool keep = false;
+  if (blocks) {
+    double own = 8.0 * double(o * v * vv + o * o * vv + o * o * o * v + 2 * o * vvv + o * o * o);
+    for (const Tensor* x : {&grad->t1, &grad->t2, &grad->fov, &grad->gvovv, &grad->govoo, &grad->goovv}) own += 8.0 * double(x->d.size());
+    const double need = 16.0 * double(ntri) * double(vvv);
+    keep = need + own <= grad->keep_bytes;
+    if (!keep && grad->verbose)
+      std::printf("     (T) density: the triples need %.0f MB, more than memory_mb leaves: recomputed for the occupied block\n",
+                  need / 1048576.0);
+  }
+  if (grad) grad->kept = keep;
   Vec Tk(keep ? ntri * vvv : 0), Zk(keep ? ntri * vvv : 0);
   std::vector<std::size_t> id(keep ? o * o * o : 0);  // position of the triple i<j<k in Tk, Zk
   std::size_t ntk = 0;
@@ -629,12 +640,17 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   TriplesGrad tg;  // dE_(T)/d(t1, t2, f); filled for the CCSD(T) density only
   tg.ints = opt.relaxed_density;
   tg.fock_blocks = opt.triples_semicanonical;
-  {  // memory_mb less an estimate of what this path holds (the <pq||rs> blocks, amplitudes and tape: nso^4 doubles)
-    const double nso2 = double(nso) * double(nso), need = 16.0 * double(no) * (no - 1) * (no - 2) / 6 * double(nv) * nv * nv;
-    tg.keep_bytes = scf.options().memory_mb * 1048576.0 - 8 * nso2 * nso2;
-    if (opt.triples_density && opt.triples_semicanonical && need > tg.keep_bytes && scf.options().verbosity >= 1)
-      std::printf("     (T) density: the triples need %.0f MB, more than memory_mb leaves: recomputed for the occupied block\n",
-                  need / 1048576.0);
+  tg.verbose = scf.options().verbosity >= 1;
+  {  // memory_mb less what this path holds while the triples run (triples_energy subtracts its own buffers)
+    // shortcut: the SCF's own holdings (stored integrals) are not counted, upgrade when SCF reports what it keeps
+    auto bytes = [](const Tensor& x) { return 8.0 * double(x.d.size()); };
+    double held = 8.0 * double(D1.size() + D2.size()) + bytes(t1) + bytes(t2);
+    for (const Tensor& x : T.v) held += bytes(x);
+    for (const Tensor& x : T.g) held += bytes(x);
+    for (const auto& x : mo.v) held += 8.0 * double(x.size());
+    if (opt.triples_semicanonical && !vmo[0].a.empty())  // the turned copies passed to triples_energy
+      held += bytes(t1) + bytes(t2) + bytes(T.v[c.vovv]) + bytes(T.v[c.ovoo]) + bytes(T.v[c.oovv]) + bytes(T.v[c.fov]);
+    tg.keep_bytes = scf.options().memory_mb * 1048576.0 - held;
   }
   if (opt.triples) {
     Timer tm("cc_triples");
@@ -662,6 +678,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
       res.e_triples = triples_energy(t1, t2, T.v[c.vovv], T.v[c.ovoo], T.v[c.oovv], T.v[c.fov], eo, ev, g);
     }
     res.e_total += res.e_triples;
+    res.triples_kept = tg.kept;
   }
   if (!opt.density) return res;
 

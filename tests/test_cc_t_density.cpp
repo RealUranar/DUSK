@@ -285,20 +285,29 @@ TEST_CASE("cc: triples density canonical formula is the derivative of the diagon
 
 // The occupied block of the invariant (T) density reads t and z of every triple kept from the energy loop, or recomputes
 // them when they do not fit what memory_mb leaves (TriplesGrad::keep_bytes, set in cc()): both routes give the same
-// density and energy to rounding. Water RHF def2-SVP (nso 48, o 10, v 38): the kept triples need 105 MB, the rule
-// subtracts 8 nso^4 = 42 MB, so memory_mb 100 recomputes (asserted below) while the MO integrals keep their route.
+// density and energy to rounding. memory_mb at half of what the kept triples need forces the recomputation
+// (CCResult::triples_kept says which ran) and stays far above the AO route of the MO integrals (three nbf^4 at most),
+// so the integrals are the same in both runs.
 TEST_CASE("cc: triples density with the triples kept equals the recomputed one") {
   constexpr double kSameTol = 1e-12;  // fixed before the run: same arithmetic up to the order of the sums
   for (Sys* s : {&water_svp(), &oh_svp()}) {
     const std::size_t nso = 2 * s->hf.wfn.nmo, o = s->hf.wfn.nalpha + s->hf.wfn.nbeta, v = nso - o;
-    const double keep = 16.0 * double(o * (o - 1) * (o - 2) / 6) * double(v * v * v), held = 8.0 * std::pow(double(nso), 4);
-    const double small_mb = (held + 0.5 * keep) / 1048576.0;
-    REQUIRE(held + keep < s->scf.options().memory_mb * 1048576.0);  // the default keeps them
+    const double keep = 16.0 * double(o * (o - 1) * (o - 2) / 6) * double(v * v * v), nbf4 = 8.0 * std::pow(double(s->hf.wfn.nbf), 4);
+    const double small_mb = 0.5 * keep / 1048576.0;
+    REQUIRE(6 * nbf4 < 0.5 * keep);  // the AO route of the MO integrals with room to spare
     const CCResult a = cc(s->scf, s->hf, {.triples_density = true});
-    const double mb = s->scf.options().memory_mb;
-    s->scf.options().memory_mb = small_mb;
-    const CCResult b = cc(s->scf, s->hf, {.triples_density = true});
-    s->scf.options().memory_mb = mb;
+    CCResult b;
+    {
+      struct Restore {  // memory_mb back even if cc() throws: the systems are shared by later tests
+        double& mb;
+        double old;
+        ~Restore() { mb = old; }
+      } restore{s->scf.options().memory_mb, s->scf.options().memory_mb};
+      s->scf.options().memory_mb = small_mb;
+      b = cc(s->scf, s->hf, {.triples_density = true});
+    }
+    CHECK(a.triples_kept);
+    CHECK_FALSE(b.triples_kept);
     double dd = 0;
     for (int sp = 0; sp < 2; ++sp)
       for (std::size_t m = 0; m < a.D[sp].a.size(); ++m) dd = std::max(dd, std::abs(a.D[sp].a[m] - b.D[sp].a[m]));

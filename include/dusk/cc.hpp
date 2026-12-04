@@ -80,6 +80,9 @@ struct CCResult {
   double e_total = 0;        ///< e_ccsd + e_triples
   int iterations = 0;        ///< amplitude iterations
   int iterations_lambda = 0; ///< Lambda iterations (0 unless CCOptions::density)
+  /// CCSD(T) density (triples_density): t and z of every triple were kept from the energy loop for the
+  /// occupied-occupied block; false: they did not fit Options::memory_mb and were recomputed (same density)
+  bool triples_kept = false;
   /// AO spin densities (index 0 alpha, 1 beta; equal for a restricted reference), HF part included, symmetrised.
   /// Empty unless CCOptions::density. Orbitals are frozen: this is the unrelaxed density, no orbital response.
   /// The CCSD density, or the CCSD(T) density with CCOptions::triples_density.

@@ -11,7 +11,8 @@ covers it. Commits and branches in brackets.
   diagonal-only variant would miss them by 4.7e-5 and ORCA by 4.6e-5 in the occupations. Test "mpn: oo and vv density
   blocks are the derivative of the orbital-invariant MPn energy".
 - CCSD(T) density (`triples_density`): the occupied-occupied (T) block reads t and z of every triple kept from the
-  energy loop instead of computing each triple three more times, when they fit what `Options::memory_mb` leaves
+  energy loop instead of computing each triple three more times, when they fit what `Options::memory_mb` leaves after
+  the tensors the path holds (`CCResult::triples_kept`)
   (2 v^3 doubles per occupied triple i<j<k, spin orbitals; otherwise the old recomputation, one line at verbosity >= 1).
   Same density to 1.5e-21 (test "cc: triples density with the triples kept equals the recomputed one"). Water dimer
   cc-pVDZ, 2 frozen: the (T) step 0.57 [0.34, 0.79] of its old time, the whole call 0.68 (n = 5, loaded machine),
@@ -185,7 +186,8 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
+un_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

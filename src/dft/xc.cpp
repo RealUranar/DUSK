@@ -153,9 +153,10 @@ struct XC::Impl {
   // incremental evaluate: Vref = the semi-local Vxc of the last evaluate; per block, vref = the potential quantities at
   // its points that Vref holds, drop = this pass's bound of the left-out contributions per function (drop_kind 1: lost
   // for good, 2: the block was skipped and keeps its old vref, so its error is redone next pass), sub_bf = the functions
-  // kept; err_acc = per function, the lost bounds since the last full pass
+  // kept, bprof = per function max_p and sum_p of b_m(p)^2 (see evaluate); err_acc = per function, the lost bounds
+  // since the last full pass
   std::vector<Matrix> Vref;
-  std::vector<std::vector<double>> vref, drop;
+  std::vector<std::vector<double>> vref, drop, bprof;
   std::vector<std::vector<std::size_t>> sub_bf;
   std::vector<char> drop_kind;
   std::vector<double> err_acc;
@@ -209,7 +210,7 @@ struct XC::Impl {
     cache_bytes = (std::size_t)bytes;
     cache = bytes <= cache_mb * 1048576.0;
     if (cache) ao.resize(grid.nblocks());
-    vref.resize(grid.nblocks()), drop.resize(grid.nblocks()), sub_bf.resize(grid.nblocks());
+    vref.resize(grid.nblocks()), drop.resize(grid.nblocks()), bprof.resize(grid.nblocks()), sub_bf.resize(grid.nblocks());
     drop_kind.assign(grid.nblocks(), 0);
     if (f.vv10_b != 0) {
       nl_grid = timed_grid(mol, nl_level > 0 ? nl_level : nl_grid_default(level), nt, 0);
@@ -483,6 +484,16 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     if (nb == 0) return nullptr;
     const auto c0 = clk::now();
     const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv, I.lapl};
+    if (I.bprof[k].empty()) {  // b_m(p) = max over the AO components: max_p b_m^2, sum_p b_m^2 (fixed, like the AO values)
+      std::vector<double>& pr = I.bprof[k];
+      pr.assign(2 * nb, 0.0);
+      for (std::size_t p = 0; p < np; ++p)
+        for (std::size_t j = 0; j < nb; ++j) {
+          double b = 0;
+          for (int c = 0; c < I.ncomp; ++c) b = std::max(b, std::abs(B.phi(c)[p * nb + j]));
+          pr[j] = std::max(pr[j], b * b), pr[nb + j] += b * b;
+        }
+    }
     const auto c1 = clk::now();
     // restricted: the total density
     const double rmax = densities(B, D, pol ? 1.0 : 2.0, fam == 2, Dl, X, rho, grad, tau, I.lapl ? &lap : nullptr);
@@ -540,11 +551,11 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
       // the change of the potential since vref, and a rigorous bound on what it adds to block k's Vxc. With
       // u_p = w_p (|dvrho| + 2 |dg|_1 + 1.5 |dvtau| + 8 |dvlapl|) (largest spin; the factors are those of potential())
       // and b_m(p) = the largest |AO value or derivative| of function m at p: |dV_mn| <= sum_p u_p b_m b_n <= q_m q_n,
-      // q_m = sqrt(sum_p u_p b_m(p)^2) (Cauchy-Schwarz)
+      // q_m^2 = sum_p u_p b_m(p)^2 (Cauchy-Schwarz) <= min(sum_p u_p max_p b_m^2, max_p u_p sum_p b_m^2) (Hoelder;
+      // the two b profiles are kept per block, so a pass does not read the AO values for the bound)
       for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++])
         for (std::size_t i = 0; i < vlen[q]; ++i) vq[q][i] -= R[at + i];
-      std::vector<double>& qm = I.drop[k];
-      qm.assign(nb, 0.0);
+      double usum = 0, umax = 0;
       for (std::size_t p = 0; p < np; ++p) {
         double u = 0;
         for (int s = 0; s < ns; ++s) {
@@ -554,20 +565,22 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
           if (I.lapl) t += 8 * std::abs(vlapl[p * ns + s]);
           u = std::max(u, t);
         }
-        u *= B.w[p];
-        if (u == 0) continue;
-        for (std::size_t j = 0; j < nb; ++j) {
-          double b = std::abs(B.phi(0)[p * nb + j]);
-          for (int c = 1; c < I.ncomp; ++c) b = std::max(b, std::abs(B.phi(c)[p * nb + j]));
-          qm[j] += u * b * b;
-        }
+        usum += B.w[p] * u, umax = std::max(umax, B.w[p] * u);
       }
+      const std::vector<double>& pr = I.bprof[k];
+      std::vector<double>& qm = I.drop[k];
+      qm.resize(nb);
       double Q = 0;
-      for (double& x : qm) x = std::sqrt(x), Q = std::max(Q, x);
+      for (std::size_t j = 0; j < nb; ++j) qm[j] = std::sqrt(std::min(usum * pr[j], umax * pr[nb + j])), Q = std::max(Q, qm[j]);
       std::vector<std::size_t>& kept = I.sub_bf[k];
       kept.clear();
       for (std::size_t j = 0; j < nb; ++j)
         if (qm[j] * Q > kIncTheta) kept.push_back(j);
+      // a subset is gathered (one more pass over the block's AO values) only when it saves a fifth of the product
+      if (5 * kept.size() * kept.size() > 4 * nb * nb) {
+        kept.resize(nb);
+        for (std::size_t j = 0; j < nb; ++j) kept[j] = j;
+      }
       if (kept.size() < nb) {
         for (std::size_t j = 0; j < nb; ++j) qm[j] *= Q;  // the bound per function
         for (const std::size_t j : kept) qm[j] = 0;

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <sstream>
 
@@ -17,6 +18,7 @@
 #include "core/scratch.hpp"
 #include "integrals/jk_builders.hpp"
 #include "dusk/autoaux.hpp"
+#include "dusk/ecp.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -222,11 +224,51 @@ TEST_CASE("jk: AutoAux for water def2-SVP against def2-universal-jkfit") {
         if (i) CHECK((e[i] - e[i - 1]) / e[i] > 1e-10);
       }
     }
-  // O's d shell is one primitive, so its l = 4 series starts and ends at twice its exponent: one function (Linux made it
+  // H's p shell is one primitive, so its l = 2 series starts and ends at twice its exponent: one function (Linux made it
   // two when a_eff came out a few ulps above the exponent)
-  int n4 = 0;
-  for (const auto& s : aa.input_shells()) n4 += s.atom == 0 && s.l == 4;
-  CHECK(n4 == 1);
+  int n2 = 0;
+  for (const auto& s : aa.input_shells()) n2 += s.atom == 1 && s.l == 2;
+  CHECK(n2 == 1);
+}
+
+// tests/ref/autoaux_pyscf.txt from tools/gen_autoaux_refs.py: pyscf's AutoAux of one atom per element and basis (for the
+// def2 ECP elements with l_val of the valence, as the paper prescribes); here with Molecule::ncore from the def2 ECP.
+// Same number of shells per l, every exponent to 1e-10 relative.
+TEST_CASE("jk: AutoAux against pyscf, shell by shell, H to Au in def2-SVP, def2-TZVP, cc-pVDZ") {
+  std::ifstream in(std::string(DUSK_TEST_DIR) + "/ref/autoaux_pyscf.txt");
+  REQUIRE_MESSAGE(in.good(), "tests/ref/autoaux_pyscf.txt missing");
+  std::map<std::pair<std::string, int>, std::vector<std::pair<int, double>>> ref;
+  for (std::string line; std::getline(in, line);) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream ls(line);
+    std::string basis;
+    int Z = 0, l = 0;
+    double a = 0;
+    ls >> basis >> Z >> l >> a;
+    ref[{basis, Z}].push_back({l, a});
+  }
+  CHECK(ref.size() == 61);
+  int n_shells = 0;
+  double worst = 0;
+  for (auto& [key, want] : ref) {
+    Molecule mol = make_mol({{key.second, {0, 0, 0}}});
+    const auto ecp = load_ecp(mol, key.first);
+    if (!ecp.empty()) mol.ncore = {ecp[0].potential.ncore};
+    const bite::Basis aux = auto_aux(mol, load_basis(mol, key.first));
+    std::vector<std::pair<int, double>> got;
+    for (const auto& s : aux.input_shells()) got.push_back({s.l, s.exponents[0]});
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    INFO(key.first, " Z = ", key.second);
+    REQUIRE(got.size() == want.size());
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      CHECK(got[i].first == want[i].first);
+      worst = std::max(worst, std::abs(got[i].second - want[i].second) / want[i].second);
+      CHECK(std::abs(got[i].second - want[i].second) <= 1e-10 * want[i].second);
+    }
+    n_shells += static_cast<int>(got.size());
+  }
+  MESSAGE(ref.size(), " element/basis pairs, ", n_shells, " shells, largest relative exponent difference ", worst);
 }
 
 TEST_CASE("jk: Auto policy picks RI with an aux basis, Stored when it fits, Direct otherwise") {

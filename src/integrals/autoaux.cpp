@@ -17,8 +17,34 @@ constexpr double kPi = 3.14159265358979323846;
 // int_0^inf r^n exp(-a r^2) dr
 double gint(int n, double a) { return std::tgamma((n + 1) * 0.5) / (2.0 * std::pow(a, (n + 1) * 0.5)); }
 
+// l_val of the paper: highest l of the subshells occupied in Madelung order (3d from Sc, 4f from La, as pyscf's table)
+// that an ECP core of ncore electrons (complete subshells 1s 2s 2p 3s 3p 3d 4s 4p 4d 4f 5s 5p 5d 5f) leaves; at least 1
+// from Li on (the paper's note 48: Li, Be)
+int valence_l(int Z, int ncore) {
+  static constexpr int madelung[][2] = {{1, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {4, 0}, {3, 2}, {4, 1}, {5, 0}, {4, 2},
+                                        {5, 1}, {6, 0}, {4, 3}, {5, 2}, {6, 1}, {7, 0}, {5, 3}, {6, 2}, {7, 1}};
+  static constexpr int core[][2] = {{1, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {3, 2}, {4, 0},
+                                    {4, 1}, {4, 2}, {4, 3}, {5, 0}, {5, 1}, {5, 2}, {5, 3}};
+  const auto in_core = [&](int n, int l) {
+    int left = ncore;
+    for (auto [cn, cl] : core) {
+      if (left <= 0) return false;
+      if (cn == n && cl == l) return true;
+      left -= 2 * (2 * cl + 1);
+    }
+    return false;
+  };
+  int lval = Z > 2 ? 1 : 0, left = Z;
+  for (auto [n, l] : madelung) {
+    if (left <= 0) break;
+    if (!in_core(n, l)) lval = std::max(lval, l);
+    left -= 2 * (2 * l + 1);
+  }
+  return lval;
+}
+
 // exponents (bohr^-2) of the auxiliary shells of one atom, grouped as (l, exponent) in the order they are emitted
-std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<const bite::Shell*>& shells) {
+std::vector<std::pair<int, double>> element_exponents(int Z, int ncore, const std::vector<const bite::Shell*>& shells) {
   int lmax = 0;
   for (const auto* s : shells) lmax = std::max(lmax, s->l);
   const double inf = std::numeric_limits<double>::infinity();
@@ -44,9 +70,10 @@ std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<c
     }
   }
 
-  const int locc = Z <= 2 ? 0 : Z <= 18 ? 1 : Z <= 54 ? 2 : 3;
+  const int lval = valence_l(Z, ncore);
   const int linc = Z > 18 ? 2 : 1;
-  const int laux = std::min(std::max(2 * locc, locc + lmax + linc), 2 * lmax);
+  // the paper's max(2 l_val, l_max + l_inc); 2 l_max is the highest l any product of orbital shells reaches
+  const int laux = std::min(std::max(2 * lval, lmax + linc), 2 * lmax);
   std::vector<std::pair<int, double>> out;
   for (int l = 0; l <= laux; ++l) {
     // couplings li x lj that contain l
@@ -58,8 +85,8 @@ std::vector<std::pair<int, double>> element_exponents(int Z, const std::vector<c
           hi = std::max(hi, amax[li] + amax[lj]);
           eff = std::max(eff, aeff[li] + aeff[lj]);
         }
-    const double top = l <= 2 * locc ? std::min(kFLaux[l] * eff, hi) : (eff > 1e7 ? hi : eff);
-    const double beta = l < 2 * locc + 1 ? kBetaSmall : kBetaBig[std::min(l, 9)];
+    const double top = l <= 2 * lval ? std::min(kFLaux[l] * eff, hi) : eff;
+    const double beta = l <= 2 * lval ? kBetaSmall : kBetaBig[std::min(l, 9)];
     // a series whose top equals its bottom (a single primitive: a_eff is its exponent) is one function; the last bits of
     // a_eff must not round it up to two
     const int n = static_cast<int>(std::ceil(std::log(top / lo) / std::log(beta) - 1e-9)) + 1;
@@ -81,7 +108,7 @@ bite::Basis auto_aux(const Molecule& mol, const bite::Basis& orbital) {
       if (d2 < 1e-12) mine.push_back(&s);
     }
     if (mine.empty()) throw std::invalid_argument("auto_aux: no orbital shell on atom " + std::to_string(ia));
-    for (const auto& [l, a] : element_exponents(at.Z, mine)) {
+    for (const auto& [l, a] : element_exponents(at.Z, ia < mol.ncore.size() ? mol.ncore[ia] : 0, mine)) {
       bite::Shell s;
       s.l = l;
       s.center = at.position;

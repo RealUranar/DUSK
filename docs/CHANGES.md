@@ -3,6 +3,18 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
+  l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
+  momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is
+  now the highest occupied l (K and Ca: 1, they had 2; Cs and Ba: 2, they had 3) and, as in the paper and ORCA, that of the
+  valence outside an ECP when `Molecule::ncore` is set (pass `scf.molecule()` after `set_ecp`): def2 Rb, Sr, Cs, Ba 1,
+  Ag, I, Au 2. The undocumented cap "a_eff > 1e7: largest product exponent" for l > 2 l_val is gone (not in the paper or
+  pyscf). Water def2-SVP: 151 functions (was 160), RI-JK error 1.10e-5 Eh (was 2.69e-6; def2-universal-jkfit 5.60e-5).
+  Test "jk: AutoAux against pyscf, shell by shell, ..." (61 element/basis pairs, 3381 shells, `tests/ref/autoaux_pyscf.txt`
+  from `tools/gen_autoaux_refs.py`; ORCA agrees on 17 of them, see `tests/ref/README.md`).
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the

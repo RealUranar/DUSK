@@ -158,8 +158,12 @@ Give an auxiliary basis and `jk = Auto` (the default) uses RI-J and RI-K:
 #include <dusk/autoaux.hpp>
 
 scf.set_aux_basis(dusk::load_basis(mol, "def2-universal-jkfit"));
-scf.set_aux_basis(dusk::auto_aux(mol, scf.basis()));   // or one generated from the orbital basis (AutoAux)
+scf.set_aux_basis(dusk::auto_aux(scf.molecule(), scf.basis()));   // or one generated from the orbital basis (AutoAux)
 ```
+
+AutoAux follows ORCA 6.1 and pyscf (same shells and exponents for H to Au in def2-SVP, def2-TZVP and cc-pVDZ, test
+"jk: AutoAux against pyscf ..."). With ECPs call it after `set_ecp`: `scf.molecule()` then carries the core electrons, and
+the highest occupied l of the valence decides the angular momenta, as in ORCA.
 
 ### External J/K builder
 

@@ -231,7 +231,7 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
   if (radial_points < 0) throw std::invalid_argument("grid_radial_points must be >= 0");
   // radial points per level for H-He, Li-Ne, Na-Ar, K-Kr, Rb-Xe, Cs-Rn. Rb-Xe and Cs-Rn have more than K-Kr: with the
-  // K-Kr counts their atoms were off by up to 6.6e-4 Eh at level 1 and 3.7e-6 at level 3 (Sr, Ba, Hg ...), with these each
+  // K-Kr counts their atoms were off by up to 1.1e-3 Eh at level 1 (Hg) and 9.5e-6 at level 3 (Ba), with these each
   // level's radial error per atom is at most that of the lighter rows (docs/crosscheck.md, "Grid for heavy elements").
   // H-Ar and K-Kr have the counts they had
   static constexpr int nrad[5][6] = {{30, 40, 50, 50, 70, 90}, {45, 60, 70, 70, 90, 110}, {60, 75, 90, 90, 110, 130},

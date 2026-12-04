@@ -43,7 +43,7 @@ against ORCA with a grid.
    (`Options::grid_radial_points`, section "Grid convergence" below): DUSK's level 5 is the unconverged value, 200 to
    300 radial points reach pyscf's -76.3273498 to 1e-7 Eh. r2SCAN does not have the problem
    (3e-8 Eh from pyscf, 1.5e-7 Eh from ORCA). 2026-12-04 (section "SCAN on converged grids" below): pyscf's
-   (400, 1454) was itself 1.4e-7 Eh short; on (1000, 1454) and (600, 5810) pyscf and DUSK with 400 radial points
+   (400, 1454) was itself 1.4e-7 Eh above its (1000, 1454) value; on (1000, 1454) and (600, 5810) pyscf and DUSK with 400 radial points
    agree to 1e-8 and 5e-8 Eh; the libxc versions (6.2.2 / 7.1.2) agree. Now asserted with 400 radial points.
 2. **ORCA's PBE is not libxc's PBE**: ORCA uses mu = 0.21952 and beta = 0.066725 (its output prints them), libxc
    0.2195149727645171 and 0.06672455060314922. On water that is 1.4e-5 Eh, on alanine 6.5e-5 Eh. With libxc's
@@ -249,7 +249,7 @@ new table:
 
 CCl4, made of C and Cl only, has the same 1e-5 Eh per molecule on levels 3 and 4 as the Pd and Pt complexes, ECP or
 all-electron alike: the angular error of levels 3 and 4 is that of compact molecules with Na-Ar and heavier atoms
-(the 194 / 434-point maximum rules), not of the heavy core. One more Lebedev step for the heavy atom alone helps on
+(the largest rules of levels 3 and 4 have 302 and 434 points), not of the heavy core. One more Lebedev step for the heavy atom alone helps on
 level 4 (four of four cases) and makes level 3 worse in three of four (it removes a cancellation with the Cl and C
 errors). So no row-dependent angular order was added. Open: a per-row angular order from Na on (levels 3 and 4), which
 would also move the Na-Ar results; the Lebedev ladder has nothing between 434 and 1454 points.
@@ -259,8 +259,12 @@ would also move the Na-Ar results; the Lebedev ladder has nothing between 434 an
 at most 1e-10 for all of them. For Na-Ar the flat cutoff still cost: Ar +1.8e-8 (+8.8e-8 with 600 radial points),
 CCl4 +5.7e-8, [PdCl4]2- (ECP) +5.8e-8 (+2.4e-7 with 400 radial points), [PtCl4]2- +5.8e-8; Ne at 600 points +7.8e-9.
 **Changed:** the Z^3 division now starts after Ne (Z > 10, was Z > 18); [PtCl4]2- with it is 2e-10 from no cutoff.
-H-Ne keep the flat 1e-15. The electron count was not re-measured (#16: the flat cutoff moved it by 1e-8 only; the
-energy is the sharper measure); pyscf's grid electron count for Hg with no cutoff is 80 + 4e-14.
+H-Ne keep the flat 1e-15. Electron count and E_xc of the converged level-5 PBE density, the grid rebuilt with each
+cutoff (temporary switch, 2026-12-04 review): Hg flat N - 80 = -1.7e-7, E_xc +8.97e-6 Eh; with Z^3 N - 80 = -2.2e-12
+(no cutoff -2.4e-12) and E_xc equal to no cutoff to 1e-15 Eh. Pd flat N - 46 = -3.1e-8, E_xc +9.5e-7; Z^3 3e-13 and
+equal to no cutoff. One atom on level 5 has 284684 points with the flat cutoff, 290800 with none and 288668 (Ar),
+289340 (Kr), 289346 (Xe, Hg) with Z^3 (test "dft: weight cutoff is divided by Z^3 beyond Ne only"). pyscf's grid
+electron count for Hg with no cutoff is 80 + 4e-14.
 
 **Effect on the existing tests.** Every DFT SCF of the test suite (all suites but cc and mpn, fast and slow, 520 SCF
 runs) logged with the old and the new grid (temporary log, not in the code): the 462 runs of molecules made of H-Ne only
@@ -286,10 +290,12 @@ Water/def2-SVP (`tests/ref/geom/water.xyz`), SCAN = `mgga_x_scan,mgga_c_scan`, t
 
 The converged value is -76.32734990 +- 1e-7 (radial converged to 4e-9 from 600 points in pyscf and from 400 in DUSK;
 1454 -> 5810 angular moves pyscf by 6e-8). DUSK with 400 radial points is 1e-8 from pyscf (1000, 1454) and 5e-8 from
-pyscf (600, 5810). So no program is wrong: DUSK's level 5 has too few radial points for SCAN (2.3e-5 Eh), pyscf's
-(400, 1454) was 1.4e-7 short (the "pyscf finest grid" of 2026-11-29), ORCA's fine grid 1.1e-5. The cause is SCAN
-itself: its switching function of alpha = (tau - tau_W) / tau_unif is not smooth at alpha = 1, so the integrand has
-radial structure that 150 points do not resolve; r2SCAN regularises it and converges by 150 points (4e-9).
+pyscf (600, 5810). So no program is wrong, each grid has too few radial points for SCAN: DUSK's level 5 is 2.3e-5 Eh
+below the converged value, ORCA's fine grid 1.1e-5 Eh below, pyscf's (400, 1454) (the "pyscf finest grid" of
+2026-11-29) 1.4e-7 Eh above its (1000, 1454) value. The cause is SCAN itself: its switching function of
+alpha = (tau - tau_W) / tau_unif is infinitely differentiable but non-analytic at alpha = 1 and changes steeply near
+it (Bartok and Yates, J. Chem. Phys. 150, 161101 (2019), the reason for rSCAN), so the integrand has radial
+structure that 150 points do not resolve; r2SCAN regularises it and converges by 150 points (4e-9).
 
 Checked and ruled out: the libxc version. DUSK builds libxc 6.2.2, pyscf 2.15.1 has 7.1.2; SCAN (x + c) evaluated by
 both on 400 points (rho 1e-14 to 1e3, s 0.05 to 3, alpha 0.1 to 2.1) differs by at most 1.3e-9 relative in e_xc, all

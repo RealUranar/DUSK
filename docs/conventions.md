@@ -267,15 +267,15 @@ included; its response is a central difference of its potential. Laplacian-depen
 Grid: Becke partition with Treutler-Ahlrichs size adjustment, Mura-Knowles radial points, Lebedev angular rules, NWChem-style pruning
 below level 5; Z <= 86 only (Bragg radii table), `grid_level` outside 1..5 throws. `grid_radial_points` > 0 replaces the radial
 count of every atom (angular rules and pruning stay those of the level; it is part of the key that rebuilds the grid). Points whose weight
-is below 1e-15 are dropped, below 1e-15 / Z^3 for Z > 18 (a flat cut lost 3e-7 Eh of Kr at level 5).
+is below 1e-15 are dropped, below 1e-15 / Z^3 for Z > 10 (a flat cut lost 3e-7 Eh of Kr and 9e-6 Eh of Hg at level 5).
 
-| level | radial points H-He / Li-Ne / Na+ | largest Lebedev rule | water points (measured) |
+| level | radial points H-He / Li-Ne / Na-Kr / Rb-Xe / Cs-Rn | largest Lebedev rule | water points (measured) |
 |---|---|---|---|
-| 1 | 30 / 40 / 50 | 110 (pruned towards the nucleus) | 6526 |
-| 2 | 45 / 60 / 70 | 194 (pruned towards the nucleus) | 16704 |
-| 3 | 60 / 75 / 90 | 302 (pruned towards the nucleus, default) | 32054 |
-| 4 | 90 / 110 / 130 | 434 (pruned towards the nucleus) | 67372 |
-| 5 | 150 / 150 / 200 | 1454 (no pruning) | 636894 |
+| 1 | 30 / 40 / 50 / 70 / 90 | 110 (pruned towards the nucleus) | 6526 |
+| 2 | 45 / 60 / 70 / 90 / 110 | 194 (pruned towards the nucleus) | 16704 |
+| 3 | 60 / 75 / 90 / 110 / 130 | 302 (pruned towards the nucleus, default) | 32054 |
+| 4 | 90 / 110 / 130 / 130 / 150 | 434 (pruned towards the nucleus) | 67372 |
+| 5 | 150 / 150 / 200 / 200 / 200 | 1454 (no pruning) | 636894 |
 
 ## ECP
 ```cpp

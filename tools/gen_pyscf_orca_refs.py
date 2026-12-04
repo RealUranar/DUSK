@@ -53,7 +53,7 @@ def C(id, xyz, basis, method="hf", ref="rhf", ri=False, charge=0, mult=1, slow=F
 # ORCA -76.3273610 with AngularGrid 7 / IntAcc 8; DUSK -76.3273734 and -76.3273727 on grid levels 4 and 5.
 # 2026-12-04: converged value -76.3273499 (+-1e-7; DUSK with 400 to 1000 radial points, pyscf on (600..1000, 1454) and
 # (600, 5810)): DUSK's level 5 has too few radial points for SCAN, ORCA's grid too. Asserted in its own test.
-SCAN_NOTE = ("SCAN: DUSK's grid level 5 (150 radial points) is 2.3e-5 Eh and this ORCA grid 1.1e-5 Eh above the converged "
+SCAN_NOTE = ("SCAN: DUSK's grid level 5 (150 radial points) is 2.3e-5 Eh and this ORCA grid 1.1e-5 Eh below the converged "
              "value; asserted with 400 radial points in 'slow-reference: SCAN water/def2-SVP ...'")
 RSH_RI_NOTE = "ORCA's RIJK of a range-separated hybrid is 3.6e-5 Eh from DUSK and pyscf, which agree; cause not established"
 

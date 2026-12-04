@@ -81,7 +81,7 @@ typedef struct dusk_options {
   double damping;
   double level_shift;
   int second_order;
-  int incremental_fock;
+  int incremental_fock;    /* build J/K and Vxc from the change since the last full build */
   int full_rebuild_every;
   double integral_threshold;
   double linear_dependence;

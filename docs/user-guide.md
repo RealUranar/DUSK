@@ -158,8 +158,11 @@ left out when a rigorous bound puts it at or below 1e-12 per matrix element. The
 at the grid points are computed in full in every iteration, so the energy of a given density does not change; Vxc
 is off by at most a bound DUSK tracks (`dft::XC::incremental_bound`), and a full XC pass follows by itself once that
 bound exceeds 1e-9 (100 times below the commutator threshold of `Convergence::tight()`). Converged energies
-moved by less than 1e-10 Eh on the systems checked ([performance-xc.md](performance-xc.md), section (C)).
-`incremental_fock = false` switches it off together with the incremental J/K builds.
+moved by less than 1e-9 Eh on the systems checked: up to 5e-10 Eh on gly15 at the default convergence, below 1e-10 Eh
+at `Convergence::tight()` ([performance-xc.md](performance-xc.md), section (C)); the difference comes from the
+convergence path, not from a systematic error. The incremental state (the potential at every grid point and the last
+Vxc, e.g. about 50 MB for gly15 def2-SVP PBE) is taken out of the AO cache's quarter of `memory_mb`.
+`incremental_fock = false` switches it off together with the incremental J/K builds and keeps no such state.
 
 ## 5. Density fitting
 

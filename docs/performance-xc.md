@@ -198,7 +198,11 @@ incremental iterations, i.e. the `incremental_fock` / `full_rebuild_every` sched
   re-bounded next pass, nothing accumulates); in an updated block the left-out bound is accumulated per function.
 - `XC::incremental_bound()` = 2 max_m (accumulated + current bound of m) bounds max |Vxc - exact Vxc|; once it exceeds
   1e-9 the next pass is full. Full passes also come from the SCF schedule (every 8 iterations, second order, SOSCF,
-  confirmation and stability builds); in the probe runs below (first version of the bound) it stayed below 7e-10.
+  confirmation and stability builds). Final code, 16 threads, RI, default convergence unless noted (probe print of
+  the bound after every XC pass, not committed): it grows by about 1e-10 per incremental pass and the largest value
+  before a full pass was 8.5e-10 (sucrose PBE), 8.0e-10 (sucrose r2SCAN), 4.4e-10 (alanine def2-TZVP B3LYP), 1.06e-9
+  (gly15 PBE) and 1.09e-9 (sucrose PBE tight): the cap is checked before a pass, so one pass can end past 1e-9.
+  Where compared (gly15 PBE, sucrose PBE tight), the probe build's energies equal the committed build's bit for bit.
 
 Why the density side is not incremental: an error delta rho in the density enters E_xc at first order (sum_p w v delta
 rho), an error in Vxc only through the converged density, i.e. at second order. A rigorous density-side screen at an
@@ -251,6 +255,16 @@ iteration count equal, max |dE| 3.6e-12 Eh (alanine B3LYP tight). The numbers pr
 by at most 3e-13. The new test `dft: incremental Vxc has the same E_xc and stays within its bound` checks E_inc ==
 E_full and max |Vinc - Vfull| <= bound (lda, pbe, r2scan, scan-l; RKS and UKS; water): measured errors 4e-16 to 7e-13
 against bounds of 0 (nothing left out) to 1.1e-11.
+
+After the review (final code: state only with `incremental_fock`, counted against the AO cache budget), main against
+this branch, 16 threads, RI unless noted, same options (`bound_probe_and_sweep_final.txt` there): gly15 def2-SVP PBE
+default +5.09e-10 Eh (14/14 iterations), tight +7.8e-11; sucrose PBE tight +6.1e-11; sucrose r2SCAN default -1.1e-11;
+sucrose cation UKS r2SCAN tight -5.8e-11; alanine def2-TZVP B3LYP +5.1e-12; alanine def2-SVP wb97x-v tight -4.4e-12;
+alanine scan-l direct tight +1.2e-12. Every iteration count is equal. The 5e-10 on gly15 at the default convergence
+comes from the convergence path (at tight it is 8e-11), so the claim is < 1e-9 Eh, < 1e-10 at tight. New tests: the
+fall-back to a full pass once the bound passes 1e-9 (water PBE, steps of 1e-7: after 436 passes), and SCF energies
+with `incremental_fock` true against false (RI and stored J/K; RKS water PBE, UKS methyl r2SCAN; tolerance 1e-9 Eh,
+measured <= 1.1e-13, equal iterations).
 
 ## Needed from bite
 

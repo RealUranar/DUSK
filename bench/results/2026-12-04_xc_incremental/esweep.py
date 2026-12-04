@@ -1,9 +1,10 @@
-"""Final SCF energies, main build (A) against the worktree build (B), same options, same thread count."""
+"""Final SCF energies, build A against build B (dusk_bench executables), same options, same thread count.
+usage: esweep.py <A dusk_bench> <B dusk_bench> [number of cases]"""
 import os, subprocess, sys
+from pathlib import Path
 
-A = r'D:\Claude_SCF\build\win-clang-release\dusk_bench.exe'
-B = r'D:\Claude_SCF\.claude\worktrees\wf_8ee3bd27-548-3\build\win-clang-release\dusk_bench.exe'
-G = r'D:\Claude_SCF\.claude\worktrees\wf_8ee3bd27-548-3\bench\geom'
+A, B = sys.argv[1], sys.argv[2]
+G = str(Path(__file__).resolve().parents[2] / 'geom')
 hdr = subprocess.run([A, '--header'], capture_output=True, text=True).stdout.strip().split(',')
 
 cases = []
@@ -14,8 +15,8 @@ for m in ['pbe', 'b3lyp', 'r2scan']:
     cases.append(('water', 'def2-svp', m, 'ri', 'default', {'BENCH_UHF': '1', 'BENCH_CHARGE': '1', 'BENCH_MULT': '2'}))
     cases.append(('alanine', 'def2-svp', m, 'ri', 'default', {}))
     cases.append(('alanine', 'def2-svp', m, 'ri', 'tight', {}))
-if len(sys.argv) > 1:
-    cases = cases[: int(sys.argv[1])]
+if len(sys.argv) > 3:
+    cases = cases[: int(sys.argv[3])]
 
 def run(exe, c):
     mol, bas, m, jk, conv, env = c

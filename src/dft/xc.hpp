@@ -33,10 +33,11 @@ class XC {
   /// cache_mb: AO values and gradients on the grid are kept across evaluate/response calls when they need at most
   /// this many MB (0: recomputed in every call). Results do not depend on it, nor on the thread count.
   /// nl_grid_level: grid of the VV10 double integral (only built for a VV10 functional), 1..5, or 0 for
-  /// nl_grid_default(grid_level).
+  /// nl_grid_default(grid_level). incremental: keep the state evaluate(..., true) needs (the potential at every grid
+  /// point and the last Vxc; its size comes out of cache_mb); false: evaluate is always a full pass.
   XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
      double cache_mb = 0, int radial_points = 0,
-     int nl_grid_level = 0);
+     int nl_grid_level = 0, bool incremental = false);
   ~XC();
   const Functional& functional() const;
   const Grid& grid() const;
@@ -49,11 +50,13 @@ class XC {
   /// Vxc[s] = dE_xc / dD_s (restricted: derivative with respect to the total density = the alpha Fock term).
   /// incremental: Vxc as the Vxc of the last evaluate plus its change, where per grid block the part of a basis function
   /// whose rigorous bound is negligible is left out (a block where every function is negligible is skipped). E_xc,
-  /// the density and the potential at the points are computed in full either way, so E_xc does not change; Vxc is off
-  /// by at most incremental_bound() in every element. Falls back to a full pass after a pass with other spins, or once
-  /// that bound has grown past 1e-9.
+  /// the density and the potential at the points are computed in full either way, so E_xc does not change; the
+  /// left-out parts change no element of Vxc by more than incremental_bound() (floating-point rounding not counted).
+  /// Falls back to a full pass when the XC was made without incremental, after a pass with other spins, or once that
+  /// bound has grown past 1e-9.
   double evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool incremental = false);
-  /// Bound on max |Vxc - exact Vxc| over the elements after the last evaluate (0 after a full pass).
+  /// Bound on max |Vxc - full-pass Vxc| over the elements after the last evaluate, rounding not counted (0 after a
+  /// full pass).
   double incremental_bound() const;
   /// dVxc[s] = first-order change of Vxc[s] (as evaluate returns it) at D for the symmetric change dD, same spin
   /// convention. LDA and GGA: libxc's second derivatives (fxc). Meta-GGA: central difference of evaluate along dD.

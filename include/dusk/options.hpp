@@ -134,7 +134,7 @@ struct Options {
   /// Part of what makes the J/K builders (and so the model) rebuild.
   bool hessian_df = false;
 
-  bool incremental_fock = true;    ///< build J/K from the density difference
+  bool incremental_fock = true;    ///< build J/K and Vxc from the change since the last full build
   int full_rebuild_every = 8;      ///< iterations between full Fock rebuilds
   /// Also rebuild in full once the commutator has fallen by this factor since the last full build (NoSpherA2, occ: 10),
   /// so the screening error of the difference builds cannot accumulate; 0 = off.

@@ -4,8 +4,9 @@ Per case and quantity: mean +- 95 % t half-width per arm, and the paired ratio f
 per-round ratios, 95 % t-interval). 'vxc/dens' = c_vxc_assembly / c_density of the same run (the density work is
 the same in every arm, so the ratio divides out most of the machine load)."""
 import math, os, statistics, subprocess, sys
+from pathlib import Path
 
-G = r'D:\Claude_SCF\.claude\worktrees\wf_8ee3bd27-548-3\bench\geom'
+G = str(Path(__file__).resolve().parents[2] / 'geom')
 rounds, threads, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 cases = [tuple(c.split(':')) for c in sys.argv[4].split(',')]
 arms = [a.split('=', 1) for a in sys.argv[5:]]

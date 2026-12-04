@@ -8,10 +8,12 @@ covers it. Commits and branches in brackets.
 - Incremental XC potential (issue #28): on the SCF's incremental iterations Vxc is the previous Vxc plus its change,
   with a function's part of a grid block's change left out below a rigorous bound of 1e-12 per element; a full pass
   follows once the tracked bound (`dft::XC::incremental_bound`) exceeds 1e-9. Density and E_xc stay full, so E_xc of
-  a density is unchanged; converged energies moved by < 1e-10 Eh (max 3.6e-12 on water/alanine tests, 7.6e-11 on
-  sucrose r2SCAN). Sucrose def2-SVP: XC 1.18x (PBE) and 1.14x (r2SCAN) faster; alanine def2-TZVP B3LYP: no
-  difference (`docs/performance-xc.md` (C)). Off with `incremental_fock = false`. Test "dft: incremental Vxc has the
-  same E_xc and stays within its bound" [branch of issue #28].
+  a density is unchanged; converged energies moved by < 1e-9 Eh (5e-10 on gly15 at default convergence, < 1e-10 at
+  tight; 3.6e-12 on water/alanine tests). The state is kept only with `incremental_fock` and counted against the AO
+  cache's share of `memory_mb`. Sucrose def2-SVP: XC 1.18x (PBE) and 1.14x (r2SCAN) faster; alanine def2-TZVP B3LYP: no
+  difference (`docs/performance-xc.md` (C)). Off with `incremental_fock = false`. Tests "dft: incremental Vxc has the
+  same E_xc and stays within its bound", "dft: incremental Vxc falls back to a full pass once its bound passes 1e-9",
+  "dft: SCF energies with and without the incremental Fock build (J/K and Vxc) agree" [branch of issue #28].
 
 ## 2026-12-03
 
@@ -181,7 +183,8 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
+un_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

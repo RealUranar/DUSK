@@ -161,6 +161,7 @@ struct XC::Impl {
   std::vector<char> drop_kind;
   std::vector<double> err_acc;
   double bound = 0;
+  bool incremental = false;  // the state above is kept (and counted against cache_mb) only when this is set
 
   // Fills the per-block lists of one grid and its accumulation chunks; returns the bytes of its AO values (nc components)
   double block_lists(const Grid& g, const std::vector<double>& R, int nc, std::vector<std::vector<std::size_t>>& sh,
@@ -190,8 +191,9 @@ struct XC::Impl {
   }
 
   Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb,
-       int radial_points, int nl_level)
-      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt, radial_points)), threads(nt) {
+       int radial_points, int nl_level, bool inc)
+      : basis(b), f(parse_functional(method)), grid(timed_grid(mol, level, nt, radial_points)), threads(nt),
+        incremental(inc) {
     if (nl_level < 0 || nl_level > 5) throw std::invalid_argument("nl_grid_level must be 0 (automatic) or 1..5");
     // the laplacian needs the AO second derivatives; their six components are reduced to the laplacian at once
     deriv = f.family > 0 ? 1 : 0, lapl = f.laplacian, ncomp = lapl ? 5 : bite::ao_ncomp(deriv);
@@ -208,10 +210,19 @@ struct XC::Impl {
     const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12, lapl ? 2 : 0);
     const double bytes = block_lists(grid, R, ncomp, shells, bfs, chunk_end);
     cache_bytes = (std::size_t)bytes;
-    cache = bytes <= cache_mb * 1048576.0;
-    if (cache) ao.resize(grid.nblocks());
-    vref.resize(grid.nblocks()), drop.resize(grid.nblocks()), bprof.resize(grid.nblocks()), sub_bf.resize(grid.nblocks());
+    // the incremental state comes out of the AO cache budget: per point the potential quantities of two spins, Vref and
+    // the old Vref (two spins each), per block function bprof (2), drop (1) and sub_bf (1)
+    double inc_bytes = 0;
+    if (incremental) {
+      double nbf_blocks = 0;
+      for (const auto& bf : bfs) nbf_blocks += (double)bf.size();
+      const double n = (double)basis.nbf();
+      inc_bytes = 8.0 * (2.0 * (1 + 3 * deriv + (f.family == 2) + lapl) * grid.size() + 4 * n * n + 4 * nbf_blocks);
+      vref.resize(grid.nblocks()), drop.resize(grid.nblocks()), bprof.resize(grid.nblocks()), sub_bf.resize(grid.nblocks());
+    }
     drop_kind.assign(grid.nblocks(), 0);
+    cache = bytes <= cache_mb * 1048576.0 - inc_bytes;
+    if (cache) ao.resize(grid.nblocks());
     if (f.vv10_b != 0) {
       nl_grid = timed_grid(mol, nl_level > 0 ? nl_level : nl_grid_default(level), nt, 0);
       block_lists(nl_grid, R, 4, nl_shells, nl_bfs, nl_chunk_end);
@@ -248,8 +259,9 @@ struct XC::Impl {
 };
 
 XC::XC(const Molecule& mol, const bite::Basis& basis, const std::string& method, int grid_level, int threads,
-       double cache_mb, int radial_points, int nl_grid_level)
-    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, radial_points, nl_grid_level)) {}
+       double cache_mb, int radial_points, int nl_grid_level, bool incremental)
+    : impl_(std::make_unique<Impl>(mol, basis, method, grid_level, threads, cache_mb, radial_points, nl_grid_level,
+                                   incremental)) {}
 XC::~XC() = default;
 const Functional& XC::functional() const { return impl_->f; }
 const Grid& XC::grid() const { return impl_->grid; }
@@ -474,7 +486,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
   // incremental: only from a complete pass with the same spins, and a full pass once the bound has grown past kIncCap
   std::vector<Matrix> Vold = std::move(I.Vref);  // a pass that throws leaves no reference
   I.Vref.clear();
-  const bool inc = incremental && Vold.size() == (std::size_t)ns && Vold[0].rows == n && I.bound <= kIncCap;
+  const bool inc = I.incremental && incremental && Vold.size() == (std::size_t)ns && Vold[0].rows == n && I.bound <= kIncCap;
 
   Vxc = over_blocks(*this, I.bfs, I.chunk_end, n, ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, lap, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau,
@@ -484,7 +496,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     if (nb == 0) return nullptr;
     const auto c0 = clk::now();
     const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], deriv, I.lapl};
-    if (I.bprof[k].empty()) {  // b_m(p) = max over the AO components: max_p b_m^2, sum_p b_m^2 (fixed, like the AO values)
+    if (I.incremental && I.bprof[k].empty()) {  // b_m(p) = max over the AO components: max_p b_m^2, sum_p b_m^2 (fixed, like the AO values)
       std::vector<double>& pr = I.bprof[k];
       pr.assign(2 * nb, 0.0);
       for (std::size_t p = 0; p < np; ++p)
@@ -501,7 +513,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     // libxc would return zeros at every point: no energy, no potential (exact); incremental: the potential drops to zero
     const bool zero = rmax < cut;
     if (zero && !inc) {
-      I.vref[k].assign(nv * np, 0.0);
+      if (I.incremental) I.vref[k].assign(nv * np, 0.0);
       cpu[tid][0] += secs(c0, c1), cpu[tid][1] += secs(c1, clk::now());
       return nullptr;
     }
@@ -541,13 +553,16 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     // the potential quantities potential() is linear in: vrho, g, vtau, vlapl (those the functional has)
     double* const vq[4] = {vrho.data(), gv.data(), vtau.data(), vlapl.data()};
     const std::size_t vlen[4] = {ns * np, deriv ? ns * 3 * np : 0, fam == 2 ? ns * np : 0, I.lapl ? ns * np : 0};
-    std::vector<double>& R = I.vref[k];
     const std::vector<std::size_t>* out = &I.bfs[k];
     std::optional<Block> Bsub;
+    std::vector<double>* Rp = I.incremental ? &I.vref[k] : nullptr;
     if (!inc) {
-      R.resize(nv * np);
-      for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++]) std::copy_n(vq[q], vlen[q], R.data() + at);
+      if (Rp) {
+        Rp->resize(nv * np);
+        for (std::size_t q = 0, at = 0; q < 4; at += vlen[q++]) std::copy_n(vq[q], vlen[q], Rp->data() + at);
+      }
     } else {
+      std::vector<double>& R = *Rp;
       // the change of the potential since vref, and a rigorous bound on what it adds to block k's Vxc. With
       // u_p = w_p (|dvrho| + 2 |dg|_1 + 1.5 |dvtau| + 8 |dvlapl|) (largest spin; the factors are those of potential())
       // and b_m(p) = the largest |AO value or derivative| of function m at p: |dV_mn| <= sum_p u_p b_m b_n <= q_m q_n,
@@ -628,7 +643,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     I.err_acc.assign(n, 0.0);
     I.bound = 0;
   }
-  I.Vref = Vxc;
+  if (I.incremental) I.Vref = Vxc;
   double E = 0, N = 0;
   for (std::size_t k = 0; k < nblk; ++k) E += Eb[k], N += Nb[k];
   impl_->nelec = N;

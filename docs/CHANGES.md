@@ -3,6 +3,15 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-04
+
+- New program `dusk_cli` (`examples/dusk_cli.cpp`): every calculation of the public headers (SCF, DFT, RI, ECP, field,
+  point charges, D4, EEQ, gradient, MP2 / MP3 / MP4(SDQ) / MP4 / CCSD / CCSD(T), DF and local correlation, unrelaxed
+  and relaxed densities with their dipoles and Mulliken charges, density dump, Molden) from `key=value` arguments or an
+  input file, one JSON object out; unknown keys are errors. docs/user-guide.md section 13. Checked by
+  `tools/check_dusk_cli.py` (783 comparisons against pyscf, ORCA, dftd4 and finite differences, none outside its
+  tolerance); not part of ctest [branch worktree-wf_e1fcca6e-9da-1].
+
 ## 2026-12-03
 
 - Unrelaxed CCSD(T) density (`CCOptions::triples_density`, issue #46): now the fixed-orbital derivative of the

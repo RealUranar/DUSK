@@ -693,3 +693,125 @@ Level 5 is as large as pyscf's unpruned (200, 1454) grid, and there the two prog
 quadrature, not the formulas; pyscf on (200, 1454) is off its own (400, 5810) result by the same 3.0e-7 and 8.3e-8.
 PBE, B3LYP and LDA are an order of magnitude less sensitive (6e-8 or better at level 5 against pyscf on (150, 974)).
 There is no grid finer than level 5.
+
+## 13. Command-line driver
+
+`dusk_cli` (`examples/dusk_cli.cpp`, built next to `run_scf`) runs any calculation of the sections above without
+writing C++ and prints one JSON object:
+
+```bash
+build/win-clang-release/dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=b3lyp dispersion=d4
+build/win-clang-release/dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp post="mp2,ccsd(t)" frozen_core=1 density=both
+build/win-clang-release/dusk_cli job.inp threads=8 out=job.json
+```
+
+Arguments are `key=value` pairs and input files (any argument without `=`): lines `key = value`, `#` starts a comment.
+A key on the command line overrides the same key of a file. Keys are case-insensitive, choice values too. An unknown
+key, a key given twice in one source, a number that does not parse completely, an integer key with a fraction, a
+choice outside its list, or a density a method cannot give is an error: nothing is computed, so a typo never changes a
+calculation. Exit code 0: done; 1: the SCF did not converge (the JSON is written, `scf.converged` is false; with
+`post` or `gradient` the run ends in error 2 instead, since those refuse an unconverged reference); 2: error, the output is then `{"error": "<message>"}` and the message also goes to
+stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradient with a field) arrive the same way.
+
+**Geometry and basis**
+
+| key | values (default) | |
+|---|---|---|
+| `xyz` | path (required) | XYZ file |
+| `units` | `angstrom` \| `bohr` (`angstrom`) | unit of the XYZ file and of the point-charge positions |
+| `charge`, `multiplicity` | integers (0, 1) | |
+| `basis` | name or path (required) | as `load_basis` |
+| `basis_dir` | directory (DUSK_BASIS_DIR, else `data/basis`) | `set_basis_directory` |
+| `ecp` | `auto` \| `none` \| name or path (`auto`) | `auto`: `load_ecp` of the `basis` name (def2: Rb-Rn), empty for an all-electron basis |
+| `aux_basis` | `none` \| `autoaux` \| name (`none`) | `set_aux_basis`; with `jk=auto` it selects RI |
+
+**SCF** (every key is the `dusk::Options` field of the same meaning, section 3 and `options.hpp`)
+
+| key | values (default) |
+|---|---|
+| `method` | `hf` or any functional name or libxc string DUSK accepts (`hf`) |
+| `reference` | `rhf` \| `uhf` \| `rohf` (`rhf`; ROHF is experimental, see `options.hpp`) |
+| `jk` | `auto` \| `direct` \| `stored` \| `ri` (`auto`) |
+| `guess`, `guess_basis` | `sad` \| `core` \| `smallbasis` (`sad`); basis of `smallbasis` (`sto-3g`) |
+| `convergence` | preset `normal` \| `sloppy` \| `tight` \| `nosphera2` (`normal`) |
+| `conv_energy`, `conv_commutator`, `conv_gradient`, `conv_density_rms`, `conv_density_max` | override one threshold of the preset |
+| `max_iterations` (100), `diis_size` (8), `damping` (0), `level_shift` (0), `rescues` (0), `broken_symmetry` (0, degrees) | |
+| `second_order` | `off` \| `auto` \| `on` (`auto`) |
+| `soscf`, `stability_check` | true/false (false); also accepted: 1/0, yes/no, on/off |
+| `integral_threshold` (1e-12), `linear_dependence` (1e-7) | |
+| `grid` (3), `radial_points` (0 = from the level), `nl_grid` (0 = two below `grid`) | DFT grids |
+| `memory_mb` (8000), `scratch_dir` (cwd), `threads` (0 = OpenMP default), `ri_single_precision` (false) | |
+| `verbosity` | 0 (default): silent. The SCF prints to stdout, so with 1 or 2 give `out=` to keep the JSON apart |
+
+**Terms, properties, output**
+
+| key | values (default) | |
+|---|---|---|
+| `field` | `x,y,z` (none) | homogeneous electric field, atomic units, `electric_field` about the origin |
+| `point_charges` | `q,x,y,z;q,x,y,z;...` (none) | positions in `units` |
+| `point_charges_file` | path (none) | lines `q x y z` (positions in `units`); added to `point_charges` |
+| `dispersion` | `none` \| `d4` (`none`) | D4 energy (`d4_dispersion`), added in `energy_with_dispersion` |
+| `d4_functional` | name (`method`) | parameter set of `d4_parameters` (needed when `method` is a libxc string) |
+| `gradient`, `grid_response` | true/false (false, true) | `SCF::gradient` |
+| `eeq` | true/false (false) | EEQ charges |
+| `molden` | path (none) | `write_molden` of the SCF orbitals |
+| `density_file` | path (none) | every density as text: a line `density <name> <total\|alpha\|beta> <nbf>`, then nbf rows (AO basis, bite order; alpha and beta only for an unrestricted reference). Names: `scf`, `<method>_unrelaxed`, `<method>_relaxed` |
+| `out` | path (stdout) | the JSON |
+
+**Correlated methods** (section 8; all need a converged HF reference with exact J/K, as the library does)
+
+| key | values (default) | |
+|---|---|---|
+| `post` | comma list (none) of `mp2`, `mp3`, `mp4sdq`, `mp4`, `ccsd`, `ccsd(t)`, `df-mp2`, `df-ccsd`, `df-ccsd(t)`, `lmp2`, `lccsd`, `lccsd(t)` | each runs on the same reference; `_t` may replace `(t)` (quote `(t)` in a shell) |
+| `frozen_core` | integer per spin (0) | for every method |
+| `density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | MP2: both; MP3/MP4: unrelaxed; CCSD and CCSD(T): both (for `ccsd(t)` the CCSD(T) density, `triples_density`); local: unrelaxed (closed shell); `df-*`: none. A kind a listed method cannot give is an error |
+| `corr_aux` | name \| `autoaux` (none) | fitting basis of `df-*` (required) and of `l*` (optional: exact integrals without it) |
+| `cc_conv_energy` (1e-11), `cc_conv_residual` (1e-10), `cc_max_iter` (100), `cc_spin_adapted` (true) | | `CCOptions`; the two thresholds also for `df-*` and `l*` |
+| `triples_invariant` | true/false (true) | `CCOptions::triples_semicanonical` |
+| `lno_threshold` (1e-6), `pair_threshold` (0), `domain_threshold` (0), `localization` (`pm` \| `boys`) | | `LocalCorrelationOptions` |
+
+A UHF reference sets `open_shell` of the DF and local methods.
+
+**Output.** One object; numbers in atomic units, non-finite numbers as `null`:
+
+- `program`, `input` (every key as given), `natoms`, `atomic_numbers`, `nuclear_charges` (Z minus ECP core),
+  `charge`, `multiplicity`, `nelectrons` (valence with an ECP), `nalpha`, `nbeta`, `nbf`, `nmo`;
+- `scf`: `energy`, `components` (`nuclear`, `one_electron`, `coulomb`, `exchange`, `xc`, `perturbation`),
+  `converged`, `iterations`, `fock_builds`, `criteria` (the five measures of the last iteration), `s_squared`,
+  `lowest_hessian_eigenvalue`, `smallest_overlap_eigenvalue`, `orbital_energies` (`alpha`; `beta` if unrestricted),
+  `dipole` (`[x, y, z]`), `mulliken_charges` (per atom, of the effective nuclear charges);
+- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion`; `eeq_charges`;
+  `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr);
+- `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
+  `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,
+  `e_total`, `iterations`, `iterations_lambda`; `df-*`: `e_hf`, `e_mp2`, `e_mp2_os`, `e_mp2_ss`, `e_ccsd`,
+  `e_triples`, `e_total`, `naux`, `iterations`; `l*`: `e_hf`, `e_mp2_full`, `e_mp2`, `e_ccsd`, `e_ccsd_corrected`,
+  `e_triples`, `e_total`, `n_lno`, `nvir`. `e_total` of `df-ccsd(t)` is `e_hf + e_ccsd + e_triples`, of `lccsd(t)`
+  `e_hf + e_ccsd_corrected + e_triples`. With `density`, `densities.unrelaxed` / `densities.relaxed` hold `dipole`,
+  `mulliken_charges` and `electrons` (Tr DS) of that density.
+
+Every dipole is nuclear (effective charges) plus electronic, about the origin of the coordinates, so it depends on the
+origin for a charged molecule; the field is about the same origin.
+
+Not covered: `Guess::Read` and restarts, scans, ROHF densities after post-HF (the library refuses), the CE
+polarisation (two monomers), localised orbitals on their own, Hessian-DF and the remaining solver options of
+`options.hpp` (`adiis`, `confirm_convergence`, `soscf_start`, ...): those need the C++ API.
+
+Verification (`python -I tools/check_dusk_cli.py <dusk_cli> <scratch dir> [parallel runs] [threads]`, tolerances
+fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 checks, none failed:
+
+| what | reference | checks | largest difference / tolerance |
+|---|---|---|---|
+| SCF energies, components, dipoles of all 53 cases of `tests/ref/pyscf_orca.json` (HF, UHF, ROHF, 20 functionals, RI, ECP, field, point charges; dipoles of the ECP cases too) | pyscf, ORCA | 509 | 0.35 (r2SCAN UKS Coulomb energy, 7e-6 of 2e-5) |
+| MP2 water, CH3, OH, frozen core 0 / 1 | pyscf (`test_mp2.cpp`) | 6 | 3e-11 Eh of 1e-8 |
+| CCSD, (T), CCSD density dipole, water RHF and OH UHF, frozen core 0 / 1 | pyscf (`test_cc.cpp`) | 20 | 5e-9 au of 1e-5 |
+| MP3, MP4(SDQ), MP4 energies and density dipoles | ORCA AUTOCI (`orca_mpn.json`) | 27 | 2e-8 Eh of 1e-7 |
+| DF-MP2, DF-CCSD, DF-(T), exact MP2 / CCSD / (T), RHF and UHF | pyscf (`df_corr_pyscf.txt`, `df_uhf_pyscf.txt`) | 30 | 1e-10 Eh |
+| SCF (HF, PBE), relaxed MP2, CCSD and CCSD(T) dipoles | -dE/dF of the driver's own energies in a field (Richardson) | 7 | 4e-10 au |
+| analytic gradients: HF, PBE, RI-B3LYP, UHF, HI with ECP | central differences of the driver's energies (bohr input) | 45 | 1e-9 Eh/bohr |
+| D4 energies (all functionals of `d4_ref.json`) and EEQ charges, bohr input, charged and open-shell molecules | dftd4-python | 135 | 5e-15 Eh |
+| local CCSD(T) and DF-LMP2 with every LNO kept | the canonical result | 2 | 1e-17 Eh |
+| `jk=direct`, `jk=stored` | pyscf | 2 | 6e-14 Eh |
+
+Mulliken charges and dipoles of water (RHF), OH (UHF) and HI (def2-SVP with its ECP) agree with pyscf 2.15.1
+(`mulliken_pop`, `dip_moment`) to 2e-8; that run is not part of the script (pyscf is on the cluster).

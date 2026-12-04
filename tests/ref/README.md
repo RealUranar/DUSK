@@ -100,3 +100,13 @@ methyl radical, def2-SVP, grid (150, 974) unpruned: traces of J/K of a non-symme
 wB97X exchange) and the lowest TDA/RPA excitation energies of the full A, B matrices (HF, SVWN5, PBE, B3LYP, CAM-B3LYP,
 wB97X, TPSS, r2SCAN, B3LYP RI-JK; UKS methyl: HF, PBE, B3LYP, wB97X, TPSS). The RI case is built from `gen_response`
 (pyscf's `get_ab` uses exact integrals for a density-fitted mf). Results: `docs/crosscheck.md`.
+## CASCI / full CI (`ci_pyscf.inc`, 7 cases, 2026-12-04, issue #42)
+Written by `tools/gen_ci_refs.py` (pyscf 2.15.1 `mcscf.CASCI` with `fci.direct_spin1`; its docstring gives the definition, the
+orbital-phase rule and what is stored); included as C++ initialisers by `tests/test_ci.cpp`. Tolerances fixed before the first
+comparison (issue #42): energies 1e-9 Eh; RDM elements, `<S^2>` and natural occupations 1e-8; densities and pair densities at points
+1e-8 relative to max(1, |value|); sum rules 1e-9; single-determinant cumulant 1e-12. Spaces up to 4000 determinants are diagonalised
+exactly in the generator and the RDMs are those of the exact eigenvectors: pyscf's Davidson vectors (conv_tol 1e-14,
+conv_tol_residual 1e-10) were up to 7.8e-9 off in dm2 (CH2) and DUSK differed from them by 2.5e-8 in the MO-basis RDMs of
+water/sto-3g full CI, from the exact ones by 6.6e-10. Larger spaces (LiH 29241, water CAS(8,12) 245025 determinants): pyscf's Davidson
+with two extra roots, invariants only (energies, `<S^2>`, occupations, point values). The orbital check |phi_t(R0)| applies only to
+cases with unique orbitals (LiH has degenerate pi orbitals). Sto-3g "SP" shells are split into s and p shells for pyscf.

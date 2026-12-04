@@ -455,6 +455,61 @@ OH UHF, def2-SVP; test "mpn: ..."): energies within 3e-8 Eh, dipole within 8e-7 
 Spin-orbital equations for RHF and UHF, all MO integrals in memory and, for MP4, the connected triples of all
 occupied triples (o^3 v^3 / 6 numbers in spin orbitals): small molecules only. No speed work yet.
 
+### CASCI and full CI (issue #42)
+
+```cpp
+#include <dusk/ci.hpp>
+
+// CAS(6,6) on the RHF orbitals: 2 core orbitals, the next 6 active, 6 active electrons, the 3 lowest roots at Ms = 0
+dusk::CIResult r = dusk::ci(scf, hf, {.frozen_core = 2, .active_orbitals = 6, .active_electrons = 6, .nroots = 3});
+dusk::CIResult t = dusk::ci(scf, hf, {.frozen_core = 2, .active_orbitals = 6, .active_electrons = 6, .spin = 2});  // Ms = 1
+dusk::CIResult f = dusk::ci(scf, hf);                         // full CI: every orbital and electron active, the reference's spin
+for (const dusk::CIRoot& x : r.roots) { x.energy; x.s_squared; x.dm1[0]; x.dm2_total; x.D[0]; x.natural_orbitals; x.occupations; }
+```
+
+The reference is any converged restricted calculation (RHF, ROHF, RKS: only its orbitals C are used; UHF and
+references with perturbations of non-zero strength are refused). Orbitals are taken in the column order of C: the first
+`frozen_core` doubly occupied in every determinant, the next `active_orbitals` active (default: all the rest), the rest
+empty; `2 frozen_core + active_electrons` must be the electron count of the reference and the core may not reach into
+its open shells (no charged active spaces; std::invalid_argument otherwise). The active-space Hamiltonian is built from the exact four-centre integrals (`bite::mo_eri` or the AO tensor, by
+Options::memory_mb as for MP2/CC), the core Hamiltonian (ECPs included) and the core Fock matrix; `CIResult::e_core`
+is the nuclear repulsion plus the core energy, `CIResult::Fc` and `CIResult::eri` are the active one- and two-electron
+integrals. Determinants are alpha x beta strings at fixed Ms = `spin` / 2 (default: that of the reference), so the
+roots are the lowest states of every S >= |Ms| (a triplet appears among Ms = 0 roots; `spin = 2` gives triplets and
+higher only); `<S^2>` of each root tells them apart. Davidson with a direct sigma build (Knowles-Handy); the CI
+vectors (2 x max(20, 4 nroots) + 3 nroots + 2 vectors of all determinants; when short of memory the Davidson space
+shrinks down to 2 nroots + 1, `CIResult::davidson_space`) and the string link tables must fit Options::memory_mb, else
+std::runtime_error with the number of determinants, also above 2^31 - 1 determinants; the sigma build then works in
+blocks of alpha strings in what is left. Up to 63
+active orbitals. `conv_residual` (1e-9) bounds |H c - E c| per root; energies are then exact to ~1e-15, RDM elements
+to ~1e-9.
+
+Per root: `dm1[0]`, `dm1[1]` (alpha, beta, n x n), `dm1_total`; `dm2[0]`, `dm2[1]`, `dm2[2]` (alpha-alpha,
+alpha-beta, beta-beta) and `dm2_total`, each an n^2 x n^2 row-major `Matrix` whose element ((t n + u) n + v) n + w is
+
+    dm1[s](t, u) = <a+_ts a_us>          dm2(t n + u, v n + w) = <a+_t a+_v a_w a_u>   (alpha-beta: t, u alpha; v, w beta)
+
+(pyscf's `make_rdm12s` convention, chemists' order). Then E = e_core + sum Fc_tu dm1_total_tu +
+1/2 sum (tu|vw) dm2_total_tuvw, sum_tv dm2_total(tt, vv) = N (N - 1) and sum_v dm2_total(tu, vv) = (N - 1) dm1_total(t, u).
+`D` are the AO spin densities with the core, `natural_orbitals` (nbf x nmo) the reference orbitals with the active block
+rotated to the natural orbitals of `dm1_total` (descending occupation, `occupations` 2 / active / 0), `U` that rotation.
+`rotate_rdms(root, U)` returns the RDMs in rotated active orbitals; with `root.U` they are those of the natural orbitals.
+
+**NoSpherA2 `.ci_rdm2`.** NoSpherA2's `CiRdm2` (`Src/core/analysis/ci_rdm2.h`) uses the same conventions and the
+same element order, in the orbitals its WFN holds. Its reader requires the 1-RDM to be diagonal with the WFN
+occupations, so write the WFN with `root.natural_orbitals` / `root.occupations` and the RDMs of
+`y = dusk::rotate_rdms(root, root.U)`: `first = r.frozen_core`, `n = r.active_orbitals`, `g1[0] = y.dm1[0].a`,
+`g1[1] = y.dm1[1].a`, `G = y.dm2_total.a`, `Gab = y.dm2[1].a` (copies of the `std::vector<double>`s); then
+`write_ci_rdm2`. DUSK itself does not read or write the file.
+
+Tests "ci: ..." against pyscf 2.15.1 `mcscf.CASCI` / `fci.direct_spin1` (`tools/gen_ci_refs.py`,
+`tests/ref/ci_pyscf.inc`): water cc-pVDZ CAS(6,6) singlet and triplet roots, water and CH2 sto-3g full CI on RHF
+and ROHF orbitals, LiH cc-pVDZ full CI (29241 determinants), water CAS(8,12) with one core orbital (245025
+determinants, "slow-ci"): energies within 6.2e-11 Eh, `<S^2>` 1e-14, MO-basis RDM elements within 1.9e-9, densities and
+pair densities at points 2.8e-10 (relative), all against tolerances of 1e-9 Eh and 1e-8. Not yet: CASSCF, spin
+adaptation or spin penalty, point-group symmetry, the CI energy with a one-electron perturbation and its density
+derivative (CI-XCW, item 5 of issue #42).
+
 ### Atomic charges without an SCF (EEQ)
 
 ```cpp

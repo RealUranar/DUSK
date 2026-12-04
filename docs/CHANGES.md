@@ -47,6 +47,17 @@ covers it. Commits and branches in brackets.
 - Internal: the RI builder computes K for at most the number of densities its per-thread buffers were sized for (1
   restricted, 2 otherwise) per pass; a longer list (MP2 relaxed density: 2 on a restricted reference; response trials)
   is split, so `memory_mb` holds. Results change by rounding only.
+- CASCI and full CI (`dusk::ci`, `include/dusk/ci.hpp`, issue #42 items 1-4): active space from a frozen core count,
+  active orbitals, electrons and spin on any restricted reference (RHF, ROHF, RKS); determinant CI over alpha/beta
+  strings with a direct (Knowles-Handy) sigma and a thick-restart Davidson for several roots at fixed Ms; per root the
+  energy, `<S^2>`, alpha/beta/spin-summed RDM1 and RDM2 (pyscf's and NoSpherA2's `CiRdm2` convention), the AO spin
+  densities with the core, natural orbitals and occupations; `rotate_rdms` for the natural-orbital basis NoSpherA2's
+  `.ci_rdm2` needs (user guide, "CASCI and full CI"). CI vectors and string tables must fit `Options::memory_mb`
+  (refused otherwise); 2 frozen_core + active_electrons must be the reference's electron count. New
+  `SCF::perturbation_count()`.
+  Against pyscf 2.15.1 (7 cases, `tools/gen_ci_refs.py`): energies within 6.2e-11 Eh, RDM elements within 1.9e-9.
+  Tests "ci: ..." and "slow-ci: ...". Not done: item 5 (CI-XCW: perturbed CI energy and its density derivative), the
+  NoSpherA2 `tests/ci_occ/` cases.
 
 ## 2026-12-03
 

@@ -79,6 +79,7 @@ Built with the library (option `DUSK_BUILD_PROGRAMS`, on by default) into the bu
 | Program | What it does |
 |---|---|
 | `tour <xyz>` | the main features in one run (`examples/tour.cpp`) |
+| `dusk_cli [input file] key=value ...` | any calculation of the library (SCF, DFT, D4, gradient, MP2 to CCSD(T), DF and local correlation, densities) without C++, one JSON object out; every key in [docs/user-guide.md](docs/user-guide.md), section 13 |
 | `run_scf <xyz> <basis> [uhf] [charge] [mult]` | one SCF; `DUSK_METHOD`, `DUSK_AUX`, `DUSK_THREADS`, `DUSK_GRID`, `DUSK_VERBOSITY` in the environment set the options |
 | `field_scan <xyz> <basis> <Fmax> <nsteps> [molden]` | RHF in a growing electric field along z |
 | `c_api_demo` | the C interface, water with a user-defined energy term |

@@ -14,6 +14,12 @@ covers it. Commits and branches in brackets.
   pyscf). Water def2-SVP: 151 functions (was 160), RI-JK error 1.10e-5 Eh (was 2.69e-6; def2-universal-jkfit 5.60e-5).
   Test "jk: AutoAux against pyscf, shell by shell, ..." (61 element/basis pairs, 3381 shells, `tests/ref/autoaux_pyscf.txt`
   from `tools/gen_autoaux_refs.py`; ORCA agrees on 17 of them, see `tests/ref/README.md`).
+- New program `dusk_cli` (`examples/dusk_cli.cpp`): every calculation of the public headers (SCF, DFT, RI, ECP, field,
+  point charges, D4, EEQ, gradient, MP2 / MP3 / MP4(SDQ) / MP4 / CCSD / CCSD(T), DF and local correlation, unrelaxed
+  and relaxed densities with their dipoles and Mulliken charges, density dump, Molden) from `key=value` arguments or an
+  input file, one JSON object out; unknown keys are errors. docs/user-guide.md section 13. Checked by
+  `tools/check_dusk_cli.py` (783 comparisons against pyscf, ORCA, dftd4 and finite differences, none outside its
+  tolerance); not part of ctest [branch worktree-wf_e1fcca6e-9da-1].
 
 ## 2026-12-03
 

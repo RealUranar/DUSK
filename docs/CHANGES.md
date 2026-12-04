@@ -186,8 +186,7 @@ covers it. Commits and branches in brackets.
 ## 2026-11-27
 
 - `set_basis_directory` and `load_basis` share the directory under a mutex (review-round2 item 16: a data race when both ran
-  at once). Test "unit: set_basis_directory while another thread loads bases". `examples
-un_scf` also reads DUSK_METHOD,
+  at once). Test "unit: set_basis_directory while another thread loads bases". `examplesun_scf` also reads DUSK_METHOD,
   DUSK_GRID, DUSK_AUX (RI-JK) and DUSK_SOSCF.
 - REVERTED: the scaled L-BFGS seed of SOSCF (gamma = s.y / y.D^-1.y, entry below). On CH3 UKS/LDA, grid level 5, RI-J it
   sent SOSCF to a point the quadrature puts 6e-8 Eh below the SCF solution, with a commutator of 9e-2, where neither TRAH nor

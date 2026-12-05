@@ -4,6 +4,7 @@ suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch 
 Prints the failures and a count; the full table goes to <scratch dir>/check_dusk_cli.txt."""
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -171,6 +172,19 @@ job("I:water_dimer_df", [f"xyz={geom('water_dimer')}", "basis=def2-svp", "post=l
 job("J:direct", [f"xyz={geom('water')}", "basis=def2-svp", "jk=direct"] + TIGHT)
 job("J:stored", [f"xyz={geom('water')}", "basis=def2-svp", "jk=stored"] + TIGHT)
 
+# ---- K. D3 energy and gradient against simple-dftd3 (tests/ref/d3_ref.inc, water in bohr) ----
+d3inc = open(os.path.join(REF, "d3_ref.inc")).read().split('    {"water", ', 1)[1].split("\n    {", 1)[0]
+d3runs = [(f, z == "true", a == "true", float(e), [float(x) for x in g.split(", ")]) for f, z, a, e, g in
+          re.findall(r'\{"(\w+)", (true|false), (true|false), ([-0-9.e]+), \{([^}]*)\}\}', d3inc)]
+W = write_xyz("d3_water", list(zip(d4["cases"][0]["Z"], d4["cases"][0]["xyz_bohr"])), "bohr")
+assert d4["cases"][0]["name"] == "water" and len(d3runs) == 4
+for f, zero, atm, _, _ in d3runs:
+    job(f"K:{f}:{'d3zero' if zero else 'd3bj'}:{'atm' if atm else '2b'}",
+        [f"xyz={W}", "units=bohr", f"method={f}", "basis=def2-svp", "convergence=sloppy", "gradient=true",
+         "dispersion=" + ("d3zero" if zero else "d3bj"), f"d3_atm={str(atm).lower()}"])
+job("K:unknown", [f"xyz={W}", "units=bohr", "method=b3lyp", "basis=def2-svp", "dispersion=d3bj",
+                  "d3_functional=nosuch", "verbosity=1"])  # must fail before the SCF prints its first iteration
+
 
 def run(key):
     out = os.path.join(WORK, key.replace(":", "_").replace("(", "").replace(")", "") + ".json")
@@ -179,7 +193,7 @@ def run(key):
         d = json.load(open(out))
     except Exception as e:
         d = {"error": f"no JSON ({e}); stderr: {p.stderr[-300:]}"}
-    d["_exit"] = p.returncode
+    d["_exit"], d["_stdout"] = p.returncode, p.stdout
     return key, d
 
 
@@ -188,7 +202,7 @@ with ThreadPoolExecutor(NPAR) as ex:
     R = dict(ex.map(run, order))
 
 for k, d in R.items():  # every run must have finished without an error and converged
-    if "error" in d or d["_exit"] != 0:
+    if k != "K:unknown" and ("error" in d or d["_exit"] != 0):
         check(f"{k}: run", d.get("error", f"exit {d['_exit']}"), "ok", None)
 
 ok = lambda k: "error" not in R[k]
@@ -299,6 +313,16 @@ for c in d4["cases"]:
             for i, q in enumerate(c["q"]):
                 check(f"{key} EEQ q[{i}] vs dftd4", R[key]["eeq_charges"][i], q, 1e-6)
             first = False
+
+for f, zero, atm, e, g in d3runs:
+    key = f"K:{f}:{'d3zero' if zero else 'd3bj'}:{'atm' if atm else '2b'}"
+    if ok(key):
+        check(f"{key} D3 energy vs simple-dftd3", R[key]["dispersion"]["energy"], e, 1e-10)
+        for i, v in enumerate(g):
+            check(f"{key} D3 gradient[{i}] vs simple-dftd3", R[key]["dispersion"]["gradient"][i // 3][i % 3], v, 1e-10)
+u = R["K:unknown"]
+check("K:unknown d3_functional fails before the SCF (1 = yes)",
+      float(u["_exit"] != 0 and "no D3(BJ) parameters" in u.get("error", "") and not u["_stdout"].strip()), 1.0, 0)
 
 if ok("I:water"):
     p = R["I:water"]["post"]

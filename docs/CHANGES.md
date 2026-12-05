@@ -5,6 +5,16 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-04
 
+- DFT-D3 dispersion (`include/dusk/d3.hpp`, `src/d3/`): D3(BJ) and D3(0), optional ATM term (`s9`, off by default),
+  energy and analytic nuclear gradient, published parameters of 170 functionals with simple-dftd3's aliases
+  (`d3_parameters(name, D3Damping::bj | zero)`). Tables from the Apache-2.0 tad-dftd3 / tad-mctc (`data/d3/README.md`,
+  generator `tools/gen_d3_params.py`). `dusk_cli`: `dispersion=d3bj|d3zero`, `d3_functional`, `d3_atm`; with
+  `gradient=true` also `gradient_with_dispersion`. Tests `d3: ...` against simple-dftd3 1.7.0 (`tests/ref/d3_ref.inc`,
+  `tools/gen_d3_refs.py`): 28 molecules (H..U, incl. an underflowing-weight case and pairs between the cut-offs) x 4
+  runs, energy 1e-10 Eh and gradient 1e-10 Eh/bohr; 249 parameter-table entries by name or alias (all but `dsdblyp` and
+  `slaterdirac` D3(0), unknown to simple-dftd3); gradients against finite differences 1e-8 Eh/bohr. The vendored
+  parameters.toml had OPBE-D3(0) s8 = 2.033 (BPBE's value; published 2.055) and lacked the D3(0) sets of bop, hcth120 and
+  revpbe0: corrected in the generator, each checked against simple-dftd3 (`data/d3/README.md`).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

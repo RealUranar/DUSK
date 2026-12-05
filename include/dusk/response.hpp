@@ -39,8 +39,8 @@ struct ResponseProducts {
 /// fitted tensor: 16 nbf^2 naux bytes, which together with the B tensor held in core must fit 3/4 of
 /// Options::memory_mb). A matrix with max|X - X^T| <= 1e-12 max|X| counts as symmetric (its symmetric part is used).
 /// fxc: LDA and GGA analytic (libxc's second derivatives). Meta-GGA (and the VV10 part of any functional): central
-/// difference of the XC potential along the symmetric part of each trial, step 1e-4 / max|dD| (docs/user-guide.md
-/// states its measured accuracy).
+/// difference of the XC potential along the symmetric part of each trial, step xc_step / max|dD| (docs/user-guide.md
+/// states its measured accuracy; the relaxed TDDFT density passes 1e-5, see tddft.hpp).
 /// Throws std::invalid_argument for: a Result not returned by this object's last run(), Reference::RestrictedOpen, Singlet
 /// or Triplet with an unrestricted reference, an odd number of matrices with Unrestricted, a matrix that is not
 /// nbf x nbf, a non-symmetric trial with exact exchange and a host J/K builder, non-symmetric RI-K over the memory
@@ -49,6 +49,7 @@ struct ResponseProducts {
 /// Cost: one J/K build of all trial matrices at once (two with range-separated exchange; RI-K in passes of one density,
 /// two for an unrestricted reference, as its per-thread buffers are sized), one XC kernel pass per trial
 /// (two XC evaluations per trial for a meta-GGA).
-ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin);
+ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin,
+                                   double xc_step = 1e-4);
 
 }  // namespace dusk

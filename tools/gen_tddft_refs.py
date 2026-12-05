@@ -21,7 +21,8 @@ from gen_response_refs import GRID, molecule, scf_run
 
 NROOT = {"water": 6, "methyl": 8}
 CASES = [("water", "hf"), ("water", "gga_x_pbe,gga_c_pbe"), ("water", "hyb_gga_xc_b3lyp"),
-         ("methyl", "hf"), ("methyl", "gga_x_pbe,gga_c_pbe")]
+         ("methyl", "hf"), ("methyl", "gga_x_pbe,gga_c_pbe"), ("water", "hyb_gga_xc_wb97x"),
+         ("water", "mgga_x_tpss,mgga_c_tpss"), ("water", "mgga_x_r2scan,mgga_c_r2scan")]
 
 
 def solve(A, B, kind):

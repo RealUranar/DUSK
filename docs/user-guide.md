@@ -1026,7 +1026,7 @@ for (const dusk::ExcitedState& s : x.states) { /* s.energy, s.oscillator_strengt
 | `nroots` | 5 | lowest roots, ascending |
 | `kind` | `RPA` | `TDA`: A X = w X; `RPA`: full response |
 | `triplet` | false | restricted reference: M_S = 0 triplets instead of singlets. Refused for an unrestricted reference (its states are not spin-adapted, the spectrum holds both) |
-| `solver` | `Auto` | `Dense` up to `dense_max_pairs` occupied-virtual pairs (both spins), else `Davidson` |
+| `solver` | `Auto` | `Dense` up to `dense_max_pairs` occupied-virtual pairs (both spins) when it fits the memory (below), else `Davidson` |
 | `dense_max_pairs` | 200 | dense costs one product per pair (two for RPA with exact exchange), Davidson about 2 `nroots` per iteration |
 | `residual`, `max_iterations` | 1e-6, 100 | Davidson: largest residual norm of a root (energy error about its square) |
 | `relaxed`, `z_residual` | false, 1e-9 | relaxed difference densities; Z-vector residual relative to the right-hand side |
@@ -1060,10 +1060,20 @@ per right-hand side and iteration). `rhs` are nocc x nvir matrices in the MO bas
 For a right-hand side -dE/dx_ia the relaxation density is (C_occ Z C_vir^T + its transpose) / 2 per spin. The same
 solver gives static polarisabilities (right-hand side: the dipole integrals in the occupied-virtual block).
 
+Memory. The solver's own vectors stay within half of `Options::memory_mb`: products in batches of at most 32 trials
+(about 5 nbf^2 doubles per trial and spin), `Auto` takes Davidson when the dense matrices (3 N^2 doubles for TDA, 5 N^2
+for RPA, N pairs) do not fit, and the Davidson subspace is capped to fit. `TDSolver::Dense`, or a Davidson subspace
+smaller than 4 `nroots` vectors (TDA 2), over that limit throws `std::invalid_argument`.
+
 Limits. The third XC derivative of the relaxed density is a central difference of the kernel (step 1e-4; meta-GGA a
-difference of the finite-difference kernel); its error is below the 1e-5 au of the tests for PBE and B3LYP. Not
-offered: spin-flip, ROHF references, the relaxed density of a host J/K builder with non-symmetric trials (section 14),
-excited-state gradients beyond the density.
+second difference of Vxc). Meta-GGA kernels are finite differences, and the relaxed products use the step 1e-5 / max|dD|
+instead of the 1e-4 of section 14: with 1e-4 the relaxed dipole of r2SCAN was 3.1e-5 au off -dw/dF (TPSS 3e-7), the
+error scaling as the step squared (3e-4: 2.8e-4 au). Measured now (water def2-SVP, grid 3, against a Richardson finite
+field): PBE, TPSS within 1e-8 au, r2SCAN 4e-7 to 6e-7 au (TDA and RPA, restricted and unrestricted alike); a smaller step (1e-6) does
+not reduce the r2SCAN rest, and the excitation energies move by 2e-9 Eh between the steps. A host J/K builder
+(`SCF::set_jk_builder`) serves pure functionals only: CIS, TDHF and every hybrid TDA or RPA need non-symmetric (TDA) or
+antisymmetric (RPA A - B) exchange products, which section 14 refuses for it (`std::invalid_argument`). Not offered:
+spin-flip, ROHF references, excited-state gradients beyond the density.
 
 Verification (`tests/test_tddft.cpp`, suite `tddft`; tolerances fixed before the numbers were seen;
 [crosscheck.md](crosscheck.md#excited-states-issue-41-2026-12-04)): CIS, TDHF, TDA and TDDFT singlets and triplets of

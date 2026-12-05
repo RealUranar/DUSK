@@ -429,6 +429,13 @@ energies 1e-7 Eh, strengths 1e-6, Davidson vs dense 1e-8 Eh, tr(P S) 1e-10, rela
 | water B3LYP (Davidson) | 4.4e-9 | 5.3e-9 | 4.6e-9 | 5.3e-9 | 6.9e-9 |
 | methyl UHF (Davidson) | 7.1e-10 | | 7.2e-10 | | 4.8e-10 |
 | methyl UKS PBE (Davidson) | 1.9e-8 | | 1.9e-8 | | 3.4e-8 |
+| water TPSS (Davidson) | 2.9e-8 | 3.6e-8 | 2.9e-8 | 4.2e-8 | 2.6e-8 |
+| water wB97X (Davidson; not tested) | 8.7e-8 | 2.0e-7 | 7.6e-8 | 2.5e-7 | 4.3e-7 |
+| water r2SCAN (Davidson; not tested) | 8.1e-7 | 3.2e-6 | 7.8e-7 | 4.0e-6 | 8.0e-7 |
+
+TPSS, wB97X and r2SCAN were added after the review of 2026-12-05. wB97X and r2SCAN exceed the 1e-7 Eh tolerance by the
+same amounts as their response products (issue #40 table above: grid-limited), so they are in the reference file but
+not in the test.
 
 These equal the differences of the dense matrices built from the products (issue #40 section above): the solver adds
 nothing measurable. Davidson against dense on the same SCF (HF, PBE, UKS PBE; TDA and RPA, singlet and triplet):
@@ -447,6 +454,18 @@ excitation energy in a field F_z: sum_s tr(P_s z) = dw/dF_z (water; water cation
 | B3LYP RPA singlet root 1 | -1.07644 | -1.41366 | -1.07644 | 1.2e-9 |
 | cation UHF TDA root 1 | -0.183198 | -0.239783 | -0.183198 | 2.6e-9 |
 | cation UKS PBE RPA root 2 | 0.203873 | 0.320692 | 0.203873 | 3.9e-9 |
+| TPSS TDA singlet root 1 | -1.07955 | -1.41439 | -1.07955 | 5.6e-9 |
+| r2SCAN RPA singlet root 1 | -1.16379 | -1.37362 | -1.16379 | 5.6e-7 |
+| wB97X RPA singlet root 1 (slow) | -1.10199 | -1.39666 | -1.10199 | 5.0e-10 |
+| cation UKS B3LYP RPA root 1 (slow) | -0.179822 | -0.241049 | -0.179822 | 1.3e-8 |
+
+Meta-GGA (review of 2026-12-05): with the relaxed products at the default kernel step 1e-4 / max|dD| the r2SCAN dipole
+was 3.1e-5 au off (TPSS 3e-7). A scan of the steps (dusk_cli, water def2-SVP, grid 3, TDA root 1, against a
+Richardson field derivative from F = 5e-4, 2.5e-4) showed the error in the first-order kernel, not in the third
+derivative: kernel step 3e-4 / 1e-4 / 3e-5 / 1e-5 / 1e-6 gave 2.8e-4 / 3.1e-5 / 3e-6 / 7.7e-7 / 4.4e-7 au (O(h^2) down
+to a floor), while the third-derivative step 1e-4 to 3e-4 (with or without Richardson) moved the dipole by < 1e-6 au.
+The relaxed products now use 1e-5; w moves by 2e-9 Eh. Remaining r2SCAN difference: 4e-7 au (TDA restricted, RPA
+unrestricted alike), not investigated further.
 
 `z_vector` alone: the static polarisability d<z>/dF from the Z-vector equals the finite field of the SCF dipole within
 1.5e-8 (HF), 2.9e-8 (B3LYP) and 1.4e-8 au (UKS PBE).
@@ -470,4 +489,5 @@ The PBE0 rows are an order of magnitude further off than PBE in both w and the d
 tolerance; not investigated (the grids differ: pyscf level 9 is pruned, DUSK level 5 is not; DUSK's own finite-field
 check of B3LYP above agrees to 1.2e-9, so the relaxed density itself is not the suspect).
 
-Not compared: the CAM-B3LYP / wB97X / TPSS / r2SCAN TDDFT cases of NoSpherA2's `tests/tddft_occ`.
+Not compared: the CAM-B3LYP / wB97X / TPSS / r2SCAN TDDFT cases of NoSpherA2's `tests/tddft_occ` (their energies
+against pyscf on DUSK's own grid pair are in the first table of this section).

@@ -1,6 +1,20 @@
 """Finite-field references for the relaxed TD difference density of include/dusk/tddft.hpp (issue #41 acceptance):
 tests/ref/tddft_relaxed_pyscf.inc.
 
+Derived from NoSpherA2 (BSD 2-Clause License, the notice of its LICENSE follows):
+Copyright (c) 2023, Florian Kleemiß. All rights reserved.
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met: 1. Redistributions of source code must retain the above copyright notice, this list of
+conditions and the following disclaimer. 2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation and/or other materials provided with the
+distribution. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 Copy of NoSpherA2's tests/tddft_occ/tddft_relaxed_reference.py (commit d16ca416, PR #256; its output is
 ref_water_relaxed.txt there), changed only to take the water geometry inline and to write a C++ include. Run on the
 cluster head node (pyscf 2.15.1):  nice python gen_tddft_relaxed_refs.py > tddft_relaxed_pyscf.inc   (4 threads)

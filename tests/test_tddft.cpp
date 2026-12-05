@@ -118,9 +118,42 @@ TEST_CASE("tddft: TDA and TDDFT against pyscf, water PBE singlets and triplets")
   for (const TddftRef& c : kTddftRef)
     if (std::string(c.id) == "water_gga_x_pbe,gga_c_pbe") against_pyscf(c);
 }
-TEST_CASE("slow-tddft: TDA and TDDFT against pyscf, water B3LYP, methyl radical UKS PBE") {
-  for (const TddftRef& c : kTddftRef)
-    if (std::string(c.method) != "hf" && std::string(c.id) != "water_gga_x_pbe,gga_c_pbe") against_pyscf(c);
+// wB97X and r2SCAN are in the references but not compared: on this grid pair pyscf and DUSK differ by up to 2.5e-7 and
+// 4.0e-6 Eh, the grid-limited differences of their response products (docs/crosscheck.md, issue #40 and #41 sections)
+TEST_CASE("slow-tddft: TDA and TDDFT against pyscf, water B3LYP and TPSS, methyl radical UKS PBE") {
+  for (const TddftRef& c : kTddftRef) {
+    const std::string m = c.method;
+    if (m != "hf" && std::string(c.id) != "water_gga_x_pbe,gga_c_pbe" && m != "hyb_gga_xc_wb97x" &&
+        m != "mgga_x_r2scan,mgga_c_r2scan")
+      against_pyscf(c);
+  }
+}
+
+// memory_mb 0.5: half of it (262144 bytes) holds TDA's dense 3 N^2 doubles (N = 95: 216600) but not RPA's 5 N^2
+TEST_CASE("tddft: memory_mb chooses the solver; Dense over it is refused") {
+  Options o = tight(false);
+  o.jk = JKMethod::Direct;
+  o.memory_mb = 0.5;
+  SCF scf(water(), load_basis(water(), "def2-svp"), o);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  TDOptions t;
+  t.nroots = 3;
+  t.residual = 1e-7;
+  t.kind = TDKind::TDA;
+  CHECK(tddft(scf, r, t).dense);
+  t.kind = TDKind::RPA;
+  const TDResult v = tddft(scf, r, t);
+  CHECK(!v.dense);
+  t.solver = TDSolver::Dense;
+  CHECK_THROWS_AS(tddft(scf, r, t), std::invalid_argument);
+  o.memory_mb = 8000;  // the same problem without the limit: dense
+  SCF big(water(), load_basis(water(), "def2-svp"), o);
+  const Result rb = big.run();
+  REQUIRE(rb.converged);
+  const TDResult d = tddft(big, rb, t);
+  CHECK(d.dense);
+  CHECK(max_abs_diff(energies(d), energies(v)) < kSolverTol);
 }
 
 TEST_CASE("tddft: Davidson equals dense; difference densities are traceless") {
@@ -224,12 +257,23 @@ TEST_CASE("tddft: relaxed difference dipole is dw/dF, water HF (CIS, TDHF single
   relaxed_check(water(), "hf", false, TDKind::RPA, false, 1);
   relaxed_check(water(), "hf", false, TDKind::RPA, true, 0);
 }
-TEST_CASE("tddft: relaxed difference dipole is dw/dF, water PBE and B3LYP, water cation UHF and UKS PBE") {
+TEST_CASE("tddft: relaxed difference dipole is dw/dF, water PBE, water cation UHF and UKS PBE") {
   relaxed_check(water(), "pbe", false, TDKind::RPA, false, 0);
   relaxed_check(water(), "pbe", false, TDKind::TDA, true, 0);
-  relaxed_check(water(), "b3lyp", false, TDKind::RPA, false, 0);
   relaxed_check(water_cation(), "hf", true, TDKind::TDA, false, 0);
   relaxed_check(water_cation(), "pbe", true, TDKind::RPA, false, 1);
+}
+// meta-GGA (finite-difference kernels: r2SCAN was 3e-5 au off before the relaxed products took step 1e-5)
+TEST_CASE("tddft: relaxed difference dipole is dw/dF, water TPSS and r2SCAN") {
+  relaxed_check(water(), "tpss", false, TDKind::TDA, false, 0);
+  relaxed_check(water(), "r2scan", false, TDKind::RPA, false, 0);
+}
+// hybrid RPA: the A - B exchange term, restricted and unrestricted (the cation alone takes 728 products), and the
+// short-range exchange of a range-separated hybrid
+TEST_CASE("slow-tddft: relaxed difference dipole is dw/dF, water B3LYP and wB97X, water cation UKS B3LYP RPA") {
+  relaxed_check(water(), "b3lyp", false, TDKind::RPA, false, 0);
+  relaxed_check(water(), "wb97x", false, TDKind::RPA, false, 0);
+  relaxed_check(water_cation(), "b3lyp", true, TDKind::RPA, false, 0);
 }
 
 namespace {
@@ -287,7 +331,7 @@ TEST_CASE("tddft: z_vector gives the static polarisability (finite field of the 
     const char* method;
     bool uhf;
   };
-  for (const Case& c : {Case{water(), "hf", false}, Case{water(), "b3lyp", false}, Case{water_cation(), "pbe", true}}) {
+  for (const Case& c : {Case{water(), "hf", false}, Case{water(), "b3lyp", false}, Case{water_cation(), "pbe", true}, Case{water(), "r2scan", false}, Case{water(), "tpss", false}}) {
     CAPTURE(std::string(c.method) + (c.uhf ? " UKS" : ""));
     const auto basis = load_basis(c.mol, "def2-svp");
     Options o = conv(c.uhf);

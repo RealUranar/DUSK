@@ -102,6 +102,9 @@ struct Ctx {
   int products = 0;
 };
 
+// bytes the solver's own vectors may take: half of Options::memory_mb (the rest for the SCF's builders and grid)
+double budget(const Ctx& c) { return c.scf.options().memory_mb * 1048576.0 / 2; }
+
 // op applied to each vector: de v + C_o^T dF[trial] C_v, trial = M, M + M^T or M - M^T with M = C_o v C_v^T per spin
 std::vector<Vec> apply(Ctx& c, const std::vector<Vec>& vs, Op op) {
   const Space& sp = c.sp;
@@ -109,7 +112,9 @@ std::vector<Vec> apply(Ctx& c, const std::vector<Vec>& vs, Op op) {
   for (std::size_t k = 0; k < vs.size(); ++k)
     for (std::size_t m = 0; m < sp.N; ++m) out[k][m] = sp.de[m] * vs[k][m];
   if (op == Op::Minus && !c.exx) return out;  // J and fxc vanish for antisymmetric trials
-  constexpr std::size_t chunk = 32;  // trial matrices in memory at once: 32 nbf^2 per spin
+  // vectors per response_products call: each holds about 5 nbf^2 doubles per spin (trial, its symmetric part, J, K, fxc)
+  const double nbf = (double)sp.Co[0].rows, per = 5.0 * sp.nblocks * nbf * nbf * 8;
+  const std::size_t chunk = (std::size_t)std::clamp(budget(c) / per, 1.0, 32.0);
   for (std::size_t k0 = 0; k0 < vs.size(); k0 += chunk) {
     const std::size_t k1 = std::min(vs.size(), k0 + chunk);
     std::vector<Matrix> trial;
@@ -245,7 +250,13 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
   std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sp.de[a] < sp.de[b]; });
   std::size_t n0 = std::min(N, std::max(2 * k, k + 3));
   while (n0 < N && sp.de[order[n0]] - sp.de[order[n0 - 1]] < 1e-8) ++n0;
-  const std::size_t max_space = std::min(N, std::max<std::size_t>(20 * k, 60));
+  // subspace vectors B, AP (and AM for RPA) of N doubles each, within budget(); after a collapse it holds up to 2 k
+  // (TDA: k) Ritz vectors plus as many corrections
+  const std::size_t fit = (std::size_t)(budget(c) / ((rpa ? 3.0 : 2.0) * 8 * N));
+  const std::size_t max_space = std::min({N, std::max<std::size_t>(20 * k, 60), fit});
+  if (fit < std::min(N, std::max(n0, (rpa ? 4 : 2) * k)))
+    throw std::invalid_argument("tddft: the Davidson subspace of " + std::to_string(k) + " roots does not fit memory_mb (" +
+                                std::to_string(fit) + " vectors of " + std::to_string(N) + " pairs)");
   std::vector<Vec> B, AP, AM, fresh;
   for (std::size_t j = 0; j < n0; ++j) {
     Vec e(N, 0.0);
@@ -404,11 +415,14 @@ void relax(Ctx& c, std::vector<ExcitedState>& states, bool tda, const TDOptions&
     }
     trial = {SU[0], SU[1], st.difference_density[0], st.difference_density[1]};
     if (c.exx) trial.push_back(AV[0]), trial.push_back(AV[1]);
-    const ResponseProducts p = response_products(c.scf, c.r, trial, ResponseSpin::Unrestricted);
+    // meta-GGA: the finite-difference kernel at relative step 1e-5, not the default 1e-4. Its O(h^2) error put the
+    // relaxed dipole of r2SCAN 3e-5 au off -dw/dF (TPSS 3e-7); at 1e-5, 6e-7 and 6e-9 (docs/user-guide.md 15)
+    const ResponseProducts p = response_products(c.scf, c.r, trial, ResponseSpin::Unrestricted, 1e-5);
     c.products += (int)trial.size();
     // V''_xc[S_U] by a central difference of the kernel product along S_U
-    // shortcut: third functional derivative by a central difference of libxc's fxc (meta-GGA: of the finite-difference
-    // kernel), relative step 1e-4; upgrade to libxc's kxc if the relaxed density of a meta-GGA needs better than ~1e-5
+    // shortcut: third functional derivative by a central difference of libxc's fxc (meta-GGA: a second difference of
+    // Vxc, step 2e-4 relative; 1e-4 to 3e-4 move the r2SCAN relaxed dipole by < 1e-6 au); upgrade to libxc's kxc if a
+    // meta-GGA relaxed density needs better than ~1e-6 au
     std::array<Matrix, 2> gxc;
     if (dft::XC* xc = fm.xc()) {
       const double h = 1e-4 / std::max(la::maxabs(SU[0]), la::maxabs(SU[1]));
@@ -486,7 +500,11 @@ TDResult tddft(SCF& scf, const Result& r, const TDOptions& opt) {
     throw std::invalid_argument("tddft: nroots must be between 1 and the number of occupied-virtual pairs (" +
                                 std::to_string(c.sp.N) + ")");
   const std::size_t k = opt.nroots;
-  out.dense = opt.solver == TDSolver::Dense || (opt.solver == TDSolver::Auto && c.sp.N <= opt.dense_max_pairs);
+  // dense: the unit vectors, their products (A + B and A - B for RPA) and the subspace matrices, N^2 doubles each
+  const bool fits = (opt.kind == TDKind::TDA ? 3.0 : 5.0) * 8 * (double)c.sp.N * (double)c.sp.N <= budget(c);
+  if (opt.solver == TDSolver::Dense && !fits)
+    throw std::invalid_argument("tddft: the dense solver for " + std::to_string(c.sp.N) + " pairs does not fit memory_mb");
+  out.dense = opt.solver == TDSolver::Dense || (opt.solver == TDSolver::Auto && c.sp.N <= opt.dense_max_pairs && fits);
   Eig e;
   {
     Timer tm("tddft_solve");

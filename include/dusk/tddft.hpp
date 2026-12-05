@@ -38,7 +38,9 @@ struct TDOptions {
   std::size_t dense_max_pairs = 200;
   double residual = 1e-6;  ///< Davidson: largest residual norm of a root (the energy error is about its square)
   int max_iterations = 100;
-  /// relaxed difference densities: one Z-vector solve for all roots (about as many products as a Davidson run)
+  /// relaxed difference densities: one Z-vector solve for all roots (about as many products as a Davidson run).
+  /// Measured against -dw/dF (water def2-SVP, grid 3): PBE, B3LYP, TPSS within 1e-8 au; r2SCAN 6e-7 au (meta-GGA
+  /// kernels are finite differences, docs/user-guide.md section 15)
   bool relaxed = false;
   double z_residual = 1e-9;  ///< z_vector: residual norm relative to the right-hand side
 };
@@ -68,8 +70,14 @@ struct TDResult {
 };
 
 /// The lowest opt.nroots excited states of the converged reference `r` (the Result of this object's last run(); RHF,
-/// RKS, UHF, UKS) with the J/K builders and grid of the SCF. Throws std::invalid_argument for nroots < 1 or more
-/// roots than pairs, triplet with an unrestricted reference, and what response_products refuses (ROHF,
+/// RKS, UHF, UKS) with the J/K builders and grid of the SCF. Memory: the solver's vectors stay within half of
+/// Options::memory_mb (response_products batches of at most 32 trials; Auto picks Davidson when the dense matrices,
+/// 3 N^2 doubles for TDA and 5 N^2 for RPA, do not fit; the Davidson subspace is capped to fit).
+/// A host J/K builder (SCF::set_jk_builder) serves pure functionals only: CIS, TDHF and hybrid TDA / RPA need
+/// non-symmetric (TDA) or antisymmetric (RPA A - B) exchange products, which response_products refuses for it.
+/// Throws std::invalid_argument for nroots < 1 or more
+/// roots than pairs, triplet with an unrestricted reference, TDSolver::Dense or the smallest Davidson subspace over
+/// that memory, and what response_products refuses (ROHF, a host J/K builder with exact exchange,
 /// a perturbation with a non-zero second derivative, ...); std::runtime_error when Davidson or the Z-vector does not
 /// converge, and for RPA when A - B is not positive definite or w^2 <= 0 (an instability of the reference: use TDA).
 TDResult tddft(SCF& scf, const Result& r, const TDOptions& opt = {});

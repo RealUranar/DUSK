@@ -37,7 +37,8 @@ void jk_all(JKBuilder& b, bool host, bool nonsym, std::span<const Matrix> d, std
 
 }  // namespace
 
-ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin) {
+ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin,
+                                   double xc_step) {
   FockModel& fm = response_model(scf, r);
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("response_products: " + what); };
   const Wavefunction& wf = r.wfn;
@@ -109,7 +110,7 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
     double m = 0;
     for (const Matrix& d : dD) m = std::max(m, la::maxabs(d));
     if (m == 0) continue;  // antisymmetric trials change no density
-    xc->response(D, dD, dV);
+    xc->response(D, dD, dV, xc_step / m);  // same m as XC::response's own: 1e-4 is its default step exactly
     for (std::size_t s = 0; s < per; ++s) out.fxc[t + s] = std::move(dV[s]);
   }
   return out;

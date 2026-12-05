@@ -15,7 +15,12 @@ covers it. Commits and branches in brackets.
   relaxed difference dipole vs finite field 1e-8 au; `tests/ref/tddft_pyscf.json` from `tools/gen_tddft_refs.py`) and
   section K of `tools/check_dusk_cli.py`. Existing results unchanged (new files only). Relaxed difference dipole against
   NoSpherA2's `ref_water_relaxed.txt` (pyscf finite field; HF, PBE, PBE0, TDA and RPA): within 2.4e-7 au, w within
-  1.8e-8 Eh (`tests/ref/tddft_relaxed_pyscf.inc` from `tools/gen_tddft_relaxed_refs.py`).
+  1.8e-8 Eh (`tests/ref/tddft_relaxed_pyscf.inc` from `tools/gen_tddft_relaxed_refs.py`). After review: the meta-GGA
+  relaxed density takes its kernel products at step 1e-5 (new trailing argument `xc_step` of `response_products`,
+  default 1e-4 = unchanged), r2SCAN relaxed dipole 3.1e-5 -> 4e-7 au off the finite field (TPSS 3e-7 -> 6e-9);
+  `tddft` keeps its vectors within half of `Options::memory_mb` (batch size, dense only when it fits, capped Davidson
+  space; explicit Dense over the limit throws); TPSS energies against pyscf, relaxed checks for TPSS, r2SCAN, wB97X and
+  UKS B3LYP RPA (the B3LYP / wB97X ones as "slow-tddft"); BSD notice of NoSpherA2 in the copied generator.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

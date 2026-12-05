@@ -120,3 +120,9 @@ conv_tol_residual 1e-10) were up to 7.8e-9 off in dm2 (CH2) and DUSK differed fr
 water/sto-3g full CI, from the exact ones by 6.6e-10. Larger spaces (LiH 29241, water CAS(8,12) 245025 determinants): pyscf's Davidson
 with two extra roots, invariants only (energies, `<S^2>`, occupations, point values). The orbital check |phi_t(R0)| applies only to
 cases with unique orbitals (LiH has degenerate pi orbitals). Sto-3g "SP" shells are split into s and p shells for pyscf.
+## ROHF-MP2 (`rohf_mp2.txt`, 8 rows, 2026-12-05)
+`tools/gen_rohf_mp2_refs.py` with pyscf 2.15.1 (`romp2.ROMP2`, `dfromp2.DFROMP2` with `data/basis/def2-svp-rifit.gbs`) and
+ORCA 6.1.1 (`! ROHF MP2` / `RI-MP2 def2-SVP/C`, ExtremeSCF; OH started from its UHF orbitals, the default guess stops
+6.05e-4 Eh higher) on the cluster head node: CH3, NH2, OH, O2 triplet, def2-SVP, frozen core 0 and the chemical core.
+pyscf and ORCA agree within 1.4e-10 Eh; under VeryTightSCF ORCA was 5e-9 to 1.6e-8 Eh off (loose ROHF orbitals).
+Read by `tests/test_mp2.cpp` and `tools/check_dusk_cli.py`. Results: `docs/crosscheck.md`.

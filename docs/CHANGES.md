@@ -131,6 +131,19 @@ covers it. Commits and branches in brackets.
   as well (water 8 to 12, alanine 25 to 30, CH3 9 to 19, counted in the review). "lindep: ..." cases run with
   `JKMethod::Direct` (Auto stored 4.4 GB for ethylene); the stability line at verbosity 1 labels with the new residual;
   the two basis files carry their literature references and pyscf's Apache-2.0 attribution.
+- MP2 on an ROHF reference (the correctness sweep found `mp2` refusing it): `mp2` and `df_correlation` (with
+  `open_shell`) accept a converged `Reference::RestrictedOpen` HF result and compute the semicanonical ROHF-MP2 (RMP2 of
+  Knowles et al. 1991 = ROHF-MBPT(2) at second order), the definition of pyscf 2.15.1 (`mp.MP2` on ROHF = `romp2.ROMP2`)
+  and ORCA 6.1.1 (`! ROHF MP2`): spin Fock matrices diagonalised within the occupied and virtual orbitals of each spin,
+  UMP2 doubles in those orbitals plus the singles sum_ia (F^s_ia)^2 / (e_i - e_a); frozen core = lowest semicanonical
+  orbitals per spin. Energies only: `relaxed = true` and fitted CCSD throw, `D_unrelaxed` stays empty. New
+  `MP2Result::e_singles`, `DFCorrelationResult::e_mp2_singles` (0 for RHF/UHF); driver keys `e_singles` /
+  `e_mp2_singles`, `reference=rohf post=mp2,df-mp2`. The ROHF solver is not touched (only its orbitals and Fock
+  matrices are read), but ROHF-MP2 is only as trustworthy as that experimental ROHF reference (`src/scf/rohf.hpp`);
+  Lukas agreed on 2026-12-05 to build on it. Against pyscf and ORCA (CH3, NH2, OH, O2 triplet, def2-SVP, frozen core 0 / chemical core,
+  conventional and fitted): within 2.8e-12 Eh of pyscf, 1.4e-10 Eh of ORCA (tolerance 1e-9). Tests "mp2: ROHF reference
+  ..." and "mp2: ROHF-MP2 of a closed shell is RHF-MP2" (`tests/ref/rohf_mp2.txt`, `tools/gen_rohf_mp2_refs.py`),
+  section N of `tools/check_dusk_cli.py`; docs/user-guide.md "MP2 on an ROHF reference", docs/crosscheck.md.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

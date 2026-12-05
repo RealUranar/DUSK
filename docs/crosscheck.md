@@ -620,3 +620,30 @@ before the runs):
 | CH3 UHF, field + charges | 1.8e-10 | 1.2e-11 | 6.2e-12 / 2.1e-11 |
 | HI RHF with ECP, field + charges | 1.6e-10 | 2.9e-11 | 2.8e-10 / 7.7e-11 |
 | water PBE / B3LYP grid 1, RI-JK RHF, CH3 RI-J UKS PBE, HI PBE ECP (field + charges) | no pyscf run | | <= 3.9e-10 / <= 3.9e-10 |
+
+## MP2 on an ROHF reference (2026-12-05)
+
+The 2026-12-04 sweep found `mp2` refusing ROHF. Which definition the reference programs use, read from their source and
+output: pyscf 2.15.1 `mp.MP2` on an ROHF object dispatches to `pyscf.mp.romp2.ROMP2` (DF: `dfromp2.DFROMP2`), the
+semicanonical ROHF-MP2 of Knowles et al. (CPL 186, 130 (1991)) with the singles term; ORCA 6.1.1 `! ROHF MP2` prints
+"RO-MP2: semicanonical orbital energies" and "ROMP2-ALPHA / -BETA SINGLES", the same definition (equal numbers below).
+(pyscf's `mp.UMP2` on an ROHF object takes another route, conversion to UHF; not used.) DUSK implements this definition (`src/post/rohf_semicanonical.hpp`, user guide "MP2 on an ROHF reference").
+
+References: `tools/gen_rohf_mp2_refs.py` -> `tests/ref/rohf_mp2.txt` (def2-SVP; frozen core 0 and the chemical core;
+DF with DUSK's `def2-svp-rifit.gbs` in pyscf, ORCA's def2-SVP/C). Tolerance 1e-9 Eh, fixed before the comparison.
+DUSK minus reference, total energies in Eh (test "mp2: ROHF reference ...", n = 8 rows x 2 methods x 2 programs):
+
+| case | frozen core | MP2 - pyscf | MP2 - ORCA | DF-MP2 - pyscf | RI-MP2 - ORCA | singles (Eh) |
+|---|---|---|---|---|---|---|
+| CH3 | 0 / 1 | -2.5e-12 / -1.9e-12 | -9.6e-11 / -9.6e-11 | -2.2e-12 / -2.8e-12 | -9.6e-11 / -9.7e-11 | -0.0023735 |
+| NH2 | 0 / 1 | +1.1e-12 / +1.4e-12 | -9.2e-11 / -9.1e-11 | +7.1e-13 / +1.5e-12 | -9.1e-11 / -9.1e-11 | -0.0027417 |
+| OH | 0 / 1 | +8.4e-13 / +1.2e-12 | -8.8e-11 / -9.0e-11 | +1.0e-12 / +9.5e-13 | -8.8e-11 / -8.9e-11 | -0.0027623 |
+| O2 triplet | 0 / 2 | +1.1e-13 / +5.4e-13 | -1.4e-10 / -1.4e-10 | +0.0 / +5.7e-14 | -1.4e-10 / -1.3e-10 | -0.0122408 |
+
+The ORCA offset of about -1e-10 is already in the ROHF energies (ORCA's are 5e-11 to 1.7e-10 above pyscf's and DUSK's).
+ORCA's def2-SVP/C gives the same fitted energies as DUSK's file (DF - conventional equal to 1e-12). Two traps on the ORCA
+side: under VeryTightSCF its ROHF orbitals are loose enough to move ROHF-MP2 by 5e-9 to 1.6e-8 Eh (CH3, NH2, O2), so the
+references use ExtremeSCF; and its default guess stops OH on a higher ROHF solution (-75.3205918, 6.05e-4 Eh above,
+singles -0.0248 Eh), so OH starts from ORCA's UHF orbitals. O2 is the ROHF solution all three programs reach from their
+default guess (a saddle point of the ROHF energy, see the solver tests); DUSK's stability analysis would go on to a
+lower one. A closed shell on the ROHF path gives RHF-MP2 (water, 9.9e-14 Eh). Not covered: densities (refused).

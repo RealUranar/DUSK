@@ -402,6 +402,7 @@ int run(Keys& K) {
   for (const auto& t : post) {  // densities a method cannot give are refused, not skipped
     if (dens == "none") break;
     if (t.rfind("df-", 0) == 0) fail(t + ": energies only, no density (density=none)");
+    if (t == "mp2" && ref == "rohf") fail("mp2 on reference=rohf: energy only, no density (density=none)");
     if (want_relaxed && (t.rfind("mp", 0) == 0 && t != "mp2")) fail(t + ": no relaxed density (density=unrelaxed)");
     if (want_relaxed && t[0] == 'l') fail(t + ": no relaxed density (density=unrelaxed)");
   }
@@ -575,7 +576,7 @@ int run(Keys& K) {
     if (t == "mp2") {
       const auto x = dusk::mp2(scf, r, {.frozen_core = frozen_core, .relaxed = want_relaxed});
       p = {{"e_hf", num(x.e_hf)}, {"e_corr", num(x.e_corr)}, {"e_same_spin", num(x.e_same_spin)},
-           {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_total", num(x.e_total)}};
+           {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_singles", num(x.e_singles)}, {"e_total", num(x.e_total)}};
       if (want_unrelaxed) density("unrelaxed", x.D_unrelaxed);
       if (want_relaxed) density("relaxed", x.D_relaxed);
     } else if (t.rfind("mp", 0) == 0) {
@@ -603,7 +604,7 @@ int run(Keys& K) {
                                                    .max_iter = cco.max_iter, .open_shell = open});
       const double corr = t == "df-mp2" ? x.e_mp2 : x.e_ccsd + x.e_triples;
       p = {{"e_hf", num(x.e_hf)}, {"e_mp2", num(x.e_mp2)}, {"e_mp2_os", num(x.e_mp2_os)}, {"e_mp2_ss", num(x.e_mp2_ss)},
-           {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(x.e_hf + corr)},
+           {"e_mp2_singles", num(x.e_mp2_singles)}, {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(x.e_hf + corr)},
            {"naux", num(x.naux)}, {"iterations", num(x.iterations)}};
     } else {  // local
       dusk::LocalCorrelationOptions l = lo;

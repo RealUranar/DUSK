@@ -204,9 +204,10 @@ class SCF {
   /// hartree/bohr, rows in atom order; the force is its negative. First derivatives only.
   /// Covered: RHF, UHF and Kohn-Sham (LDA, GGA, meta-GGA, global and range-separated hybrids), with or without ECPs,
   /// with exact four-index integrals (JKMethod::Direct or Stored) or density fitting (JKMethod::RI: RI-J, and RI-K for
-  /// full-range and short-range exchange). A density-fitted gradient is the exact derivative of the density-fitted
+  /// full-range and short-range exchange), and with the perturbations that have a gradient (electric_field, point_charges:
+  /// their effective-charge nuclear terms included). A density-fitted gradient is the exact derivative of the density-fitted
   /// energy, the response of the auxiliary basis included. Everything else throws instead of returning an
-  /// approximate gradient: std::invalid_argument for ROHF, perturbations with a non-zero strength, a basis with
+  /// approximate gradient: std::invalid_argument for ROHF, a perturbation without a gradient at a non-zero strength, a basis with
   /// projected-out linear dependencies (nmo < nbf), a linearly dependent auxiliary basis (dropped directions of the
   /// fitting metric), density-fitted exchange whose fitted tensor did not fit Options::memory_mb, and a Result whose
   /// Result::run_stamp is not that of this object's last run() (a Result of another SCF object, of an earlier run(),
@@ -217,9 +218,15 @@ class SCF {
   /// the SCF, so converge with Convergence::tight() (water/def2-SVP RHF: 1e-8 Eh/bohr against finite differences).
   /// grid_response (DFT only): true differentiates the quadrature as well - Becke weights and the points moving with
   /// their atoms - so the result is the derivative of the energy DUSK computes on any grid and sums to zero over the
-  /// atoms; false holds weights and points fixed (pyscf's default), which leaves a grid-dependent error and a non-zero
+  /// atoms (without external fields or charges); false holds weights and points fixed (pyscf's default), which leaves a grid-dependent error and a non-zero
   /// sum of forces.
   Matrix gradient(const Result& r, bool grid_response = true);
+
+  /// strength * dE_p/dC of perturbation `term` with respect to its own source coordinates at the converged density of
+  /// `r` (point_charges: ncharge x 3, hartree/bohr, the force on charge k is minus row k; empty for a term without
+  /// sources). Exact for a converged energy (Hellmann-Feynman: the basis does not move with the sources). Same run-stamp,
+  /// strength and convergence checks as gradient(); std::out_of_range for a bad index.
+  Matrix source_gradient(const Result& r, std::size_t term);
 
   const Molecule& molecule() const;
   const bite::Basis& basis() const;

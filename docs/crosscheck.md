@@ -437,3 +437,21 @@ of SCF and correlated densities 1e-9, analytic gradients vs pyscf 3.4e-9 Eh/bohr
 memory_mb 200 and 50 equal to in-memory to 1e-10. Not covered (no driver key or no reference): Cartesian basis
 functions, D3 (did not exist), ROHF-based correlation, gradients with fields or point charges, local-correlation
 densities, EEQ charges directly.
+
+## Gradients with a field and point charges (2026-12-04, HANDOVER open work 8)
+
+pyscf 2.15.1 on the head node (`tools/gen_pyscf_external_gradient_refs.py`, rows in
+`tests/ref/pyscf_external_gradients.inc`): point charges with `qmmm.mm_charge` (nuclear gradient from qmmm's gradient
+class, charge gradient `grad_hcore_mm + grad_nuc_mm`), the field as hcore + F . r and energy_nuc - F . sum Z R, its
+gradient through `get_hcore` (bra derivative of the dipole integrals: `int1e_irp[c][b]` transposed, the layout found
+and re-checked against central differences of `int1e_r` to 4e-9) and `grad_nuc`. Each pyscf row agrees with pyscf's
+own five-point finite differences to 1.5e-10 Eh/bohr. DUSK against them (def2-SVP, Eh/bohr; tolerance 1e-7 fixed
+before the runs):
+
+| case | atoms | charges | DUSK vs its finite differences (atoms / charges) |
+|---|---|---|---|
+| water RHF, field | 3.8e-10 | - | 6.4e-11 |
+| water RHF, 3 charges | 3.6e-10 | 2.3e-11 | 1.6e-10 / 7.6e-12 |
+| CH3 UHF, field + charges | 1.8e-10 | 1.2e-11 | 6.2e-12 / 2.1e-11 |
+| HI RHF with ECP, field + charges | 1.6e-10 | 2.9e-11 | 2.8e-10 / 7.7e-11 |
+| water PBE / B3LYP grid 1, RI-JK RHF, CH3 RI-J UKS PBE, HI PBE ECP (field + charges) | no pyscf run | | <= 3.9e-10 / <= 3.9e-10 |

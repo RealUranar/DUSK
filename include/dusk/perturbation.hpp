@@ -47,6 +47,22 @@ class Perturbation {
   /// and restored if the step is rejected.
   virtual void save() {}
   virtual void restore() {}
+
+  /// Nuclear gradient (SCF::gradient): add dE_p/dR at fixed D (natom x 3, hartree/bohr, unscaled; D the total density of
+  /// the converged run) to g and return true. The orbital response needs nothing more: the overlap (Pulay) term of the SCF
+  /// gradient takes the Fock matrix, which carries strength * dE_p/dD. The default (false) means "no gradient": SCF::gradient
+  /// then refuses a run in which the term has a non-zero strength.
+  virtual bool nuclear_gradient(const Matrix& D, Matrix& g) {
+    (void)D, (void)g;
+    return false;
+  }
+
+  /// dE_p/dC at fixed D with respect to the term's own source coordinates (point_charges: ncharge x 3, the force on charge
+  /// k is minus row k; unscaled); an empty Matrix (the default) for a term without sources.
+  virtual Matrix source_gradient(const Matrix& D) {
+    (void)D;
+    return {};
+  }
 };
 
 class SCF;
@@ -54,10 +70,11 @@ class SCF;
 /// E_p = Tr(D V) with a fixed symmetric matrix V (nbf x nbf).
 std::shared_ptr<Perturbation> one_electron_perturbation(Matrix V);
 /// Homogeneous electric field F (atomic units): E_p = -F . mu, mu = nuclear + electronic dipole about `origin`
-/// (bohr). Molecule and basis are taken from `scf` when the object is made.
+/// (bohr). Molecule and basis are taken from `scf` when the object is made. Has a nuclear gradient.
 std::shared_ptr<Perturbation> electric_field(const SCF& scf, std::array<double, 3> field,
                                              std::array<double, 3> origin = {});
 /// Electrostatic embedding in point charges: their interaction with the electrons and with the nuclei of `scf`.
+/// Has a nuclear gradient and a source gradient (SCF::source_gradient: dE/dC of the charge positions, for QM/MM).
 std::shared_ptr<Perturbation> point_charges(const SCF& scf, std::vector<bite::PointCharge> charges);
 /// Any callable with the signature of Perturbation::evaluate.
 std::shared_ptr<Perturbation> callback_perturbation(std::function<double(const Matrix& D, Matrix& F)> f);

@@ -191,8 +191,15 @@ DUSK_API int dusk_get_matrix(const dusk_scf* scf, dusk_quantity what, int spin, 
  * with or without ECPs. DUSK_ERR_NO_RESULT without a finished run; DUSK_ERR_FAILED with the reason in dusk_last_error
  * for a run that did not converge, an option, ECP or perturbation strength changed (or a perturbation added) since
  * the run (the run stamp of dusk::Result: dusk_run again), and every case SCF::gradient does not cover
- * (ROHF, a perturbation with a non-zero strength, ...). Nothing is written on failure. */
+ * (ROHF, a callback or one-electron perturbation with a non-zero strength, ...). Electric fields and point charges
+ * are differentiated. Nothing is written on failure. */
 DUSK_API int dusk_nuclear_gradient(dusk_scf* scf, int grid_response, double* out, size_t nout);
+
+/* Gradient of the energy of the last dusk_run with respect to the source coordinates of perturbation `index`
+ * (dusk::SCF::source_gradient; already times its strength): for dusk_add_point_charges out[3*ncharge], row-major
+ * [charge][x y z], hartree/bohr; the force on a charge is its negative (QM/MM). A perturbation without sources writes
+ * nothing and returns 0. DUSK_ERR_BUFFER_TOO_SMALL names the size needed; failures as dusk_nuclear_gradient. */
+DUSK_API int dusk_source_gradient(dusk_scf* scf, size_t index, double* out, size_t nout);
 
 /* Perturbations, E_total = E_scf + sum strength * E_p. Return the perturbation index (>= 0) or a negative status. */
 DUSK_API ptrdiff_t dusk_add_callback(dusk_scf* scf, dusk_callback_fn fn, void* user, double strength);

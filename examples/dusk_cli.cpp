@@ -382,7 +382,7 @@ int run(Keys& K) {
       pcs.push_back({q, {x * to_bohr, y * to_bohr, z * to_bohr}});
     }
   }
-  if (!pcs.empty()) scf.add_perturbation(dusk::point_charges(scf, pcs), 1.0);
+  const std::size_t pc_term = pcs.empty() ? 0 : scf.add_perturbation(dusk::point_charges(scf, pcs), 1.0);
 
   // ---- SCF ----
   const dusk::Result r = scf.run();
@@ -447,6 +447,12 @@ int run(Keys& K) {
     std::string rows = "[";
     for (std::size_t a = 0; a < g.rows; ++a) rows += (a ? ", " : "") + arr3({g(a, 0), g(a, 1), g(a, 2)});
     res.push_back({"gradient", rows + "]"});
+    if (!pcs.empty()) {  // dE/dC of the point charges (bohr); the force on a charge is minus its row
+      const dusk::Matrix gq = scf.source_gradient(r, pc_term);
+      rows = "[";
+      for (std::size_t k = 0; k < gq.rows; ++k) rows += (k ? ", " : "") + arr3({gq(k, 0), gq(k, 1), gq(k, 2)});
+      res.push_back({"point_charge_gradient", rows + "]"});
+    }
   }
 
   // ---- post-HF ----

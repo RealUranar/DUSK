@@ -4,19 +4,35 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
-## NEXT (2026-12-04, usage ran out): local main cecff9a is NOT pushed and NOT fully tested
+## NEXT (2026-12-05): three rounds of improvements on main
 
-Merged locally into main (origin/main is 9c28911): AutoAux fix (5fc263f), dusk_cli driver, robustness reporting
-(Result::ignored_options), heavy-element grid + Z^3 cutoff (energies of heavy atoms move), response products (#40),
-CASCI/FCI (#42), incremental Vxc (#28), (T)-density follow-ups (#46), correctness sweep write-up
-(bench/results/2026-12-04_sweep/, docs/crosscheck.md). Each branch: implemented, adversarially reviewed, fixed, fast set
-passing in its own worktree. Full test of the merged tree was RUNNING when usage ended: Windows result in
-C:/Users/Lukas/AppData/Local/Temp/claude/b4ba8e42f4cf41eb/9f966003-a091-4963-8f9b-698716424889/scratchpad/wintest_result.txt
-(fast + slow ctest), Linux/MKL in akl007 ~/agent-work/dusk/2026-12-04_int/result.txt (tree ~/source/dusk-linux/dusk-int1204,
-built from a tar of 4e296a2). Before pushing: both green, then push and check GitHub CI (macOS untested). Close #40, #42,
-#28 (partly) after the push. Round two (workflow wf_f162c70f-cd4: TDA/RPA #41, D3, fixed costs #30, RI-K response #29, BITE
-submodule #36) was running in worktrees under .claude/worktrees/ (branches worktree-wf_f162c70f-cd4-*); check each
-branch's state (git log 4e296a2..branch, git status in its worktree) - unfinished and unreviewed unless its fix commit exists.
+Each item was implemented in its own worktree, adversarially reviewed, fixed, fast set passing there; then merged.
+- Round 1 (4ccd8a4, pushed, CI green): AutoAux fix, `dusk_cli` driver, response products #40, CASCI/FCI #42,
+  incremental Vxc #28, heavy-element grid and Z^3 cutoff, `Result::ignored_options`, (T)-density follow-ups, the
+  correctness sweep (`bench/results/2026-12-04_sweep/`, `docs/crosscheck.md`: ~880 comparisons, only AutoAux was wrong).
+- Round 2 (8a8b758, pushed, CI green): TDA/RPA `dusk::tddft` #41, D3 (BJ/zero/ATM), small-molecule fixed costs #30,
+  factored RI-K response #29, BITE as git submodule `extern/bite-src` #36 (`git submodule update --init`; the build
+  takes it when present, `DUSK_BITE_PREFIX`/`bite_DIR` still work).
+- Round 3 (55a6885, pushed with 64e5b4b): double hybrids (`dusk::double_hybrid`, `docs/double-hybrids.md`), nuclear gradients with an
+  electric field and point charges plus forces on the charges (`SCF::source_gradient`), MP2/MPn/CC speed #12
+  (`docs/performance.md`), near-linear dependence converges and stability analysis no longer misses a saddle
+  (HANDOVER open work 6 and 8).
+  Tested before the push at 64e5b4b (with ROHF-MP2): Windows submodule build 27/27 fast + slow, Linux/MKL 27/27 fast.
+- ROHF-MP2 (64e5b4b, merge of branch `worktree-wf_fa3ce655-ab1-4`): semicanonical ROHF-MP2 (pyscf/ORCA definition,
+  1e-9 Eh on CH3, NH2, O2, OH), energy only, conventional and fitted. It builds on the experimental ROHF orbitals
+  (`src/scf/rohf.hpp`); Lukas agreed on 2026-12-05. In the merge, the ROHF path reuses `MP2Options::density = false`
+  (the double-hybrid energy-only path) instead of its own `mp2_impl`; a double hybrid on an ROHF/ROKS reference is
+  refused. `tools/check_dusk_cli.py` sections: K = TDDFT, L = D3, M = double hybrids, N = ROHF-MP2.
+- Open from the reviews: double hybrids have no gradients or relaxed densities, automatic frozen core only H-Ar,
+  ORCA's P86-on-VWN5 DSD variant not offered; field/charge gradients have no pyscf reference for DFT and RI (finite
+  differences only); the buffer pool of the post-HF code is not counted in `memory_mb`; relaxed CCSD(T) density not
+  benchmarked; lindep noise floor at s ~ 1e-7 (5e-8 Eh); N2 DIIS ends on a third saddle after two follows
+  (documented); the fast set prints one "Intel oneMKL ERROR: Parameter 4 ... DGELSS" line, source unknown, no test
+  fails; r2SCAN relaxed TDDFT dipole 4e-7 au off; the Molden test in `test_hard.cpp` uses fixed temp names (races when
+  test binaries run in parallel); `docs/TODO.md` items 3/4 from the BITE-submodule review. Not run: OpenBLAS, macOS
+  by hand (CI covers macOS).
+- Leftovers to clean up on Lukas's word: worktrees under `.claude/worktrees/`, the
+  test worktree `D:\Claude_SCF_wt\int-test`, cluster trees `~/source/dusk-linux/dusk-int1204`, `dusk-int1205`.
 
 ## Issue #46: which unrelaxed CCSD(T) density (2026-12-03, branch `issue-46-triples-density`)
 

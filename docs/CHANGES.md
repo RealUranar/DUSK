@@ -95,6 +95,19 @@ covers it. Commits and branches in brackets.
   the fast test "dh: the DSD parameters of dh_table give ORCA's DSD energies ...": pyscf with ORCA's P86 (on VWN5) and
   dh_table's DSD weights reproduces ORCA's SCF parts to 1.7e-9 Eh and MP2 parts to 4.8e-9 Eh, which ties the DSD and
   revDSD parameters to ORCA's independently entered ones.
+- Nuclear gradients with an electric field and with point charges (`SCF::gradient` refused both). `electric_field` and
+  `point_charges` now differentiate themselves (new virtuals `Perturbation::nuclear_gradient` and `source_gradient`,
+  defaults "no gradient"); the new `SCF::source_gradient(r, term)` and C `dusk_source_gradient` give dE/dC of the
+  point-charge positions (QM/MM forces); `dusk_cli` writes `point_charge_gradient`. HF and DFT, RHF/UHF, exact and RI
+  J/K, ECPs (effective charges). Against pyscf 2.15.1 (qmmm.mm_charge, field via hcore and gradient hooks) 3.8e-10
+  Eh/bohr, against finite differences 3.9e-10. Tests "gradient: electric field and point charges, ...", "gradient:
+  field and point charges ..." (four cases), "gradient: perturbation strengths scale both gradients ...",
+  "slow-gradient: field and point charges with DFT (B3LYP, PBE with ECP) ...", "capi: gradients with a field and
+  point charges, ..."; references
+  `tests/ref/pyscf_external_gradients.inc` from `tools/gen_pyscf_external_gradient_refs.py`. A one-electron or callback
+  perturbation at non-zero strength is still refused. `SCF::set_ecp` now invalidates the last run's Result (run stamp
+  0), so `source_gradient` refuses after it as `gradient` does; the terms' BITE calls follow `Options::threads`; new
+  `const Options& SCF::options() const`. user-guide section 12.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

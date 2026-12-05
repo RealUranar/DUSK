@@ -204,6 +204,7 @@ struct SCF::Impl {
     nalpha = (nel + unpaired) / 2;
     nbeta = nel - nalpha;
     fock.reset();  // holds the nuclear repulsion and refers to H
+    run_stamp = 0;  // H or z_eff (set_ecp) changed: no earlier Result fits any more (source_gradient checks only the stamp)
     h_threshold = opt.integral_threshold;
     for (std::size_t i = 0; i < mol.atoms.size(); ++i) {
       for (double x : mol.atoms[i].position)
@@ -957,6 +958,7 @@ SCF::SCF(SCF&&) noexcept = default;
 SCF& SCF::operator=(SCF&&) noexcept = default;
 
 Options& SCF::options() { return impl_->opt; }
+const Options& SCF::options() const { return impl_->opt; }
 void SCF::set_aux_basis(bite::Basis aux) {
   impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
   impl_->aux = std::move(aux);
@@ -1036,11 +1038,36 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
   if (wf.nmo != n)
     unsupported("linear dependencies were projected out (nmo < nbf); the gradient of the projected energy is not implemented");
-  for (const Term& t : I.terms)
-    if (t.strength != 0) unsupported("perturbations (fields, point charges, constraints) are not differentiated; set their strength to 0");
   const TimerScope scope(I.timers);
   Timer tm("gradient");
-  return scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);
+  // the perturbations at fixed density first (cheap, and a term without a gradient refuses before the costly part)
+  Matrix gp(I.mol.atoms.size(), 3);
+  const Matrix Dt = wf.total_density();
+  for (const Term& t : I.terms) {
+    if (t.strength == 0) continue;
+    Matrix gt(I.mol.atoms.size(), 3);
+    if (!t.p->nuclear_gradient(Dt, gt))
+      unsupported("a perturbation without a gradient (one-electron matrix, callback, constraint) has a non-zero strength; "
+                  "electric_field and point_charges are differentiated, set the strength of the others to 0");
+    la::axpy(gp, t.strength, gt);
+  }
+  Matrix g = scf_gradient(I.mol, I.basis, I.opt, I.ecp, *I.fock, wf, grid_response);
+  la::axpy(g, 1.0, gp);
+  return g;
+}
+Matrix SCF::source_gradient(const Result& r, std::size_t term) {
+  Impl& I = *impl_;
+  const Term& t = I.terms.at(term);
+  if (r.run_stamp == 0 || r.run_stamp != I.run_stamp)
+    throw std::invalid_argument("SCF::source_gradient: the Result is not the one this SCF object's last run() returned");
+  bool same = I.run_strengths.size() == I.terms.size();
+  for (std::size_t i = 0; same && i < I.terms.size(); ++i) same = I.terms[i].strength == I.run_strengths[i];
+  if (!same) throw std::logic_error("SCF::source_gradient: a perturbation was added or its strength changed after run(); call run() again");
+  if (!r.converged) throw std::runtime_error("SCF::source_gradient: the SCF did not converge; the gradient formula needs a stationary energy");
+  // Hellmann-Feynman: the basis does not move with the sources, so the stationary energy needs no Pulay or response term
+  Matrix g = t.p->source_gradient(r.wfn.total_density());
+  for (double& x : g.a) x *= t.strength;
+  return g;
 }
 FockModel& response_model(SCF& scf, const Result& r) {
   SCF::Impl& I = *scf.impl_;

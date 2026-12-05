@@ -435,7 +435,7 @@ int run(Keys& K) {
       pcs.push_back({q, {x * to_bohr, y * to_bohr, z * to_bohr}});
     }
   }
-  if (!pcs.empty()) scf.add_perturbation(dusk::point_charges(scf, pcs), 1.0);
+  const std::size_t pc_term = pcs.empty() ? 0 : scf.add_perturbation(dusk::point_charges(scf, pcs), 1.0);
 
   // ---- SCF ----
   const dusk::Result r = scf.run();
@@ -528,6 +528,8 @@ int run(Keys& K) {
       for (std::size_t k = 0; k < g.a.size(); ++k) g.a[k] += d3.gradient.a[k];
       res.push_back({"gradient_with_dispersion", rows_of(g)});
     }
+    if (!pcs.empty())  // dE/dC of the point charges (bohr); the force on a charge is minus its row
+      res.push_back({"point_charge_gradient", rows_of(scf.source_gradient(r, pc_term))});
   }
 
   // ---- excited states ----

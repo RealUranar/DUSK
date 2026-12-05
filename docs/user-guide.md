@@ -851,10 +851,11 @@ last `Result` is accepted. In a geometry loop, keep each step's `SCF` object and
 | Covered | Not covered: `gradient` throws |
 |---|---|
 | RHF, UHF | ROHF / ROKS (`Reference::RestrictedOpen` is experimental; use `Reference::Unrestricted`) |
-| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | perturbations with a non-zero strength (fields, point charges, your own terms) |
+| LDA, GGA, meta-GGA, global hybrids, range-separated hybrids (RKS and UKS) | perturbations without a gradient at a non-zero strength (`one_electron_perturbation`, callbacks, your own terms unless they override `nuclear_gradient`) |
 | exact four-index integrals (`JKMethod::Direct`, `Stored`) | a basis whose linear dependencies were projected out (`nmo < nbf`) |
 | density fitting (`JKMethod::RI`, an auxiliary basis): RI-J, RI-K, short-range RI-K | density fitting with a linearly dependent auxiliary basis (directions of the fitting metric dropped) |
 | effective core potentials | density-fitted exchange whose fitted tensor did not fit `Options::memory_mb` |
+| external electric fields and point charges (`electric_field`, `point_charges`), with the forces on the charges | |
 | | VV10 functionals (`wb97x-v`, ...) and functionals of the density laplacian (`scan-l`, ...) |
 | | a run with `set_jk_builder` (the host's J/K are not differentiated) |
 | | a run that did not converge; a `Result` that is not the last `run()`'s (run stamp); second derivatives; gradients of MP2 and coupled cluster |
@@ -866,6 +867,39 @@ From C: `dusk_nuclear_gradient(scf, grid_response, out, nout)` after `dusk_run` 
 `out[3 * natom]` (`[atom][x y z]`, hartree/bohr). A case the table excludes returns `DUSK_ERR_FAILED` with the
 reason in `dusk_last_error()`, a missing run `DUSK_ERR_NO_RESULT`; nothing is written then. A perturbation strength
 changed with `dusk_set_strength` after `dusk_run` is refused the same way until the next `dusk_run`.
+
+### External fields and point charges (2026-12-04)
+
+A run with `electric_field` or `point_charges` at any strength has a gradient, with every method of the table:
+
+```cpp
+auto f = scf.add_perturbation(dusk::electric_field(scf, {0.0, 0.0, 0.005}));
+auto q = scf.add_perturbation(dusk::point_charges(scf, mm_charges));   // {charge, position in bohr}
+dusk::Result r = scf.run();
+dusk::Matrix g  = scf.gradient(r);             // natom x 3: the field and the charges included
+dusk::Matrix gq = scf.source_gradient(r, q);   // ncharge x 3: dE/dC_k; the force on charge k is -gq(k, .)
+```
+
+The terms added to the gradient, with `D` the total density and `Z_A` the effective (ECP) charges the energy uses:
+field `F` about the origin `O`, `F . sum D_mn d<mu|r - O|nu>/dR_A - Z_A F` (the origin is held fixed); point charges
+`q_k` at `C_k`, `sum D_mn dV_mn/dR_A` for the functions on atom A plus the derivative of `Z_A q_k / |R_A - C_k|`. The
+orbital response needs nothing more: the overlap term of the gradient uses the Fock matrix, which holds the
+perturbation. `source_gradient` is the derivative with respect to the charge positions (electrons and nuclei),
+exact for a converged energy because the basis does not move with the charges; it is what a QM/MM program adds to the
+force on its MM atoms. Gradients of both are scaled by the strength. A term of your own can take part by overriding
+`Perturbation::nuclear_gradient` (and `source_gradient`). With grid response (DFT) the forces on atoms and charges
+together sum to zero, except that a field adds -Q F to the sum for a molecule of charge Q (the field acts on the
+molecule, not on the point charges).
+
+Checked in `tests/test_gradient.cpp` (water, CH3, HI with ECP, def2-SVP; a field of (0.01, -0.02, 0.015) au and
+three charges of +0.5, -0.7, +0.3 at 4 to 5 bohr): against pyscf 2.15.1 (`qmmm.mm_charge`, and a field through
+hcore and the gradient hooks; `tests/ref/pyscf_external_gradients.inc`, `tools/gen_pyscf_external_gradient_refs.py`)
+to 3.8e-10 Eh/bohr for the atoms and 2.9e-11 for the charges (RHF, UHF, RHF with ECP); against five-point finite
+differences of DUSK's energy, in the atoms and in the charge positions, to 3.9e-10 for these and for PBE and B3LYP
+(grid 1, grid response), RI-JK RHF, RI-J UKS and PBE with an ECP; sum over atoms and charges 1.4e-14. pyscf has no
+counterpart run for the DFT and density-fitted cases here (finite differences only). From C:
+`dusk_source_gradient(scf, index, out, nout)`; from `dusk_cli`: `gradient=true` with `field=` or `point_charges=`,
+the charges' gradient is `point_charge_gradient` in the JSON.
 
 **Density fitting.** With an auxiliary basis (`scf.set_aux_basis(...)`, section 5) the gradient is the exact
 derivative of the density-fitted energy: the three-index integrals (mu nu|P) and the metric (P|Q) are both
@@ -943,7 +977,7 @@ key, a key given twice in one source, a number that does not parse completely, a
 choice outside its list, or a density a method cannot give is an error: nothing is computed, so a typo never changes a
 calculation. Exit code 0: done; 1: the SCF did not converge (the JSON is written, `scf.converged` is false; with
 `post` or `gradient` the run ends in error 2 instead, since those refuse an unconverged reference); 2: error, the output is then `{"error": "<message>"}` and the message also goes to
-stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradient with a field) arrive the same way.
+stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradient of a ROHF run) arrive the same way.
 
 **Geometry and basis**
 
@@ -1032,8 +1066,9 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `energy_with_dispersion` (`energy` plus the dispersion; refused for `revdsd-pbep86-d4`, which has its D4, and D4 for
   `dsd-pbep86` unless `d4_functional=` is given: which DSD-PBEP86 set dftd4's `dsdpbep86` belongs to is not checked);
   `eeq_charges`;
-  `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr; the SCF gradient without dispersion) and, for D3,
-  `gradient_with_dispersion`;
+  `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr; the SCF gradient with the field and point
+  charges, without dispersion) and, for D3, `gradient_with_dispersion`; with point charges, `point_charge_gradient` (the
+  same per charge, `SCF::source_gradient`; the force on a charge is minus it);
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,
   `e_total`, `iterations`, `iterations_lambda`; `df-*`: `e_hf`, `e_mp2`, `e_mp2_os`, `e_mp2_ss`, `e_ccsd`,

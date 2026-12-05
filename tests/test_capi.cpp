@@ -14,6 +14,7 @@
 #include "common.hpp"
 #include "dusk/autoaux.hpp"
 #include "dusk/dusk.h"
+#include "dusk/perturbation.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -679,6 +680,48 @@ TEST_CASE("capi: output files and guess from: NULL path, no result, unwritable p
   CHECK(dusk_set_guess_from(g.p, h.p) == 0);
 }
 
+TEST_CASE("capi: gradients with a field and point charges, dusk_source_gradient equals SCF::source_gradient") {
+  const Molecule mol = water();
+  const double field[3] = {0.01, -0.02, 0.015}, origin[3] = {0.1, -0.2, 0.3};
+  const double q[2] = {0.5, -0.7}, xyz[6] = {3.0, 1.0, -2.0, -2.5, 2.0, 2.5};
+  Handle h{create(mol, "sto-3g")};
+  REQUIRE(h.p);
+  dusk_options o = tight_c(false);
+  REQUIRE(dusk_set_options(h.p, &o) == 0);
+  REQUIRE(dusk_add_electric_field(h.p, field, origin, 1.0) == 0);
+  REQUIRE(dusk_add_point_charges(h.p, 2, q, xyz, 1.0) == 1);
+  double g[9], gq[6], gf[1] = {7.0};
+  CHECK(dusk_source_gradient(h.p, 1, gq, 6) == DUSK_ERR_NO_RESULT);
+  REQUIRE(dusk_run(h.p, nullptr) == 0);
+  SCF scf(mol, load_basis(mol, "sto-3g"), tight());
+  scf.add_perturbation(electric_field(scf, {field[0], field[1], field[2]}, {origin[0], origin[1], origin[2]}));
+  scf.add_perturbation(point_charges(scf, {{q[0], {xyz[0], xyz[1], xyz[2]}}, {q[1], {xyz[3], xyz[4], xyz[5]}}}));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  REQUIRE(dusk_nuclear_gradient(h.p, 1, g, 9) == 0);
+  CHECK(max_diff(g, scf.gradient(r).a) < 1e-10);
+  CHECK(dusk_source_gradient(h.p, 1, gq, 5) == DUSK_ERR_BUFFER_TOO_SMALL);
+  REQUIRE(dusk_source_gradient(h.p, 1, gq, 6) == 0);
+  CHECK(max_diff(gq, scf.source_gradient(r, 1).a) < 1e-10);
+  CHECK(std::abs(gq[0]) > 1e-4);
+  CHECK(dusk_source_gradient(h.p, 0, gf, 1) == 0);  // the field has no sources: nothing written
+  CHECK(gf[0] == 7.0);
+  CHECK(dusk_source_gradient(h.p, 2, gq, 6) == DUSK_ERR_INVALID_ARGUMENT);
+  {  // set_ecp after the run (HI, the same ECP again) refuses both gradients
+    Handle e{create(make_mol({{53, {0, 0, 0}}, {1, {0.10, 0, 1.609}}}), "def2-svp")};
+    REQUIRE(e.p);
+    REQUIRE(dusk_set_options(e.p, &o) == 0);
+    REQUIRE(dusk_set_ecp(e.p, "def2-svp") == 1);
+    REQUIRE(dusk_add_point_charges(e.p, 2, q, xyz, 1.0) == 0);
+    REQUIRE(dusk_run(e.p, nullptr) == 0);
+    double g2[6], gq2[6];
+    REQUIRE(dusk_source_gradient(e.p, 0, gq2, 6) == 0);
+    REQUIRE(dusk_set_ecp(e.p, "def2-svp") == 1);
+    CHECK(dusk_source_gradient(e.p, 0, gq2, 6) == DUSK_ERR_FAILED);
+    CHECK(dusk_nuclear_gradient(e.p, 1, g2, 6) == DUSK_ERR_FAILED);
+  }
+}
+
 TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted PBE) and checks its arguments") {
   const Molecule mol = make_mol({{8, {0, 0, 0.117790}}, {1, {0.05, 0.755453, -0.471161}}, {1, {0, -0.80, -0.45}}});
   const char* const aux = "def2-universal-jkfit";
@@ -715,8 +758,9 @@ TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted
   {  // a case SCF::gradient refuses: the reason comes back as the message
     Handle h{create(water(), "sto-3g")};
     REQUIRE(h.p);
-    const double field[3] = {0.0, 0.0, 0.01};
-    REQUIRE(dusk_add_electric_field(h.p, field, nullptr, 1.0) == 0);
+    std::vector<double> V(7 * 7, 0.0);  // a one-electron term has no gradient (water/STO-3G: nbf = 7)
+    V[0] = 0.01;
+    REQUIRE(dusk_add_one_electron(h.p, V.data(), V.size(), 1.0) == 0);
     REQUIRE(dusk_run(h.p, nullptr) == 0);
     CHECK(dusk_nuclear_gradient(h.p, 1, g, 9) == DUSK_ERR_FAILED);
     CHECK(std::string(dusk_last_error()).find("perturbation") != std::string::npos);

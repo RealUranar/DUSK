@@ -349,6 +349,20 @@ int dusk_nuclear_gradient(dusk_scf* scf, int grid_response, double* out, size_t 
   });
 }
 
+int dusk_source_gradient(dusk_scf* scf, size_t index, double* out, size_t nout) {
+  return guard([&] {
+    auto& h = need(scf);
+    const dusk::Result& r = result_of(h);
+    if (index >= h.scf->perturbation_count()) bad("perturbation index " + std::to_string(index) + " out of range");
+    const dusk::Matrix g = h.scf->source_gradient(r, index);  // throws before anything is written
+    if (g.a.empty()) return 0;
+    if (!out || nout < g.a.size())
+      throw Status{DUSK_ERR_BUFFER_TOO_SMALL, "buffer too small: need " + std::to_string(g.a.size()) + " doubles"};
+    std::copy(g.a.begin(), g.a.end(), out);
+    return 0;
+  });
+}
+
 ptrdiff_t dusk_add_callback(dusk_scf* scf, dusk_callback_fn fn, void* user, double strength) {
   return add_cb(scf, fn, nullptr, user, strength);
 }

@@ -42,6 +42,7 @@ if(TARGET bite::bite)
 elseif(NOT DUSK_BITE_PREFIX AND NOT bite_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/bite-src/CMakeLists.txt")
   # the submodule, with the choices tools/build.sh made for an installed BITE (cache: -DBITE_...=... wins).
   # As a subproject BITE builds only its library (tests, benchmarks and the libcint reference default to OFF).
+  set(BITE_BUILD_SHARED OFF CACHE BOOL "")  # static even with BUILD_SHARED_LIBS=ON: a shared DUSK carries BITE inside
   if(APPLE)
     set(BITE_OPENMP SYSTEM CACHE STRING "")
     set(BITE_BLAS ACCELERATE CACHE STRING "")

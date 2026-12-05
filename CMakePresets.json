@@ -32,7 +32,7 @@
     },
     {
       "name": "win-clang-asan",
-      "description": "AddressSanitizer (dynamic runtime, /MD like the installed bite); needs clang_rt.asan_dynamic-x86_64.dll on PATH (llvm/Library/bin)",
+      "description": "AddressSanitizer (dynamic runtime, /MD; the BITE submodule is instrumented too); needs clang_rt.asan_dynamic-x86_64.dll on PATH (llvm/Library/bin)",
       "inherits": "windows-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",

@@ -34,12 +34,10 @@ Energies are checked against pyscf, ORCA and occ (`docs/crosscheck.md`).
 ## Quick start
 
 ```bash
-git clone https://github.com/RealUranar/DUSK.git dusk
-git clone https://github.com/RealUranar/BITE.git bite
+git clone --recursive https://github.com/RealUranar/DUSK.git dusk   # BITE comes along as extern/bite-src
 cd dusk
-tools/build.sh toolchain ~/dusk-tools ../bite     # once: compiler, CMake, MKL into ~/dusk-tools (micromamba)
-tools/build.sh bite      ~/dusk-tools ../bite     # build BITE and install it into extern/bite
-tools/build.sh dusk      ~/dusk-tools -L fast     # build DUSK into build/release and run the fast tests
+tools/build.sh toolchain ~/dusk-tools             # once: compiler, CMake, MKL into ~/dusk-tools (micromamba)
+tools/build.sh dusk      ~/dusk-tools -L fast     # build BITE and DUSK into build/release, run the fast tests
 build/release/tour tests/ref/geom/water.xyz       # RHF, PBE, UHF, a field, MP2, CCSD(T) on water
 ```
 

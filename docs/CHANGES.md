@@ -5,6 +5,14 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-04
 
+- BITE is a git submodule, `extern/bite-src`, pinned to f3438fc (the commit CI used), and DUSK's configure builds it as
+  a CMake subproject (library only; IOMP + MKL from `DUSK_ENV_PREFIX`, macOS SYSTEM OpenMP + Accelerate; DUSK's
+  compiler, build type, runtime library and ccache). Clone with `--recursive`; there is no separate BITE build or
+  install step (`tools/build.sh bite` is gone, `toolchain` takes BITE's environment files from the submodule) and a BITE
+  update is a submodule bump. `DUSK_BITE_PREFIX` (default now empty, was `extern/bite`) still selects an installed
+  BITE, and a parent's `bite::bite` (NoSpherA2) still wins. `cmake --install` of a submodule build installs BITE into
+  the same prefix. CI checks out the submodule and caches BITE's objects in ccache instead of a BITE install.
+  docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

@@ -411,3 +411,46 @@ Independent of pyscf: the products equal the central difference (h = 1e-4) of DU
 relative (HF, PBE, B3LYP, wB97X, TPSS; singlet, triplet, unrestricted on the methyl radical); Singlet / Triplet agree
 with `Unrestricted` on (X, X) / (X, -X) to 1e-10 (meta-GGA 1e-7, tolerances); the meta-GGA step error, estimated
 against twice the step, is 1.3e-9 (TPSS) and 1.4e-9 (r2SCAN) of the product.
+
+## Excited states, issue #41 (2026-12-04)
+
+`dusk::tddft` (include/dusk/tddft.hpp) against pyscf 2.15.1 `tdscf`, `tests/test_tddft.cpp`, references
+`tests/ref/tddft_pyscf.json` / `.inc` from `tools/gen_tddft_refs.py` (cluster head node; molecules, grid and SCF
+settings of `gen_response_refs.py`: water and the methyl radical, def2-SVP, DUSK grid level 5, pyscf (150, 974)
+unpruned). pyscf side: full diagonalisation of `get_ab` (checked against pyscf's Davidson and
+`oscillator_strength(gauge="length")` on non-degenerate roots). Oscillator strengths are compared as sums over
+degenerate groups (|dw| < 1e-6 Eh; the methyl radical has them). Tolerances fixed before the numbers were seen:
+energies 1e-7 Eh, strengths 1e-6, Davidson vs dense 1e-8 Eh, tr(P S) 1e-10, relaxed dipole 1e-5 au.
+
+| case (lowest 6 roots, methyl 8) | TDA singlet | TDA triplet | RPA singlet | RPA triplet | largest df |
+|---|---|---|---|---|---|
+| water HF (CIS, TDHF; dense) | 2.8e-9 | 2.3e-9 | 2.8e-9 | 2.2e-9 | 4.7e-9 |
+| water PBE (Davidson) | 5.8e-9 | 7.0e-9 | 5.8e-9 | 7.1e-9 | 4.4e-9 |
+| water B3LYP (Davidson) | 4.4e-9 | 5.3e-9 | 4.6e-9 | 5.3e-9 | 6.9e-9 |
+| methyl UHF (Davidson) | 7.1e-10 | | 7.2e-10 | | 4.8e-10 |
+| methyl UKS PBE (Davidson) | 1.9e-8 | | 1.9e-8 | | 3.4e-8 |
+
+These equal the differences of the dense matrices built from the products (issue #40 section above): the solver adds
+nothing measurable. Davidson against dense on the same SCF (HF, PBE, UKS PBE; TDA and RPA, singlet and triplet):
+energies within 2.0e-13 Eh, strengths within 3.5e-9; Davidson takes 36 to 188 products where dense takes 95 to 440.
+
+**Relaxed difference density** against the Richardson-extrapolated central difference (h = 1e-3, 5e-4 au) of the
+excitation energy in a field F_z: sum_s tr(P_s z) = dw/dF_z (water; water cation for the unrestricted cases).
+
+| case | relaxed | unrelaxed | finite field | relaxed - FD |
+|---|---|---|---|---|
+| CIS root 1 | -1.11116 | -1.39224 | -1.11116 | 1.7e-9 |
+| TDHF singlet root 2 | -0.943025 | -1.16817 | -0.943025 | 2.9e-10 |
+| TDHF triplet root 1 | -1.08408 | -1.32323 | -1.08408 | 2.1e-9 |
+| PBE RPA singlet root 1 | -1.08197 | -1.41366 | -1.08197 | 9.7e-9 |
+| PBE TDA triplet root 1 | -1.05559 | -1.36320 | -1.05559 | 8.9e-9 |
+| B3LYP RPA singlet root 1 | -1.07644 | -1.41366 | -1.07644 | 1.2e-9 |
+| cation UHF TDA root 1 | -0.183198 | -0.239783 | -0.183198 | 2.6e-9 |
+| cation UKS PBE RPA root 2 | 0.203873 | 0.320692 | 0.203873 | 3.9e-9 |
+
+`z_vector` alone: the static polarisability d<z>/dF from the Z-vector equals the finite field of the SCF dipole within
+1.5e-8 (HF), 2.9e-8 (B3LYP) and 1.4e-8 au (UKS PBE).
+
+Not compared: the `ref_*_relaxed.txt` relaxed densities and the CAM-B3LYP / wB97X / TPSS / r2SCAN TDDFT cases of
+NoSpherA2's `tests/tddft_occ` (branch `chemspace-ci`), which are not in this repository; the finite-field test above
+checks the relaxed density independently of any reference program.

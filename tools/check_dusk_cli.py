@@ -1,6 +1,7 @@
 """Correctness sweep of the command-line driver dusk_cli against the reference numbers of tests/ref and against
 finite differences of its own energies. Every tolerance below was fixed before the comparison (most are the test
-suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch dir> [parallel runs] [threads per run]
+suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch dir> [parallel runs] [threads per run] [key prefix]
+(a key prefix such as "K:" runs only the jobs of that section)
 Prints the failures and a count; the full table goes to <scratch dir>/check_dusk_cli.txt."""
 import json
 import os
@@ -13,6 +14,7 @@ REF = os.path.join(ROOT, "tests", "ref")
 EXE, WORK = sys.argv[1], sys.argv[2]
 NPAR = int(sys.argv[3]) if len(sys.argv) > 3 else 6
 NTHR = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+ONLY = sys.argv[5] if len(sys.argv) > 5 else ""
 os.makedirs(WORK, exist_ok=True)
 B2A = 1.8897261246257702  # bohr per angstrom (bite)
 SYM = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
@@ -42,7 +44,8 @@ jobs = {}  # key -> argument list
 
 
 def job(key, args):
-    jobs[key] = args + [f"threads={NTHR}"]
+    if key.startswith(ONLY):
+        jobs[key] = args + [f"threads={NTHR}"]
     return key
 
 
@@ -171,6 +174,26 @@ job("I:water_dimer_df", [f"xyz={geom('water_dimer')}", "basis=def2-svp", "post=l
 job("J:direct", [f"xyz={geom('water')}", "basis=def2-svp", "jk=direct"] + TIGHT)
 job("J:stored", [f"xyz={geom('water')}", "basis=def2-svp", "jk=stored"] + TIGHT)
 
+# ---- K. excited states against pyscf (tests/ref/tddft_pyscf.json; test_tddft.cpp: 1e-7 Eh, oscillator strengths 1e-6
+# summed over degenerate roots) and the relaxed difference dipole against -dw/dF of the driver's own excitation
+# energies (Richardson as in F; 1e-5 au) ----
+td_ref = json.load(open(os.path.join(REF, "tddft_pyscf.json")))
+WATER_TD = write_xyz("water_td", [(8, (0, 0, 0.117790)), (1, (0, 0.755453, -0.471161)), (1, (0, -0.755453, -0.471161))])
+METHYL = write_xyz("methyl", [(6, (0, 0, 0)), (1, (1.079, 0, 0)), (1, (-0.5395, 0.934441, 0)), (1, (-0.5395, -0.934441, 0))])
+TD_MOL = {"water": [f"xyz={WATER_TD}"], "methyl": [f"xyz={METHYL}", "multiplicity=2", "reference=uhf"]}
+for c in td_ref["cases"]:
+    for kind in ("tda", "rpa"):
+        for spin in (("singlet",) if c["uks"] else ("singlet", "triplet")):
+            n = len(c[f"{kind}_unrestricted" if c["uks"] else f"{kind}_singlet"])
+            job(f"K:{c['id']}:{kind}:{spin}", TD_MOL[c["molecule"]] + ["basis=def2-svp", f"method={c['method']}", "grid=5",
+                f"td={kind}", f"td_roots={n}", f"td_spin={spin}", "td_residual=1e-7"] + TIGHT)
+td_ff = {"hf_rpa_singlet": ["method=hf", "td=rpa"], "pbe_tda_triplet": ["method=pbe", "grid=3", "td=tda", "td_spin=triplet"]}
+for k, a in td_ff.items():
+    a = TD_MOL["water"] + ["basis=def2-svp", "td_roots=1", "td_residual=1e-8"] + a + VTIGHT
+    job(f"K:ff:{k}:0", a + ["td_density=both"])
+    for s in (H, -H, H / 2, -H / 2):
+        job(f"K:ff:{k}:{s!r}", a + [f"field=0,0,{s!r}"])
+
 
 def run(key):
     out = os.path.join(WORK, key.replace(":", "_").replace("(", "").replace(")", "") + ".json")
@@ -191,7 +214,7 @@ for k, d in R.items():  # every run must have finished without an error and conv
     if "error" in d or d["_exit"] != 0:
         check(f"{k}: run", d.get("error", f"exit {d['_exit']}"), "ok", None)
 
-ok = lambda k: "error" not in R[k]
+ok = lambda k: k in R and "error" not in R[k]
 
 for c in cases:
     k = "A:" + c["id"]
@@ -309,6 +332,41 @@ if ok("I:water_dimer_df"):
 for k in ("J:direct", "J:stored"):
     if ok(k):
         check(f"{k} E vs pyscf", R[k]["scf"]["energy"], cases[0]["pyscf_energy"], 1e-7)
+
+def grouped(w, f):  # oscillator strengths summed over degenerate roots
+    out = []
+    for i in range(len(w)):
+        if i == 0 or w[i] - w[i - 1] >= 1e-6:
+            out.append(0.0)
+        out[-1] += f[i]
+    return out
+
+
+for c in td_ref["cases"]:
+    for kind in ("tda", "rpa"):
+        for spin in (("singlet",) if c["uks"] else ("singlet", "triplet")):
+            key = f"K:{c['id']}:{kind}:{spin}"
+            if not ok(key):
+                continue
+            st = R[key]["excited_states"]["states"]
+            ref_w = c[f"{kind}_unrestricted" if c["uks"] else f"{kind}_{spin}"]
+            for i, w in enumerate(ref_w):
+                check(f"{key} w[{i}] vs pyscf", st[i]["energy"], w, 1e-7)
+            if spin == "singlet":
+                ref_f = c[f"{kind}_unrestricted_f" if c["uks"] else f"{kind}_singlet_f"]
+                got = grouped(ref_w, [x["oscillator_strength"] for x in st])
+                for i, (f, rf) in enumerate(zip(got, grouped(ref_w, ref_f))):
+                    check(f"{key} f[group {i}] vs pyscf", f, rf, 1e-6)
+for k in td_ff:
+    keys = [f"K:ff:{k}:{s!r}" for s in (H, -H, H / 2, -H / 2)] + [f"K:ff:{k}:0"]
+    if not all(ok(x) for x in keys):
+        continue
+    e = [R[x]["excited_states"]["states"][0]["energy"] for x in keys[:4]]
+    d1, d2 = -(e[0] - e[1]) / (2 * H), -(e[2] - e[3]) / H
+    fd = (4 * d2 - d1) / 3
+    dd = R[keys[4]]["excited_states"]["states"][0]["difference_densities"]
+    check(f"K:ff:{k} relaxed difference mu_z vs -dw/dF", dd["relaxed"]["dipole"][2], fd, 1e-5)
+    check(f"K:ff:{k} relaxed difference density electrons", dd["relaxed"]["electrons"], 0.0, 1e-10)
 
 nfail = 0
 with open(os.path.join(WORK, "check_dusk_cli.txt"), "w") as f:

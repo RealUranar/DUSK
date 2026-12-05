@@ -33,6 +33,7 @@
 #include "dusk/mp2.hpp"
 #include "dusk/mpn.hpp"
 #include "dusk/scf.hpp"
+#include "dusk/tddft.hpp"
 #include "dusk/version.hpp"
 
 namespace {
@@ -211,6 +212,17 @@ struct Props {
   std::string density(const dusk::Matrix& D) const {
     return obj({{"dipole", arr3(dipole(D))}, {"mulliken_charges", arr(mulliken(D))}, {"electrons", num(electrons(D))}});
   }
+  // a density difference: the changes of the dipole, the Mulliken charges and the electron count (no nuclei)
+  std::string difference(const dusk::Matrix& D) const {
+    const dusk::Matrix zero(D.rows, D.cols);
+    std::array<double, 3> mu = dipole(D);
+    const std::array<double, 3> mu0 = dipole(zero);
+    std::vector<double> q = mulliken(D);
+    const std::vector<double> q0 = mulliken(zero);
+    for (int c = 0; c < 3; ++c) mu[c] -= mu0[c];
+    for (std::size_t a = 0; a < q.size(); ++a) q[a] -= q0[a];
+    return obj({{"dipole", arr3(mu)}, {"mulliken_charges", arr(q)}, {"electrons", num(electrons(D))}});
+  }
 };
 
 dusk::Matrix sum(const std::array<dusk::Matrix, 2>& D) {
@@ -337,6 +349,21 @@ int run(Keys& K) {
   lo.localization = K.choice("localization", "pm", {"pm", "boys"}) == "boys" ? dusk::Localization::Boys
                                                                             : dusk::Localization::PipekMezey;
 
+  // excited states (dusk/tddft.hpp): CIS / TDHF for method=hf
+  const std::string td = K.choice("td", "none", {"none", "tda", "rpa"});
+  dusk::TDOptions tdo;
+  tdo.kind = td == "tda" ? dusk::TDKind::TDA : dusk::TDKind::RPA;
+  tdo.nroots = K.i("td_roots", tdo.nroots);
+  tdo.triplet = K.choice("td_spin", "singlet", {"singlet", "triplet"}) == "triplet";
+  const std::string td_solver = K.choice("td_solver", "auto", {"auto", "dense", "davidson"});
+  tdo.solver = td_solver == "dense" ? dusk::TDSolver::Dense : td_solver == "davidson" ? dusk::TDSolver::Davidson
+                                                                                     : dusk::TDSolver::Auto;
+  tdo.residual = K.d("td_residual", tdo.residual);
+  const std::string td_dens = K.choice("td_density", "none", {"none", "unrelaxed", "relaxed", "both"});
+  tdo.relaxed = td_dens == "relaxed" || td_dens == "both";
+
+  for (const auto& [k, v] : K.kv)
+    if (k.rfind("td_", 0) == 0 && td == "none") fail("'" + k + "' needs td=tda or td=rpa");
   for (const auto& [k, v] : K.kv)
     if (!K.used.count(k)) fail("unknown key '" + k + "' (docs/user-guide.md, \"Command-line driver\", lists every key)");
   if (xyz.empty() || basis_name.empty()) fail("xyz= and basis= are required");
@@ -447,6 +474,34 @@ int run(Keys& K) {
     std::string rows = "[";
     for (std::size_t a = 0; a < g.rows; ++a) rows += (a ? ", " : "") + arr3({g(a, 0), g(a, 1), g(a, 2)});
     res.push_back({"gradient", rows + "]"});
+  }
+
+  // ---- excited states ----
+  if (td != "none") {
+    const dusk::TDResult x = dusk::tddft(scf, r, tdo);
+    std::string states = "[";
+    for (std::size_t k = 0; k < x.states.size(); ++k) {
+      const dusk::ExcitedState& s = x.states[k];
+      Obj so = {{"energy", num(s.energy)}, {"energy_ev", num(s.energy * 27.211386245988)},
+                {"oscillator_strength", num(s.oscillator_strength)}, {"transition_dipole", arr3(s.transition_dipole)}};
+      Obj dd;
+      const std::string name = "td" + std::to_string(k + 1);
+      if (td_dens == "unrelaxed" || td_dens == "both") {
+        dd.push_back({"unrelaxed", P.difference(sum(s.difference_density))});
+        dump.add(name + "_unrelaxed", s.difference_density);
+      }
+      if (tdo.relaxed) {
+        dd.push_back({"relaxed", P.difference(sum(s.relaxed_difference_density))});
+        dump.add(name + "_relaxed", s.relaxed_difference_density);
+      }
+      if (!dd.empty()) so.push_back({"difference_densities", obj(dd)});
+      states += (k ? ", " : "") + obj(so);
+    }
+    const char* spin = r.wfn.unrestricted ? "unrestricted" : tdo.triplet ? "triplet" : "singlet";
+    res.push_back({"excited_states", obj({{"kind", str(td)}, {"spin", str(spin)},
+                                          {"solver", str(x.dense ? "dense" : "davidson")}, {"pairs", num(x.pairs)},
+                                          {"iterations", num(x.iterations)}, {"products", num(x.products)},
+                                          {"states", states + "]"}})});
   }
 
   // ---- post-HF ----

@@ -5,6 +5,15 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-04
 
+- Excited states (issue #41): `dusk::tddft` (`include/dusk/tddft.hpp`) gives TDA and RPA (CIS, TDHF, TDDFT) roots of
+  RHF, RKS (singlet and triplet), UHF and UKS references with a dense or a Davidson solver (RPA: Stratmann-Scuseria-
+  Frisch), chosen by the number of occupied-virtual pairs; per root the energy, length-gauge oscillator strength,
+  transition density and dipole, unrelaxed and (optionally) relaxed difference density. New public Z-vector (CPHF/CPKS)
+  solver `dusk::z_vector` on the response products. `dusk_cli` keys `td`, `td_roots`, `td_spin`, `td_solver`,
+  `td_residual`, `td_density` and the JSON field `excited_states`. docs/user-guide.md sections 15 and 13. Tests
+  "tddft: ..." (pyscf `tdscf` energies within 1.9e-8 Eh, oscillator strengths 3.4e-8; Davidson vs dense 2e-13 Eh;
+  relaxed difference dipole vs finite field 1e-8 au; `tests/ref/tddft_pyscf.json` from `tools/gen_tddft_refs.py`) and
+  section K of `tools/check_dusk_cli.py`. Existing results unchanged (new files only).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

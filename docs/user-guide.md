@@ -872,7 +872,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `gradient`, `grid_response` | true/false (false, true) | `SCF::gradient` |
 | `eeq` | true/false (false) | EEQ charges |
 | `molden` | path (none) | `write_molden` of the SCF orbitals |
-| `density_file` | path (none) | every density as text: a line `density <name> <total\|alpha\|beta> <nbf>`, then nbf rows (AO basis, bite order; alpha and beta only for an unrestricted reference). Names: `scf`, `<method>_unrelaxed`, `<method>_relaxed` |
+| `density_file` | path (none) | every density as text: a line `density <name> <total\|alpha\|beta> <nbf>`, then nbf rows (AO basis, bite order; alpha and beta only for an unrestricted reference). Names: `scf`, `<method>_unrelaxed`, `<method>_relaxed`, `td<n>_unrelaxed`, `td<n>_relaxed` |
 | `out` | path (stdout) | the JSON |
 
 **Correlated methods** (section 8; all need a converged HF reference with exact J/K, as the library does)
@@ -888,6 +888,17 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `lno_threshold` (1e-6), `pair_threshold` (0), `domain_threshold` (0), `localization` (`pm` \| `boys`) | | `LocalCorrelationOptions` |
 
 A UHF reference sets `open_shell` of the DF and local methods.
+
+**Excited states** (section 15; on the SCF reference: RHF, RKS, UHF, UKS; CIS / TDHF for `method=hf`)
+
+| key | values (default) | |
+|---|---|---|
+| `td` | `none` \| `tda` \| `rpa` (`none`) | `TDOptions::kind`; every other `td_` key needs it |
+| `td_roots` | integer (5) | `nroots` |
+| `td_spin` | `singlet` \| `triplet` (`singlet`) | `triplet`; an unrestricted reference gives its whole spectrum and refuses `triplet` |
+| `td_solver` | `auto` \| `dense` \| `davidson` (`auto`) | `solver` |
+| `td_residual` | number (1e-6) | Davidson `residual` |
+| `td_density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | difference densities; `relaxed` runs the Z-vector solve |
 
 **Output.** One object; numbers in atomic units, non-finite numbers as `null`:
 
@@ -905,7 +916,12 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `e_triples`, `e_total`, `naux`, `iterations`; `l*`: `e_hf`, `e_mp2_full`, `e_mp2`, `e_ccsd`, `e_ccsd_corrected`,
   `e_triples`, `e_total`, `n_lno`, `nvir`. `e_total` of `df-ccsd(t)` is `e_hf + e_ccsd + e_triples`, of `lccsd(t)`
   `e_hf + e_ccsd_corrected + e_triples`. With `density`, `densities.unrelaxed` / `densities.relaxed` hold `dipole`,
-  `mulliken_charges` and `electrons` (Tr DS) of that density.
+  `mulliken_charges` and `electrons` (Tr DS) of that density;
+- `excited_states`: `kind`, `spin` (`singlet`, `triplet` or `unrestricted`), `solver` (`dense` or `davidson`), `pairs`,
+  `iterations`, `products`, and `states`, one object per root: `energy`, `energy_ev`, `oscillator_strength`,
+  `transition_dipole`; with `td_density`, `difference_densities.unrelaxed` / `.relaxed` hold the changes of `dipole`
+  and `mulliken_charges` (excited minus ground state, no nuclear part) and `electrons` (Tr PS, zero). `density_file`
+  writes them as `td<n>_unrelaxed` / `td<n>_relaxed` (n from 1).
 
 Every dipole is nuclear (effective charges) plus electronic, about the origin of the coordinates, so it depends on the
 origin for a charged molecule; the field is about the same origin.
@@ -914,8 +930,10 @@ Not covered: `Guess::Read` and restarts, scans, ROHF densities after post-HF (th
 polarisation (two monomers), localised orbitals on their own, Hessian-DF and the remaining solver options of
 `options.hpp` (`adiis`, `confirm_convergence`, `soscf_start`, ...): those need the C++ API.
 
-Verification (`python -I tools/check_dusk_cli.py <dusk_cli> <scratch dir> [parallel runs] [threads]`, tolerances
-fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 checks, none failed:
+Verification (`python -I tools/check_dusk_cli.py <dusk_cli> <scratch dir> [parallel runs] [threads] [key prefix]`,
+tolerances fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 checks, none failed; the
+excited-state section (prefix `K:`, the last two rows) was added and run alone on 2026-12-05, 26 runs, 166 checks,
+none failed:
 
 | what | reference | checks | largest difference / tolerance |
 |---|---|---|---|
@@ -929,6 +947,8 @@ fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 chec
 | D4 energies (all functionals of `d4_ref.json`) and EEQ charges, bohr input, charged and open-shell molecules | dftd4-python | 135 | 5e-15 Eh |
 | local CCSD(T) and DF-LMP2 with every LNO kept | the canonical result | 2 | 1e-17 Eh |
 | `jk=direct`, `jk=stored` | pyscf | 2 | 6e-14 Eh |
+| CIS, TDHF, TDA, TDDFT energies and oscillator strengths, water HF / PBE / B3LYP singlets and triplets, methyl UHF / UKS PBE (`td=tda`, `td=rpa`; section 15) | pyscf (`tddft_pyscf.json`) | 162 | 1.9e-8 Eh of 1e-7 |
+| relaxed TDHF singlet and TDA PBE triplet difference dipoles, electrons of the difference density | -dw/dF of the driver's own excitation energies (Richardson) | 4 | 7e-10 au of 1e-5 |
 
 Mulliken charges and dipoles of water (RHF), OH (UHF) and HI (def2-SVP with its ECP) agree with pyscf 2.15.1
 (`mulliken_pop`, `dip_moment`) to 2e-8; that run is not part of the script (pyscf is on the cluster).
@@ -981,3 +1001,74 @@ Verification (`tests/test_response.cpp`): the products equal the central differe
 of J and K of a non-symmetric density agree with pyscf's `get_jk(hermi=0)` (exact, density-fitted, wB97X exchange);
 TDA and RPA excitation energies built from the products agree with pyscf's `tdscf` `get_ab`, see
 [crosscheck.md](crosscheck.md#linear-response-products-issue-40-2026-12-04).
+
+## 15. Excited states: TDA, RPA, CIS, TDHF, TDDFT (issue #41)
+
+`dusk::tddft` (`include/dusk/tddft.hpp`) gives the lowest excited states of a converged RHF, RKS, UHF or UKS reference,
+on top of the products of section 14 (same J/K builders and grid as the SCF). With `method = "hf"` TDA is CIS and RPA
+is TDHF.
+
+```cpp
+#include <dusk/tddft.hpp>
+
+dusk::Result r = scf.run();
+dusk::TDOptions t;
+t.nroots = 5;
+t.kind = dusk::TDKind::RPA;   // or TDA
+t.triplet = false;            // restricted reference only
+t.relaxed = true;             // also the relaxed difference densities (one Z-vector solve for all roots)
+dusk::TDResult x = dusk::tddft(scf, r, t);
+for (const dusk::ExcitedState& s : x.states) { /* s.energy, s.oscillator_strength, s.transition_density, ... */ }
+```
+
+| `TDOptions` | default | |
+|---|---|---|
+| `nroots` | 5 | lowest roots, ascending |
+| `kind` | `RPA` | `TDA`: A X = w X; `RPA`: full response |
+| `triplet` | false | restricted reference: M_S = 0 triplets instead of singlets. Refused for an unrestricted reference (its states are not spin-adapted, the spectrum holds both) |
+| `solver` | `Auto` | `Dense` up to `dense_max_pairs` occupied-virtual pairs (both spins), else `Davidson` |
+| `dense_max_pairs` | 200 | dense costs one product per pair (two for RPA with exact exchange), Davidson about 2 `nroots` per iteration |
+| `residual`, `max_iterations` | 1e-6, 100 | Davidson: largest residual norm of a root (energy error about its square) |
+| `relaxed`, `z_residual` | false, 1e-9 | relaxed difference densities; Z-vector residual relative to the right-hand side |
+
+Solvers. Dense builds A (TDA) or A + B and A - B (RPA) column by column from the products and diagonalises
+(A - B)^1/2 (A + B) (A - B)^1/2. Davidson: TDA the usual one with the orbital-energy-difference preconditioner; RPA the
+Stratmann-Scuseria-Frisch form (X + Y and X - Y in one subspace, the small problem solved in the same symmetric
+form). Without exact exchange A - B is diagonal and needs no product. RPA throws `std::runtime_error` when A - B is not
+positive definite or w^2 <= 0 (a reference instability: use TDA).
+
+Per root (`ExcitedState`), per spin s (a restricted reference fills both):
+
+- `energy` (Eh); `X`, `Y` (nocc_s x nvir_s, in the MO basis of `r.wfn.C`, `Y` empty for TDA), normalised
+  sum_s (X.X - Y.Y) = 1. Restricted singlet: X_alpha = X_beta = x / sqrt(2); triplet: X_beta = -X_alpha;
+- `transition_density` T_s = C_occ (X + Y)_s C_vir^T (AO, not symmetric): <0|O|n> = sum_s sum_mn T_s(m, n) O(m, n);
+- `transition_dipole` d = <0|r|n> (electronic, about the origin; its sign is arbitrary) and `oscillator_strength`
+  2/3 w |d|^2 (length gauge; zero for triplets). Roots of a degenerate group have no unique per-root strength, only
+  their sum is defined;
+- `difference_density`, unrelaxed: C_vir (X^T X + Y^T Y) C_vir^T - C_occ (X X^T + Y Y^T) C_occ^T, tr(P_s S) = 0;
+- `relaxed_difference_density` (with `relaxed`): the unrelaxed one plus the orbital relaxation from the Z-vector
+  (Furche and Ahlrichs 2002). Its expectation value of a one-electron operator is the derivative of w with respect to
+  that operator added to h, so the excited-minus-ground dipole is -sum_s tr(P_s r).
+
+`TDResult` also reports `pairs`, `dense`, `iterations` and `products` (trial matrices passed to `response_products`,
+Z-vector included: the cost measure).
+
+**Z-vector solver.** `dusk::z_vector(scf, r, rhs, spin, tol, max_iterations)` solves the coupled-perturbed HF / KS
+equations (A + B) Z = rhs for any number of right-hand sides at once (preconditioned conjugate gradients, one product
+per right-hand side and iteration). `rhs` are nocc x nvir matrices in the MO basis, laid out as the trials of
+`response_products`: `Singlet` / `Triplet` one (alpha) matrix per right-hand side, `Unrestricted` two (alpha, beta).
+For a right-hand side -dE/dx_ia the relaxation density is (C_occ Z C_vir^T + its transpose) / 2 per spin. The same
+solver gives static polarisabilities (right-hand side: the dipole integrals in the occupied-virtual block).
+
+Limits. The third XC derivative of the relaxed density is a central difference of the kernel (step 1e-4; meta-GGA a
+difference of the finite-difference kernel); its error is below the 1e-5 au of the tests for PBE and B3LYP. Not
+offered: spin-flip, ROHF references, the relaxed density of a host J/K builder with non-symmetric trials (section 14),
+excited-state gradients beyond the density.
+
+Verification (`tests/test_tddft.cpp`, suite `tddft`; tolerances fixed before the numbers were seen;
+[crosscheck.md](crosscheck.md#excited-states-issue-41-2026-12-04)): CIS, TDHF, TDA and TDDFT singlets and triplets of
+water (HF, PBE, B3LYP) and the unrestricted methyl radical (UHF, UKS PBE) against pyscf 2.15.1 `tdscf`: energies within
+1.9e-8 Eh (tolerance 1e-7), oscillator strengths within 3.4e-8 (1e-6); Davidson against dense within 2e-13 Eh (1e-8);
+tr(P S) of every difference density below 6e-15 (1e-10); the relaxed difference dipole equals the finite-field
+derivative of w (Richardson) within 1e-8 au (1e-5) for CIS, TDHF singlet and triplet, PBE, B3LYP, UHF and UKS, where
+the unrelaxed one is off by 0.06 to 0.33 au; `z_vector` reproduces the finite-field polarisability within 3e-8 au.

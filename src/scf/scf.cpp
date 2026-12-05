@@ -922,6 +922,7 @@ Result SCF::Impl::run() {
     r.lowest_hessian_eigenvalue = trah.lowest_eigenvalue();
   }
   trah_memory = trah.memory();
+  model.release_response();  // RI-K's B C_occ (nbf nocc naux doubles): the next run has other orbitals
   r.fock_builds = model.builds - builds0;
   r.response_builds = model.responses - responses0;
   r.response_builds_df = model.responses_df - responses_df0;

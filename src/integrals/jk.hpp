@@ -30,6 +30,16 @@ class JKBuilder {
     (void)C;
     build(D, J, K);
   }
+  /// As build() for response densities dD[s] = Co[s] Y[s]^T + Y[s] Co[s]^T (Co[s], Y[s]: nbf x nocc_s; Co the occupied
+  /// orbitals of the reference, the same over many calls). Builders that can reuse work done for Co use the factors;
+  /// the others ignore them.
+  virtual void build_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD,
+                              std::vector<Matrix>* J, std::vector<Matrix>* K) {
+    (void)Co, (void)Y;
+    build(dD, J, K);
+  }
+  /// Frees what build_response() kept for its reference orbitals (no more products with them will come).
+  virtual void release_response() {}
   /// True if a full build from orbitals is cheaper than an incremental build from a density difference (rank 2 nocc).
   virtual bool prefers_orbitals() const { return false; }
   /// As build() for any square densities: J of the symmetric part (all J depends on), K of D as passed (bite's

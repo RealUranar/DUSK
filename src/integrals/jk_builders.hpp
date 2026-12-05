@@ -102,6 +102,13 @@ class RIBuilder final : public JKBuilder {
   void build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
   void build_occ(const std::vector<Matrix>& C, const std::vector<Matrix>& D, std::vector<Matrix>* J,
                  std::vector<Matrix>* K) override;
+  /// K = Zo Zy^T + Zy Zo^T (dgemm, then plus its transpose) with Zo = B Co kept between calls while Co is unchanged (nbf nocc naux doubles) and
+  /// Zy = B Y: half the half-transform of the eigen-decomposed dD (rank 2 nocc). Falls back to build(dD) when B is not
+  /// in core or Zo does not fit the budget next to it.
+  void build_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD,
+                      std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  // a new vector, not `= {}` (operator=(initializer_list) keeps the capacity)
+  void release_response() override { zo_ = std::vector<double>(), zo_w_ = Matrix(); }
   bool prefers_orbitals() const override { return true; }
   bool in_core() const { return !B_.empty() || !B32_.empty(); }
   const bite::FitInfo& fit_info() const { return fitter_.info(); }
@@ -145,7 +152,9 @@ class RIBuilder final : public JKBuilder {
     double sign;
   };
   void coulomb(const std::vector<Matrix>& D, std::vector<Matrix>& J);
-  void exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K);
+  /// Wo (in core only): K = Zo Z^T + Z Zo^T per segment, Zo = B Wo from zo_ (computed when Wo or the Q blocking changed)
+  void exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
+                const Matrix* Wo = nullptr);
   std::size_t direct_columns(std::size_t rank) const;  ///< columns of W per pass of direct K
   bool exact_instead(const std::vector<Matrix>& D, std::size_t rank, std::vector<Matrix>& K);
 
@@ -161,6 +170,9 @@ class RIBuilder final : public JKBuilder {
   std::vector<double> B_;
   std::vector<float> B32_;
   std::vector<double> z_, buf_, kpriv_;  ///< kept between builds
+  std::vector<double> zo_;               ///< build_response: B Co, Q blocks of zo_nq_ as z_, for the factors zo_w_
+  Matrix zo_w_;
+  std::size_t zo_nq_ = 0;
   std::vector<std::vector<double>> work_;  ///< per thread gather buffers
 
   // B on disk (direct path, Options::spill): the first pass over the batches writes them, later passes read them back

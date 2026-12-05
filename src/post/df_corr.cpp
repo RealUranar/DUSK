@@ -7,6 +7,7 @@
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
+#include "dft/xc.hpp"
 #include "dusk/cc.hpp"
 #include "post/cc_internal.hpp"
 #include "post/df_ints.hpp"
@@ -85,8 +86,12 @@ DFCorrelationResult df_correlation_open_shell(SCF& scf, const Result& hf, const 
 
 DFCorrelationResult df_correlation(SCF& scf, const Result& hf, const DFCorrelationOptions& opt) {
   const Wavefunction& w = hf.wfn;
-  if (scf.options().method != "hf") throw std::invalid_argument("df_correlation: the reference must be Hartree-Fock");
-  if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("df_correlation: the reference must use exact integrals, not RI");
+  // a double hybrid's SCF part is a reference for the MP2 energy (dusk::double_hybrid)
+  const bool dh = scf.options().method != "hf" && dft::is_double_hybrid_method(scf.options().method);
+  if (scf.options().method != "hf" && !dh)
+    throw std::invalid_argument("df_correlation: the reference must be Hartree-Fock (or a double hybrid, MP2 only)");
+  if (dh && opt.ccsd) throw std::invalid_argument("df_correlation: a double-hybrid reference takes MP2 only (ccsd = false)");
+  if (!dh && scf.options().jk == JKMethod::RI) throw std::invalid_argument("df_correlation: the reference must use exact integrals, not RI");
   const bool uhf = w.unrestricted && !w.restricted_open && opt.open_shell;
   if (!uhf && (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta))
     throw std::invalid_argument("df_correlation: only restricted closed-shell references are supported (UHF: set open_shell)");

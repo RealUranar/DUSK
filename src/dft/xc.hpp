@@ -1,6 +1,7 @@
 // Internal: exchange-correlation functionals (libxc) and their numerical integration on the molecular grid.
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,7 +12,13 @@
 namespace dusk::dft {
 
 struct Functional {
-  std::vector<int> ids;  ///< libxc functional ids, summed with weight 1
+  std::vector<int> ids;  ///< libxc functional ids, summed with `weights`
+  std::vector<double> weights;            ///< one per id (1 except in a double hybrid)
+  std::vector<std::vector<double>> ext;   ///< one per id: libxc external parameters (empty: libxc's own)
+  /// double hybrid: E = E_scf + pt2_os E_MP2(opposite spin) + pt2_ss E_MP2(same spin) [+ D4 with d4 when d4[0] != 0]
+  double pt2_os = 0, pt2_ss = 0;
+  std::array<double, 5> d4{};             ///< s6, s8, a1, a2, s9 of the D4 that belongs to the functional; s6 = 0: none
+  bool double_hybrid() const { return pt2_os != 0 || pt2_ss != 0; }
   int family = 0;        ///< 0 LDA, 1 GGA, 2 meta-GGA
   bool laplacian = false;  ///< a meta-GGA component needs the laplacian of the density
   /// exact exchange: alpha K(1/r) + beta K(erfc(omega r)/r), libxc's xc_hyb_cam_coef convention
@@ -21,9 +28,13 @@ struct Functional {
 };
 
 /// Alias (lda/svwn, svwn5, pbe, blyp, b3lyp, b3lyp5, pbe0, tpss, scan, r2scan, wb97x, vv10, lc-vv10, wb97x-v, wb97m-v,
-/// b97m-v, scan-l, r2scan-l) or libxc names separated by commas. Throws std::invalid_argument for unknown names,
-/// Yukawa range separation, functionals without an energy or potential, and two VV10 components.
+/// b97m-v, scan-l, r2scan-l), a double hybrid (b2plyp, b2gp-plyp, mpw2plyp, dsd-pbep86, revdsd-pbep86-d4, pwpb95,
+/// pbe0-dh, pbe-qidh; '-' and '_' ignored: the SCF part, with pt2_os / pt2_ss set) or libxc names separated by commas.
+/// Throws std::invalid_argument for unknown names, other double hybrids, Yukawa range separation, functionals without
+/// an energy or potential, and two VV10 components.
 Functional parse_functional(const std::string& method);
+/// Options::method names a double hybrid of parse_functional ("hf" and other methods: false).
+bool is_double_hybrid_method(const std::string& method);
 
 /// VV10 grid level used when none is given: two levels below the XC grid, at least 1.
 constexpr int nl_grid_default(int grid_level) { return grid_level > 2 ? grid_level - 2 : 1; }

@@ -1026,6 +1026,10 @@ Matrix SCF::gradient(const Result& r, bool grid_response) {
   for (int s = 0; s < ns; ++s)
     if (wf.D[s].a.size() != n * n || wf.F[s].a.size() != n * n) unsupported("the Result holds no density or Fock matrix");
   if (wf.restricted_open) unsupported("ROHF / ROKS gradients are not implemented (Reference::RestrictedOpen is experimental); use Reference::Unrestricted");
+  // shortcut: no double-hybrid gradient (it needs the relaxed MP2 density on the KS reference with the XC kernel in the
+  // Z-vector); implement that before lifting this
+  if (I.fock->xc() && I.fock->xc()->functional().double_hybrid())
+    unsupported("double hybrids (" + I.opt.method + ") have no gradient: the MP2 part is not differentiated");
   // the gradient differentiates DUSK's exact integrals, not what the host's builder computed
   if (I.jk_hook) unsupported("a run with set_jk_builder has no gradient (the host's J/K are not differentiated)");
   if (!r.converged) throw std::runtime_error("SCF::gradient: the SCF did not converge; the gradient formula needs a stationary energy");
@@ -1048,6 +1052,9 @@ FockModel& response_model(SCF& scf, const Result& r) {
   const std::size_t n = I.basis.nbf();
   if (wf.nbf != n || wf.unrestricted != (I.opt.reference != Reference::Restricted)) refuse("the Result does not belong to this SCF object");
   if (wf.restricted_open) refuse("Reference::RestrictedOpen is not covered; use Reference::Unrestricted");
+  // shortcut: the products would be those of the SCF part alone, without the MP2 response; add it with DH gradients
+  if (I.fock->xc() && I.fock->xc()->functional().double_hybrid())
+    refuse("double hybrids (" + I.opt.method + ") are not covered: the MP2 part has no response here");
   return *I.fock;
 }
 

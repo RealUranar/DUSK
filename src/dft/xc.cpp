@@ -69,12 +69,62 @@ double zero_below(const xc_func_type* p) {
   return t;
 }
 
-// libxc 6.2.2 has no double-hybrid ids or flags (no PT2 coefficient), so there is nothing to test on the functional: match the
-// names instead, ignoring '-' and '_' (and so libxc's prefix), so that a later libxc or an alias cannot let one through
-bool is_double_hybrid(const std::string& name) {
+std::string strip_dashes(const std::string& name) {
   std::string n;
   for (char c : name)
     if (c != '-' && c != '_') n += c;
+  return n;
+}
+
+// Double hybrids (libxc 6.2.2 and 7.1.2 have none): exact exchange ax, semi-local components with weights (and libxc
+// external parameters), MP2 scalings. Every number checked against the printout of ORCA 6.1.1 and, where it has the
+// functional, psi4's dh_functionals.py (docs/double-hybrids.md has the table and the differences).
+struct DHComponent {
+  const char* libxc;
+  double weight;
+  std::vector<double> ext;
+};
+struct DHDef {
+  const char* key;  // lower case, without '-' and '_'
+  double ax;
+  std::vector<DHComponent> comps;
+  double c_os, c_ss;
+  std::array<double, 5> d4;
+};
+constexpr double kX2S = 0.1282782438530421943;  // libxc's X2S = 1/(2 (6 pi^2)^(1/3)), the unit of mPW91's _alpha
+const double kQidh = 0.69336127435063470;       // PBE-QIDH: ax = lambda^(1/3) with lambda = 1/3
+const std::vector<DHDef>& dh_table() {
+  static const std::vector<DHDef> t = {
+      // Grimme, J. Chem. Phys. 124, 034108 (2006)
+      {"b2plyp", 0.53, {{"gga_x_b88", 0.47, {}}, {"gga_c_lyp", 0.73, {}}}, 0.27, 0.27, {}},
+      // Karton, Tarnopolsky, Lamere, Schatz, Martin, J. Phys. Chem. A 112, 12868 (2008)
+      {"b2gpplyp", 0.65, {{"gga_x_b88", 0.35, {}}, {"gga_c_lyp", 0.64, {}}}, 0.36, 0.36, {}},
+      // Schwabe, Grimme, Phys. Chem. Chem. Phys. 8, 4398 (2006); mPW91 exchange of Adamo, Barone (libxc's defaults)
+      {"mpw2plyp", 0.55, {{"gga_x_mpw91", 0.45, {}}, {"gga_c_lyp", 0.75, {}}}, 0.25, 0.25, {}},
+      // Kozuch, Martin, J. Comput. Chem. 34, 2327 (2013): the set fitted without dispersion (ORCA's DSD-PBEP86, psi4's
+      // DSD-PBEP86, GMTKN55). P86 here and in revDSD: on PZ81 local correlation (gga_c_p86) as in Gaussian, Q-Chem,
+      // psi4 and the parametrisations; ORCA's P86 is on VWN5 (gga_c_p86vwn), 2e-3 Eh away on water
+      {"dsdpbep86", 0.72, {{"gga_x_pbe", 0.28, {}}, {"gga_c_p86", 0.44, {}}}, 0.51, 0.36, {}},
+      // Santra, Sylvetsky, Martin, J. Phys. Chem. A 123, 5129 (2019), the PZ81-P86 set as restated in arXiv:2211.03105,
+      // Table 1 (= ORCA's revDSD-PBEP86-D4/2021); the D4 (s6, s8, a1, a2, s9) is part of the functional
+      {"revdsdpbep86d4", 0.69, {{"gga_x_pbe", 0.31, {}}, {"gga_c_p86", 0.4224, {}}}, 0.5935, 0.0566, {0.5917, 0.0, 0.371, 4.201, 1.0}},
+      // Goerigk, Grimme, J. Chem. Theory Comput. 7, 291 (2011): mPW91-form exchange and B95 with re-fitted parameters,
+      // spin-opposite MP2 only
+      {"pwpb95", 0.50, {{"gga_x_mpw91", 0.50, {0.00444, 0.32620 / (kX2S * kX2S), 3.7868}}, {"mgga_c_bc95", 0.731, {0.03241, 0.00250}}},
+       0.269, 0.0, {}},
+      // Bremond, Adamo, J. Chem. Phys. 135, 024106 (2011)
+      {"pbe0dh", 0.5, {{"gga_x_pbe", 0.5, {}}, {"gga_c_pbe", 0.875, {}}}, 0.125, 0.125, {}},
+      // Bremond, Sancho-Garcia, Perez-Jimenez, Adamo, J. Chem. Phys. 141, 031101 (2014): lambda = 1/3, ax = lambda^(1/3)
+      // (ORCA rounds to 0.69 / 0.67 / 0.33)
+      {"pbeqidh", kQidh, {{"gga_x_pbe", 1 - kQidh, {}}, {"gga_c_pbe", 2.0 / 3.0, {}}}, 1.0 / 3.0, 1.0 / 3.0, {}},
+  };
+  return t;
+}
+
+// The double hybrids not in dh_table are refused by name, ignoring '-' and '_' (and so libxc's prefix), so that a later
+// libxc or an alias cannot let one through as its SCF part alone
+bool is_double_hybrid(const std::string& name) {
+  const std::string n = strip_dashes(name);
   for (const char* dh : {"b2plyp", "b2gpplyp", "dsd", "pwpb95", "xyg3", "xyg7", "xygjos", "ptpss", "dodpbe", "dodblyp", "pbe0dh",
                          "pbeqidh", "b2tplyp", "b2kplyp", "b2nclyp", "sosblyp", "scsblyp"})
     if (n.find(dh) != std::string::npos) return true;
@@ -89,6 +139,17 @@ Functional parse_functional(const std::string& method) {
     if (!std::isspace((unsigned char)c)) m += (char)std::tolower((unsigned char)c);
   if (auto it = kAlias.find(m); it != kAlias.end()) m = it->second;
   Functional f;
+  std::vector<double> weights;
+  std::vector<std::vector<double>> ext;
+  for (const DHDef& d : dh_table())
+    if (strip_dashes(m) == d.key) {
+      m.clear();
+      for (const DHComponent& c : d.comps) {
+        m += (m.empty() ? "" : ",") + std::string(c.libxc);
+        weights.push_back(c.weight), ext.push_back(c.ext);
+      }
+      f.alpha = d.ax, f.pt2_os = d.c_os, f.pt2_ss = d.c_ss, f.d4 = d.d4;
+    }
   for (std::size_t pos = 0; pos <= m.size();) {
     const std::size_t end = std::min(m.find(',', pos), m.size());
     const std::string name = m.substr(pos, end - pos);
@@ -115,12 +176,21 @@ Functional parse_functional(const std::string& method) {
     if (fam < 0) throw std::invalid_argument(name + ": functional family not supported");
     if (b != 0 && f.beta != 0 && om != f.omega) throw std::invalid_argument("two different range-separation parameters");
     if (b != 0) f.omega = om;
+    f.weights.push_back(weights.empty() ? 1.0 : weights[f.ids.size()]);
+    f.ext.push_back(ext.empty() ? std::vector<double>{} : ext[f.ids.size()]);
     f.ids.push_back(id);
     f.family = std::max(f.family, fam);
     f.alpha += a;
     f.beta += b;
   }
   return f;
+}
+
+bool is_double_hybrid_method(const std::string& method) {
+  std::string m;
+  for (char c : method)
+    if (!std::isspace((unsigned char)c)) m += (char)std::tolower((unsigned char)c);
+  return m != "hf" && parse_functional(m).double_hybrid();
 }
 
 static Grid timed_grid(const Molecule& mol, int level, int threads, int radial_points) {
@@ -202,6 +272,11 @@ struct XC::Impl {
       rho_zero[pol] = 1e300;
       for (std::size_t i = 0; i < f.ids.size(); ++i) {
         xc_func_init(&fun[pol][i], f.ids[i], pol ? XC_POLARIZED : XC_UNPOLARIZED);
+        if (!f.ext[i].empty()) {
+          if ((int)f.ext[i].size() != xc_func_info_get_n_ext_params(fun[pol][i].info))
+            throw std::logic_error("XC: wrong number of libxc external parameters");
+          xc_func_set_ext_params(&fun[pol][i], f.ext[i].data());
+        }
         rho_zero[pol] = std::min(rho_zero[pol], zero_below(&fun[pol][i]));
       }
     }
@@ -524,21 +599,23 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
     for (std::size_t p = 0; I.lapl && p < np; ++p)
       for (int s = 0; s < ns; ++s) lapl[p * ns + s] = lap[s * np + p];  // libxc's layout
     z1.resize(np), vr1.resize(ns * np), vs1.resize(nsig * np), vt1.resize(ns * np);
-    for (const auto& fn : funcs) {
+    for (std::size_t q = 0; q < funcs.size(); ++q) {
       if (zero) break;
+      const auto& fn = funcs[q];
+      const double wq = I.f.weights[q];
       const int ff = family_of(fn.info->family);
       if (ff == 0) xc_lda_exc_vxc(&fn, np, rin.data(), z1.data(), vr1.data());
       if (ff == 1) xc_gga_exc_vxc(&fn, np, rin.data(), sigma.data(), z1.data(), vr1.data(), vs1.data());
       if (ff == 2)
         xc_mgga_exc_vxc(&fn, np, rin.data(), sigma.data(), lapl.data(), tin.data(), z1.data(), vr1.data(), vs1.data(),
                         vl1.data(), vt1.data());
-      for (std::size_t i = 0; i < np; ++i) zk[i] += z1[i];
-      for (std::size_t i = 0; i < ns * np; ++i) vrho[i] += vr1[i];
-      for (std::size_t i = 0; ff > 0 && i < nsig * np; ++i) vsigma[i] += vs1[i];
-      for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += vt1[i];
+      for (std::size_t i = 0; i < np; ++i) zk[i] += wq * z1[i];
+      for (std::size_t i = 0; i < ns * np; ++i) vrho[i] += wq * vr1[i];
+      for (std::size_t i = 0; ff > 0 && i < nsig * np; ++i) vsigma[i] += wq * vs1[i];
+      for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += wq * vt1[i];
       // libxc writes vlapl only for the functionals that use the laplacian
       if (ff == 2 && (fn.info->flags & XC_FLAGS_NEEDS_LAPLACIAN))
-        for (std::size_t i = 0; i < ns * np; ++i) vlapl[i] += vl1[i];
+        for (std::size_t i = 0; i < ns * np; ++i) vlapl[i] += wq * vl1[i];
     }
     const auto c3 = clk::now();
     for (std::size_t p = 0; !zero && p < np; ++p) Eb[k] += B.w[p] * zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
@@ -701,17 +778,19 @@ std::vector<double> XC::gradient(const Molecule& mol, const std::vector<Matrix>&
         zk.assign(np, 0.0), vrho.assign(ns * np, 0.0), vsigma.assign(nsig * np, 0.0), vtau.assign(ns * np, 0.0);
         lapl.assign(ns * np, 0.0), vl1.resize(ns * np);
         z1.resize(np), vr1.resize(ns * np), vs1.resize(nsig * np), vt1.resize(ns * np);
-        for (const auto& fn : funcs) {
+        for (std::size_t q = 0; q < funcs.size(); ++q) {
+          const auto& fn = funcs[q];
+          const double wq = I.f.weights[q];
           const int ff = family_of(fn.info->family);
           if (ff == 0) xc_lda_exc_vxc(&fn, np, rin.data(), z1.data(), vr1.data());
           if (ff == 1) xc_gga_exc_vxc(&fn, np, rin.data(), sigma.data(), z1.data(), vr1.data(), vs1.data());
           if (ff == 2)
             xc_mgga_exc_vxc(&fn, np, rin.data(), sigma.data(), lapl.data(), tin.data(), z1.data(), vr1.data(), vs1.data(),
                             vl1.data(), vt1.data());
-          for (std::size_t i = 0; i < np; ++i) zk[i] += z1[i];
-          for (std::size_t i = 0; i < ns * np; ++i) vrho[i] += vr1[i];
-          for (std::size_t i = 0; ff > 0 && i < nsig * np; ++i) vsigma[i] += vs1[i];
-          for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += vt1[i];
+          for (std::size_t i = 0; i < np; ++i) zk[i] += wq * z1[i];
+          for (std::size_t i = 0; i < ns * np; ++i) vrho[i] += wq * vr1[i];
+          for (std::size_t i = 0; ff > 0 && i < nsig * np; ++i) vsigma[i] += wq * vs1[i];
+          for (std::size_t i = 0; ff == 2 && i < ns * np; ++i) vtau[i] += wq * vt1[i];
         }
         for (std::size_t p = 0; grid_response && p < np; ++p) eg[p0 + p] = zk[p] * (pol ? rho[p] + rho[np + p] : rho[p]);
         // g_s = 2 vsigma_ss grad rho_s + vsigma_ab grad rho_other, as in evaluate
@@ -841,15 +920,17 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
       c2 = clk::now();
       vsigma.assign(nsig * np, 0.0), v2rr.assign(n2 * np, 0.0), v2rs.assign(nrs * np, 0.0), v2ss.assign(nss * np, 0.0);
       vr1.resize(ns * np), vs1.resize(nsig * np), f1.resize(n2 * np), f2.resize(nrs * np), f3.resize(nss * np);
-      for (const auto& fn : funcs) {
+      for (std::size_t q = 0; q < funcs.size(); ++q) {
+        const auto& fn = funcs[q];
+        const double wq = I.f.weights[q];
         const int ff = family_of(fn.info->family);
         if (ff == 0) xc_lda_fxc(&fn, np, rin.data(), f1.data());
         if (ff == 1)
           xc_gga_vxc_fxc(&fn, np, rin.data(), sigma.data(), vr1.data(), vs1.data(), f1.data(), f2.data(), f3.data());
-        for (std::size_t i = 0; i < n2 * np; ++i) v2rr[i] += f1[i];
-        for (std::size_t i = 0; ff == 1 && i < nsig * np; ++i) vsigma[i] += vs1[i];
-        for (std::size_t i = 0; ff == 1 && i < nrs * np; ++i) v2rs[i] += f2[i];
-        for (std::size_t i = 0; ff == 1 && i < nss * np; ++i) v2ss[i] += f3[i];
+        for (std::size_t i = 0; i < n2 * np; ++i) v2rr[i] += wq * f1[i];
+        for (std::size_t i = 0; ff == 1 && i < nsig * np; ++i) vsigma[i] += wq * vs1[i];
+        for (std::size_t i = 0; ff == 1 && i < nrs * np; ++i) v2rs[i] += wq * f2[i];
+        for (std::size_t i = 0; ff == 1 && i < nss * np; ++i) v2ss[i] += wq * f3[i];
       }
       for (int q = 0; q < 5; ++q) K.insert(K.end(), part[q]->begin(), part[q]->end());
     } else {

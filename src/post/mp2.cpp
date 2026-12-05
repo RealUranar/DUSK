@@ -18,6 +18,9 @@
 #include <vector>
 
 #include "core/linalg.hpp"
+#include "dft/xc.hpp"
+#include "dusk/d4.hpp"
+#include "dusk/df_corr.hpp"
 #include "integrals/jk.hpp"
 #include "post/mo_integrals.hpp"
 
@@ -36,8 +39,14 @@ struct Spin {
 
 MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   const Wavefunction& w = hf.wfn;
-  if (scf.options().method != "hf") throw std::invalid_argument("mp2: the reference must be Hartree-Fock");
-  if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
+  // a double hybrid's SCF part is a reference for the energy (its KS orbitals and eigenvalues, no singles term)
+  const bool dh = scf.options().method != "hf" && dft::is_double_hybrid_method(scf.options().method);
+  if (scf.options().method != "hf" && !dh)
+    throw std::invalid_argument("mp2: the reference must be Hartree-Fock (or a double hybrid, energy only)");
+  // shortcut: no relaxed density of a double hybrid (its Z-vector needs the XC kernel and the DFT orbital Hessian),
+  // add it with double-hybrid gradients
+  if (dh && opt.relaxed) throw std::invalid_argument("mp2: no relaxed density on a double-hybrid reference (set relaxed = false)");
+  if (!dh && scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
   if (w.restricted_open) throw std::invalid_argument("mp2: restricted open-shell references are not supported");
   if (!hf.converged) throw std::invalid_argument("mp2: the SCF did not converge");
   const int n = static_cast<int>(w.nmo), nfc = opt.frozen_core;
@@ -346,6 +355,40 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       }
     res.D_relaxed[s] = to_ao(s, X);
   }
+  return res;
+}
+
+bool is_double_hybrid(const std::string& method) { return dft::is_double_hybrid_method(method); }
+
+DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOptions& opt) {
+  const std::string& method = scf.options().method;
+  if (!dft::is_double_hybrid_method(method))
+    throw std::invalid_argument("double_hybrid: Options::method '" + method + "' is not a double hybrid");
+  const dft::Functional f = dft::parse_functional(method);
+  DoubleHybridResult res;
+  res.frozen_core = opt.frozen_core;
+  if (res.frozen_core < 0) {
+    res.frozen_core = 0;
+    for (const bite::Atom& a : scf.molecule().atoms) {
+      // shortcut: the chemical core of H-Ar only; add ORCA's rows (and the ECP cores) when heavier atoms need it
+      if (a.Z > 18) throw std::invalid_argument("double_hybrid: no automatic frozen core beyond Ar; set frozen_core");
+      res.frozen_core += a.Z > 10 ? 5 : a.Z > 2 ? 1 : 0;
+    }
+  }
+  if (opt.aux_basis != nullptr) {
+    const DFCorrelationResult x = df_correlation(
+        scf, r, {.aux_basis = opt.aux_basis, .frozen_core = res.frozen_core, .open_shell = r.wfn.unrestricted});
+    res.e_mp2_os = x.e_mp2_os, res.e_mp2_ss = x.e_mp2_ss;
+  } else {
+    const MP2Result x = mp2(scf, r, {.frozen_core = res.frozen_core, .relaxed = false});
+    res.e_mp2_os = x.e_opposite_spin, res.e_mp2_ss = x.e_same_spin;
+  }
+  res.e_scf = r.energy;
+  res.c_os = f.pt2_os, res.c_ss = f.pt2_ss;
+  res.e_pt2 = res.c_os * res.e_mp2_os + res.c_ss * res.e_mp2_ss;
+  if (f.d4[0] != 0)
+    res.e_dispersion = d4_dispersion(scf.molecule(), {.s6 = f.d4[0], .s8 = f.d4[1], .a1 = f.d4[2], .a2 = f.d4[3], .s9 = f.d4[4]}).energy;
+  res.e_total = res.e_scf + res.e_pt2 + res.e_dispersion;
   return res;
 }
 

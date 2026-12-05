@@ -5,6 +5,18 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-04
 
+- Double hybrids: `b2plyp`, `b2gp-plyp`, `mpw2plyp`, `dsd-pbep86` (the dispersion-free set), `revdsd-pbep86-d4` (with its
+  D4), `pwpb95`, `pbe0-dh`, `pbe-qidh`, RKS and UKS. `SCF::run()` converges the SCF part (it was refused before);
+  the new `double_hybrid(scf, r, {.aux_basis, .frozen_core})` in `dusk/mp2.hpp` adds the scaled opposite- and
+  same-spin MP2 on the KS orbitals (exact or RI, chemical frozen core by default) and returns the total; `dusk_cli
+  method=b2plyp` reports it as `energy` (new key, also for other methods: the SCF energy) and in `double_hybrid`,
+  `dh_aux=` selects an RI basis. `mp2` (unrelaxed) and `df_correlation` (MP2 only) accept a double-hybrid reference;
+  `SCF::gradient` and `response_products` refuse one. Functionals now carry per-component weights and libxc external
+  parameters (weight 1.0 for every earlier functional: their energies are bit-for-bit those of before). DSD and revDSD
+  use P86 on PZ81 as the papers, Gaussian and psi4; ORCA's P86 is on VWN5 (1.9e-3 Eh on water), and ORCA rounds PBE-QIDH.
+  Against pyscf on matched grids the SCF parts agree to 1.3e-8 Eh and the MP2 parts to 2.4e-9 Eh; against ORCA (all
+  but DSD/revDSD) the totals to 1.2e-8 Eh. Tests "dh: ..." and "slow-dh: double hybrids against pyscf (matched grids)
+  and ORCA 6.1.1" (`tests/ref/dh_refs.inc` from `tools/gen_dh_refs.py`); docs/double-hybrids.md.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

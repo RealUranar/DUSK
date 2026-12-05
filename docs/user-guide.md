@@ -130,7 +130,7 @@ opt.method = "wb97x-v";                    // = "hyb_gga_xc_wb97x_v", with VV10 
 LDA, GGA, meta-GGA (also those that need the laplacian of the density), global and range-separated hybrids and
 VV10 non-local correlation are supported. Refused with `std::invalid_argument` and the reason: unknown names,
 Yukawa range separation, functionals for which libxc has no energy or no potential, two VV10 components in one
-method, elements beyond Z = 86. Double hybrids are NOT detected: they would run without their MP2 part.
+method, elements beyond Z = 86. Double hybrids: see "Double hybrids" below; the ones not listed there are refused.
 
 ### VV10 non-local correlation
 
@@ -184,6 +184,40 @@ at `Convergence::tight()` ([performance-xc.md](performance-xc.md), section (C));
 convergence path, not from a systematic error. The incremental state (the potential at every grid point and the last
 Vxc, e.g. about 50 MB for gly15 def2-SVP PBE) is taken out of the AO cache's quarter of `memory_mb`.
 `incremental_fock = false` switches it off together with the incremental J/K builds and keeps no such state.
+
+### Double hybrids (2026-12-04)
+
+`b2plyp`, `b2gp-plyp`, `mpw2plyp`, `dsd-pbep86`, `revdsd-pbep86-d4`, `pwpb95`, `pbe0-dh`, `pbe-qidh` (case, `-` and `_`
+do not matter). `SCF::run()` converges the SCF part (exact exchange plus the scaled semi-local exchange and
+correlation); `Result::energy` does NOT contain the MP2 term. `double_hybrid` (in `dusk/mp2.hpp`) adds it on the
+converged Kohn-Sham orbitals:
+
+```cpp
+#include <dusk/mp2.hpp>
+dusk::SCF scf(mol, basis, {.method = "b2plyp"});                  // RKS, or Reference::Unrestricted for UKS
+dusk::Result r = scf.run();
+dusk::DoubleHybridResult dh = dusk::double_hybrid(scf, r);        // exact four-index MP2 part
+bite::Basis ri = dusk::load_basis(mol, "def2-svp-rifit");         // def2-SVP/C
+dusk::DoubleHybridResult dh_ri = dusk::double_hybrid(scf, r, {.aux_basis = &ri});   // RI-MP2 part
+double e = dh.e_total;   // = e_scf + c_os e_mp2_os + c_ss e_mp2_ss (+ e_dispersion for revdsd-pbep86-d4)
+```
+
+- MP2 part: opposite- and same-spin MP2 energies with the KS eigenvalues, no singles term (as ORCA and pyscf), scaled by
+  the functional's `c_os`, `c_ss`. Frozen core: by default the chemical core as ORCA and pyscf freeze it (H-He none,
+  Li-Ne 1s, Na-Ar 1s2s2p); `frozen_core` sets the number per spin (needed beyond Ar).
+- `revdsd-pbep86-d4` includes its D4 (`e_dispersion`); for the others add D4 yourself if wanted (`d4_parameters`
+  knows `b2plyp`, `b2gpplyp`, `mpw2plyp`, `pwpb95`, `pbe0_dh`). `dsd-pbep86` is the set Kozuch and Martin fitted
+  WITHOUT dispersion; their dispersion-corrected sets (DSD-PBEP86-D3BJ: 0.69 / 0.44 / 0.52 / 0.22) are other functionals
+  and are not implemented.
+- The SCF part may use any J/K method (RI-JK too); `mp2(scf, r, {.relaxed = false})` and `df_correlation` with
+  `ccsd = false` also accept the SCF part of a double hybrid (unscaled MP2).
+- Refused with `std::invalid_argument`: `SCF::gradient` and `response_products` (the MP2 part has no derivative or
+  response here), relaxed MP2 densities on a double-hybrid reference, RestrictedOpen.
+- P86 in `dsd-pbep86` and `revdsd-pbep86-d4` is P86 on PZ81 local correlation (libxc `gga_c_p86`, as Gaussian, Q-Chem,
+  psi4 and the parametrisations); ORCA's is on VWN5 and its DSD energies differ by about 2e-3 Eh. ORCA also rounds
+  PBE-QIDH to 0.69 / 0.67 / 0.33; DUSK uses the defining 3^(-1/3) and 1/3.
+
+Parameters, sources and the comparison with pyscf and ORCA: [double-hybrids.md](double-hybrids.md).
 
 ## 5. Density fitting
 
@@ -880,7 +914,8 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | key | values (default) | |
 |---|---|---|
 | `post` | comma list (none) of `mp2`, `mp3`, `mp4sdq`, `mp4`, `ccsd`, `ccsd(t)`, `df-mp2`, `df-ccsd`, `df-ccsd(t)`, `lmp2`, `lccsd`, `lccsd(t)` | each runs on the same reference; `_t` may replace `(t)` (quote `(t)` in a shell) |
-| `frozen_core` | integer per spin (0) | for every method |
+| `frozen_core` | integer per spin (0; for a double hybrid the chemical core) | for every method and the MP2 part of a double hybrid |
+| `dh_aux` | `none` \| name \| `autoaux` (`none`) | `method` = a double hybrid only: RI basis of its MP2 part (e.g. `def2-svp-rifit`); `none`: exact integrals |
 | `density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | MP2: both; MP3/MP4: unrelaxed; CCSD and CCSD(T): both (for `ccsd(t)` the CCSD(T) density, `triples_density`); local: unrelaxed (closed shell); `df-*`: none. A kind a listed method cannot give is an error |
 | `corr_aux` | name \| `autoaux` (none) | fitting basis of `df-*` (required) and of `l*` (optional: exact integrals without it) |
 | `cc_conv_energy` (1e-11), `cc_conv_residual` (1e-10), `cc_max_iter` (100), `cc_spin_adapted` (true) | | `CCOptions`; the two thresholds also for `df-*` and `l*` |
@@ -897,7 +932,11 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `converged`, `iterations`, `fock_builds`, `criteria` (the five measures of the last iteration), `s_squared`,
   `lowest_hessian_eigenvalue`, `smallest_overlap_eigenvalue`, `orbital_energies` (`alpha`; `beta` if unrestricted),
   `dipole` (`[x, y, z]`), `mulliken_charges` (per atom, of the effective nuclear charges);
-- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion`; `eeq_charges`;
+- `double_hybrid` (double-hybrid `method` only: `e_scf`, `e_mp2_os`, `e_mp2_ss`, `c_os`, `c_ss`, `e_pt2`,
+  `e_dispersion`, `e_total`, `frozen_core`, `aux_basis`); `energy`: the method's energy, `scf.energy` or, for a
+  double hybrid, its `e_total` (`dusk_cli ... method=b2plyp` gives the B2PLYP total here);
+- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion` (`energy` plus D4; refused
+  for `revdsd-pbep86-d4`, which has its D4); `eeq_charges`;
   `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr);
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,

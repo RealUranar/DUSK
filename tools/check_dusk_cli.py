@@ -1,7 +1,8 @@
 """Correctness sweep of the command-line driver dusk_cli against the reference numbers of tests/ref and against
 finite differences of its own energies. Every tolerance below was fixed before the comparison (most are the test
 suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch dir> [parallel runs] [threads per run]
-Prints the failures and a count; the full table goes to <scratch dir>/check_dusk_cli.txt."""
+[sections, e.g. K or A,E: only those]. Prints the failures and a count; the full table goes to
+<scratch dir>/check_dusk_cli.txt."""
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ REF = os.path.join(ROOT, "tests", "ref")
 EXE, WORK = sys.argv[1], sys.argv[2]
 NPAR = int(sys.argv[3]) if len(sys.argv) > 3 else 6
 NTHR = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+ONLY = sys.argv[5].split(",") if len(sys.argv) > 5 else None
 os.makedirs(WORK, exist_ok=True)
 B2A = 1.8897261246257702  # bohr per angstrom (bite)
 SYM = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
@@ -171,6 +173,18 @@ job("I:water_dimer_df", [f"xyz={geom('water_dimer')}", "basis=def2-svp", "post=l
 job("J:direct", [f"xyz={geom('water')}", "basis=def2-svp", "jk=direct"] + TIGHT)
 job("J:stored", [f"xyz={geom('water')}", "basis=def2-svp", "jk=stored"] + TIGHT)
 
+# ---- K. double hybrids against pyscf on matched grids (tests/ref/dh_refs.inc, tolerances of tests/test_dh.cpp) ----
+dh_cases = []
+for line in open(os.path.join(REF, "dh_refs.inc")):
+    if not line.startswith("{"):
+        continue
+    v = [s.strip().strip('"') for s in line.split("}")[0].lstrip("{").split(",")]
+    if v[5] == "NAN":
+        continue
+    dh_cases.append(v)
+    job(f"K:{v[0]}", [f"xyz={geom(v[1])}", "basis=def2-svp", f"multiplicity={v[2]}", "reference=" + ("uhf" if v[2] == "2" else "rhf"),
+                      f"method={v[3]}", "grid=5", "radial_points=400"] + (["dh_aux=def2-svp-rifit"] if v[4] == "true" else []) + TIGHT)
+
 
 def run(key):
     out = os.path.join(WORK, key.replace(":", "_").replace("(", "").replace(")", "") + ".json")
@@ -183,6 +197,8 @@ def run(key):
     return key, d
 
 
+if ONLY:
+    jobs = {k: v for k, v in jobs.items() if k.split(":")[0] in ONLY}
 order = sorted(jobs, key=lambda k: (not ("alanine" in k or k.startswith("C:") or k.startswith("F:c") or k.startswith("I")), k))
 with ThreadPoolExecutor(NPAR) as ex:
     R = dict(ex.map(run, order))
@@ -191,7 +207,7 @@ for k, d in R.items():  # every run must have finished without an error and conv
     if "error" in d or d["_exit"] != 0:
         check(f"{k}: run", d.get("error", f"exit {d['_exit']}"), "ok", None)
 
-ok = lambda k: "error" not in R[k]
+ok = lambda k: k in R and "error" not in R[k]
 
 for c in cases:
     k = "A:" + c["id"]
@@ -309,6 +325,15 @@ if ok("I:water_dimer_df"):
 for k in ("J:direct", "J:stored"):
     if ok(k):
         check(f"{k} E vs pyscf", R[k]["scf"]["energy"], cases[0]["pyscf_energy"], 1e-7)
+for v in dh_cases:
+    k = f"K:{v[0]}"
+    if not ok(k):
+        continue
+    x = R[k]["double_hybrid"]
+    check(f"{k} SCF part vs pyscf", x["e_scf"], float(v[5]), 1e-6)
+    check(f"{k} MP2 os vs pyscf", x["e_mp2_os"], float(v[6]), 1e-8)
+    check(f"{k} MP2 ss vs pyscf", x["e_mp2_ss"], float(v[7]), 1e-8)
+    check(f"{k} energy = e_total", R[k]["energy"], x["e_total"], 0.0)
 
 nfail = 0
 with open(os.path.join(WORK, "check_dusk_cli.txt"), "w") as f:

@@ -1072,3 +1072,7 @@ water (HF, PBE, B3LYP) and the unrestricted methyl radical (UHF, UKS PBE) agains
 tr(P S) of every difference density below 6e-15 (1e-10); the relaxed difference dipole equals the finite-field
 derivative of w (Richardson) within 1e-8 au (1e-5) for CIS, TDHF singlet and triplet, PBE, B3LYP, UHF and UKS, where
 the unrelaxed one is off by 0.06 to 0.33 au; `z_vector` reproduces the finite-field polarisability within 3e-8 au.
+Against NoSpherA2's `ref_water_relaxed.txt` (pyscf five-point finite field, first singlet of water, HF / PBE / PBE0,
+TDA and RPA; `tests/ref/tddft_relaxed_pyscf.inc` from `tools/gen_tddft_relaxed_refs.py`): w within 1.8e-8 Eh (HF
+tolerance 1.8e-7, DFT 1e-6), relaxed difference dipole within 1.6e-8 au (HF, PBE) and 2.4e-7 au (PBE0; tolerance
+1e-6 HF, 1e-5 DFT).

@@ -13,7 +13,9 @@ covers it. Commits and branches in brackets.
   `td_residual`, `td_density` and the JSON field `excited_states`. docs/user-guide.md sections 15 and 13. Tests
   "tddft: ..." (pyscf `tdscf` energies within 1.9e-8 Eh, oscillator strengths 3.4e-8; Davidson vs dense 2e-13 Eh;
   relaxed difference dipole vs finite field 1e-8 au; `tests/ref/tddft_pyscf.json` from `tools/gen_tddft_refs.py`) and
-  section K of `tools/check_dusk_cli.py`. Existing results unchanged (new files only).
+  section K of `tools/check_dusk_cli.py`. Existing results unchanged (new files only). Relaxed difference dipole against
+  NoSpherA2's `ref_water_relaxed.txt` (pyscf finite field; HF, PBE, PBE0, TDA and RPA): within 2.4e-7 au, w within
+  1.8e-8 Eh (`tests/ref/tddft_relaxed_pyscf.inc` from `tools/gen_tddft_relaxed_refs.py`).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

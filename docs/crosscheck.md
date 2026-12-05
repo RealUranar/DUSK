@@ -451,6 +451,23 @@ excitation energy in a field F_z: sum_s tr(P_s z) = dw/dF_z (water; water cation
 `z_vector` alone: the static polarisability d<z>/dF from the Z-vector equals the finite field of the SCF dipole within
 1.5e-8 (HF), 2.9e-8 (B3LYP) and 1.4e-8 au (UKS PBE).
 
-Not compared: the `ref_*_relaxed.txt` relaxed densities and the CAM-B3LYP / wB97X / TPSS / r2SCAN TDDFT cases of
-NoSpherA2's `tests/tddft_occ` (branch `chemspace-ci`), which are not in this repository; the finite-field test above
-checks the relaxed density independently of any reference program.
+**Against NoSpherA2's `ref_water_relaxed.txt`** (issue #41 acceptance; NoSpherA2 commit d16ca416,
+`tests/tddft_occ/tddft_relaxed_reference.py`, rerun on the cluster as `tools/gen_tddft_relaxed_refs.py`: it reproduced
+the file to 2e-10, `tests/ref/tddft_relaxed_pyscf.inc`): pyscf five-point finite field of w (h = 1e-3 au, DFT grid
+level 9) for the first singlet of water, against DUSK's relaxed difference dipole on grid level 5. Tolerances fixed
+before the numbers were seen: HF w 1.8e-7 Eh, dipoles 1e-6 au; DFT w 1e-6 Eh, dipoles 1e-5 au.
+
+| case | \|dw\| (Eh) | relaxed - FD (au) | unrelaxed - pyscf (au) |
+|---|---|---|---|
+| HF TDA (CIS) | 2.2e-9 | 1.6e-8 | 6.4e-9 |
+| HF RPA (TDHF) | 2.2e-9 | 1.6e-8 | 6.4e-9 |
+| PBE TDA | 1.4e-9 | 1.6e-8 | 7.0e-10 |
+| PBE RPA | 1.4e-9 | 1.6e-8 | 7.1e-10 |
+| PBE0 TDA | 1.8e-8 | 2.4e-7 | 1.1e-8 |
+| PBE0 RPA | 1.8e-8 | 2.4e-7 | 1.1e-8 |
+
+The PBE0 rows are an order of magnitude further off than PBE in both w and the dipole, still 40 times inside the
+tolerance; not investigated (the grids differ: pyscf level 9 is pruned, DUSK level 5 is not; DUSK's own finite-field
+check of B3LYP above agrees to 1.2e-9, so the relaxed density itself is not the suspect).
+
+Not compared: the CAM-B3LYP / wB97X / TPSS / r2SCAN TDDFT cases of NoSpherA2's `tests/tddft_occ`.

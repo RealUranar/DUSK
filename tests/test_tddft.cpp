@@ -232,6 +232,55 @@ TEST_CASE("tddft: relaxed difference dipole is dw/dF, water PBE and B3LYP, water
   relaxed_check(water_cation(), "pbe", true, TDKind::RPA, false, 1);
 }
 
+namespace {
+#include "ref/tddft_relaxed_pyscf.inc"
+
+// issue #41 acceptance: NoSpherA2's ref_water_relaxed.txt (pyscf five-point finite field, DFT grid level 9)
+void relaxed_against_pyscf(bool dft) {
+  // fixed before the numbers were seen: HF exact (issue: 1.8e-7 Eh); DFT DUSK level 5 against pyscf level 9
+  const double tol_w = dft ? 1e-6 : 1.8e-7, tol_dz = dft ? 1e-5 : 1e-6;
+  for (const TddftRelaxedRef& c : kTddftRelaxedRef) {
+    if ((std::string(c.method) != "hf") != dft) continue;
+    const std::string label = std::string(c.method) + (c.tda ? " TDA" : " RPA");
+    CAPTURE(label);
+    const Molecule mol = water();
+    const auto basis = load_basis(mol, "def2-svp");
+    Options o = conv(false);
+    o.method = c.method;
+    o.grid_level = 5;
+    SCF scf(mol, basis, o);
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    TDOptions t;
+    t.nroots = 1;
+    t.kind = c.tda ? TDKind::TDA : TDKind::RPA;
+    t.residual = 1e-8;
+    t.relaxed = true;
+    const ExcitedState st = tddft(scf, r, t).states[0];
+    const Matrix Z = dipole_z(basis);
+    double relaxed = 0, unrelaxed = 0;
+    for (int s = 0; s < 2; ++s) {
+      relaxed += la::dot(st.relaxed_difference_density[s], Z);
+      unrelaxed += la::dot(st.difference_density[s], Z);
+    }
+    const double dw = std::abs(st.energy - c.omega), dr = std::abs(relaxed - c.relaxed_dz),
+                 du = std::abs(unrelaxed - c.unrelaxed_dz);
+    MESSAGE(label << ": |dw| " << dw << " Eh, relaxed dz " << relaxed << " (pyscf FD " << c.relaxed_dz << ", diff " << dr
+                  << "), unrelaxed diff " << du << " au");
+    CHECK(dw < tol_w);
+    CHECK(dr < tol_dz);
+    CHECK(du < tol_dz);
+  }
+}
+}  // namespace
+
+TEST_CASE("tddft: relaxed difference dipole against pyscf finite field (NoSpherA2 ref_water_relaxed), HF") {
+  relaxed_against_pyscf(false);
+}
+TEST_CASE("tddft: relaxed difference dipole against pyscf finite field (NoSpherA2 ref_water_relaxed), PBE and PBE0") {
+  relaxed_against_pyscf(true);
+}
+
 TEST_CASE("tddft: z_vector gives the static polarisability (finite field of the SCF dipole)") {
   struct Case {
     Molecule mol;

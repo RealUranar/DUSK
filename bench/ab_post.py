@@ -28,6 +28,9 @@ CASES = {  # name: dusk_post arguments
     "mp2r_benzene_m100": "BENCH_MEMORY_MB=100 bench/geom/benzene.xyz def2-svp rhf 1 mp2 0 new r",
     "ccsdt_d_ch3cho_m10": "BENCH_MEMORY_MB=10 bench/geom/acetaldehyde.xyz def2-svp rhf 1 cc 0 new td",
     "uccsdt_d_ch3_m20": "BENCH_MEMORY_MB=20 bench/geom/ch3.xyz def2-tzvp uhf 2 cc 0 new td",
+    # the CCSD(T) density with the (T) part (threaded (T) gradient), unlimited and with memory_mb below what cc() holds
+    "ccsdtT_ch3cho": "bench/geom/acetaldehyde.xyz def2-svp rhf 1 cc 0 new T",
+    "ccsdtT_wdimer_m1": "BENCH_MEMORY_MB=1 bench/geom/water_dimer.xyz def2-svp rhf 1 cc 0 new T",
 }
 # two-sided 97.5 % quantiles of Student's t for 1 .. 12 degrees of freedom
 T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179]

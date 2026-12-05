@@ -63,9 +63,11 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   for (int s = 0; s < 2; ++s) nss[s] = static_cast<std::size_t>(sp[s].nact) * sp[s].nact * sp[s].nv * sp[s].nv;
   const std::size_t nos = static_cast<std::size_t>(sp[0].nact) * sp[1].nact * sp[0].nv * sp[1].nv;
   const int nblk = w.unrestricted ? 4 : 1;
-  // what MP2 holds besides the blocks: amplitudes and a few n^2 matrices; the rest is shared by the blocks and one read buffer
+  // what MP2 holds besides the blocks: amplitudes, a few n^2 matrices and for the relaxed density one reordered copy of
+  // the largest amplitude block (Lagrangian); the rest is shared by the blocks and one read buffer
+  const double reordered = opt.relaxed ? double(std::max({nss[0], nss[1], nos})) : 0.0;
   const double share = std::max(0.0, scf.options().memory_mb * 1048576.0 -
-                                         8.0 * (nss[0] + nss[1] + nos + 16.0 * n * n)) / (nblk + 1);
+                                         8.0 * (nss[0] + nss[1] + nos + reordered + 16.0 * n * n)) / (nblk + 1);
   auto cols = [](const Matrix& C, int c0, int nc) {
     Matrix M(C.rows, nc);
     for (std::size_t r = 0; r < C.rows; ++r)
@@ -231,26 +233,23 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
         return fused ? tss(s, i, j, a, b) + tos(s, i, j, a, b) : same ? tss(s, i, j, a, b) : tos(s, i, j, a, b);
       };
       // L[q][i] = 2 sum (q a|j b) t_ij^ab and L[q][a] = 2 sum (q i|j b) t_ij^ab ((i q|j b) = (q i|j b)): the amplitudes
-      // reordered once to [i][a j b] and [a][i j b], then per batch of rows q two dgemm with the virtual and the occupied
-      // part of the rows
-      const std::size_t ajb = static_cast<std::size_t>(S.nv) * O.nact * O.nv, ijb = static_cast<std::size_t>(S.nact) * O.nact * O.nv;
-      Vec Ti(S.nact * ajb), Ta(S.nv * ijb);
+      // reordered once to [i][a j b] (one copy, counted in `share`), then per batch of rows q one dgemm with the virtual
+      // part of the rows and one per i with the occupied part
+      const std::size_t jb = static_cast<std::size_t>(O.nact) * O.nv, ajb = S.nv * jb;
+      Vec Ti(S.nact * ajb);
       for (int i = 0; i < S.nact; ++i)
         for (int j = 0; j < O.nact; ++j)
           for (int a = 0; a < S.nv; ++a)
-            for (int b = 0; b < O.nv; ++b) {
-              const double x = t(i, j, a, b);
-              Ti[((static_cast<std::size_t>(i) * S.nv + a) * O.nact + j) * O.nv + b] = x;
-              Ta[((static_cast<std::size_t>(a) * S.nact + i) * O.nact + j) * O.nv + b] = x;
-            }
-      if (ajb == 0 || ijb == 0) continue;
+            for (int b = 0; b < O.nv; ++b) Ti[((static_cast<std::size_t>(i) * S.nv + a) * O.nact + j) * O.nv + b] = t(i, j, a, b);
+      if (ajb == 0 || S.nact == 0) continue;
       batches(*K[s][o], 0, n, [&](int q0, int m, const double* R) {
         const int ld = static_cast<int>(K[s][o]->row_size());
         Matrix Li(m, S.nact), La(m, S.nv);
         cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, m, S.nact, static_cast<int>(ajb), 2.0, R + el(o, S.no, 0, 0), ld, Ti.data(),
                     static_cast<int>(ajb), 0.0, Li.a.data(), S.nact);
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, m, S.nv, static_cast<int>(ijb), 2.0, R + el(o, nfc, 0, 0), ld, Ta.data(),
-                    static_cast<int>(ijb), 0.0, La.a.data(), S.nv);
+        for (int i = 0; i < S.nact; ++i)  // La += 2 R[:, i, jb] Ti[i][a][jb]^T
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, m, S.nv, static_cast<int>(jb), 2.0, R + el(o, nfc + i, 0, 0), ld,
+                      Ti.data() + i * ajb, static_cast<int>(jb), i ? 1.0 : 0.0, La.a.data(), S.nv);
         for (int r = 0; r < m; ++r) {
           double* Lq = &L[s][static_cast<std::size_t>(q0 + r) * n];
           for (int i = 0; i < S.nact; ++i) Lq[nfc + i] += Li(r, i);

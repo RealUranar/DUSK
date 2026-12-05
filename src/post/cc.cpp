@@ -343,14 +343,15 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   // t and z of every triple kept for the oo pass when they fit grad->keep_bytes less this function's own buffers (the
   // slices, the derivative tensors and the rows of the oo pass); otherwise that pass recomputes them
   bool keep = false;
-  double rest = 0;  // what keep_bytes leaves after that, for the buffers of more threads
-  if (blocks) {
+  double rest = 0;  // what keep_bytes leaves after that, for the buffers of the threads after the first
+  if (grad) {
+    // (2 o v^3 covers the rows of the oo pass, or without blocks the first thread's scratch)
     double own = 8.0 * double(o * v * vv + o * o * vv + o * o * o * v + 2 * o * vvv + o * o * o);
     for (const Tensor* x : {&grad->t1, &grad->t2, &grad->fov, &grad->gvovv, &grad->govoo, &grad->goovv}) own += 8.0 * double(x->d.size());
     const double need = 16.0 * double(ntri) * double(vvv);
-    keep = need + own <= grad->keep_bytes;
+    keep = blocks && need + own <= grad->keep_bytes;
     rest = grad->keep_bytes - own - (keep ? need : 0.0);
-    if (!keep && grad->verbose)
+    if (blocks && !keep && grad->verbose)
       std::printf("     (T) density: the triples need %.0f MB, more than memory_mb leaves: recomputed for the occupied block\n",
                   need / 1048576.0);
   }
@@ -366,22 +367,29 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   if (t3) t3->resize(t3base + ntri);
 
   // One triple per iteration, threads over the triples (static round robin, so the sums below do not depend on timing).
-  // Each thread keeps its own derivative sums, added in thread order at the end.
-  // shortcut: each thread holds its own copies of the derivative tensors (o^2 v^2, with grad->ints also o v^3), limited
-  // by keep_bytes when the caller sets it (CCSD(T) density) and not limited otherwise (mpn), upgrade to shared sums
-  // with per-block locks when that memory hurts
+  // Each thread keeps its own derivative sums, added in thread order at the end; the first thread's sums are grad's own
+  // tensors (they start at zero), so one thread holds nothing extra.
+  // shortcut: each further thread holds its own copies of the derivative tensors (o^2 v^2, with grad->ints also o v^3),
+  // as many threads as keep_bytes leaves room for (keep_bytes is infinite for mpn, which has no memory limit), upgrade
+  // to shared sums with per-block locks when that memory hurts
   struct Acc {
     Tensor t1, t2, fov, gvovv, govoo, goovv, fvv;
     Vec eo, ev;
   };
   int nt = omp_get_max_threads();
-  if (grad && grad->keep_bytes > 0) {
+  if (grad && std::isfinite(grad->keep_bytes)) {
     double per = 8.0 * double(7 * vvv + t2.d.size() + 2 * t1.d.size() + o + v + (blocks ? vv : 0));
-    if (grad->ints) per += 8.0 * double(gvovv.d.size() + govoo.d.size() + goovv.d.size());
+    if (grad->ints) per += 8.0 * double(gvovv.d.size() + govoo.d.size() + goovv.d.size() + o * v);
     nt = static_cast<int>(std::clamp(1.0 + std::floor(std::max(rest, 0.0) / per), 1.0, double(nt)));
   }
   nt = std::max(1, std::min<int>(nt, static_cast<int>(std::max<std::size_t>(ntri, 1))));
   std::vector<Acc> acc(grad ? nt : 0);
+  if (grad) {  // the first thread sums into grad's tensors (moved back below)
+    Acc& a = acc[0];
+    a.t1 = std::move(grad->t1), a.t2 = std::move(grad->t2), a.fov = std::move(grad->fov), a.eo = std::move(grad->eo);
+    a.ev = std::move(grad->ev), a.gvovv = std::move(grad->gvovv), a.govoo = std::move(grad->govoo), a.goovv = std::move(grad->goovv);
+    a.fvv = std::move(grad->fvv);
+  }
   Vec et(ntri, 0.0);
   OmpExceptions ex;
 #pragma omp parallel num_threads(nt)
@@ -395,6 +403,7 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
       if (grad) {
         Xm.resize(vvv), Ym.resize(vvv), B2.resize(o * v);
         if (blocks) Zm.resize(vvv);
+        if (me == 0) return;
         A->t1 = tn::make(t1.dim), A->t2 = tn::make(t2.dim), A->fov = tn::make(t1.dim);
         A->eo.assign(o, 0.0), A->ev.assign(v, 0.0);
         if (grad->ints) A->gvovv = tn::make(gvovv.dim), A->govoo = tn::make(govoo.dim), A->goovv = tn::make(goovv.dim);
@@ -480,7 +489,12 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
     auto add = [](Tensor& to, const Tensor& from) {
       for (std::size_t m = 0; m < from.d.size(); ++m) to.d[m] += from.d[m];
     };
-    for (const Acc& a : acc) {
+    Acc& a0 = acc[0];
+    grad->t1 = std::move(a0.t1), grad->t2 = std::move(a0.t2), grad->fov = std::move(a0.fov), grad->eo = std::move(a0.eo);
+    grad->ev = std::move(a0.ev), grad->gvovv = std::move(a0.gvovv), grad->govoo = std::move(a0.govoo), grad->goovv = std::move(a0.goovv);
+    grad->fvv = std::move(a0.fvv);
+    for (std::size_t th = 1; th < acc.size(); ++th) {
+      const Acc& a = acc[th];
       add(grad->t1, a.t1), add(grad->t2, a.t2), add(grad->fov, a.fov);
       for (std::size_t m = 0; m < o; ++m) grad->eo[m] += a.eo[m];
       for (std::size_t m = 0; m < v; ++m) grad->ev[m] += a.ev[m];

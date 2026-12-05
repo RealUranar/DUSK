@@ -115,8 +115,9 @@ struct TriplesGrad {
   // given (diagonal) blocks; their diagonals are eo and ev (formulae above triples_energy in cc.cpp)
   bool fock_blocks = false;
   // bytes left to triples_energy (memory_mb less what the caller holds): t and z of every triple (16 v^3 per i<j<k)
-  // are kept for the oo block when they fit with its own buffers, else recomputed; `kept` says which ran
-  double keep_bytes = 0;
+  // are kept for the oo block when they fit with its own buffers, else recomputed; `kept` says which ran. It also caps
+  // the threads (each further one holds a copy of the derivatives). Infinite: no limit (mpn)
+  double keep_bytes = HUGE_VAL;
   bool verbose = false, kept = false;
   tn::Tensor foo, fvv;
   // relaxed density: with `ints` set by the caller also the derivatives with respect to the three integral blocks

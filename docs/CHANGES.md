@@ -108,6 +108,29 @@ covers it. Commits and branches in brackets.
   perturbation at non-zero strength is still refused. `SCF::set_ecp` now invalidates the last run's Result (run stamp
   0), so `source_gradient` refuses after it as `gradient` does; the terms' BITE calls follow `Options::threads`; new
   `const Options& SCF::options() const`. user-guide section 12.
+- SCF robustness (HANDOVER open work 6). (1) Near-linear dependence: when the smallest overlap eigenvalue kept by
+  `linear_dependence` is below 1e-6 (`Result::near_linear_dependence`), the density-change criteria are judged on the
+  orthonormal-basis density X^T S D S X; the AO density amplified rounding noise by 1/eigenvalue and the two-centre
+  test basis (two H 0.05 A apart, eigenvalue 1.5e-7) never converged. Now 8 iterations to tight criteria (DIIS), energy
+  8.52141888 Eh with a rounding scatter of about 5e-8 Eh; `second_order = On` reaches the default criteria only (the
+  noise of its full Fock builds, 3e-7 in the commutator, is above the tight 1e-7). Runs above 1e-6 are unchanged.
+  New basis files `data/basis/aug-cc-pvtz.gbs`, `def2-qzvppd.gbs` (H-Ar, from pyscf); ethylene/def2-QZVPPD and
+  benzene/aug-cc-pVTZ and def2-QZVPPD agree with pyscf at the same canonical threshold to 1e-8 Eh (tests "lindep: ..."
+  and "slow-lindep: ...", `tests/ref/lindep_pyscf.inc` from `tools/gen_lindep_refs.py`; test "hard: near-linear dependence
+  from two identical centres 0.05 A apart converges, nmo < nbf"). (2) `stability_check` accepts its lowest Hessian
+  eigenpair at residual 1e-5 instead of 1e-3: at the broken-symmetry saddle of singlet UHF O2 the old acceptance took the
+  zero mode of the rotation about the bond for the lowest and missed -0.073, so DIIS ended 2.1e-3 Eh above pyscf's
+  minimum -149.4637690877; DIIS, Auto and On now reach it (test "solver: stability analysis takes singlet UHF O2 to
+  pyscf's broken-symmetry minimum ..."). A few more response builds per analysis. docs/crosscheck.md, "Update 2026-12-04".
+  Amended after review (2026-12-05): the orthonormal density measure now applies below a kept eigenvalue of 1e-4, no
+  longer tied to the 1e-6 warning flag (threshold 1e-6 on the two-centre basis, kept 1.4e-6, still stalled at 8e-6 rms;
+  now 8 iterations); the hard test runs 1e-7, 1e-6, 1e-11 and checks the 1e-5 energy against pyscf
+  (`tests/ref/lindep_dup_pyscf.inc`, `tools/gen_lindep_refs.py dup`: -3.9e-12 Eh). The 5e-8 Eh quoted above is DUSK's own
+  scatter: pyscf differs by 1.1e-6 Eh at s = 1.5e-7 and 4.6e-7 Eh at 1.4e-6. Of the fast tests only "input: per-atom shells" (kept 1.2e-5) falls between 1e-6 and 1e-4: energy and iteration count
+  identical with either measure (slow tests not probed). More response builds at minima
+  as well (water 8 to 12, alanine 25 to 30, CH3 9 to 19, counted in the review). "lindep: ..." cases run with
+  `JKMethod::Direct` (Auto stored 4.4 GB for ethylene); the stability line at verbosity 1 labels with the new residual;
+  the two basis files carry their literature references and pyscf's Apache-2.0 attribution.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

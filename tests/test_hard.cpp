@@ -234,23 +234,68 @@ static std::filesystem::path write_dup_basis() {
 }
 
 // two identical centres 0.05 A apart, each with s, p, d, f functions of moderate exponents: S has eigenvalues of order
-// (a r^2)^k, k up to 3 and more: those below Options::linear_dependence are projected out
-TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart does not crash, nmo < nbf") {
+// (a r^2)^k, k up to 3 and more: those below Options::linear_dependence are projected out. Until 2026-12-04 none of
+// these runs converged in 100 iterations: the AO density change stayed at 1e-4 (rms) and 1e-2 (max) from rounding noise
+// along the kept eigenvectors of eigenvalue 1.5e-7; it is judged in the orthonormal basis now (#18), below a kept
+// eigenvalue of 1e-4 (threshold 1e-6 keeps 1.4e-6, where the AO measure still stalled at 8e-6 rms).
+// The only independent reference is at threshold 1e-5 (kept 1.5e-5): below it pyscf does not converge either, and the
+// two programs differ by 4.6e-7 Eh at 1e-6 and 1.1e-6 Eh at 1e-7 (docs/crosscheck.md).
+TEST_CASE("hard: near-linear dependence from two identical centres 0.05 A apart converges, nmo < nbf") {
   const Molecule mol = make_mol({{1, {0, 0, 0}}, {1, {0, 0, 0.05}}});
   const auto file = write_dup_basis();
   const bite::Basis basis = load_basis(mol, file.string());
   const std::size_t nbf = basis.nbf();
-  for (const double thr : {1e-7, 1e-10}) {
+  {
+    struct Ref { const char *molecule, *basis; double threshold; std::size_t nbf, nmo; double energy; };
+    const Ref ref[] = {
+#include "ref/lindep_dup_pyscf.inc"
+    };
     Options o = tight();
+    o.linear_dependence = ref[0].threshold;
+    o.guess = Guess::Core;
+    const Result r = SCF(mol, basis, o).run();
+    MESSAGE("HARD | duplicate centres | threshold ", ref[0].threshold, " | nmo ", r.wfn.nmo, " | iterations ", r.iterations,
+            " | E - E(pyscf) ", r.energy - ref[0].energy);
+    CHECK(r.converged);
+    CHECK(r.wfn.nbf == ref[0].nbf);
+    CHECK(r.wfn.nmo == ref[0].nmo);
+    CHECK(std::abs(r.energy - ref[0].energy) < 1e-8);
+  }
+  const double thresholds[] = {1e-7, 1e-6, 1e-11};
+  double e[3] = {};
+  for (int k = 0; k < 3; ++k)
+    for (const Guess g : {Guess::Core, Guess::SAD}) {
+      const double thr = thresholds[k];
+      Options o = tight();
+      o.linear_dependence = thr;
+      o.guess = g;
+      SCF scf(mol, basis, o);
+      Result r;
+      CHECK_NOTHROW(r = scf.run());
+      MESSAGE("HARD | duplicate centres | threshold ", thr, " | guess ", std::string(g == Guess::Core ? "core" : "SAD")," | nbf ", nbf, " nmo ", r.wfn.nmo,
+              " | smin ", sci(lowest_overlap_eigenvalue(scf.overlap())), " | converged ", r.converged, " | iterations ", r.iterations,
+              " | E ", num(r.energy));
+      CAPTURE(thr);
+      CHECK(r.near_linear_dependence == (thr != 1e-6));  // kept 1.4e-6 at 1e-6: no warning, orthonormal measure all the same
+      CHECK(r.converged);
+      CHECK(r.iterations <= 20);
+      if (k < 2) CHECK(r.wfn.nmo < nbf);
+      if (g == Guess::Core) e[k] = r.energy;
+      else CHECK(std::abs(r.energy - e[k]) < 1e-6);  // DUSK's own run-to-run scatter here is about 5e-8 Eh
+    }
+  // the second-order solver builds every Fock matrix in full, whose noise (about 3e-7 in the commutator here) is above
+  // the tight commutator threshold 1e-7: it converges to the default criteria
+  for (const double thr : {1e-7, 1e-11}) {
+    Options o = tight();
+    o.convergence = Convergence{};
     o.linear_dependence = thr;
-    o.guess = Guess::Core;  // the SAD guess of an element with a one-centre basis of this kind is not the point here
+    o.second_order = SecondOrder::On;
+    o.guess = Guess::SAD;
     SCF scf(mol, basis, o);
-    Result r;
-    CHECK_NOTHROW(r = scf.run());
-    MESSAGE("HARD | duplicate centres | threshold ", thr, " | nbf ", nbf, " nmo ", r.wfn.nmo, " | smin ", sci(lowest_overlap_eigenvalue(scf.overlap())),
-            " | converged ", r.converged, " | iterations ", r.iterations, " | E ", num(r.energy));
-    CHECK(std::isfinite(r.energy));
-    if (thr == 1e-7) CHECK(r.wfn.nmo < nbf);
+    const Result r = scf.run();
+    CAPTURE(thr);
+    CHECK(r.converged);
+    CHECK(std::abs(r.energy - e[thr == 1e-7 ? 0 : 2]) < 1e-6);
   }
   std::filesystem::remove(file);
 }
@@ -425,8 +470,8 @@ TEST_CASE("hard: DFT grid sizes of water by level (reported, must increase)") {
   }
 }
 
-// #18: the warning condition (Result::near_linear_dependence). The failing basis does not converge at the default
-// threshold; water/def2-SVP is not flagged (smallest kept eigenvalue 3.8e-2 against 1.4e-7).
+// #18: the warning condition (Result::near_linear_dependence, which also switches the density-change criteria to the
+// orthonormal basis); water/def2-SVP is not flagged (smallest kept eigenvalue 3.8e-2 against 1.4e-7).
 TEST_CASE("hard: near_linear_dependence is set for the two-centre s-g basis, not for water/def2-SVP") {
   const auto file = write_dup_basis();
   const Molecule h2 = make_mol({{1, {0, 0, 0}}, {1, {0, 0, 0.05}}});

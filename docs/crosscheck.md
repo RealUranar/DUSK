@@ -352,7 +352,93 @@ the energy of this case is only good to about 1e-6 Eh at that threshold).
 Not changed: a higher default threshold (1e-5 fixes this case) moves the energy of cc-pV6Z by 3e-7 Eh and the diffuse
 cases of `tests/test_hard.cpp`; judging the density change in the orthonormal basis (X^-1 dD X^-T) would remove the
 AO-basis amplification but alters the iteration count of every run, so it needs its own measurement across the
-suites. Practical advice: with a basis this dependent raise `linear_dependence` to 1e-5 or 1e-6.
+suites. Practical advice: with a basis this dependent raise `linear_dependence` to 1e-5 or 1e-6. (Superseded by the
+update below: the orthonormal measure is in, and 1e-6 alone did not help this basis under the AO measure.)
+
+### Update 2026-12-04 (Windows, clang-cl, MKL, HANDOVER open work 6)
+
+**Near-linear dependence.** The orthonormal-basis density change (X^T S dD S X) is now used, but only when the smallest
+kept eigenvalue is below 1e-6 (`Result::near_linear_dependence`), so the iteration count of every other run is
+unchanged (bound raised to 1e-4 on 2026-12-05, see "Amended" below). The two-centre s-g basis, `Convergence::tight()` unless noted (before the change, measured the same day:
+core guess / Auto at 1e-7 and 1e-10 tight, and at 1e-7 with the default criteria, did not converge in 100 iterations,
+the density change stuck at 3e-4 rms, 8e-3 max; with the change the test fails the same way when the AO measure is
+forced back):
+
+| threshold | guess, solver | iterations, E / Eh |
+|---|---|---|
+| 1e-7 (90 of 92 kept, s_kept 1.5e-7) | core, Auto (DIIS) | 8, 8.5214188759 |
+| 1e-7 | SAD, Auto (DIIS) | 8, 8.5214188946 |
+| 1e-11 (all 92 kept, s_kept 1.4e-11) | core / SAD, Auto | 8 / 8, 8.5214188856 / 8.5214188996 |
+| 1e-7 | core, `second_order` On | 9, 8.5214188549 |
+| 1e-7 / 1e-11 | SAD / core, On | not in 100 (commutator 2e-7 to 4e-7 against 1e-7) |
+| 1e-7, 1e-11 | SAD and core, On, default criteria | 4 to 5 |
+
+The energies of one threshold scatter by 4e-8 Eh between guesses and solvers: that is the rounding noise of a full Fock
+build with an AO density whose elements are of order 1/s_kept (dE jumps of 1e-8 to 6e-8 Eh at every full rebuild, the
+commutator 1e-7 to 4e-7, under `integral_threshold` 1e-14 and 1e-20 alike, with and without incremental builds). DIIS
+converges between full rebuilds; the second-order solver builds in full every step and cannot pass the tight
+commutator 1e-7 from every start. Not fixed: that floor (it would need the Fock build in the orthonormal basis or
+extended precision). pyscf's 8.5214195767 at 1e-7 (above) is 7e-7 Eh from these, beyond DUSK's own scatter; not
+pursued, the case is a stress test with no physical reference.
+
+*Amended 2026-12-05 (review).* (1) The switch to the orthonormal measure was tied to the warning flag (s_kept < 1e-6),
+so threshold 1e-6 on this basis (84 of 92 kept, s_kept 1.447e-6) still failed: core and SAD guess, tight, 100
+iterations, energy, commutator and gradient converged, RMS density change stuck at 8e-6, largest at 2.6e-4. The measure
+now switches at s_kept < 1e-4, independently of the warning (`Result::near_linear_dependence` still means s_kept < 1e-6).
+The test loops over 1e-7, 1e-6 and 1e-11 now: 8 iterations each, at 1e-6 8.5548775051 (core) and 8.5548775092 (SAD).
+(2) The 5e-8 Eh above is DUSK's own scatter, not its accuracy. pyscf 2.15.1, same basis and canonical threshold
+(`tools/gen_lindep_refs.py dup`: DIIS, then newton), against DUSK:
+
+| threshold | nmo, s_kept | pyscf (newton) E / Eh, final gradient | DUSK E / Eh (core / SAD) | DUSK - pyscf / Eh |
+|---|---|---|---|---|
+| 1e-5 | 77, 1.5e-5 | 8.5841598494, 1.4e-8 | 8.5841598494 (core, 8 iterations) | -3.9e-12 |
+| 1e-6 | 84, 1.4e-6 | 8.5548779645, 1.0e-7 | 8.5548775051 / 8.5548775092 | -4.6e-7 |
+| 1e-7 | 90, 1.5e-7 | 8.5214199663, 7.5e-7 | 8.5214188759 / 8.5214188946 | -1.1e-6 |
+
+pyscf's DIIS converges at none of the three (conv_tol 1e-12) and its newton only at 1e-5 (gradient 1.4e-8, conv_tol_grad
+1e-8 not met); its energies scatter by 2e-7 between runs at 1e-7 (the review's 8.5214198969 to 8.5214201440). DUSK is
+lower at 1e-6 and 1e-7, but which of the two is nearer the exact minimum in that space is not decided: two programs
+agree only to about 1e-6 Eh at s_kept = 1.5e-7, 5e-7 at 1.4e-6, and to 4e-12 at 1.5e-5. The 1e-5 value is the
+independent check in the test (`tests/ref/lindep_dup_pyscf.inc`, tolerance 1e-8 Eh, set before the run).
+
+Diffuse sets of ordinary molecules against pyscf with the same canonical orthogonalisation (`tests/test_lindep.cpp`,
+`tools/gen_lindep_refs.py`; pyscf `remove_linear_dep_(threshold, lindep=1)`, conv_tol 1e-12; tolerance 1e-8 Eh set
+before the numbers were seen):
+
+| case | nbf | smallest eigenvalue | threshold | nmo | DUSK - pyscf / Eh | iterations |
+|---|---|---|---|---|---|---|
+| ethylene def2-QZVPPD | 258 | 2.3e-7 | 1e-7 | 258 | 2.7e-11 | 10 |
+| ethylene def2-QZVPPD | 258 | 2.3e-7 | 1e-6 | 257 | 7.7e-12 | 10 |
+| benzene aug-cc-pVTZ | 414 | 3.4e-7 | 1e-7 | 414 | 2.1e-11 | 10 |
+| benzene aug-cc-pVTZ | 414 | 3.4e-7 | 1e-6 | 412 | -3.7e-11 | 11 |
+| benzene def2-QZVPPD | 576 | 1.9e-9 | 1e-7 | 574 | -1.6e-11 | 10 |
+
+Ethylene converged before the change as well (at 1e-7: 11 iterations with the AO measure, same energy to 2e-12 Eh;
+benzene was not run with the old measure). The failure needs kept eigenvalues whose directions carry noise the
+occupied orbitals do not damp, as in the s-g test basis. Benzene runs with `JKMethod::Direct` (Auto would store and
+spill 30 GB to the working directory); the three take about 5 min on 32 threads, hence the slow label.
+The basis files are converted from pyscf's library (Gaussian94 format, general contractions split into one shell per
+coefficient column: the same function space; the literature references and pyscf's Apache-2.0 attribution are in their
+headers), and both programs read these files, so they see the same overlap spectrum. Since 2026-12-05 every case runs
+with `JKMethod::Direct`: Auto stored 4.4 GB in memory for ethylene, too much for the 7 GB CI runners.
+
+**UHF instability following.** `stability_check` (at most two follows per run) against pyscf's `mf.stability()` loop
+(`tools/pyscf_stability_refs.py`, 8 starts each), `Convergence::tight()`, def2-SVP:
+
+| case | pyscf lowest | DUSK Off / Auto / On (follows) | DUSK - pyscf / Eh |
+|---|---|---|---|
+| water, O-H 2.0 A | -75.7208332340 | 1 / 1 / 1 | < 1e-10 (test since 2026-12-01) |
+| N2 at 2.2 A | -108.6643743014 | Off: 2 follows, then a third saddle (-0.49) reported, -108.4645005764; a second `run()` -108.5453106422 (a pyscf minimum, +0.119 Eh); Auto: 1, lowest | Auto -5e-11 |
+| O2 singlet (Ms = 0), 1.208 A | -149.4637690877 (<S^2> 1.01523) | 2 / 1 / 1 | -1.2e-11 for all three |
+
+O2 was the bug: DIIS from the closed-shell saddle (-149.4049443674, lowest eigenvalue -0.223) followed once to
+-149.4616539674 (<S^2> 1.01872), a second saddle (pyscf: unstable), where the analysis converged on the zero mode of the
+rotation about the bond (Ritz value -3.7e-7, residual 5.4e-4 under the old acceptance 1e-3) and called it a minimum.
+With the residual 1e-5 the same Davidson goes on to -0.0729, follows by 0.4 (-149.4630683218) and ends on pyscf's
+minimum. Ten start vectors at the old residual found it as well; the residual was taken because it does not depend on
+how many symmetry-related modes there are. Costs: 13 to 16 response builds per analysis instead of 7 to 12 on O2
+(water RHF at its minimum: 12). At minima the cost rises too; the review counted response builds of this branch
+against main 4ccd8a4: water 8 to 12, alanine 25 to 30, CH3 9 to 19. The N2 DIIS path is unchanged by this (the follow limit, `docs/conventions.md`).
 
 ## Linear-response products, issue #40 (2026-12-04)
 

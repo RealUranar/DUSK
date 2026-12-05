@@ -13,7 +13,8 @@ covers it. Commits and branches in brackets.
   orbitals per spin. Energies only: `relaxed = true` and fitted CCSD throw, `D_unrelaxed` stays empty. New
   `MP2Result::e_singles`, `DFCorrelationResult::e_mp2_singles` (0 for RHF/UHF); driver keys `e_singles` /
   `e_mp2_singles`, `reference=rohf post=mp2,df-mp2`. The ROHF solver is not touched (only its orbitals and Fock
-  matrices are read). Against pyscf and ORCA (CH3, NH2, OH, O2 triplet, def2-SVP, frozen core 0 / chemical core,
+  matrices are read), but ROHF-MP2 is only as trustworthy as that experimental ROHF reference (`src/scf/rohf.hpp`);
+  building on it awaits Lukas's and Johannes's confirmation. Against pyscf and ORCA (CH3, NH2, OH, O2 triplet, def2-SVP, frozen core 0 / chemical core,
   conventional and fitted): within 2.8e-12 Eh of pyscf, 1.4e-10 Eh of ORCA (tolerance 1e-9). Tests "mp2: ROHF reference
   ..." and "mp2: ROHF-MP2 of a closed shell is RHF-MP2" (`tests/ref/rohf_mp2.txt`, `tools/gen_rohf_mp2_refs.py`),
   section K of `tools/check_dusk_cli.py`; docs/user-guide.md "MP2 on an ROHF reference", docs/crosscheck.md.

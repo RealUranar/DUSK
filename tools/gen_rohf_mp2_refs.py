@@ -93,7 +93,7 @@ def orca_case(label, atoms, mult, nfc, ri):
         return dict(error="ORCA failed")
     r = dict(e_hf=float(re.findall(r"Total Energy\s+:\s+(\S+) Eh", out)[-1]),
              e_tot=float(re.findall(r"FINAL SINGLE POINT ENERGY\s+(\S+)", out)[-1]),
-             semicanonical="RO-MP2: semicanonical" in out or "semicanonical" in out.lower())
+             semicanonical="RO-MP2: semicanonical" in out)
     s = re.findall(r"ROMP2-(ALPHA|BETA) SINGLES\s+:\s+(\S+)", out)
     r["singles"] = sum(float(v) for _, v in s) if s else float("nan")  # printed with 9 decimals
     return r
@@ -109,12 +109,16 @@ def main():
             p = pyscf_case(atoms, mult, nfc)
             oc = orca_case(label, atoms, mult, nfc, False)
             ori = orca_case(label, atoms, mult, nfc, True)
+            # a program that changed its ROHF-MP2 definition must stop the regeneration, not slip into the references
+            assert abs(p["df_singles"] - p["singles"]) < 1e-10, (label, nfc, p["df_singles"], p["singles"])
+            for o in (oc, ori):
+                assert "error" in o or o["semicanonical"], (label, nfc, o)
             row = [label, nfc, p["naux"], p["e_hf"], p["e_mp2"], p["singles"], p["ss"], p["os"], p["e_dfmp2"],
                    oc.get("e_hf", float("nan")), oc.get("e_tot", float("nan")), oc.get("singles", float("nan")),
                    ori.get("e_tot", float("nan"))]
             out.append("|".join(f"{v:.12f}" if isinstance(v, float) else str(v) for v in row))
             print(out[-1], "orca conv:", oc, "orca ri:", ori, flush=True)
-    (Path("rohf_mp2.txt")).write_text("\n".join(out) + "\n")
+    (ROOT / "tests" / "ref" / "rohf_mp2.txt").write_text("\n".join(out) + "\n")
 
 
 if __name__ == "__main__":

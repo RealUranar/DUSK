@@ -33,9 +33,16 @@ struct Spin {
   const Matrix* C = nullptr;
 };
 
+MP2Result mp2_impl(SCF& scf, const Result& hf, const MP2Options& opt, bool energy_only);
+
 }  // namespace
 
-MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
+MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) { return mp2_impl(scf, hf, opt, false); }
+
+namespace {
+
+// energy_only: stop after the energy (the ROHF path, whose doubles-only density would lack the singles terms)
+MP2Result mp2_impl(SCF& scf, const Result& hf, const MP2Options& opt, bool energy_only) {
   const Wavefunction& w = hf.wfn;
   if (scf.options().method != "hf") throw std::invalid_argument("mp2: the reference must be Hartree-Fock");
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
@@ -45,10 +52,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   if (w.restricted_open) {  // semicanonical ROHF-MP2 (post/rohf_semicanonical.hpp): UMP2 doubles + singles
     if (opt.relaxed) throw std::invalid_argument("mp2: an ROHF reference gives the energy only: set MP2Options::relaxed = false");
     double e_singles = 0;
-    MP2Result r = mp2(scf, rohf_semicanonical(hf, nfc, e_singles, "mp2"), opt);
-    // shortcut: the doubles-only unrelaxed density is computed and dropped (it lacks the singles terms), upgrade
-    // with ROHF-MP2 densities when they are needed
-    r.D_unrelaxed = {};
+    MP2Result r = mp2_impl(scf, rohf_semicanonical(hf, nfc, e_singles, "mp2"), opt, true);
     r.e_singles = e_singles;
     r.e_corr += e_singles;
     r.e_total += e_singles;
@@ -158,6 +162,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   res.e_opposite_spin = e_os;
   res.e_corr = res.e_same_spin + res.e_opposite_spin;
   res.e_total = res.e_hf + res.e_corr;
+  if (energy_only) return res;
 
   // ---- unrelaxed correlation density in the MO basis (n x n per spin) ----
   std::array<Vec, 2> P;
@@ -361,4 +366,5 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   return res;
 }
 
+}  // namespace
 }  // namespace dusk

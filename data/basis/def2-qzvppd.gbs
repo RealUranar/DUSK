@@ -1,4 +1,12 @@
-! Basis set: def2-qzvppd, Z = 1..18, from pyscf 2.15.1's library by tools/gen_lindep_refs.py gbs
+!----------------------------------------------------------------------
+! Basis set: def2-qzvppd, Z = 1..18
+! Source: the basis library of PySCF 2.15.1 (https://github.com/pyscf/pyscf, Apache License 2.0,
+! Copyright The PySCF Developers), converted to Gaussian94 format by tools/gen_lindep_refs.py gbs:
+! general contractions split into one shell per coefficient column, zero coefficients dropped.
+! References:
+! F. Weigend, R. Ahlrichs, Phys. Chem. Chem. Phys. 7, 3297 (2005) (def2-QZVPP)
+! D. Rappoport, F. Furche, J. Chem. Phys. 133, 134105 (2010) (diffuse augmentation, D)
+!----------------------------------------------------------------------
 
 H      0
 S    4   1.00

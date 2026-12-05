@@ -43,9 +43,9 @@ void check(const char* molecule_name, const char* basis_name) {
     const Molecule mol = molecule(ref.molecule);
     Options o = tight();
     o.linear_dependence = ref.threshold;
-    // Auto stores the integrals: in memory for ethylene (4.4 GB), spilled to the working directory beyond memory_mb (30 GB
-    // for benzene/aug-cc-pVTZ)
-    if (ref.nbf > 300) o.jk = JKMethod::Direct;
+    // Auto would store the integrals: 4.4 GB in memory for ethylene (too much for a 7 GB CI runner), 30 GB spilled to the
+    // working directory for benzene/aug-cc-pVTZ
+    o.jk = JKMethod::Direct;
     SCF scf(mol, load_basis(mol, ref.basis), o);
     const Result r = scf.run();
     MESSAGE("LINDEP | ", std::string(ref.molecule), " ", std::string(ref.basis), " | threshold ", ref.threshold, " | nmo ", r.wfn.nmo, " of ",

@@ -33,6 +33,10 @@ namespace {
 // energy is lost: kLostRise above the lowest energy of the run (NoSpherA2's rescue_rise_), or kQuadraticRise above
 // it once the commutator has been below kQuadraticRegion, where a converging DIIS no longer climbs.
 constexpr double kNearDependence = 1e-6;  // smallest kept overlap eigenvalue below which near_linear_dependence is set
+// below it the density-change criteria are judged in the orthonormal basis: at s_kept = 1.4e-6 (two-centre test basis,
+// threshold 1e-6) the AO measure still stalled at 8e-6 rms with E and the commutator converged. Of the fast tests only
+// "input: per-atom shells" (water, 1.2e-5) lies between 1e-6 and 1e-4: same energy and iteration count with either measure
+constexpr double kOrthonormalDensity = 1e-4;
 constexpr int kPatience = 10;
 constexpr double kLostRise = 1.0, kQuadraticRise = 1e-4, kQuadraticRegion = 1e-2;
 // dynamic damping starts on an energy rise of more than this, or on a density change that reverses without shrinking
@@ -256,11 +260,11 @@ Result SCF::Impl::run() {
   const std::size_t n = basis.nbf();
   double s_kept = 0;
   const Matrix X = la::orthogonalizer(S, opt.linear_dependence, &s_kept);
-  // see Result::near_linear_dependence: the density-change criteria are then judged in the orthonormal basis
-  const bool near_dep = s_kept < kNearDependence;
+  const bool near_dep = s_kept < kNearDependence;  // see Result::near_linear_dependence
   // P = X^T S D S X: the AO density amplifies rounding noise along overlap eigenvectors of eigenvalue s by 1/s, and
   // with s ~ 1e-7 its change never fell below 1e-4 (rms) although P, E and the commutator had converged (#18)
-  const Matrix SX = near_dep ? la::gemm(S, false, X, false) : Matrix();
+  const bool ortho_dP = s_kept < kOrthonormalDensity;
+  const Matrix SX = ortho_dP ? la::gemm(S, false, X, false) : Matrix();
   if (near_dep && opt.verbosity >= 1)
     std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): density changes are judged in the orthonormal basis, rounding noise in E and the commutator grows as 1/eigenvalue\n", s_kept);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
@@ -473,11 +477,11 @@ Result SCF::Impl::run() {
     for (int s = 0; s < ns; ++s) {
       Matrix d = Da[s];
       la::axpy(d, -1.0, Db[s]);
-      if (near_dep) d = la::gemm(la::gemm(SX, true, d, false), false, SX, false);
+      if (ortho_dP) d = la::gemm(la::gemm(SX, true, d, false), false, SX, false);
       for (double v : d.a) sq += v * v, dmax = std::max(dmax, std::abs(v));
       if (dD) (*dD)[s] = std::move(d);
     }
-    drms = std::sqrt(sq / (double(ns) * (near_dep ? X.cols * X.cols : n * n)));
+    drms = std::sqrt(sq / (double(ns) * (ortho_dP ? X.cols * X.cols : n * n)));
   };
   // the run goes on from C as from a warm start: second order unless it is off (NoSpherA2 after a confirmation iteration
   // that did not hold, or a saddle point followed)
@@ -608,7 +612,7 @@ Result SCF::Impl::run() {
       const bool saddle = m.value < -1e-4;
       if (opt.verbosity >= 1)
         std::printf("     stability: lowest orbital Hessian eigenvalue %.3e (residual %.1e, %d response builds): %s\n", m.value,
-                    m.residual, m.products, saddle ? "a saddle point" : m.residual < 1e-3 ? "a minimum" : "no negative eigenvalue found");
+                    m.residual, m.products, saddle ? "a saddle point" : m.residual < kStabilityResidual ? "a minimum" : "no negative eigenvalue found");
       if (saddle && r.stability_follows >= kStabilityFollows) {
         if (opt.verbosity >= 1) std::printf("     saddle point found twice already in this run: not followed again\n");
       } else if (saddle) {

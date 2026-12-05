@@ -34,7 +34,7 @@ struct Convergence {
   double energy = 1e-7;
   double commutator = 1e-6;   ///< max |FDS - SDF| in the orthogonal basis (DIIS error)
   double gradient = 7e-5;     ///< max occupied-virtual Fock element
-  double density_rms = 1e-6;  ///< RMS change of the density matrix (AO; orthonormal basis under Result::near_linear_dependence)
+  double density_rms = 1e-6;  ///< RMS change of the density matrix (AO; orthonormal basis when the smallest kept overlap eigenvalue is below 1e-4)
   double density_max = 1e-5;  ///< largest change of a density-matrix element
   /// NoSpherA2's measures instead of the two above: `gradient_norm` takes the norm of the occupied-virtual Fock block,
   /// 2 |C_v^T F C_o| restricted, sqrt(|alpha block|^2 + |beta block|^2) unrestricted; `commutator_ao` takes

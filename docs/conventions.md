@@ -20,7 +20,7 @@ directory. A file in the current directory whose name equals the argument wins o
 Spin index 0 = alpha, 1 = beta. A restricted wavefunction stores index 0 only; `D[0]` is the ALPHA density (half of the total), `F[0]`
 the closed-shell Fock matrix, `Wavefunction::total_density()` the total. `C` is nbf x nmo with MOs in columns, ascending `eps`;
 `nmo < nbf` when overlap eigenvalues below `Options::linear_dependence` (default 1e-7) were projected out (canonical orthogonalisation).
-When the smallest kept eigenvalue is below 1e-6 (`Result::near_linear_dependence`) the density-change criteria are judged on X^T S D S X (orthonormal basis), otherwise on the AO density.
+When the smallest kept eigenvalue is below 1e-4 the density-change criteria are judged on X^T S D S X (orthonormal basis), otherwise on the AO density; below 1e-6 `Result::near_linear_dependence` is set as well.
 RHF needs a closed shell (`multiplicity = 1` with an even electron count), otherwise `std::invalid_argument`.
 
 ### ROHF / ROKS (`Reference::RestrictedOpen`): HIGHLY EXPERIMENTAL, DO NOT USE YET

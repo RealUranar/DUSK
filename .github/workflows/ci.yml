@@ -16,7 +16,8 @@ permissions:
 
 env:
   # BITE is the submodule extern/bite-src, pinned to the commit DUSK is tested with and built as a CMake subproject
-  # (its objects go through ccache like DUSK's). BITE keeps no backward compatibility: read its
+  # (its objects go through ccache like DUSK's; on Windows that needs the respelling of BITE's /clang: flags in
+  # CMakeLists.txt, since ccache refuses them). BITE keeps no backward compatibility: read its
   # docs/breaking-changes.md before moving the submodule forward.
   LIBXC_VERSION: 6.2.2   # must match the FetchContent URL in CMakeLists.txt
   CCACHE_DIR: ${{ github.workspace }}/.ccache

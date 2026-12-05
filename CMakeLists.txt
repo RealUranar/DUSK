@@ -49,7 +49,15 @@ elseif(NOT DUSK_BITE_PREFIX AND NOT bite_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_
   elseif(DUSK_ENV_PREFIX)
     set(BITE_OPENMP IOMP CACHE STRING "")
     set(BITE_BLAS MKL CACHE STRING "")
+    # BITE and MKL's package cache paths found in the env (MKL_DIR, MKL_INCLUDE, BITE_IOMP_LIB, ...): a changed
+    # DUSK_ENV_PREFIX would leave the subproject on the old env without a word, so stop instead
+    if(DEFINED _DUSK_BITE_ENV_SEED AND NOT _DUSK_BITE_ENV_SEED STREQUAL DUSK_ENV_PREFIX
+       AND BITE_ENV_PREFIX STREQUAL _DUSK_BITE_ENV_SEED)
+      message(FATAL_ERROR "DUSK_ENV_PREFIX changed from '${_DUSK_BITE_ENV_SEED}' to '${DUSK_ENV_PREFIX}', but the BITE "
+                          "subproject cached its MKL and OpenMP paths from the old env: use a fresh build directory.")
+    endif()
     set(BITE_ENV_PREFIX "${DUSK_ENV_PREFIX}" CACHE PATH "")
+    set(_DUSK_BITE_ENV_SEED "${DUSK_ENV_PREFIX}" CACHE INTERNAL "")
   endif()
   block()
     if(DUSK_SHARED)
@@ -57,6 +65,15 @@ elseif(NOT DUSK_BITE_PREFIX AND NOT bite_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_
     endif()
     add_subdirectory(extern/bite-src)
   endblock()
+  if(MSVC)
+    # shortcut: BITE f3438fc spells its clang-cl flags /clang:-ffp-contract=off and /clang:-march=..., which
+    # ccache >= 4.14.1 refuses; respelled to the same cc1 flags (same object bytes, checked 2026-12-05).
+    # Drop this when BITE's cmake/Options.cmake uses cacheable spellings itself.
+    get_target_property(_bite_opts bite COMPILE_OPTIONS)
+    list(TRANSFORM _bite_opts REPLACE "^/clang:-ffp-contract=off$" "SHELL:-Xclang -ffp-contract=off")
+    list(TRANSFORM _bite_opts REPLACE "^/clang:-march=" "-march=")
+    set_target_properties(bite PROPERTIES COMPILE_OPTIONS "${_bite_opts}")
+  endif()
   set(bite_BLAS "${BITE_BLAS}")
   get_target_property(bite_OPENMP_RUNTIME bite::bite BITE_OPENMP_RUNTIME_DLL)
 else()
@@ -70,9 +87,12 @@ else()
     endif()
   endif()
   find_package(bite CONFIG QUIET PATHS "${DUSK_BITE_PREFIX}" NO_DEFAULT_PATH)
-  if(NOT bite_FOUND)
-    message(FATAL_ERROR "BITE not found: no submodule in extern/bite-src (git submodule update --init) and no BITE install in "
-                        "'${DUSK_BITE_PREFIX}' (-DDUSK_BITE_PREFIX=<BITE install prefix>). See docs/building.md.")
+  if(NOT bite_FOUND AND (DUSK_BITE_PREFIX OR bite_DIR))
+    message(FATAL_ERROR "BITE not found: no BITE install in '${DUSK_BITE_PREFIX}' (bite_DIR '${bite_DIR}'). "
+                        "Leave DUSK_BITE_PREFIX and bite_DIR empty to build the submodule extern/bite-src. See docs/building.md.")
+  elseif(NOT bite_FOUND)
+    message(FATAL_ERROR "BITE not found: no submodule in extern/bite-src (git submodule update --init) and no BITE install "
+                        "(-DDUSK_BITE_PREFIX=<BITE install prefix>). See docs/building.md.")
   endif()
 endif()
 

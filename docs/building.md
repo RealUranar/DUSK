@@ -27,6 +27,14 @@ type, `CMAKE_MSVC_RUNTIME_LIBRARY` and the compiler launcher (ccache) are DUSK's
 builds BITE the same way. With `DUSK_SHARED=ON` BITE is compiled position independent. BITE's `.mambaenv` is not
 used by the subproject: on Windows the toolchain comes from `DUSK_TOOLCHAIN_PREFIX` (below).
 
+With clang-cl, DUSK respells BITE's `/clang:-ffp-contract=off` and `/clang:-march=...` as
+`-Xclang -ffp-contract=off` and `-march=...`: ccache >= 4.14.1 refuses every `/clang:` option, so BITE's objects
+would otherwise never be cached on Windows. The cc1 flags are the same; all 54 BITE objects of the
+`win-clang-release` build were byte-identical in code, data, relocations and symbols (2026-12-05; only the command
+line recorded in `.debug$T` differs). The subproject caches the MKL and Intel OpenMP paths it finds under
+`DUSK_ENV_PREFIX`: changing `DUSK_ENV_PREFIX` in an existing build directory stops the configure with a message;
+use a fresh build directory.
+
 ## Requirements
 
 | | Linux x86-64 | macOS (Apple silicon) | Windows x64 |
@@ -171,12 +179,12 @@ cmake --install build/release --prefix /opt/dusk
 
 installs `include/dusk/`, `lib/libdusk.a` (and `lib/libxc.a`, which the static DUSK needs; it is exported as
 `dusk::xc` and pulled in by `dusk::dusk`), `share/dusk/basis/*.gbs` and `lib/cmake/dusk/` (`duskConfig.cmake`,
-version file, targets). A consumer:
+version file, targets).
 
 With the BITE submodule, the install also puts BITE into the same prefix (`lib/bite.lib` or `lib/libbite.a`,
 `include/bite/`, `lib/cmake/bite/`): BITE's own install rules run as part of DUSK's, and DUSK's package config
 finds it there with `find_dependency(bite)`. With `DUSK_BITE_PREFIX`, BITE stays where it was installed and the
-consumer adds that prefix too.
+consumer adds that prefix too. A consumer:
 
 ```cmake
 find_package(dusk CONFIG REQUIRED)       # CMAKE_PREFIX_PATH: the DUSK prefix (and BITE's, if it was installed separately; MKL_DIR if MKL moved)

@@ -11,7 +11,10 @@ covers it. Commits and branches in brackets.
   install step (`tools/build.sh bite` is gone, `toolchain` takes BITE's environment files from the submodule) and a BITE
   update is a submodule bump. `DUSK_BITE_PREFIX` (default now empty, was `extern/bite`) still selects an installed
   BITE, and a parent's `bite::bite` (NoSpherA2) still wins. `cmake --install` of a submodule build installs BITE into
-  the same prefix. CI checks out the submodule and caches BITE's objects in ccache instead of a BITE install.
+  the same prefix. CI checks out the submodule and caches BITE's objects in ccache instead of a BITE install; on
+  Windows DUSK respells BITE's `/clang:` flags (which ccache refuses) to `-Xclang -ffp-contract=off` and `-march=`,
+  with byte-identical object code. A wrong `DUSK_BITE_PREFIX` now says so instead of pointing at the submodule, and a
+  changed `DUSK_ENV_PREFIX` in an existing build directory stops the configure (the subproject cached the old env).
   docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular

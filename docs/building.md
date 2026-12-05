@@ -184,7 +184,9 @@ version file, targets).
 With the BITE submodule, the install also puts BITE into the same prefix (`lib/bite.lib` or `lib/libbite.a`,
 `include/bite/`, `lib/cmake/bite/`): BITE's own install rules run as part of DUSK's, and DUSK's package config
 finds it there with `find_dependency(bite)`. With `DUSK_BITE_PREFIX`, BITE stays where it was installed and the
-consumer adds that prefix too. A consumer:
+consumer adds that prefix too. Checked on Windows (2026-12-05, BITE f3438fc): `tests/install_check` built against
+an install of the submodule build with only the DUSK prefix on `CMAKE_PREFIX_PATH` (and `MKL_DIR`) gives the water
+energy within 6e-11 Eh of the reference. A consumer:
 
 ```cmake
 find_package(dusk CONFIG REQUIRED)       # CMAKE_PREFIX_PATH: the DUSK prefix (and BITE's, if it was installed separately; MKL_DIR if MKL moved)
@@ -212,7 +214,10 @@ CMAKE_ARGS=-DDUSK_SHARED=ON BUILD_DIR=build/shared tools/build.sh dusk ~/dusk-to
 
 Tested on Linux (clang, MKL static, Intel OpenMP): `nm -D` shows the 20 `dusk_` functions plus a few inline
 libstdc++ template instances and OpenMP `.gomp_critical` variables; water RHF/STO-3G through ctypes agrees with
-the static build. The speed of a position-independent BITE has not been measured.
+the static build. Windows (clang-cl, MKL, submodule BITE, 2026-12-05): `dusk.dll` exports exactly the 21 `dusk_`
+functions, and `examples/c_api_demo.c` linked against it prints the same energies and gradient as the static build
+(to the printed 10 digits). macOS shared and install builds have not been checked. The speed of a
+position-independent BITE has not been measured.
 
 ## Continuous integration
 

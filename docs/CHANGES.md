@@ -16,6 +16,8 @@ covers it. Commits and branches in brackets.
   with byte-identical object code. A wrong `DUSK_BITE_PREFIX` now says so instead of pointing at the submodule, and a
   changed `DUSK_ENV_PREFIX` in an existing build directory stops the configure (the subproject cached the old env).
   docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
+  Also checked on Windows: `tests/install_check` against an install of the submodule build with only the DUSK prefix
+  given, and a `DUSK_SHARED=ON` build (`dusk.dll`, 21 `dusk_` exports, `c_api_demo` prints the static build's numbers).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

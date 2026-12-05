@@ -1,0 +1,17 @@
+{'round': 1, 'mode': 'respd', 'k_wall': 2.46736, 'k_cpu': 19.65625, 'first_wall': 2.54918, 'peak_mb': 1662.5, 'busy_pct': 68.34472544152358, 'kd': '12.761469107620071'}
+{'round': 1, 'mode': 'resp', 'k_wall': 1.09254, 'k_cpu': 7.125, 'first_wall': 1.89031, 'peak_mb': 2297.7, 'busy_pct': 56.525437459915715, 'kd': '12.761469107620067'}
+{'round': 2, 'mode': 'resp', 'k_wall': 1.01079, 'k_cpu': 7.0625, 'first_wall': 1.15661, 'peak_mb': 2299.3, 'busy_pct': 49.22594637987838, 'kd': '12.761469107620067'}
+{'round': 2, 'mode': 'respd', 'k_wall': 1.64159, 'k_cpu': 10.65625, 'first_wall': 1.71394, 'peak_mb': 1659.9, 'busy_pct': 59.435975556321615, 'kd': '12.761469107620071'}
+{'round': 3, 'mode': 'respd', 'k_wall': 1.89742, 'k_cpu': 11.07812, 'first_wall': 1.42873, 'peak_mb': 1662.9, 'busy_pct': 56.09690481808577, 'kd': '12.761469107620071'}
+{'round': 3, 'mode': 'resp', 'k_wall': 1.11073, 'k_cpu': 7.125, 'first_wall': 2.20737, 'peak_mb': 2299.0, 'busy_pct': 56.69121727655868, 'kd': '12.761469107620067'}
+{'round': 4, 'mode': 'resp', 'k_wall': 0.77329, 'k_cpu': 4.95312, 'first_wall': 1.38176, 'peak_mb': 2300.3, 'busy_pct': 53.706667678325445, 'kd': '12.761469107620067'}
+{'round': 4, 'mode': 'respd', 'k_wall': 1.73044, 'k_cpu': 10.46875, 'first_wall': 1.90014, 'peak_mb': 1660.4, 'busy_pct': 55.309801779344625, 'kd': '12.761469107620071'}
+{'round': 5, 'mode': 'respd', 'k_wall': 1.37728, 'k_cpu': 9.71875, 'first_wall': 1.61384, 'peak_mb': 1662.8, 'busy_pct': 56.17531164993225, 'kd': '12.761469107620071'}
+{'round': 5, 'mode': 'resp', 'k_wall': 1.16741, 'k_cpu': 9.03125, 'first_wall': 1.6107, 'peak_mb': 2297.9, 'busy_pct': 58.86456556940121, 'kd': '12.761469107620067'}
+{'round': 6, 'mode': 'resp', 'k_wall': 0.70486, 'k_cpu': 5.54688, 'first_wall': 1.84498, 'peak_mb': 2298.5, 'busy_pct': 59.76057091919408, 'kd': '12.761469107620067'}
+{'round': 6, 'mode': 'respd', 'k_wall': 0.95145, 'k_cpu': 7.59375, 'first_wall': 0.77823, 'peak_mb': 1660.5, 'busy_pct': 42.00291652850054, 'kd': '12.761469107620071'}
+k_wall: respd 1.686 [1.144, 2.211]; resp 1.052 [0.7752, 1.178]; ratio resp/respd 0.596 [0.453, 0.785] n=6
+k_cpu: respd 10.56 [7.153, 15.9]; resp 7.094 [5.305, 8.309]; ratio resp/respd 0.606 [0.427, 0.860] n=6
+first_wall: respd 1.664 [1.055, 2.273]; resp 1.728 [1.284, 2.079]; ratio resp/respd 1.049 [0.618, 1.779] n=6
+peak_mb: respd 1662 [1660, 1663]; resp 2299 [2298, 2300]; ratio resp/respd 1.384 [1.382, 1.385] n=6
+busy % of machine (incl. own): [68, 57, 49, 59, 56, 57, 54, 55, 56, 59, 60, 42]

@@ -192,6 +192,8 @@ single sucrose run (not repeated, no interval; dgemm kept).
 `dusk_rijk` modes `resp` (factors) and `respd` (same dD, density path), same binary, sucrose def2-SVP /
 def2-universal-jkfit (nbf 432, naux 2143, nocc 91), 8 threads, one process per run, arm order alternating per round,
 per process the median of repeats 2-4 (B C_occ computed in repeat 1). Whole-machine busy (including our run) 42-68 %.
+Raw runs, summaries and both A/B scripts of this section: `bench/results/2026-12-05_rijk_response_factors/`
+(`resp_k.*` this table, `scf.*` the whole-SCF table below; `python -I ab_scf.py --summary scf.csv` re-derives the latter).
 
 | quantity | density path median [95 %] | factors median [95 %] | ratio factors / density [95 %] | n |
 |---|---|---|---|---|
@@ -200,8 +202,10 @@ per process the median of repeats 2-4 (B C_occ computed in repeat 1). Whole-mach
 | first product (B C_occ made), wall s | 1.66 [1.06, 2.27] | 1.73 [1.28, 2.08] | 1.05 [0.62, 1.78] (no difference) | 6 |
 | peak working set, MB | 1662 | 2299 | 1.38 | 6 |
 
-Memory: Z_o is nbf nocc naux doubles (0.64 GB here), taken only when B + the Z buffer + Z_o fit `memory_mb`; else the
-density path. Results: K from factors vs density path 2e-16 to 4e-15 relative (methyl UHF, water RHF; test "jk: RI-K
+Memory: Z_o is nbf nocc naux doubles (0.67 GB here; the peak working set above grows by 0.64 GB), taken only when B +
+the Z buffer + Z_o fit `memory_mb`; else the density path. It is kept through the run (TRAH phase, stability analysis,
+final Hessian eigenvalue) and freed when `SCF::run` returns (`JKBuilder::release_response`); the test checks through
+`estimated_bytes` that the in-core calls took the factored path (B C_occ held) and that the release frees it. Results: K from factors vs density path 2e-16 to 4e-15 relative (methyl UHF, water RHF; test "jk: RI-K
 of response densities from factors = density path ..."); the checksums sum K dD of the two modes agree to 4e-15.
 
 Whole SCF, interleaved A/B (A = main 4e296a2 `dusk_bench`, B = this branch), sucrose def2-SVP RI HF, 8 threads,

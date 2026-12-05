@@ -587,10 +587,18 @@ TEST_CASE("jk: RI-K of response densities from factors = density path: methyl UH
       CHECK(max_diff(f.J, d.J) == 0.0);
       for (const auto& k : f.K) CHECK(exactly_symmetric(k));
     };
+    // the factored path keeps B Co (nbf nocc naux doubles, counted in estimated_bytes); the density path keeps nothing
+    std::size_t r_occ = 0;
+    for (const Matrix& c : Co) r_occ += c.cols;
+    const std::size_t before = ri.estimated_bytes(), zo_bytes = 8 * n * r_occ * (aux.nbf() - ri.fit_info().ndropped);
     check(ri, factors(), "first call (B Co computed)");
+    CHECK(ri.estimated_bytes() == before + zo_bytes);
     check(ri, factors(), "second call (B Co reused)");
     for (double& v : Co[0].a) v *= 0.75;  // new reference orbitals: B Co must be recomputed
     check(ri, factors(), "changed Co");
+    CHECK(ri.estimated_bytes() == before + zo_bytes);
+    ri.release_response();
+    CHECK(ri.estimated_bytes() == before);
     check(direct_ri, factors(), "direct RI (falls back)");
   }
 }

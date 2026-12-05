@@ -9,7 +9,8 @@ covers it. Commits and branches in brackets.
   memory, K of dD = C_occ Y^T + Y C_occ^T is built from the factors (`JKBuilder::build_response`, B C_occ kept per
   set of reference orbitals) instead of the eigen-decomposition of dD. Sucrose def2-SVP RI HF, second order on, 8 threads:
   K per product 0.60x [0.45, 0.79] the time, the whole run 0.75x [0.72, 0.79] the CPU seconds (wall not resolved on a
-  shared machine); costs nbf nocc naux doubles more memory (0.64 GB there), used only when they fit `memory_mb`. Energy
+  shared machine); costs nbf nocc naux doubles more memory (0.67 GB there; peak working set +0.64 GB measured), used
+  only when they fit `memory_mb`, freed at the end of each `SCF::run` (`JKBuilder::release_response`). Energy
   -1.2e-11 Eh; DIIS runs unchanged. Main RI-K build examined, not changed (docs/performance-rijk.md). Test "jk: RI-K of
   response densities from factors = density path ..."; user guide section 5 [branch worktree-wf_f162c70f-cd4-4].
 

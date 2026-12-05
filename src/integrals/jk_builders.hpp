@@ -107,6 +107,8 @@ class RIBuilder final : public JKBuilder {
   /// in core or Zo does not fit the budget next to it.
   void build_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD,
                       std::vector<Matrix>* J, std::vector<Matrix>* K) override;
+  // a new vector, not `= {}` (operator=(initializer_list) keeps the capacity)
+  void release_response() override { zo_ = std::vector<double>(), zo_w_ = Matrix(); }
   bool prefers_orbitals() const override { return true; }
   bool in_core() const { return !B_.empty() || !B32_.empty(); }
   const bite::FitInfo& fit_info() const { return fitter_.info(); }

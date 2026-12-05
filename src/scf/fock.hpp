@@ -45,6 +45,8 @@ class FockModel {
   /// Only the perturbation part of response(), added to dF (sized): no J/K build, not counted. False when no term
   /// has a response.
   bool term_response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF) const;
+  /// JKBuilder::release_response of every builder: called when a run's response products are done
+  void release_response();
   void save_terms();
   void restore_terms();
 

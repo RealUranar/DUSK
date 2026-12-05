@@ -227,7 +227,8 @@ is built from these factors: B C_occ is computed once per set of reference orbit
 product then needs only the half-transform with Y and one dgemm (sucrose def2-SVP, 8 threads: K per product 0.60x
 [0.45, 0.79] the time of the eigen-decomposition path, a second-order RI HF run 0.75x the CPU time; numbers in
 docs/performance-rijk.md). Nothing to switch on. The kept B C_occ costs
-nbf x nocc x naux doubles (sucrose def2-SVP 0.67 GB) and is taken only when it fits `memory_mb` next to B; otherwise, and
+nbf x nocc x naux doubles (sucrose def2-SVP 0.67 GB; peak working set +0.64 GB measured), is freed when `SCF::run`
+returns, and is taken only when it fits `memory_mb` next to B; otherwise, and
 for integral-direct RI (B not in memory), the products use the density path as before. Results agree with the density
 path to rounding (K 1e-15 relative, test "jk: RI-K of response densities from factors = density path ..."). The
 linear-response products (`response_products`, section 14) take AO trial matrices and keep the density path.

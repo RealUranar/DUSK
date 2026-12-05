@@ -38,6 +38,8 @@ class JKBuilder {
     (void)Co, (void)Y;
     build(dD, J, K);
   }
+  /// Frees what build_response() kept for its reference orbitals (no more products with them will come).
+  virtual void release_response() {}
   /// True if a full build from orbitals is cheaper than an incremental build from a density difference (rank 2 nocc).
   virtual bool prefers_orbitals() const { return false; }
   /// As build() for any square densities: J of the symmetric part (all J depends on), K of D as passed (bite's

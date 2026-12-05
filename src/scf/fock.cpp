@@ -177,6 +177,11 @@ bool FockModel::term_response(const std::vector<Matrix>& D, const std::vector<Ma
   return any;
 }
 
+void FockModel::release_response() {
+  for (JKBuilder* b : {jk_.get(), jk_sr_.get(), hjk_.get(), hjk_sr_.get()})
+    if (b) b->release_response();
+}
+
 void FockModel::save_terms() {
   for (const auto& t : terms_) t.p->save();
 }

@@ -202,7 +202,7 @@ std::size_t RIBuilder::thread_buffer_bytes(std::size_t nbf, std::size_t naux, st
 
 std::size_t RIBuilder::estimated_bytes() const {
   if (in_core())
-    return B_.size() * sizeof(double) + B32_.size() * sizeof(float) + zo_.size() * sizeof(double) + temp_bytes_ + thread_bytes_;
+    return B_.size() * sizeof(double) + B32_.size() * sizeof(float) + zo_.capacity() * sizeof(double) + temp_bytes_ + thread_bytes_;
   std::size_t rows = 0;
   for (const Batch& b : batches_) rows = std::max(rows, b.nrow);
   return rows * fitter_.naux() * sizeof(double) + static_cast<std::size_t>(budget_ / 2) + thread_bytes_;
@@ -618,7 +618,7 @@ void RIBuilder::build_response(const std::vector<Matrix>& Co, const std::vector<
   // eigen-decomposition of dD (the same rank 2 nocc, twice the half-transform). Upgrade: Zo per batch for direct RI.
   if (!K || !in_core() || r == 0 || dD.size() > nd_ || Co.size() != dD.size() || Y.size() != dD.size() ||
       held + 8.0 * (double)n * (double)r * (double)nq > budget_) {
-    zo_ = {}, zo_w_ = Matrix();
+    release_response();
     return build(dD, J, K);
   }
   const MklThreads guard(threads_);

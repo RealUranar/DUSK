@@ -24,6 +24,7 @@
 
 #include "dusk/autoaux.hpp"
 #include "dusk/cc.hpp"
+#include "dusk/d3.hpp"
 #include "dusk/d4.hpp"
 #include "dusk/df_corr.hpp"
 #include "dusk/ecp.hpp"
@@ -306,8 +307,18 @@ int run(Keys& K) {
   o.threads = K.i("threads", o.threads);
   o.ri_single_precision = K.b("ri_single_precision", o.ri_single_precision);
 
-  const std::string dispersion = K.choice("dispersion", "none", {"none", "d4"});
+  const std::string dispersion = K.choice("dispersion", "none", {"none", "d4", "d3bj", "d3zero"});
   const std::string d4_name = K.s("d4_functional", o.method);
+  const std::string d3_name = K.s("d3_functional", o.method);
+  const bool d3_atm = K.b("d3_atm", false);
+  // resolve the dispersion parameters now: an unknown functional must fail before the SCF, not after it
+  dusk::D4Parameters d4_params{};
+  dusk::D3Parameters d3_params{};
+  if (dispersion == "d4") d4_params = dusk::d4_parameters(d4_name);
+  if (dispersion == "d3bj" || dispersion == "d3zero") {
+    d3_params = dusk::d3_parameters(d3_name, dispersion == "d3bj" ? dusk::D3Damping::bj : dusk::D3Damping::zero);
+    if (d3_atm) d3_params.s9 = 1.0;
+  }
   const std::vector<double> field = K.list("field");
   const std::vector<double> pc_inline = K.list("point_charges");
   const std::string pc_file = K.s("point_charges_file");
@@ -463,17 +474,33 @@ int run(Keys& K) {
              {"scf", obj(scf_out)}};
 
   if (dispersion == "d4") {
-    const dusk::D4Result d4 = dusk::d4_dispersion(m, dusk::d4_parameters(d4_name), m.charge);
+    const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge);
     res.push_back({"dispersion", obj({{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)},
                                       {"e2", num(d4.e2)}, {"e3", num(d4.e3)}})});
     res.push_back({"energy_with_dispersion", num(r.energy + d4.energy)});
   }
-  if (want_eeq) res.push_back({"eeq_charges", arr(dusk::eeq_charges(m))});
-  if (want_gradient) {
-    const dusk::Matrix g = scf.gradient(r, grid_response);
+  auto rows_of = [&](const dusk::Matrix& g) {
     std::string rows = "[";
     for (std::size_t a = 0; a < g.rows; ++a) rows += (a ? ", " : "") + arr3({g(a, 0), g(a, 1), g(a, 2)});
-    res.push_back({"gradient", rows + "]"});
+    return rows + "]";
+  };
+  dusk::D3Result d3;
+  if (dispersion == "d3bj" || dispersion == "d3zero") {
+    d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
+    Obj d3_out = {{"model", str(dispersion)}, {"parameters", str(d3_name)}, {"atm", d3_atm ? "true" : "false"},
+                  {"energy", num(d3.energy)}, {"e2", num(d3.e2)}, {"e3", num(d3.e3)}};
+    if (want_gradient) d3_out.push_back({"gradient", rows_of(d3.gradient)});
+    res.push_back({"dispersion", obj(d3_out)});
+    res.push_back({"energy_with_dispersion", num(r.energy + d3.energy)});
+  }
+  if (want_eeq) res.push_back({"eeq_charges", arr(dusk::eeq_charges(m))});
+  if (want_gradient) {
+    dusk::Matrix g = scf.gradient(r, grid_response);
+    res.push_back({"gradient", rows_of(g)});
+    if (!d3.gradient.a.empty()) {
+      for (std::size_t k = 0; k < g.a.size(); ++k) g.a[k] += d3.gradient.a[k];
+      res.push_back({"gradient_with_dispersion", rows_of(g)});
+    }
   }
 
   // ---- excited states ----

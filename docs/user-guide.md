@@ -578,6 +578,33 @@ yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for th
 the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
 licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
 
+### Dispersion energy and gradient (D3: D3(BJ) and D3(0))
+
+```cpp
+#include <dusk/d3.hpp>
+
+dusk::D3Parameters p = dusk::d3_parameters("b3lyp", dusk::D3Damping::bj);   // or D3Damping::zero for D3(0)
+p.s9 = 1.0;                                    // optional: ATM three-body term ("-D3(BJ)+ATM"); default 0 = two-body
+dusk::D3Result r = dusk::d3_dispersion(mol, p, true);   // r.energy = r.e2 + r.e3 (Eh), r.gradient (natom x 3, Eh/bohr)
+dusk::Matrix g = scf.gradient(res);                      // add r.gradient to get the DFT-D3 gradient
+```
+
+Grimme's DFT-D3 (J. Chem. Phys. 132, 154104 (2010)) with zero damping (`D3Damping::zero`: `s6`, `s8`, `rs6`, `rs8`,
+`alp` = 14) or Becke-Johnson damping (`D3Damping::bj`, J. Comput. Chem. 32, 1456 (2011): `s6`, `s8`, `a1`, `a2`),
+coordination-number dependent C6 from the reference table, and an optional Axilrod-Teller-Muto term (`s9`; off by default
+as in ORCA's and most programs' `D3BJ`/`D3ZERO`; simple-dftd3's `-atm` is `s9 = 1`). The ATM term uses zero damping with
+the pairwise radii for both dampings, as simple-dftd3 does. `d3_parameters` knows the published sets of about 170
+functionals (case-insensitive, with simple-dftd3's aliases such as `bp86`, `pbeh`, `b3lyp5`; `d3_functionals()` lists them)
+and throws `std::invalid_argument` for an unknown name or a damping the functional has no parameters for (e.g. `r2scan`
+has BJ only). Note that `wb97x` with zero damping is the parameter set of the separate functional wB97X-D3 (Lin et al. 2013),
+as in simple-dftd3; with BJ damping it is the set for the 2008 wB97X. Analytic nuclear gradient (`gradient = true`),
+including the coordination-number terms. Independent of charge and spin; Z = 1..103, non-periodic, bohr. Cut-offs as in
+simple-dftd3 (CN and ATM 40 bohr, two-body 60 bohr). Reference data, source commits and licence: `data/d3/README.md`;
+checked against simple-dftd3 1.7.0 to 1e-10 Eh (energies) and 1e-10 Eh/bohr (gradients) on 28 molecules up to U, and every
+functional of the table by name except `dsdblyp` and `slaterdirac` D3(0), which simple-dftd3 does not have
+(`tests/test_d3.cpp`). The tables are those of tad-dftd3 with four D3(0) corrections (`opbe` s8 = 2.055; `bop`, `hcth120`,
+`revpbe0` added), listed in `data/d3/README.md`.
+
 ### Polarisation energy of a pair of molecules (CE model)
 
 The polarisation term of the CrystalExplorer interaction-energy model, from the wavefunctions of the two
@@ -867,8 +894,9 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `field` | `x,y,z` (none) | homogeneous electric field, atomic units, `electric_field` about the origin |
 | `point_charges` | `q,x,y,z;q,x,y,z;...` (none) | positions in `units` |
 | `point_charges_file` | path (none) | lines `q x y z` (positions in `units`); added to `point_charges` |
-| `dispersion` | `none` \| `d4` (`none`) | D4 energy (`d4_dispersion`), added in `energy_with_dispersion` |
+| `dispersion` | `none` \| `d4` \| `d3bj` \| `d3zero` (`none`) | D4 energy (`d4_dispersion`) or D3(BJ) / D3(0) (`d3_dispersion`), added in `energy_with_dispersion`; with `gradient=true` the D3 gradient is also added in `gradient_with_dispersion` |
 | `d4_functional` | name (`method`) | parameter set of `d4_parameters` (needed when `method` is a libxc string) |
+| `d3_functional`, `d3_atm` | name (`method`), true/false (false) | parameter set of `d3_parameters`; `d3_atm=true` sets `s9 = 1` |
 | `gradient`, `grid_response` | true/false (false, true) | `SCF::gradient` |
 | `eeq` | true/false (false) | EEQ charges |
 | `molden` | path (none) | `write_molden` of the SCF orbitals |
@@ -908,8 +936,10 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `converged`, `iterations`, `fock_builds`, `criteria` (the five measures of the last iteration), `s_squared`,
   `lowest_hessian_eigenvalue`, `smallest_overlap_eigenvalue`, `orbital_energies` (`alpha`; `beta` if unrestricted),
   `dipole` (`[x, y, z]`), `mulliken_charges` (per atom, of the effective nuclear charges);
-- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion`; `eeq_charges`;
-  `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr);
+- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`; for D3 also `atm` and, with `gradient=true`, `gradient`) and
+  `energy_with_dispersion`; `eeq_charges`;
+  `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr; the SCF gradient without dispersion) and, for D3,
+  `gradient_with_dispersion`;
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,
   `e_total`, `iterations`, `iterations_lambda`; `df-*`: `e_hf`, `e_mp2`, `e_mp2_os`, `e_mp2_ss`, `e_ccsd`,

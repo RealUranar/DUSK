@@ -20,6 +20,7 @@ not the top-level project) and with the choices DUSK made for an installed BITE 
 |---|---|---|---|
 | Linux, Windows, `DUSK_ENV_PREFIX` set | `IOMP` | `MKL` | `BITE_ENV_PREFIX` = `DUSK_ENV_PREFIX` (the presets and `tools/build.sh` set it) |
 | Linux without `DUSK_ENV_PREFIX` | `SYSTEM` (the compiler's OpenMP) | `NONE` (DUSK then needs OpenBLAS) | BITE's defaults |
+| Windows without `DUSK_ENV_PREFIX` | - | - | configure stops: set `DUSK_ENV_PREFIX` (or `-DBITE_OPENMP=...`/`-DBITE_IOMP_LIB=...` yourself) |
 | macOS | `SYSTEM` (Homebrew `libomp`, `-DOpenMP_ROOT=...`) | `ACCELERATE` | |
 
 A value given on the command line wins (`-DBITE_BLAS=NONE`, `-DBITE_ARCH=native`, ...). The compiler, the build
@@ -33,7 +34,8 @@ would otherwise never be cached on Windows. The cc1 flags are the same; all 54 B
 `win-clang-release` build were byte-identical in code, data, relocations and symbols (2026-12-05; only the command
 line recorded in `.debug$T` differs). The subproject caches the MKL and Intel OpenMP paths it finds under
 `DUSK_ENV_PREFIX`: changing `DUSK_ENV_PREFIX` in an existing build directory stops the configure with a message;
-use a fresh build directory.
+use a fresh build directory. Configure prints the BITE it uses (`DUSK: BITE from ...`); a build directory that
+cached `DUSK_BITE_PREFIX` or `bite_DIR` keeps that install until both are cleared.
 
 ## Requirements
 

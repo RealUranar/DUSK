@@ -15,7 +15,9 @@ covers it. Commits and branches in brackets.
   Windows DUSK respells BITE's `/clang:` flags (which ccache refuses) to `-Xclang -ffp-contract=off` and `-march=`,
   with byte-identical object code. A wrong `DUSK_BITE_PREFIX` now says so instead of pointing at the submodule, and a
   changed `DUSK_ENV_PREFIX` in an existing build directory stops the configure (the subproject cached the old env).
-  docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
+  Configure prints which BITE it uses (parent target, install directory, or submodule), warns when an old build
+  directory still has the old default `extern/bite`, and on Windows without `DUSK_ENV_PREFIX` stops with a message
+  naming that variable. docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
   Also checked on Windows: `tests/install_check` against an install of the submodule build with only the DUSK prefix
   given, and a `DUSK_SHARED=ON` build (`dusk.dll`, 21 `dusk_` exports, `c_api_demo` prints the static build's numbers).
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +

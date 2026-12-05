@@ -20,6 +20,7 @@
 #include "core/linalg.hpp"
 #include "integrals/jk.hpp"
 #include "post/mo_integrals.hpp"
+#include "post/rohf_semicanonical.hpp"
 
 namespace dusk {
 namespace {
@@ -38,10 +39,21 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   const Wavefunction& w = hf.wfn;
   if (scf.options().method != "hf") throw std::invalid_argument("mp2: the reference must be Hartree-Fock");
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
-  if (w.restricted_open) throw std::invalid_argument("mp2: restricted open-shell references are not supported");
   if (!hf.converged) throw std::invalid_argument("mp2: the SCF did not converge");
   const int n = static_cast<int>(w.nmo), nfc = opt.frozen_core;
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("mp2: bad number of frozen core orbitals");
+  if (w.restricted_open) {  // semicanonical ROHF-MP2 (post/rohf_semicanonical.hpp): UMP2 doubles + singles
+    if (opt.relaxed) throw std::invalid_argument("mp2: an ROHF reference gives the energy only: set MP2Options::relaxed = false");
+    double e_singles = 0;
+    MP2Result r = mp2(scf, rohf_semicanonical(hf, nfc, e_singles, "mp2"), opt);
+    // shortcut: the doubles-only unrelaxed density is computed and dropped (it lacks the singles terms), upgrade
+    // with ROHF-MP2 densities when they are needed
+    r.D_unrelaxed = {};
+    r.e_singles = e_singles;
+    r.e_corr += e_singles;
+    r.e_total += e_singles;
+    return r;
+  }
 
   Spin sp[2];
   for (int s = 0; s < 2; ++s) {

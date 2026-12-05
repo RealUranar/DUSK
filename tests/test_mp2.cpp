@@ -1,6 +1,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include "doctest.h"
 
@@ -9,6 +14,7 @@
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "dusk/cc.hpp"
+#include "dusk/df_corr.hpp"
 #include "dusk/mp2.hpp"
 #include "post/mo_integrals.hpp"
 
@@ -314,4 +320,83 @@ TEST_CASE("mp2: relaxed density converges with a coarse integral threshold (CPHF
   REQUIRE_NOTHROW(b = mp2(scf, hf));
   MESSAGE("relaxed density, threshold 1e-14 - 1e-8: ", max_diff(a.D_relaxed[0], b.D_relaxed[0]));
   CHECK(max_diff(a.D_relaxed[0], b.D_relaxed[0]) < 1e-6);
+}
+
+// Semicanonical ROHF-MP2 (RMP2 of Knowles et al.; post/rohf_semicanonical.hpp) against pyscf 2.15.1 (romp2.ROMP2,
+// dfromp2.DFROMP2 with data/basis/def2-svp-rifit.gbs) and ORCA 6.1.1 (ROHF MP2 / RI-MP2 def2-SVP/C, ExtremeSCF), def2-SVP,
+// frozen core 0 and the chemical core: tools/gen_rohf_mp2_refs.py -> tests/ref/rohf_mp2.txt, run of 2026-12-05 on AKL007.
+// Tolerance 1e-9 Eh on every energy, set before the comparison. The ROHF reference is experimental (src/scf/rohf.hpp);
+// only its converged orbitals and Fock matrices are used, and agreeing here does not validate the ROHF solver.
+TEST_CASE("mp2: ROHF reference (semicanonical ROHF-MP2), conventional and density-fitted, against pyscf and ORCA") {
+  constexpr double kRohfTol = 1e-9;
+  const std::map<std::string, Molecule> mols = {
+      {"CH3", from_file("ch3.xyz", 2)},
+      {"NH2", make_mol({{7, {0, 0, 0}}, {1, {0, 0.803615, 0.634655}}, {1, {0, -0.803615, 0.634655}}}, 0, 2)},
+      {"OH", oh()},
+      {"O2", make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}}, 0, 3)}};
+  // case|nfc|naux|pyscf: e_hf e_mp2 singles ss os e_dfmp2|ORCA: e_hf e_mp2 singles e_rimp2
+  std::map<std::string, std::vector<std::vector<std::string>>> rows;
+  std::ifstream in(std::string(DUSK_TEST_DIR) + "/ref/rohf_mp2.txt");
+  REQUIRE(in.good());
+  for (std::string line; std::getline(in, line);) {
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> v;
+    std::stringstream ss(line);
+    for (std::string f; std::getline(ss, f, '|');) v.push_back(f);
+    REQUIRE(v.size() == 13);
+    rows[v[0]].push_back(v);
+  }
+  REQUIRE(rows.size() == mols.size());
+  for (const auto& [label, mol] : mols) {
+    Options o = conv(true);
+    o.reference = Reference::RestrictedOpen;
+    SCF scf(mol, load_basis(mol, "def2-svp"), o);
+    const Result hf = scf.run();
+    REQUIRE(hf.converged);
+    const bite::Basis aux = load_basis(mol, "def2-svp-rifit");
+    for (const auto& v : rows.at(label)) {
+      const int nfc = std::stoi(v[1]);
+      auto d = [&](int k) { return std::stod(v[k]); };
+      const MP2Result m = mp2(scf, hf, {.frozen_core = nfc, .relaxed = false});
+      const DFCorrelationResult f = df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = nfc, .open_shell = true});
+      std::printf("mp2 PRINT ROHF %s def2-svp frozen core %d: E_HF %.10f singles %.10f SS %.10f OS %.10f E_total %.10f "
+                  "(pyscf %+.1e, ORCA %+.1e); DF %.10f (pyscf %+.1e, ORCA %+.1e)\n",
+                  label.c_str(), nfc, m.e_hf, m.e_singles, m.e_same_spin, m.e_opposite_spin, m.e_total, m.e_total - d(4),
+                  m.e_total - d(10), f.e_hf + f.e_mp2, f.e_hf + f.e_mp2 - d(8), f.e_hf + f.e_mp2 - d(12));
+      INFO(label << ", frozen core " << nfc);
+      CHECK(f.naux == std::stoi(v[2]));
+      CHECK(std::abs(m.e_hf - d(3)) < kRohfTol);
+      CHECK(std::abs(m.e_total - d(4)) < kRohfTol);
+      CHECK(std::abs(m.e_singles - d(5)) < kRohfTol);
+      CHECK(std::abs(m.e_same_spin - d(6)) < kRohfTol);
+      CHECK(std::abs(m.e_opposite_spin - d(7)) < kRohfTol);
+      CHECK(std::abs(f.e_hf + f.e_mp2 - d(8)) < kRohfTol);
+      CHECK(std::abs(m.e_total - d(10)) < kRohfTol);
+      CHECK(std::abs(f.e_hf + f.e_mp2 - d(12)) < kRohfTol);
+      CHECK(m.D_unrelaxed[0].a.empty());
+    }
+    // energies only: no relaxed density, no fitted CCSD; the fitted path needs open_shell as for UHF
+    CHECK_THROWS_AS(mp2(scf, hf), std::invalid_argument);
+    CHECK_THROWS_AS(df_correlation(scf, hf, {.aux_basis = &aux, .ccsd = true, .open_shell = true}), std::invalid_argument);
+    CHECK_THROWS_AS(df_correlation(scf, hf, {.aux_basis = &aux}), std::invalid_argument);
+  }
+}
+
+// A closed shell on the ROHF path: the semicanonical orbitals are the canonical RHF ones and the singles vanish, so
+// ROHF-MP2 is RHF-MP2. Tolerance 1e-9 Eh, set before the run.
+TEST_CASE("mp2: ROHF-MP2 of a closed shell is RHF-MP2") {
+  const Molecule mol = from_file("water.xyz");
+  const auto basis = load_basis(mol, "def2-svp");
+  SCF rhf(mol, basis, conv(false));
+  const Result r = rhf.run();
+  Options o = conv(false);
+  o.reference = Reference::RestrictedOpen;
+  SCF rohf(mol, basis, o);
+  const Result ro = rohf.run();
+  REQUIRE(r.converged);
+  REQUIRE(ro.converged);
+  const MP2Result a = mp2(rhf, r, {.frozen_core = 1, .relaxed = false}), b = mp2(rohf, ro, {.frozen_core = 1, .relaxed = false});
+  MESSAGE("water ROHF-MP2 - RHF-MP2: ", b.e_total - a.e_total, ", singles ", b.e_singles);
+  CHECK(std::abs(b.e_total - a.e_total) < 1e-9);
+  CHECK(std::abs(b.e_singles) < 1e-9);
 }

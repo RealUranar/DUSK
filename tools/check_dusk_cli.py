@@ -111,6 +111,18 @@ for fn, mult, r in (("df_corr_pyscf.txt", 1, "rhf"), ("df_uhf_pyscf.txt", 2, "uh
                           "post=df-ccsd(t),mp2,ccsd(t)" if r == "uhf" else "post=df-ccsd(t),mp2,ccsd",
                           "corr_aux=def2-svp-rifit", f"frozen_core={v[1]}"] + VTIGHT)
 
+# ---- K. MP2 and DF-MP2 on an ROHF reference against pyscf and ORCA (rohf_mp2.txt, test_mp2.cpp): 1e-9 Eh ----
+NH2 = write_xyz("nh2", [(7, (0, 0, 0)), (1, (0, 0.803615, 0.634655)), (1, (0, -0.803615, 0.634655))])
+rohf_cases = []
+for line in open(os.path.join(REF, "rohf_mp2.txt")):
+    if line.startswith("#") or not line.strip():
+        continue
+    v = line.strip().split("|")
+    x, m = {"CH3": (geom("ch3"), 2), "NH2": (NH2, 2), "OH": (OH, 2), "O2": (O2, 3)}[v[0]]
+    rohf_cases.append(v)
+    job(f"K:{v[0]}:{v[1]}", [f"xyz={x}", "basis=def2-svp", f"multiplicity={m}", "reference=rohf", "post=mp2,df-mp2",
+                             "corr_aux=def2-svp-rifit", f"frozen_core={v[1]}"] + VTIGHT)
+
 # ---- F. relaxed densities and the SCF dipole against finite differences of the driver's own E(F) along z ----
 # mu = -dE/dF; central differences at h and h/2, Richardson; tolerances of test_mp2 (5e-6) and test_cc_relaxed (1e-5)
 H = 1e-3
@@ -256,6 +268,15 @@ for v, r in df_cases:
     check(f"{key} CCSD vs pyscf", cc["e_ccsd_corr"], float(v[8]), 1e-7)
     if r == "uhf":
         check(f"{key} (T) vs pyscf", cc["e_triples"], float(v[9]), 1e-7)
+
+for v in rohf_cases:
+    key = f"K:{v[0]}:{v[1]}"
+    if not ok(key):
+        continue
+    p = R[key]["post"]
+    for name, e, k in (("MP2", p["mp2"]["e_total"], (4, 10)), ("DF-MP2", p["df-mp2"]["e_total"], (8, 12))):
+        check(f"{key} ROHF {name} vs pyscf", e, float(v[k[0]]), 1e-9)
+        check(f"{key} ROHF {name} vs ORCA", e, float(v[k[1]]), 1e-9)
 
 
 def energy(d, post):

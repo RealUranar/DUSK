@@ -27,20 +27,23 @@ struct DFCorrelationOptions {
   /// Accept an unrestricted (UHF) reference (issue #10 stage 5c, the anchor of the fitted open-shell local
   /// correlation): fitted UMP2, and CCSD / (T) with the spin-orbital equations of dusk::cc fed with the fitted
   /// integrals (all <pq||rs> over the active spin orbitals: (2n)^4 memory). false (default): a UHF reference throws.
+  /// Also accepts a RestrictedOpen (experimental ROHF) reference: fitted semicanonical ROHF-MP2 only (pyscf's DFROMP2,
+  /// ORCA's RI-MP2 on ROHF; docs/user-guide.md "MP2 on an ROHF reference"), ccsd must be false.
   bool open_shell = false;
 };
 
 struct DFCorrelationResult {
   double e_hf = 0;
-  double e_mp2 = 0;              ///< MP2 correlation energy = e_mp2_os + e_mp2_ss
+  double e_mp2 = 0;              ///< MP2 correlation energy = e_mp2_os + e_mp2_ss + e_mp2_singles
   double e_mp2_os = 0, e_mp2_ss = 0;  ///< opposite spin (alpha-beta) and same spin (alpha-alpha + beta-beta)
+  double e_mp2_singles = 0;      ///< ROHF reference only: the singles of the semicanonical ROHF-MP2 (exact Fock, not fitted)
   double e_ccsd = 0;             ///< CCSD correlation energy (0 unless ccsd)
   double e_triples = 0;          ///< (T) (0 unless triples)
   int naux = 0;
   int iterations = 0;
 };
 
-/// `hf`: converged restricted closed-shell (or, with open_shell, unrestricted) Hartree-Fock with exact integrals;
+/// `hf`: converged restricted closed-shell (or, with open_shell, unrestricted, or ROHF for MP2) Hartree-Fock with exact integrals;
 /// std::invalid_argument otherwise, or without aux_basis, or triples without ccsd, or an aux basis of another angular
 /// type. std::runtime_error if the CCSD equations do not converge or the fitting metric is singular.
 DFCorrelationResult df_correlation(SCF& scf, const Result& hf, const DFCorrelationOptions& options);

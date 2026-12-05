@@ -10,6 +10,7 @@
 #include "dusk/cc.hpp"
 #include "post/cc_internal.hpp"
 #include "post/df_ints.hpp"
+#include "post/rohf_semicanonical.hpp"
 #include "post/spin_ints.hpp"
 
 namespace dusk {
@@ -87,15 +88,24 @@ DFCorrelationResult df_correlation(SCF& scf, const Result& hf, const DFCorrelati
   const Wavefunction& w = hf.wfn;
   if (scf.options().method != "hf") throw std::invalid_argument("df_correlation: the reference must be Hartree-Fock");
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("df_correlation: the reference must use exact integrals, not RI");
+  const bool rohf = w.restricted_open && opt.open_shell;
   const bool uhf = w.unrestricted && !w.restricted_open && opt.open_shell;
-  if (!uhf && (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta))
-    throw std::invalid_argument("df_correlation: only restricted closed-shell references are supported (UHF: set open_shell)");
+  if (!uhf && !rohf && (w.unrestricted || w.restricted_open || w.nalpha != w.nbeta))
+    throw std::invalid_argument("df_correlation: only restricted closed-shell references are supported (UHF, ROHF: set open_shell)");
   if (!hf.converged) throw std::invalid_argument("df_correlation: the SCF did not converge");
   if (opt.aux_basis == nullptr) throw std::invalid_argument("df_correlation: no auxiliary basis");
   if (opt.aux_basis->angular() != scf.basis().angular())
     throw std::invalid_argument("df_correlation: orbital and auxiliary basis differ in angular type");
   if (opt.triples && !opt.ccsd) throw std::invalid_argument("df_correlation: triples needs ccsd");
   if (uhf) return df_correlation_open_shell(scf, hf, opt);
+  if (rohf) {  // semicanonical ROHF-MP2 (post/rohf_semicanonical.hpp): fitted UMP2 doubles + singles
+    if (opt.ccsd) throw std::invalid_argument("df_correlation: an ROHF reference gives MP2 only (ccsd = false)");
+    double e_singles = 0;
+    DFCorrelationResult r = df_correlation_open_shell(scf, rohf_semicanonical(hf, opt.frozen_core, e_singles, "df_correlation"), opt);
+    r.e_mp2_singles = e_singles;
+    r.e_mp2 += e_singles;
+    return r;
+  }
   const std::size_t nmo = w.nmo, nocc = static_cast<std::size_t>(w.nalpha), nbf = w.nbf;
   if (opt.frozen_core < 0 || static_cast<std::size_t>(opt.frozen_core) >= nocc)
     throw std::invalid_argument("df_correlation: bad number of frozen core orbitals");

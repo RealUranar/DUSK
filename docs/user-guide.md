@@ -268,7 +268,8 @@ for (const auto& p : points) std::printf("%8.4f %18.10f\n", p.strength, p.result
 
 ## 8. Correlated methods (MP2, MP3, MP4, CCSD, CCSD(T))
 
-On a converged Hartree-Fock result with exact integrals (not RI), RHF or UHF:
+On a converged Hartree-Fock result with exact integrals (not RI), RHF or UHF (MP2 also on ROHF, energy only: "MP2 on an
+ROHF reference" below):
 
 ```cpp
 #include <dusk/mp2.hpp>
@@ -454,6 +455,41 @@ DF-CCSD / DF-(T) (tests: within 3e-11 Eh). Energies only; DF-CCSD still builds a
 cluster is fitted with the auxiliary functions on its domain atoms only. Zero thresholds give `df_correlation`'s
 numbers. `DFCorrelationOptions::open_shell = true` accepts a UHF reference: fitted UMP2 and spin-orbital DF-CCSD /
 DF-(T) (against pyscf's dfump2 / dfuccsd with the same auxiliary basis: within 5.2e-11 Eh for OH and CH3).
+
+### MP2 on an ROHF reference
+
+`mp2` and `df_correlation` (with `open_shell = true`) accept a converged `Reference::RestrictedOpen` Hartree-Fock result
+(ROHF is experimental, `options.hpp`; only its converged orbitals and spin Fock matrices are read). Energies only:
+
+```cpp
+o.reference = dusk::Reference::RestrictedOpen;
+dusk::SCF scf(mol, dusk::load_basis(mol, "def2-svp"), o);
+dusk::Result hf = scf.run();
+dusk::MP2Result m = dusk::mp2(scf, hf, {.frozen_core = 1, .relaxed = false});   // relaxed = true throws
+m.e_total; m.e_singles; m.e_same_spin; m.e_opposite_spin;                        // e_corr = ss + os + singles
+dusk::DFCorrelationResult d = dusk::df_correlation(scf, hf, {.aux_basis = &aux, .frozen_core = 1, .open_shell = true});
+d.e_mp2; d.e_mp2_singles;                                                         // ccsd = true throws
+```
+
+The definition is the semicanonical ROHF-MP2, "RMP2" of Knowles, Andrews, Amos, Handy and Pople (Chem. Phys. Lett. 186,
+130 (1991)); its second-order energy is the same as ROHF-MBPT(2) (Lauderdale et al., Chem. Phys. Lett. 187, 21 (1991)).
+It is what pyscf 2.15.1 computes for `mp.MP2` on an ROHF object (`pyscf.mp.romp2.ROMP2`, DF: `dfromp2.DFROMP2`) and ORCA
+6.1.1 for `! ROHF MP2` / `RI-MP2` (its output: "RO-MP2: semicanonical orbital energies", "ROMP2-ALPHA / -BETA SINGLES"):
+
+- from the ROHF spin densities the spin Fock matrices F_alpha and F_beta are formed; per spin s the ROHF orbitals are
+  rotated so that F_s is diagonal within the occupied and within the virtual orbitals of that spin (alpha occupied =
+  doubly + singly occupied, beta virtual = singly occupied + virtual). The diagonal elements are the orbital energies;
+- doubles: the UMP2 expression in these semicanonical orbitals (`e_same_spin`, `e_opposite_spin`);
+- singles: ROHF makes only Roothaan's effective Fock matrix block-diagonal, F_s keeps occupied-virtual elements, and
+  `e_singles` = sum_s sum_ia (F^s_ia)^2 / (e_i - e_a) over the active occupied orbitals (zero for a closed shell);
+- a frozen core is the lowest `frozen_core` semicanonical orbitals of each spin (pyscf's and ORCA's choice);
+- in `df_correlation` the doubles are fitted, the singles use the exact Fock matrices (as in pyscf and ORCA).
+
+`MP2Result::D_unrelaxed` stays empty for an ROHF reference (the doubles-only density would lack the singles terms);
+relaxed densities, gradients and ROHF-based CCSD are not implemented. Against pyscf and ORCA (CH3, NH2, OH, O2 triplet,
+def2-SVP, frozen core 0 and the chemical core, conventional and fitted): within 2.8e-12 Eh of pyscf and 1.4e-10 Eh of
+ORCA (test "mp2: ROHF reference ...", `tests/ref/rohf_mp2.txt`, `docs/crosscheck.md`). Driver: `reference=rohf
+post=mp2,df-mp2` (with `density=none`).
 ### MP3, MP4(SDQ), MP4
 
 ```cpp
@@ -899,9 +935,9 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `dipole` (`[x, y, z]`), `mulliken_charges` (per atom, of the effective nuclear charges);
 - `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion`; `eeq_charges`;
   `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr);
-- `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
+- `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_singles` (ROHF reference; else 0), `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,
-  `e_total`, `iterations`, `iterations_lambda`; `df-*`: `e_hf`, `e_mp2`, `e_mp2_os`, `e_mp2_ss`, `e_ccsd`,
+  `e_total`, `iterations`, `iterations_lambda`; `df-*`: `e_hf`, `e_mp2`, `e_mp2_os`, `e_mp2_ss`, `e_mp2_singles`, `e_ccsd`,
   `e_triples`, `e_total`, `naux`, `iterations`; `l*`: `e_hf`, `e_mp2_full`, `e_mp2`, `e_ccsd`, `e_ccsd_corrected`,
   `e_triples`, `e_total`, `n_lno`, `nvir`. `e_total` of `df-ccsd(t)` is `e_hf + e_ccsd + e_triples`, of `lccsd(t)`
   `e_hf + e_ccsd_corrected + e_triples`. With `density`, `densities.unrelaxed` / `densities.relaxed` hold `dipole`,
@@ -915,7 +951,8 @@ polarisation (two monomers), localised orbitals on their own, Hessian-DF and the
 `options.hpp` (`adiis`, `confirm_convergence`, `soscf_start`, ...): those need the C++ API.
 
 Verification (`python -I tools/check_dusk_cli.py <dusk_cli> <scratch dir> [parallel runs] [threads]`, tolerances
-fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 checks, none failed:
+fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 checks, none failed (2026-12-05 with the
+ROHF-MP2 row: 365 runs, 815 checks, none failed):
 
 | what | reference | checks | largest difference / tolerance |
 |---|---|---|---|
@@ -924,6 +961,7 @@ fixed beforehand, most of them the test suite's), 2026-12-04, 357 runs, 783 chec
 | CCSD, (T), CCSD density dipole, water RHF and OH UHF, frozen core 0 / 1 | pyscf (`test_cc.cpp`) | 20 | 5e-9 au of 1e-5 |
 | MP3, MP4(SDQ), MP4 energies and density dipoles | ORCA AUTOCI (`orca_mpn.json`) | 27 | 2e-8 Eh of 1e-7 |
 | DF-MP2, DF-CCSD, DF-(T), exact MP2 / CCSD / (T), RHF and UHF | pyscf (`df_corr_pyscf.txt`, `df_uhf_pyscf.txt`) | 30 | 1e-10 Eh |
+| MP2 and DF-MP2 on ROHF: CH3, NH2, OH, O2, frozen core 0 / chemical core | pyscf, ORCA (`rohf_mp2.txt`) | 32 | 1.4e-10 Eh of 1e-9 |
 | SCF (HF, PBE), relaxed MP2, CCSD and CCSD(T) dipoles | -dE/dF of the driver's own energies in a field (Richardson) | 7 | 4e-10 au |
 | analytic gradients: HF, PBE, RI-B3LYP, UHF, HI with ECP | central differences of the driver's energies (bohr input) | 45 | 1e-9 Eh/bohr |
 | D4 energies (all functionals of `d4_ref.json`) and EEQ charges, bohr input, charged and open-shell molecules | dftd4-python | 135 | 5e-15 Eh |

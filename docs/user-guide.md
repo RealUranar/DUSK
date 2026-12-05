@@ -372,6 +372,17 @@ runs the spin-orbital equations on full spin-orbital tensors for either referenc
 as a cross-check. (T) uses `Options::threads` on both default paths. Densities are AO spin densities, both spins
 stored.
 
+#### Speed of MP2, MPn and coupled cluster (issue #12, 2026-12-05)
+
+Nothing to set: the same calls, the same numbers (energies within 1e-12 Eh of the earlier code). Against main 4ccd8a4
+on a loaded 32-core Windows machine, n = 5 interleaved pairs (`docs/performance.md`): relaxed MP2 of benzene def2-SVP
+(114 functions) 2.4 times faster on 1 thread and 4.2 on 8; MP4 of the water dimer 2.3 and 6.4 (its triples now use all
+threads); closed-shell CCSD(T) with the density 1.5 to 2.2; UHF CCSD(T) with the density 1.3 to 2.1; MP3 1.1. With a
+small `Options::memory_mb` (integral blocks on disk or streamed) 1.05 to 1.5, since the disk passes did not change.
+The closed-shell ladder keeps (ac|bd) as its parts symmetric and antisymmetric in (c, d): half the memory of that
+block. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
+kept for reuse until the call returns; `memory_mb` does not count them.
+
 ### Localised orbitals and local correlation (issue #10)
 
 ```cpp

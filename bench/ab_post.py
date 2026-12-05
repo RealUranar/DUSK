@@ -24,6 +24,10 @@ CASES = {  # name: dusk_post arguments
     "ccsdt_benzene": "bench/geom/benzene.xyz def2-svp rhf 1 cc 0 new t",
     "uccsdt_d_ch3": "bench/geom/ch3.xyz def2-tzvp uhf 2 cc 0 new td",
     "uccsdt_d_allyl": "bench/geom/allyl.xyz def2-svp uhf 2 cc 0 new td",
+    # under a memory limit: (pq|jb) blocks on disk; (ac|bd) and (ia|bc) on disk; <ab||cd> and ovvv blocks streamed
+    "mp2r_benzene_m100": "BENCH_MEMORY_MB=100 bench/geom/benzene.xyz def2-svp rhf 1 mp2 0 new r",
+    "ccsdt_d_ch3cho_m10": "BENCH_MEMORY_MB=10 bench/geom/acetaldehyde.xyz def2-svp rhf 1 cc 0 new td",
+    "uccsdt_d_ch3_m20": "BENCH_MEMORY_MB=20 bench/geom/ch3.xyz def2-tzvp uhf 2 cc 0 new td",
 }
 # two-sided 97.5 % quantiles of Student's t for 1 .. 12 degrees of freedom
 T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179]
@@ -31,6 +35,9 @@ T975 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2
 
 def run(exe, args, threads):
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+    while args.split()[0].startswith("BENCH_"):  # leading NAME=value tokens of a case go into the environment
+        k, args = args.split(None, 1)
+        env[k.split("=")[0]] = k.split("=", 1)[1]
     t0 = time.time()
     p = subprocess.run([exe] + args.split(), capture_output=True, text=True, env=env, timeout=3600)
     rec = {"rc": p.returncode, "elapsed": time.time() - t0, "stderr": p.stderr.strip()[-500:]}

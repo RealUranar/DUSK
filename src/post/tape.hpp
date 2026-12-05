@@ -34,6 +34,8 @@ struct Tensor {
 // reused memory (2026-12-05), and every iteration of the tape frees and allocates the same sizes again. Inside a
 // PoolScope (cc(), mpn()) buffers of at least kPoolMin doubles that the tape frees are kept and handed out again by
 // take(); the last scope to end frees them. Outside every scope take() and give() allocate and free as before.
+// shortcut: the pool has no cap and Options::memory_mb does not count it (benzene def2-SVP CCSD(T): process peak 3.0 ->
+// 3.4 GB); cap it from memory_mb when a run close to the limit runs out of memory.
 inline constexpr std::size_t kPoolMin = 32768;  // 256 KB
 struct Pool {
   std::mutex m;

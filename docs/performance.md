@@ -1,6 +1,83 @@
 # DUSK performance report
 
-The first section is the newest measurement (memory limits, 2026-12-03). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
+The first section is the newest measurement (MP2 and coupled-cluster speed, 2026-12-05). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
+
+## MP2, MPn and coupled cluster: speed (2026-12-05, issue #12, BITE f3438fc)
+
+A = main 4ccd8a4 (with the `dusk_post` of this branch, so that it can run `mpn`), B = b9f8a1f. Windows, 32 cores,
+`bench/ab_post.py`: per thread count and round each case runs once with A and once with B in its own process, the order
+alternating by round; `OMP_NUM_THREADS` = `MKL_NUM_THREADS` = the thread count. Speed-up = geometric mean of the paired
+ratios A/B, 95 % t-interval, n = 5 pairs. Other agents built and tested on the machine the whole time (CPU at 100 %
+during the 1-thread and the second 8-thread sitting), so the absolute times are of a loaded machine: 8 and 16 threads
+are often not faster than 1, and the 16-thread intervals are wide. Raw lines, summary and stage timers:
+`bench/results/2026-12-05_post_ab/` (`python bench/stages_post.py raw.jsonl <threads>` prints the stages). def2-SVP
+unless noted; CCSD(T) "+ density" = CCSD, (T), Lambda and the unrelaxed density; no frozen core.
+
+| case (basis functions) | threads | A s | B s | A/B [95 %] | peak MB A / B |
+|---|---|---|---|---|---|
+| MP2 relaxed density, benzene (114) | 1 | 7.35 | 3.11 | **2.38** [2.33, 2.44] | 2928 / 1876 |
+| | 8 | 5.07 | 1.16 | **4.19** [3.93, 4.46] | 2931 / 1880 |
+| | 16 | 7.78 | 1.64 | **4.70** [3.75, 5.89] | 2940 / 1887 |
+| MP3 + density, water dimer (48) | 1 | 2.18 | 2.05 | 1.06 [1.04, 1.08] | 1188 / 1206 |
+| | 8 | 1.05 | 0.92 | 1.16 [1.09, 1.24] | 1204 / 1222 |
+| | 16 | 1.44 | 1.19 | 1.18 [1.11, 1.25] | 1385 / 1402 |
+| MP4, water dimer (48) | 1 | 17.04 | 7.31 | **2.33** [2.32, 2.35] | 1338 / 1395 |
+| | 8 | 15.92 | 2.91 | **6.35** [4.50, 8.97] | 1353 / 1510 |
+| | 16 | 24.48 | 3.92 | **6.21** [5.54, 6.95] | 1534 / 1805 |
+| CCSD(T) + density, CH3CHO (62) | 1 | 7.88 | 5.22 | **1.51** [1.50, 1.52] | 378 / 370 |
+| | 8 | 5.02 | 2.31 | **2.23** [1.97, 2.53] | 399 / 381 |
+| | 16 | 6.87 | 2.87 | 2.28 [0.73, 7.19]: no difference resolved | 390 / 382 |
+| CCSD(T) energy, benzene (114) | 8 | 43.58 | 31.43 | **1.52** [1.17, 1.99] | 2987 / 3373 |
+| UHF CCSD(T) + density, CH3 def2-TZVP (49) | 1 | 2.42 | 1.79 | **1.34** [1.32, 1.36] | 310 / 310 |
+| | 8 | 2.08 | 1.41 | **1.57** [1.46, 1.68] | 314 / 314 |
+| | 16 | 2.58 | 1.66 | **1.92** [1.13, 3.27] | 318 / 318 |
+| UHF CCSD(T) + density, allyl (67) | 8 | 38.34 | 16.25 | **2.07** [1.69, 2.52] | 1800 / 1837 |
+| | 16 | 36.71 | 15.58 | **2.89** [1.36, 6.14] | 1790 / 1828 |
+| under a memory limit (`BENCH_MEMORY_MB`, post-HF only): | | | | | |
+| MP2 relaxed, benzene, 100 MB: (pq\|jb) blocks on disk | 8 | 9.14 | 6.15 | **1.48** [1.45, 1.51] | 377 / 377 |
+| CCSD(T) + density, CH3CHO, 10 MB: (ac\|bd), (ia\|bc) on disk | 8 | 6.90 | 4.65 | **1.48** [1.45, 1.50] | 265 / 266 |
+| UHF CCSD(T) + density, CH3, 20 MB: blocks streamed | 8 | 6.41 | 6.12 | **1.05** [1.04, 1.05] | 152 / 153 |
+
+Same results: in every pair the printed energies (14 digits) and the density checksum of A and B differ by at most
+1.0e-12 (mostly 0); the tests below pass. Not run: allyl and benzene CCSD(T) at 1 thread (several minutes per arm),
+water trimer.
+
+Where the time went (A, 8 threads, medians of the stage timers) and what was done:
+- Tensor permutations (`t_tn_permute`) were the largest single cost of coupled cluster: allyl 14.8 of 38.3 s, CH3CHO
+  1.9 of 5.0 s, benzene 8.4 of 43.6 s. Most of it were fresh multi-MB buffers, which Windows hands out zeroed one 4 KB
+  page fault at a time, made again in every iteration, and the element-wise transpose when the last axis moves. Now:
+  a buffer pool for the tape's tensors inside `cc()` and `mpn()` (`tn::PoolScope`, `src/post/tape.hpp`), a tiled 2-D
+  transpose in `tn::permute`, and the reverse pass skips derivatives of nodes that depend on the integrals only
+  (`t_tn_backward` allyl 4.5 -> 0.8 s, the pool included). Permutations B: allyl 2.2 s, CH3CHO 0.3 s, benzene 2.1 s.
+- The closed-shell particle-particle ladder (one dgemm with the whole (ac|bd), o^2 v^4) was the largest dgemm of the
+  CCSD iterations; it now uses the parts of (ac|bd) symmetric and antisymmetric in (c, d) (`vvvv_packed` in
+  `src/post/cc_rhf.cpp`): half the flops and half the memory of the stored block (in-memory route only; the disk
+  route is unchanged). Benzene CCSD iterations (`s_cc_amplitudes`) 26.2 -> 14.3 s.
+- MP4 triples and the CCSD(T) density in spin orbitals (`src/post/cc.cpp`): the (T) energy and gradient loops ran on
+  one thread (MP4 water dimer 17 s at 1 thread, 16 s at 8). Now threaded over the occupied triples with dgemm straight
+  into the sums and P(a/bc) applied once per triple; the t3 t3 density blocks in `mpn.cpp` by dgemm.
+- MP2: the density, the Lagrangian and the transformation. A spent 3.6 of 5.1 s (8 threads) outside the timed
+  integral steps, mostly in plain loops (density, Lagrangian; the Z-vector had no timer in A, 0.26 s in B); the loops
+  are dgemm now (B: amplitudes, density, Lagrangian and Z-vector 0.34 s together, round 1). `transform_eri` contracts the
+  cheaper index pair first (MP2's (pq|jb): about four times fewer flops; `t_post_transform` 1.04 -> 0.39 s); the
+  process peak went from 2.9 to 1.9 GB.
+- Under a memory limit the disk reads (`t_post_mo_block_disk`) and the integral passes did not change, so the gain is
+  only that of the in-memory work around them (UHF CH3 at 20 MB: 1.05).
+
+What is left (B, 8 threads):
+- Benzene CCSD(T): (T) 14.7 of 31.4 s, unchanged. It is already dgemm-bound (closed-shell Rendell-Lee-Komornicki, one
+  i <= j <= k triple per task, two dgemm per permutation): about 1.4e12 flops by a count by hand. Faster only with
+  fewer flops or a less loaded machine.
+- UHF allyl: dgemm 6.4 of 16.3 s, permutations 2.2 s, (T) 2.4 s; the spin-block chain is still ordered for
+  spin-orbital tensors (see the spin-block notes in `docs/HANDOVER.md`).
+- MP3: 1.06 to 1.18, dominated by dgemm (`t_tn_gemm` 0.4 of 0.9 s) on tensors this small.
+- Memory-limited routes: the disk passes themselves (MP2 benzene at 100 MB: 4.7 of 6.2 s in `post_mo_block_disk`,
+  one integral pass per block; UHF CH3 at 20 MB: 3.0 of 6.1 s integrals and 2.0 s streaming). Several blocks per BITE
+  pass would be the next step.
+- Peak memory grew in some cases: benzene CCSD(T) 2987 -> 3373 MB, MP4 water dimer 1338 -> 1395 MB (1 thread) and
+  1534 -> 1805 MB (16 threads): the buffer pool keeps freed tensors until the call ends, and the threaded (T) holds
+  per-thread work arrays. Not counted against `memory_mb` (the memory-limited runs above did not grow). Not measured
+  which of the two dominates.
 
 ## CCSD(T) density: triples kept for the occupied block (2026-12-04, issue #46 follow-up, BITE f3438fc)
 

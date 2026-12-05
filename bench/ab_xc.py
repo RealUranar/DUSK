@@ -11,7 +11,8 @@ first variant (geometric mean with a 95 % t-interval of the log ratio).
   python -I bench/ab_xc.py --summary results.csv
 
 A variant is name=exe[:memory_mb]; a case is molecule:method[:threads] (bench/geom/<molecule>.xyz, def2-SVP, RI with
-def2-universal-jkfit, grid 3, default convergence).
+def2-universal-jkfit, grid 3, default convergence); molecule:method:threads:basis takes another basis.
+--quant wall_total,guess,... picks the summary columns and paired ratios (a bare section name means t_<name>).
 """
 import argparse
 import csv
@@ -60,8 +61,8 @@ def proc_cpu(handle):
 
 
 def run(exe, case, mem):
-    mol, method, threads = case
-    cmd = [exe, str(GEOM / f"{mol}.xyz"), "def2-svp", method, "ri", "def2-universal-jkfit", str(threads), "3", "1",
+    mol, method, threads, basis = case
+    cmd = [exe, str(GEOM / f"{mol}.xyz"), basis, method, "ri", "def2-universal-jkfit", str(threads), "3", "1",
            "default", str(mem)]
     b0, t0 = system_busy(), time.perf_counter()
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -91,7 +92,7 @@ def measure(a):
     cases = []
     for c in a.case:
         parts = c.split(":")
-        cases.append((parts[0], parts[1], int(parts[2]) if len(parts) > 2 else 8))
+        cases.append((parts[0], parts[1], int(parts[2]) if len(parts) > 2 else 8, parts[3] if len(parts) > 3 else "def2-svp"))
     cols = header(variants[0][1])
     out = Path(a.out)
     new = not out.exists()
@@ -110,9 +111,9 @@ def measure(a):
                     w.writerow([rnd, name, mem] + line.split(",") + [f"{cpu:.3f}", f"{other:.1f}"])
                     fh.flush()
                     d = dict(zip(cols, line.split(",")))
-                    print(f"[{rnd}] {case[0]:8s} {case[1]:6s} t{case[2]:<3d} {name:10s} run {float(d['wall_run']):8.2f} s"
-                          f"  xc {float(d['i_xc']):7.2f}  it {d['iterations']:>3s}  other load {other:5.1f} %", flush=True)
-    summary(out)
+                    print(f"[{rnd}] {case[0]:8s} {case[3]:9s} {case[1]:6s} t{case[2]:<3d} {name:10s} run {float(d['wall_run']):8.2f} s"
+                          f"  total {float(d['wall_total']):7.3f}  xc {float(d['i_xc']):7.2f}  it {d['iterations']:>3s}  other load {other:5.1f} %", flush=True)
+    summary(out, a.quant)
 
 
 def interval(xs):
@@ -124,11 +125,12 @@ def interval(xs):
     return m - h, m + h
 
 
-def summary(path):
+def summary(path, quant=None):
+    q4 = quant or QUANT[:4]
     rows = list(csv.DictReader(open(path)))
     keys = []
     for r in rows:
-        k = (r["xyz"].split("\\")[-1].split("/")[-1].removesuffix(".xyz"), r["method"], r["threads"])
+        k = (r["xyz"].split("\\")[-1].split("/")[-1].removesuffix(".xyz"), r["method"], r["threads"], r["basis"])
         if k not in keys:
             keys.append(k)
     names = []
@@ -136,18 +138,18 @@ def summary(path):
         if r["variant"] not in names:
             names.append(r["variant"])
     for k in keys:
-        sel = [r for r in rows if (r["xyz"].split("\\")[-1].split("/")[-1].removesuffix(".xyz"), r["method"], r["threads"]) == k]
-        print(f"\n## {k[0]} {k[1]} {k[2]} threads")
-        print("| variant | n | iterations | " + " | ".join(f"{q} median [95% t-int of mean]" for q in QUANT[:4]) +
+        sel = [r for r in rows if (r["xyz"].split("\\")[-1].split("/")[-1].removesuffix(".xyz"), r["method"], r["threads"], r["basis"]) == k]
+        print(f"\n## {k[0]} {k[3]} {k[1]} {k[2]} threads")
+        print("| variant | n | iterations | " + " | ".join(f"{q} median [95% t-int of mean]" for q in q4) +
               " | other load % median (max) | energy |")
-        print("|---|---|---|" + "---|" * 4 + "---|---|")
+        print("|---|---|---|" + "---|" * len(q4) + "---|---|")
         by = {n: [r for r in sel if r["variant"] == n] for n in names}
         for n in names:
             rs = by[n]
             if not rs:
                 continue
             cells = []
-            for q in QUANT[:4]:
+            for q in q4:
                 xs = [float(r[q]) for r in rs]
                 lo, hi = interval(xs)
                 cells.append(f"{statistics.median(xs):.3f} [{lo:.3f}, {hi:.3f}]")
@@ -157,7 +159,7 @@ def summary(path):
                   f" | {statistics.median(ol):.1f} ({max(ol):.1f}) | {rs[0]['energy']} |")
         base = names[0]
         for n in names[1:]:
-            for q in ("wall_run", "i_xc"):
+            for q in q4:
                 lr = []
                 for rnd in sorted({r["round"] for r in sel}):
                     a = [float(r[q]) for r in by[base] if r["round"] == rnd]
@@ -180,8 +182,11 @@ if __name__ == "__main__":
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--out", default="ab.csv")
     ap.add_argument("--summary")
+    ap.add_argument("--quant", help="comma-separated summary columns")
     a = ap.parse_args()
+    if a.quant:
+        a.quant = [q if q.startswith(("wall", "t_", "i_", "c_", "cpu", "other")) else "t_" + q for q in a.quant.split(",")]
     if a.summary:
-        summary(Path(a.summary))
+        summary(Path(a.summary), a.quant)
     else:
         measure(a)

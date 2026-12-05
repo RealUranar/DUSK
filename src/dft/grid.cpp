@@ -197,7 +197,8 @@ void bisect(std::vector<std::size_t>& idx, std::size_t lo, std::size_t hi, const
             std::vector<std::size_t>& ends) {
   constexpr std::size_t max_block = 256;  // 128 and 512 measured no different on sucrose PBE (docs/performance-xc.md)
   if (hi - lo <= max_block) {
-    ends.push_back(hi);
+#pragma omp critical(dusk_grid_ends)
+    ends.push_back(hi);  // capacity reserved by the caller: never throws inside a task
     return;
   }
   double mn[3] = {1e300, 1e300, 1e300}, mx[3] = {-1e300, -1e300, -1e300};
@@ -209,8 +210,17 @@ void bisect(std::vector<std::size_t>& idx, std::size_t lo, std::size_t hi, const
   const std::size_t mid = lo + (hi - lo) / 2;
   std::nth_element(idx.begin() + lo, idx.begin() + mid, idx.begin() + hi,
                    [&](std::size_t a, std::size_t b) { return xyz[3 * a + ax] < xyz[3 * b + ax]; });
-  bisect(idx, lo, mid, xyz, ends);
-  bisect(idx, mid, hi, xyz, ends);
+  // the halves are disjoint: large ones as tasks (serial, this recursion was 28 of the 80 ms of alanine's grid build at 16 threads);
+  // the leaves arrive in any order, the caller sorts them
+  if (hi - lo > 16 * max_block) {
+#pragma omp task default(shared) firstprivate(lo, mid)
+    bisect(idx, lo, mid, xyz, ends);
+    bisect(idx, mid, hi, xyz, ends);
+#pragma omp taskwait
+  } else {
+    bisect(idx, lo, mid, xyz, ends);
+    bisect(idx, mid, hi, xyz, ends);
+  }
 }
 
 }  // namespace
@@ -328,18 +338,28 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
   Grid G;
   std::vector<std::size_t> idx(w.size()), ends;
   for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
+  ends.reserve(idx.size() / 128 + 2);  // leaves hold more than max_block / 2 points
+  const int nt = threads > 0 ? threads : omp_get_max_threads();
+#pragma omp parallel num_threads(nt)
+#pragma omp single
   bisect(idx, 0, idx.size(), xyz, ends);
+  std::sort(ends.begin(), ends.end());  // the depth-first order of the leaves
   G.xyz.resize(xyz.size());
   G.w.resize(w.size());
   G.atom.resize(w.size());
-  for (std::size_t i = 0; i < idx.size(); ++i) {
+#pragma omp parallel for schedule(static) num_threads(nt)
+  for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)idx.size(); ++i) {
     std::copy_n(&xyz[3 * idx[i]], 3, &G.xyz[3 * i]);
     G.w[i] = w[idx[i]];
     G.atom[i] = owner[idx[i]];
   }
-  G.block.push_back(0);
-  for (std::size_t e : ends) {
-    const std::size_t b = G.block.back();
+  G.block.assign(1, 0);
+  G.block.insert(G.block.end(), ends.begin(), ends.end());
+  G.block_centre.resize(3 * ends.size());
+  G.block_radius.resize(ends.size());
+#pragma omp parallel for schedule(static) num_threads(nt)
+  for (std::ptrdiff_t k = 0; k < (std::ptrdiff_t)ends.size(); ++k) {
+    const std::size_t b = G.block[k], e = G.block[k + 1];
     double mn[3] = {1e300, 1e300, 1e300}, mx[3] = {-1e300, -1e300, -1e300};
     for (std::size_t i = b; i < e; ++i)
       for (int c = 0; c < 3; ++c) mn[c] = std::min(mn[c], G.xyz[3 * i + c]), mx[c] = std::max(mx[c], G.xyz[3 * i + c]);
@@ -347,9 +367,8 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points) {
     double rad = 0;
     for (std::size_t i = b; i < e; ++i)
       rad = std::max(rad, std::hypot(G.xyz[3 * i] - ctr[0], G.xyz[3 * i + 1] - ctr[1], G.xyz[3 * i + 2] - ctr[2]));
-    G.block_centre.insert(G.block_centre.end(), ctr, ctr + 3);
-    G.block_radius.push_back(rad);
-    G.block.push_back(e);
+    std::copy_n(ctr, 3, &G.block_centre[3 * k]);
+    G.block_radius[k] = rad;
   }
   return G;
 }

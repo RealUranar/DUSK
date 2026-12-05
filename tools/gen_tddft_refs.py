@@ -1,0 +1,138 @@
+"""pyscf references for the TDA / RPA solver of include/dusk/tddft.hpp (issue #41): tests/ref/tddft_pyscf.json.
+
+Run on the cluster head node (pyscf 2.15.1), next to gen_response_refs.py (molecules, grid and SCF settings are taken
+from it):  nice python gen_tddft_refs.py <DUSK checkout or a copy of data/basis> <out.json>   (a few minutes, 4 threads)
+then locally:  python tools/gen_tddft_refs.py --inc tests/ref/tddft_pyscf.json tests/ref/tddft_pyscf.inc
+
+Per case the lowest excitation energies and length-gauge oscillator strengths of the full TDA and RPA matrices of
+pyscf.tdscf get_ab (restricted singlet; restricted triplet energies; unrestricted), from dense eigenvectors:
+f = 2/3 w |d|^2, d = sqrt(2) sum_ia <i|r|a> (X+Y)_ia (restricted singlet, (X+Y).(X-Y) = 1), d = sum_s,ia <i|r|a>_s (X+Y)_s,ia
+(unrestricted). Checked against pyscf's own Davidson solver and td.oscillator_strength(gauge="length") on roots that
+are not degenerate. Degenerate roots (methyl radical) have no unique per-root strength: the number of stored roots is
+extended so that no degenerate group is cut, and the tests compare sums over groups.
+"""
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from gen_response_refs import GRID, molecule, scf_run
+
+NROOT = {"water": 6, "methyl": 8}
+CASES = [("water", "hf"), ("water", "gga_x_pbe,gga_c_pbe"), ("water", "hyb_gga_xc_b3lyp"),
+         ("methyl", "hf"), ("methyl", "gga_x_pbe,gga_c_pbe"), ("water", "hyb_gga_xc_wb97x"),
+         ("water", "mgga_x_tpss,mgga_c_tpss"), ("water", "mgga_x_r2scan,mgga_c_r2scan")]
+
+
+def solve(A, B, kind):
+    """Sorted energies and X+Y (columns, (X+Y).(X-Y) = 1) of TDA (A X = w X) or RPA."""
+    if kind == "tda":
+        w, X = np.linalg.eigh(A)
+        return w, X
+    wm, U = np.linalg.eigh(A - B)
+    assert wm.min() > 0
+    h = U @ np.diag(np.sqrt(wm)) @ U.T
+    w2, T = np.linalg.eigh(h @ (A + B) @ h)
+    w = np.sqrt(w2)
+    return w, (h @ T) / np.sqrt(w)
+
+
+def nkeep(w, n):
+    while n < len(w) and w[n] - w[n - 1] < 1e-6:
+        n += 1
+    return n
+
+
+def case(root, name, xc):
+    from pyscf import tdscf
+    from pyscf.tdscf import rhf as tdr, uhf as tdu
+    uks = name == "methyl"
+    mol, mf, e = scf_run(root, name, xc, False, uks)
+    r = mol.intor("int1e_r")
+    out = {"id": f"{name}_{xc}", "molecule": name, "method": xc, "uks": uks, "pyscf_energy": e}
+    if not uks:
+        nocc = mol.nelectron // 2
+        C = mf.mo_coeff
+        o, v = C[:, :nocc], C[:, nocc:]
+        n = nocc * v.shape[1]
+        mu = np.einsum("xpq,pi,qa->xia", r, o, v).reshape(3, n) * np.sqrt(2)
+        a, b = tdr.get_ab(mf)
+        blocks = {"singlet": (a.reshape(n, n), b.reshape(n, n))}
+        (aaa, aab, _), (baa, bab, _) = tdu.get_ab(mf.to_uhf() if xc == "hf" else mf.to_uks())
+        blocks["triplet"] = ((aaa - aab).reshape(n, n), (baa - bab).reshape(n, n))
+    else:
+        na, nb = mol.nelec
+        Ca, Cb = mf.mo_coeff
+        oa, ob = na * (Ca.shape[1] - na), nb * (Cb.shape[1] - nb)
+        mu = np.concatenate([np.einsum("xpq,pi,qa->xia", r, Ca[:, :na], Ca[:, na:]).reshape(3, oa),
+                             np.einsum("xpq,pi,qa->xia", r, Cb[:, :nb], Cb[:, nb:]).reshape(3, ob)], axis=1)
+        (aaa, aab, abb), (baa, bab, bbb) = tdu.get_ab(mf)
+        A = np.block([[aaa.reshape(oa, oa), aab.reshape(oa, ob)], [aab.reshape(oa, ob).T, abb.reshape(ob, ob)]])
+        B = np.block([[baa.reshape(oa, oa), bab.reshape(oa, ob)], [bab.reshape(oa, ob).T, bbb.reshape(ob, ob)]])
+        blocks = {"unrestricted": (A, B)}
+    check = 0.0
+    for spin, (A, B) in blocks.items():
+        for kind in ("tda", "rpa"):
+            w, XY = solve(A, B, kind)
+            k = nkeep(w, NROOT[name])
+            key = f"{kind}_{spin}"
+            out[key] = w[:k].tolist()
+            if spin != "triplet":
+                d = mu @ XY[:, :k]
+                f = 2.0 / 3.0 * w[:k] * (d ** 2).sum(axis=0)
+                out[key + "_f"] = f.tolist()
+                # pyscf's own solver and oscillator strengths, on roots that are not degenerate
+                td = tdscf.TDA(mf) if kind == "tda" else (tdscf.TDDFT if xc != "hf" else tdscf.TDHF)(mf)
+                td.nstates, td.conv_tol = k, 1e-12
+                td.kernel()
+                fp = td.oscillator_strength(gauge="length")
+                order = np.argsort(td.e)
+                for m in range(k):
+                    single = (m == 0 or w[m] - w[m - 1] > 1e-6) and (m == k - 1 or w[m + 1] - w[m] > 1e-6)
+                    assert abs(td.e[order[m]] - w[m]) < 1e-8, (key, m, td.e[order[m]], w[m])
+                    if single:
+                        check = max(check, abs(fp[order[m]] - f[m]))
+    out["pyscf_davidson_f_max_diff"] = check
+    return out
+
+
+def write_inc(src, dest):
+    r = json.loads(Path(src).read_text())
+    fl = lambda v: repr(float(v))
+    arr = lambda v: "{" + ", ".join(fl(x) for x in v) + "}"
+    lines = [f"// generated by tools/gen_tddft_refs.py --inc from tests/ref/tddft_pyscf.json (pyscf {r['pyscf']}, grid {r['grid']})",
+             "// lowest excitation energies (Eh) and length-gauge oscillator strengths of the full TDA / RPA matrices, def2-SVP;",
+             "// rks: e[0] singlet, e[1] triplet, f singlet only; uks: e[0], f",
+             "struct TddftRef { const char* id; const char* molecule; const char* method; bool uks; double energy; int nroot;",
+             "                  double tda[2][10], rpa[2][10], tda_f[10], rpa_f[10]; };",
+             "constexpr TddftRef kTddftRef[] = {"]
+    for c in r["cases"]:
+        s = "unrestricted" if c["uks"] else "singlet"
+        t = [] if c["uks"] else None
+        tda = [c[f"tda_{s}"], t if t is not None else c["tda_triplet"]]
+        rpa = [c[f"rpa_{s}"], t if t is not None else c["rpa_triplet"]]
+        lines.append(f'    {{"{c["id"]}", "{c["molecule"]}", "{c["method"]}", {str(c["uks"]).lower()}, {fl(c["pyscf_energy"])}, '
+                     f'{len(tda[0])},\n     {{{arr(tda[0])}, {arr(tda[1])}}},\n     {{{arr(rpa[0])}, {arr(rpa[1])}}},\n'
+                     f'     {arr(c[f"tda_{s}_f"])}, {arr(c[f"rpa_{s}_f"])}}},')
+    lines.append("};")
+    Path(dest).write_text("\n".join(lines) + "\n")
+
+
+def main():
+    if sys.argv[1] == "--inc":
+        return write_inc(sys.argv[2], sys.argv[3])
+    import pyscf
+    from pyscf import lib
+    root, dest = Path(sys.argv[1]), Path(sys.argv[2])
+    lib.num_threads(4)
+    res = {"pyscf": pyscf.__version__, "basis": "def2-svp",
+           "grid": f"{GRID[0]}x{GRID[1]} unpruned, small_rho_cutoff 0", "cases": []}
+    for name, xc in CASES:
+        res["cases"].append(case(root, name, xc))
+        print(res["cases"][-1]["id"], "pyscf Davidson f max diff", res["cases"][-1]["pyscf_davidson_f_max_diff"], flush=True)
+    dest.write_text(json.dumps(res, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    main()

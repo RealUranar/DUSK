@@ -219,6 +219,19 @@ must be linear in D. Called from the thread that calls `run()`, one call at a ti
 and SmallBasis guesses and MP2/CC keep DUSK's own integrals. Unlike the sketch in issue #5 it takes arrays `J`, `K` (an
 unrestricted build needs two of each). Not in the C interface yet (follow-up).
 
+### RI-K in second-order and stability products (issue #29)
+
+The Hessian products of the second-order solver (TRAH, `second_order`) and of the stability analysis (`stability_check`)
+change the density by dD = C_occ Y^T + Y C_occ^T with Y = C_vir kappa. With RI-K and the 3-index tensor in memory, K[dD]
+is built from these factors: B C_occ is computed once per set of reference orbitals and kept in the builder, every
+product then needs only the half-transform with Y and one dgemm (sucrose def2-SVP, 8 threads: K per product 0.60x
+[0.45, 0.79] the time of the eigen-decomposition path, a second-order RI HF run 0.75x the CPU time; numbers in
+docs/performance-rijk.md). Nothing to switch on. The kept B C_occ costs
+nbf x nocc x naux doubles (sucrose def2-SVP 0.67 GB) and is taken only when it fits `memory_mb` next to B; otherwise, and
+for integral-direct RI (B not in memory), the products use the density path as before. Results agree with the density
+path to rounding (K 1e-15 relative, test "jk: RI-K of response densities from factors = density path ..."). The
+linear-response products (`response_products`, section 14) take AO trial matrices and keep the density path.
+
 ## 6. Effective core potentials
 
 ```cpp

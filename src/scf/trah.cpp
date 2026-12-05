@@ -222,7 +222,7 @@ Vec Trah::model_product(const Vec& v, const Matrix& QW) {
 Vec Trah::hessian_vector(const Vec& v, bool two_electron) {
   if (rohf_) return rohf_hessian_vector(v, two_electron);
   const std::size_t ns = nocc_.size();
-  std::vector<Matrix> V(ns), Co(ns), Cv(ns), dD(ns), dF;
+  std::vector<Matrix> V(ns), Co(ns), Cv(ns), Y(ns), dD(ns), dF;
   std::size_t at = 0;
   for (std::size_t s = 0; s < ns; ++s) {
     const std::size_t no = nocc_[s], nv = Cref_[s].cols - no;
@@ -230,12 +230,13 @@ Vec Trah::hessian_vector(const Vec& v, bool two_electron) {
     V[s] = Matrix(nv, no);
     for (std::size_t i = 0; i < no; ++i)
       for (std::size_t a = 0; a < nv; ++a) V[s](a, i) = v[at++];
-    const Matrix X = la::gemm(la::gemm(Cv[s], false, V[s], false), false, Co[s], true);
+    Y[s] = la::gemm(Cv[s], false, V[s], false);
+    const Matrix X = la::gemm(Y[s], false, Co[s], true);
     dD[s] = X;
     for (std::size_t i = 0; i < X.rows; ++i)
       for (std::size_t j = 0; j < X.cols; ++j) dD[s](i, j) += X(j, i);
   }
-  if (two_electron) model_.response(Dref_, dD, dF);
+  if (two_electron) model_.response(Dref_, dD, dF, false, 0, &Co, &Y);
   else {
     dF.assign(ns, Matrix(Dref_[0].rows, Dref_[0].cols));
     model_terms_ = model_.term_response(Dref_, dD, dF);
@@ -266,14 +267,15 @@ Vec Trah::diagonal() const {
 Vec Trah::rohf_hessian_vector(const Vec& v, bool two_electron) {
   const std::size_t n = Cref_[0].cols;
   const Matrix dC = la::gemm(Cref_[0], false, rohf::rotation(v, nocc_[0], nocc_[1], n), false);
-  std::vector<Matrix> dD(2), dF;
+  std::vector<Matrix> dD(2), dF, Co(2), Y(2);
   for (int s = 0; s < 2; ++s) {
-    const Matrix X = la::gemm(columns(dC, 0, nocc_[s]), false, columns(Cref_[s], 0, nocc_[s]), true);
+    Co[s] = columns(Cref_[s], 0, nocc_[s]), Y[s] = columns(dC, 0, nocc_[s]);
+    const Matrix X = la::gemm(Y[s], false, Co[s], true);
     dD[s] = X;
     for (std::size_t i = 0; i < X.rows; ++i)
       for (std::size_t j = 0; j < X.cols; ++j) dD[s](i, j) += X(j, i);
   }
-  if (two_electron) model_.response(Dref_, dD, dF);
+  if (two_electron) model_.response(Dref_, dD, dF, false, 0, &Co, &Y);
   else {
     dF.assign(2, Matrix(Dref_[0].rows, Dref_[0].cols));
     model_terms_ = model_.term_response(Dref_, dD, dF);

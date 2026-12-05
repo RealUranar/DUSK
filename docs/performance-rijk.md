@@ -177,13 +177,68 @@ Second, the half-transform from the integral side would remove the gather and th
     void DensityFitter::half_transform_pairs(const Basis& orb, std::span<const ShellPair> pairs, std::size_t nvec,
                                              const double* C, double* Z) const;
 
+## Response K from occupied-orbital factors (2026-12-04, issue #29 second part)
+
+TRAH and stability Hessian products build K of dD = C_occ Y^T + Y C_occ^T (Y = C_vir kappa, rank <= 2 nocc). Before,
+`RIBuilder::build` eigen-decomposed dD into 2 nocc signed columns: half-transform of 2 nocc columns plus a dsyrk of rank
+2 nocc naux. Now `JKBuilder::build_response` (called from `FockModel::response` when TRAH passes C_occ and Y) uses
+K = Z_y Z_o^T + Z_o Z_y^T with Z_o = B C_occ kept in the builder while C_occ is unchanged (refreshed when it changes,
+checked by value) and Z_y = B Y: half-transform of nocc columns, one dgemm of the same flops as the old dsyrk, no eigh.
+Flops per product, T = half-transform per column, S = dsyrk per column: before 2T + 2S, after T + 2S; with the measured
+T ~ 1.85 S that is 0.66x. (The "nbf / (2 nocc)" of the issue is against a full-rank dD, which the density path never
+used: it already dropped the zero eigenvalues.) dsyr2k instead of dgemm + transpose in the fold: 1.25x slower in a
+single sucrose run (not repeated, no interval; dgemm kept).
+
+`dusk_rijk` modes `resp` (factors) and `respd` (same dD, density path), same binary, sucrose def2-SVP /
+def2-universal-jkfit (nbf 432, naux 2143, nocc 91), 8 threads, one process per run, arm order alternating per round,
+per process the median of repeats 2-4 (B C_occ computed in repeat 1). Whole-machine busy (including our run) 42-68 %.
+
+| quantity | density path median [95 %] | factors median [95 %] | ratio factors / density [95 %] | n |
+|---|---|---|---|---|
+| K per product, wall s | 1.69 [1.14, 2.21] | 1.05 [0.78, 1.18] | 0.60 [0.45, 0.79] | 6 |
+| K per product, CPU s | 10.6 [7.2, 15.9] | 7.09 [5.31, 8.31] | 0.61 [0.43, 0.86] | 6 |
+| first product (B C_occ made), wall s | 1.66 [1.06, 2.27] | 1.73 [1.28, 2.08] | 1.05 [0.62, 1.78] (no difference) | 6 |
+| peak working set, MB | 1662 | 2299 | 1.38 | 6 |
+
+Memory: Z_o is nbf nocc naux doubles (0.64 GB here), taken only when B + the Z buffer + Z_o fit `memory_mb`; else the
+density path. Results: K from factors vs density path 2e-16 to 4e-15 relative (methyl UHF, water RHF; test "jk: RI-K
+of response densities from factors = density path ..."); the checksums sum K dD of the two modes agree to 4e-15.
+
+Whole SCF, interleaved A/B (A = main 4e296a2 `dusk_bench`, B = this branch), sucrose def2-SVP RI HF, 8 threads,
+grid 3, memory_mb 16000, one process per run, arm order alternating per round, n = 5 per arm, 2026-12-05. The machine was
+shared with other agents' builds and tests: other load 79-94 % of all CPUs during every run, so wall times scatter by up
+to 2x within an arm; CPU seconds of the process are the resolved quantity.
+
+| case | quantity | A median | B median | ratio B/A [95 %] |
+|---|---|---|---|---|
+| second_order=on (6 it.) | wall_run, s | 235.9 | 166.9 | 0.70 [0.37, 1.33] (not resolved) |
+| | i_ri_k, s | 182.2 | 133.8 | 0.64 [0.38, 1.07] (not resolved) |
+| | t_ri_k_dgemm (half-transforms), s | 106.8 | 63.0 | 0.56 [0.37, 0.86] |
+| | t_ri_k_factor (eigh of dD), s | 3.14 | 0.026 | 0.009 [0.006, 0.015] |
+| | process CPU, s | 907 | 688 | 0.75 [0.72, 0.79] |
+| default (DIIS, 10 it.) | wall_run, s | 22.8 | 21.9 | 0.81 [0.54, 1.21] (no difference) |
+| | process CPU, s | 116.1 | 112.7 | 1.00 [0.96, 1.04] (no difference) |
+
+Energies: default run bit-identical; second order -1.23e-11 Eh (all five runs), the rounding of the other K summation
+order. The response K is the only thing that changed; the DIIS run does not use it.
+
+Main RI-K build (not changed): sucrose def2-SVP RI HF, K is 72 % of the SCF run, of it the half-transform 64 % and the
+dsyrk 35 % (`t_ri_k_dgemm` 6.47 s, `t_ri_k_dsyrk` 3.50 s, one run). The flop ratio half-transform / dsyrk is
+2 sum_mu k_mu / nbf^2 = 1.56 (78 % of the pairs kept); measured 1.85 in that run and 1.50 in `dusk_rijk occ` (8 threads,
+repeats 2-4: half-transform 0.63 s = 57 GFLOP at 90 GFLOP/s, dsyrk 0.42 s = 36.5 GFLOP at 87 GFLOP/s), so the gather
+of B rows and the transposed W operand cost at most ~15 % of the half-transform, ~10 % of K; the half-transform runs at
+the rate of MKL's own large dsyrk. dsyrk against dgemm for K = Z Z^T was settled before
+(private-K dsyrk, "Threading" above); dsyrk does half the flops of dgemm. Nothing was changed there: a gain below
+~10 % of K cannot be resolved on this machine (whole-machine load 10-94 % during these runs, run-to-run spread of the
+same arm up to 3x).
+
 ## Shortcuts
 
 - `RIBuilder::exact_instead`: direct RI-K only up to 2 passes over B, calibrated on sucrose def2-SVP.
 - direct RI-K recomputes B once per block of W columns (see above, needs the Q-range API).
 - single-precision B only through `DUSK_RI_SINGLE` (jk.cpp).
-- TRAH response builds stay on the density path (eigen-decomposition, rank 2 nocc); the factorised form
-  dD = A C^T + C A^T with a cached B C would save a third of the K work there.
+- Factored response K (2026-12-04, above) only with B in core and B C_occ in the budget next to it; direct RI and
+  `response_products` (AO trial matrices, no factors) stay on the density path.
 
 ## Not verified
 

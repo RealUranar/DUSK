@@ -539,6 +539,62 @@ TEST_CASE("jk: RI-K of methyl UHF spin densities: orbital path = density path, b
   for (const auto& k : orb.K) CHECK(exactly_symmetric(k));
 }
 
+TEST_CASE("jk: RI-K of response densities from factors = density path: methyl UHF and water RHF, B Co reused and "
+          "refreshed, direct RI falls back") {
+  for (const bool uhf : {true, false}) {
+    const Molecule mol = uhf ? methyl() : water();
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const std::size_t n = basis.nbf();
+    SCF scf(mol, basis, with(JKMethod::Direct, uhf));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    std::vector<Matrix> Co = {occupied_block(r.wfn.C[0], r.wfn.nalpha)};
+    if (uhf) Co.push_back(occupied_block(r.wfn.C[1], r.wfn.nbeta));
+    std::mt19937_64 g(7);
+    std::uniform_real_distribution<double> u(-0.5, 0.5);
+    const auto factors = [&] {
+      std::vector<Matrix> Y;
+      for (const Matrix& c : Co) {
+        Y.emplace_back(n, c.cols);
+        for (double& v : Y.back().a) v = u(g);
+      }
+      return Y;
+    };
+    const auto density = [&](const std::vector<Matrix>& Y) {
+      std::vector<Matrix> dD;
+      for (std::size_t s = 0; s < Co.size(); ++s) {
+        dD.push_back(la::gemm(Co[s], false, Y[s], true));
+        la::axpy(dD.back(), 1.0, la::gemm(Y[s], false, Co[s], true));
+      }
+      return dD;
+    };
+    Options o = with(JKMethod::RI, uhf), osmall = o;
+    osmall.memory_mb = 0.01;
+    RIBuilder ri(basis, aux, o, 0.0), direct_ri(basis, aux, osmall, 0.0);
+    REQUIRE(ri.in_core());
+    REQUIRE_FALSE(direct_ri.in_core());
+    // relative to max |K| of the density path; tolerance fixed before the numbers were seen
+    const auto check = [&](RIBuilder& b, const std::vector<Matrix>& Y, const char* what) {
+      const std::vector<Matrix> dD = density(Y);
+      Built f, d;
+      b.build_response(Co, Y, dD, &f.J, &f.K);
+      b.build(dD, &d.J, &d.K);
+      double kmax = 0;
+      for (const Matrix& k : d.K) kmax = std::max(kmax, la::maxabs(k));
+      const std::string ref = std::string(uhf ? "UHF " : "RHF ") + what;
+      MESSAGE(ref, ": factors vs density path, K ", max_diff(f.K, d.K) / kmax, " relative, J ", max_diff(f.J, d.J));
+      CHECK(max_diff(f.K, d.K) < 1e-12 * kmax);
+      CHECK(max_diff(f.J, d.J) == 0.0);
+      for (const auto& k : f.K) CHECK(exactly_symmetric(k));
+    };
+    check(ri, factors(), "first call (B Co computed)");
+    check(ri, factors(), "second call (B Co reused)");
+    for (double& v : Co[0].a) v *= 0.75;  // new reference orbitals: B Co must be recomputed
+    check(ri, factors(), "changed Co");
+    check(direct_ri, factors(), "direct RI (falls back)");
+  }
+}
+
 TEST_CASE("jk: RI-JK SCF: second order = DIIS, threads 1 = 8, orbitals = incremental") {
   for (const bool uhf : {false, true}) {
     const Molecule mol = uhf ? methyl() : water();

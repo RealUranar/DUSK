@@ -3,6 +3,8 @@
 //   mode full  K (and J) of D = C C^T, C = occupied core-Hamiltonian orbitals (density path)
 //        diff  K of D1 - D0, two unrelated occupied densities (rank up to 2 nocc, indefinite: the incremental case)
 //        occ   K from the orbitals C (orbital path; same density as full)
+//        resp  K of dD = C Y^T + Y C^T (Y random nbf x nocc) from the factors (build_response; B C kept after repeat 1)
+//        respd the same dD by the density path (eigen-decomposition, rank 2 nocc)
 // The work of the K contraction does not depend on the density values (no density screening), so core-guess
 // orbitals time the same as SCF orbitals. setup_* = construction of the builder (metric + B tensor).
 // cpu_* = process CPU seconds (all threads); the checksums (sum K*D, sum K^2) compare two builds numerically.
@@ -78,6 +80,14 @@ int main(int argc, char** argv) {
       const Matrix C1 = occupied(H1, X, nocc);
       la::axpy(D, -1.0, la::gemm(C1, false, C1, true));
     }
+    Matrix Y(C0.rows, C0.cols);
+    if (mode == "resp" || mode == "respd") {  // dD = C Y^T + Y C^T, Y random (rank 2 nocc, the TRAH product)
+      std::mt19937_64 g(7);
+      std::uniform_real_distribution<double> u(-0.05, 0.05);
+      for (double& v : Y.a) v = u(g);
+      D = la::gemm(C0, false, Y, true);
+      la::axpy(D, 1.0, la::gemm(Y, false, C0, true));
+    }
     TimerTable timers;
     const TimerScope scope(timers);
     double t0 = wall_now(), c0 = cpu_now();
@@ -94,6 +104,8 @@ int main(int argc, char** argv) {
       if (mode == "occ") jk->build_occ({C0}, {D}, nullptr, &K);
       else
 #endif
+      if (mode == "resp") jk->build_response({C0}, {Y}, {D}, nullptr, &K);
+      else
       jk->build({D}, nullptr, &K);
       const double kw = wall_now() - t0, kc = cpu_now() - c0;
       t0 = wall_now(), c0 = cpu_now();

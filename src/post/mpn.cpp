@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "post/cc_internal.hpp"
 #include "post/tape.hpp"
@@ -37,6 +38,7 @@ using Vec = std::vector<double>;
 MPnResult mpn(SCF& scf, const Result& hf, const MPnOptions& opt) {
   const Wavefunction& w = hf.wfn;
   if (!hf.converged) throw std::invalid_argument("mpn: the SCF did not converge");
+  const tn::PoolScope pool;  // the tape's tensors reuse their buffers
   ccdetail::SOIntegrals ints = ccdetail::so_integrals(scf, w, opt.frozen_core, "mpn");
   const bool mp4 = opt.method != MPnMethod::MP3, tri = opt.method == MPnMethod::MP4;
   const int n = static_cast<int>(w.nmo), nocc[2] = {w.nalpha, w.nbeta};
@@ -184,39 +186,40 @@ MPnResult mpn(SCF& scf, const Result& hf, const MPnOptions& opt) {
           if (q[r] > q[r + 1]) std::swap(q[r], q[r + 1]), sign = -sign;
       return &t3[id[(q[0] * no + q[1]) * no + q[2]]];
     };
-    for (const Vec& t : t3) {
-      Matrix A(nv, nv * nv);
-      std::copy(t.begin(), t.end(), A.a.begin());
-      const Matrix G = la::gemm(A, false, A, true);
+    {  // vv: sum over the triples of [a][bc] x [bc][d], one dgemm each straight into G
+      Matrix G(nv, nv);
+      for (const Vec& t : t3)
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)nv, (int)nv, (int)(nv * nv), 1.0, t.data(), (int)(nv * nv), t.data(),
+                    (int)(nv * nv), 1.0, G.a.data(), (int)nv);
       for (std::size_t x = 0; x < nv; ++x)
         for (std::size_t y = 0; y < nv; ++y) gam(no + x, no + y) += 0.5 * G(x, y);  // 6 orders of ijk / 12
     }
+    // oo and ov per pair k < l: R[i] = t3_ikl (with the sign of the order; rows k and l zero), then one dgemm R R^T
     const Tensor& u = T.v[b];
+    Matrix R(no, v3), out(no, nv);
     for (std::size_t k = 0; k < no; ++k)
-      for (std::size_t l = k + 1; l < no; ++l)
+      for (std::size_t l = k + 1; l < no; ++l) {
         for (std::size_t i = 0; i < no; ++i) {
           double si = 0;
           const Vec* ti = get(i, k, l, si);
-          if (!ti) continue;
-          for (std::size_t j = 0; j < no; ++j) {
-            double sj = 0;
-            const Vec* tj = get(j, k, l, sj);
-            if (!tj) continue;
-            double acc = 0;
-            for (std::size_t m = 0; m < v3; ++m) acc += (*ti)[m] * (*tj)[m];
-            gam(i, j) -= si * sj * acc / 6;  // ordered (k, l) and (l, k): 2 / 12
-          }
-          // ov: 1/8 sum over ordered (k, l) of u_klab t3_klicab... = 1/4 sum_{k<l} sum_ab u_klab t3_kli,abc to D_ic
-          double s3 = 0;
-          const Vec* t = get(k, l, i, s3);
-          for (std::size_t c = 0; c < nv; ++c) {
-            double acc = 0;
-            for (std::size_t x = 0; x < nv; ++x)
-              for (std::size_t y = 0; y < nv; ++y) acc += u.d[((k * no + l) * nv + x) * nv + y] * (*t)[(x * nv + y) * nv + c];
-            gam(i, no + c) += 0.25 * s3 * acc;
-            gam(no + c, i) += 0.25 * s3 * acc;
-          }
+          double* r = R.a.data() + i * v3;
+          if (!ti) std::fill_n(r, v3, 0.0);
+          else
+            for (std::size_t m = 0; m < v3; ++m) r[m] = si * (*ti)[m];
+          // ov: 1/8 sum over ordered (k, l) of u_klab t3_klicab... = 1/4 sum_{k<l} sum_ab u_klab t3_kli,abc to D_ic;
+          // t3_kli = t3_ikl (an even order)
+          cblas_dgemv(CblasRowMajor, CblasTrans, (int)(nv * nv), (int)nv, 1.0, r, (int)nv, u.d.data() + (k * no + l) * nv * nv, 1, 0.0,
+                      out.a.data() + i * nv, 1);
         }
+        const Matrix G = la::gemm(R, false, R, true);
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t j = 0; j < no; ++j) gam(i, j) -= G(i, j) / 6;  // ordered (k, l) and (l, k): 2 / 12
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t c = 0; c < nv; ++c) {
+            gam(i, no + c) += 0.25 * out(i, c);
+            gam(no + c, i) += 0.25 * out(i, c);
+          }
+      }
   }
   for (int sp = 0; sp < 2; ++sp) {
     Matrix M(n, n);

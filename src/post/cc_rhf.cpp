@@ -356,6 +356,88 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
   return c;
 }
 
+// X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd from the block g = (ac|bd) as [a][c][b][d] (v^4), kept as its parts symmetric
+// and antisymmetric in (c, d), which are the same in (a, b):
+//   S[a<=b][c<=d] = ((ac|bd) + (ad|bc)) / 2 (c < d), (ac|bc) (c = d);   A[a<b][c<d] = ((ac|bd) - (ad|bc)) / 2,
+//   out_ab = sum_{c<=d} S x+_cd + sum_{c<d} A x-_cd, x+_cd = x_cd + x_dc (x_cc for c = d), x-_cd = x_cd - x_dc,
+// so that out_ba = (S part) - (A part). Half the memory and half the flops of the one dgemm with the whole block
+// (benchmark 2026-12-05: that dgemm was the largest single cost of the CCSD iterations).
+std::function<Tensor(const Tensor&)> vvvv_packed(const Tensor& g, std::size_t v) {
+  struct Packed {
+    std::size_t v, np, nm;
+    std::vector<std::pair<std::size_t, std::size_t>> p, m;  // the pairs c <= d and c < d
+    Vec S, A;
+  };
+  auto P = std::make_shared<Packed>();
+  P->v = v;
+  for (std::size_t c = 0; c < v; ++c)
+    for (std::size_t d = c; d < v; ++d) {
+      P->p.emplace_back(c, d);
+      if (d > c) P->m.emplace_back(c, d);
+    }
+  const std::size_t np = P->np = P->p.size(), nm = P->m.size();
+  P->nm = nm;
+  auto G = [&](std::size_t a, std::size_t c, std::size_t b, std::size_t d) { return g.d[((a * v + c) * v + b) * v + d]; };
+  P->S.resize(np * np), P->A.resize(nm * nm);
+#pragma omp parallel for schedule(static)
+  for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)np; ++x) {
+    const auto [a, b] = P->p[x];
+    for (std::size_t y = 0; y < np; ++y) {
+      const auto [c, d] = P->p[y];
+      P->S[x * np + y] = c == d ? G(a, c, b, c) : 0.5 * (G(a, c, b, d) + G(a, d, b, c));
+    }
+  }
+#pragma omp parallel for schedule(static)
+  for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)nm; ++x) {
+    const auto [a, b] = P->m[x];
+    for (std::size_t y = 0; y < nm; ++y) {
+      const auto [c, d] = P->m[y];
+      P->A[x * nm + y] = 0.5 * (G(a, c, b, d) - G(a, d, b, c));
+    }
+  }
+  return [P](const Tensor& x) {
+    Timer tm("cc_vvvv");
+    const std::size_t v = P->v, np = P->np, nm = P->nm, vv = v * v, oo = x.d.size() / vv;
+    std::vector<double> xp = tn::take(oo * np, false), xm = tn::take(oo * nm, false);
+#pragma omp parallel for schedule(static) if (oo * vv >= 262144)
+    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)oo; ++ij) {
+      const double* r = x.d.data() + ij * vv;
+      for (std::size_t q = 0; q < np; ++q) {
+        const auto [c, d] = P->p[q];
+        xp[ij * np + q] = c == d ? r[c * v + c] : r[c * v + d] + r[d * v + c];
+      }
+      for (std::size_t q = 0; q < nm; ++q) {
+        const auto [c, d] = P->m[q];
+        xm[ij * nm + q] = r[c * v + d] - r[d * v + c];
+      }
+    }
+    std::vector<double> yp = tn::take(oo * np, false), ym = tn::take(oo * nm, false);
+    if (oo > 0) {
+      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)np, (int)np, 1.0, xp.data(), (int)np, P->S.data(), (int)np,
+                  0.0, yp.data(), (int)np);
+      if (nm > 0)
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)nm, (int)nm, 1.0, xm.data(), (int)nm, P->A.data(), (int)nm,
+                    0.0, ym.data(), (int)nm);
+    }
+    Tensor out{x.dim, tn::take(x.d.size(), false)};
+#pragma omp parallel for schedule(static) if (oo * vv >= 262144)
+    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)oo; ++ij) {
+      double* r = out.d.data() + ij * vv;
+      for (std::size_t q = 0; q < np; ++q) {
+        const auto [a, b] = P->p[q];
+        r[a * v + b] = r[b * v + a] = yp[ij * np + q];
+      }
+      for (std::size_t q = 0; q < nm; ++q) {
+        const auto [a, b] = P->m[q];
+        r[a * v + b] += ym[ij * nm + q];
+        r[b * v + a] -= ym[ij * nm + q];
+      }
+    }
+    tn::give(std::move(xp)), tn::give(std::move(xm)), tn::give(std::move(yp)), tn::give(std::move(ym));
+    return out;
+  };
+}
+
 // The same from all (pq|rs) over n orbitals (row-major n^4): active occupied orbitals off_o .. off_o+no-1, virtual
 // orbitals off_v .. off_v+nv-1; vvvv held in memory.
 Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, std::size_t no, std::size_t off_v, std::size_t nv,
@@ -373,9 +455,7 @@ Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, s
         }
     return t;
   };
-  auto vv = std::make_shared<const Tensor>(tn::permute(block("vvvv"), "acbd", "abcd"));
-  return load_constants(T, block, [vv](const Tensor& x) { return tn::einsum("abcd,ijcd->ijab", *vv, &x, 1.0); }, no, nv,
-                        std::move(foo), std::move(fvv));
+  return load_constants(T, block, vvvv_packed(block("vvvv"), nv), no, nv, std::move(foo), std::move(fvv));
 }
 
 // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd from the rows of B = (ac|bd) [a][c][b][d] (in memory or on disk), read in
@@ -585,6 +665,7 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes(const std::vector<double>& g,
                                                    const std::vector<double>* central, bool want_density) {
   if (no == 0 || nv == 0) throw std::invalid_argument("cc: no correlated electrons or no virtual orbitals");
   if (central && central->size() != no) throw std::invalid_argument("cc: the central-orbital coefficients do not match the occupied count");
+  const tn::PoolScope pool;  // the tape's tensors reuse their buffers from one iteration to the next
   const std::size_t n = no + nv;
   if (g.size() != n * n * n * n || foo.rows != no || foo.cols != no || fvv.rows != nv || fvv.cols != nv)
     throw std::invalid_argument("cc: integral or Fock block sizes do not match the orbital counts");
@@ -704,11 +785,10 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt) {
         t.d = source(*C[0], *C[1], *C[2], *C[3]);
         return t;
       };
-      // in memory: permuted once to [a][b][c][d], one dgemm per application (as before); on disk: row by row
+      // in memory: packed by the symmetry in (c, d) (vvvv_packed); on disk: row by row
       std::function<Tensor(const Tensor&)> vvvv;
       if (vvvv_in_memory) {
-        auto vv = std::make_shared<const Tensor>(tn::permute(block("vvvv"), "acbd", "abcd"));
-        vvvv = [vv](const Tensor& x) { return tn::einsum("abcd,ijcd->ijab", *vv, &x, 1.0); };
+        vvvv = vvvv_packed(block("vvvv"), nv);
       } else {
         vvvv = vvvv_from_rows(std::make_shared<MOBlock>(scf.basis(), scf.options(), vvvv_budget, Cv, Cv, Cv, Cv), no, nv,
                               std::max(vvvv_budget, 0.0), scf.options().scratch_dir);

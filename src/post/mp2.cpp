@@ -13,11 +13,14 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
 #include "integrals/jk.hpp"
 #include "post/mo_integrals.hpp"
 
@@ -84,18 +87,24 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
     }
   // element (p q | j b) of block K[.][o] within the row of p
   auto el = [&](int o, int q, int j, int b) { return (static_cast<std::size_t>(q) * sp[o].nact + j) * sp[o].nv + b; };
-  // f(p, row of p) for rows p0 .. p0 + np - 1 of a block, read in batches that fit the share
-  auto rows = [&](MOBlock& B, int p0, int np, auto&& f) {
+  // f(first p, count, rows) for rows p0 .. p0 + np - 1 of a block, read in batches that fit the share
+  auto batches = [&](MOBlock& B, int p0, int np, auto&& f) {
     const int nb = static_cast<int>(B.batch(share));
     for (int b0 = 0; b0 < np; b0 += nb) {
       const int m = std::min(nb, np - b0);
-      const double* R = B.rows_at(static_cast<std::size_t>(p0 + b0), static_cast<std::size_t>(m));
-      for (int r = 0; r < m; ++r) f(p0 + b0 + r, R + static_cast<std::size_t>(r) * B.row_size());
+      f(p0 + b0, m, B.rows_at(static_cast<std::size_t>(p0 + b0), static_cast<std::size_t>(m)));
     }
   };
+  // f(p, row of p), row by row
+  auto rows = [&](MOBlock& B, int p0, int np, auto&& f) {
+    batches(B, p0, np, [&](int q0, int m, const double* R) {
+      for (int r = 0; r < m; ++r) f(q0 + r, R + static_cast<std::size_t>(r) * B.row_size());
+    });
+  };
 
+  std::optional<Timer> tm(std::in_place, "mp2_amplitudes");  // the stages of mp2(), for bench/bench_post.cpp
   // ---- amplitudes and energy: 1/4 sum <ij||ab> t (same spin), sum (ia|jb) t (opposite spin) ----
-  // shortcut: all amplitudes stored (o^2 v^2 per spin pair) and plain loops, O(N^5) time, upgrade with batching and gemm for larger systems
+  // shortcut: all amplitudes stored (o^2 v^2 per spin pair), upgrade with batching for larger systems
   double e_ss = 0, e_os = 0;
   std::array<Vec, 2> tSS;
   for (int s = 0; s < 2; ++s) {
@@ -147,34 +156,47 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   res.e_corr = res.e_same_spin + res.e_opposite_spin;
   res.e_total = res.e_hf + res.e_corr;
 
+  tm.emplace("mp2_density");
   // ---- unrelaxed correlation density in the MO basis (n x n per spin) ----
+  // P_ij = -sum t_ikab t_jkab and P_ab = sum t_ijac t_ijbc as dgemm over contiguous slices of the stored amplitudes
   std::array<Vec, 2> P;
   for (int s = 0; s < 2; ++s) {
+    if (s == 1 && !w.unrestricted) {  // RHF: both spins alike
+      P[1] = P[0];
+      break;
+    }
     const Spin& S = sp[s];
-    const int o = 1 - s;
+    const int ni = S.nact, va = S.nv;
     P[s].assign(static_cast<std::size_t>(n) * n, 0.0);
-    for (int i = 0; i < S.nact; ++i)
-      for (int j = 0; j < S.nact; ++j) {
-        double v = 0;
-        for (int k = 0; k < S.nact; ++k)
-          for (int a = 0; a < S.nv; ++a)
-            for (int b = 0; b < S.nv; ++b) v += 0.5 * tss(s, i, k, a, b) * tss(s, j, k, a, b);
-        for (int k = 0; k < sp[o].nact; ++k)
-          for (int a = 0; a < S.nv; ++a)
-            for (int b = 0; b < sp[o].nv; ++b) v += tos(s, i, k, a, b) * tos(s, j, k, a, b);
-        P[s][static_cast<std::size_t>(nfc + i) * n + nfc + j] = -v;
-      }
-    for (int a = 0; a < S.nv; ++a)
-      for (int b = 0; b < S.nv; ++b) {
-        double v = 0;
-        for (int i = 0; i < S.nact; ++i)
-          for (int j = 0; j < S.nact; ++j)
-            for (int c = 0; c < S.nv; ++c) v += 0.5 * tss(s, i, j, a, c) * tss(s, i, j, b, c);
-        for (int i = 0; i < S.nact; ++i)
-          for (int j = 0; j < sp[o].nact; ++j)
-            for (int c = 0; c < sp[o].nv; ++c) v += tos(s, i, j, a, c) * tos(s, i, j, b, c);
-        P[s][static_cast<std::size_t>(S.no + a) * n + S.no + b] = v;
-      }
+    Matrix Poo(ni, ni), Pvv(va, va);
+    auto gemm = [](bool ta, bool tb, int m, int nn, int k, double alpha, const double* A, int lda, const double* B, int ldb, Matrix& C) {
+      cblas_dgemm(CblasRowMajor, ta ? CblasTrans : CblasNoTrans, tb ? CblasTrans : CblasNoTrans, m, nn, k, alpha, A, lda, B, ldb, 1.0,
+                  C.a.data(), static_cast<int>(C.cols));
+    };
+    const double* ts = tSS[s].data();  // [i][k][a][b]
+    const int kab = ni * va * va;
+    if (kab > 0) gemm(false, true, ni, ni, kab, 0.5, ts, kab, ts, kab, Poo);
+    for (int ij = 0; ij < ni * ni; ++ij)
+      gemm(false, true, va, va, va, 0.5, ts + static_cast<std::size_t>(ij) * va * va, va, ts + static_cast<std::size_t>(ij) * va * va, va, Pvv);
+    const double* to = tOS.data();  // [i alpha][j beta][a alpha][b beta]
+    const int n0 = sp[0].nact, n1 = sp[1].nact, v0 = sp[0].nv, v1 = sp[1].nv;
+    if (s == 0) {
+      const int row = n1 * v0 * v1;
+      if (row > 0) gemm(false, true, n0, n0, row, 1.0, to, row, to, row, Poo);
+      for (int ij = 0; ij < n0 * n1; ++ij)
+        gemm(false, true, v0, v0, v1, 1.0, to + static_cast<std::size_t>(ij) * v0 * v1, v1, to + static_cast<std::size_t>(ij) * v0 * v1, v1, Pvv);
+    } else {
+      const int row = v0 * v1;
+      for (int k = 0; k < n0; ++k)
+        gemm(false, true, n1, n1, row, 1.0, to + static_cast<std::size_t>(k) * n1 * row, row, to + static_cast<std::size_t>(k) * n1 * row,
+             row, Poo);
+      for (int ij = 0; ij < n0 * n1; ++ij)
+        gemm(true, false, v1, v1, v0, 1.0, to + static_cast<std::size_t>(ij) * v0 * v1, v1, to + static_cast<std::size_t>(ij) * v0 * v1, v1, Pvv);
+    }
+    for (int i = 0; i < ni; ++i)
+      for (int j = 0; j < ni; ++j) P[s][static_cast<std::size_t>(nfc + i) * n + nfc + j] = -Poo(i, j);
+    for (int a = 0; a < va; ++a)
+      for (int b = 0; b < va; ++b) P[s][static_cast<std::size_t>(S.no + a) * n + S.no + b] = Pvv(a, b);
   }
 
   // MO density (HF occupations + X) to an AO spin density
@@ -187,6 +209,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   for (int s = 0; s < 2; ++s) res.D_unrelaxed[s] = to_ao(s, P[s]);
   if (!opt.relaxed) return res;
 
+  tm.emplace("mp2_lagrangian");
   // ---- Lagrangian L[s][q][p]: derivative of sum (ia|jb) t with respect to orbital p (active occupied or virtual),
   //      projected on orbital q (any) ----
   std::array<Vec, 2> L;
@@ -207,20 +230,31 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       auto t = [&](int i, int j, int a, int b) {
         return fused ? tss(s, i, j, a, b) + tos(s, i, j, a, b) : same ? tss(s, i, j, a, b) : tos(s, i, j, a, b);
       };
-      rows(*K[s][o], 0, n, [&](int q, const double* row) {
-        for (int i = 0; i < S.nact; ++i) {  // L[q][i] = 2 sum (q a|j b) t_ij^ab
-          double v = 0;
-          for (int j = 0; j < O.nact; ++j)
-            for (int a = 0; a < S.nv; ++a)
-              for (int b = 0; b < O.nv; ++b) v += row[el(o, S.no + a, j, b)] * t(i, j, a, b);
-          L[s][static_cast<std::size_t>(q) * n + nfc + i] += 2 * v;
-        }
-        for (int a = 0; a < S.nv; ++a) {  // L[q][a] = 2 sum (i q|j b) t_ij^ab, (i q|j b) = (q i|j b)
-          double v = 0;
-          for (int i = 0; i < S.nact; ++i)
-            for (int j = 0; j < O.nact; ++j)
-              for (int b = 0; b < O.nv; ++b) v += row[el(o, nfc + i, j, b)] * t(i, j, a, b);
-          L[s][static_cast<std::size_t>(q) * n + S.no + a] += 2 * v;
+      // L[q][i] = 2 sum (q a|j b) t_ij^ab and L[q][a] = 2 sum (q i|j b) t_ij^ab ((i q|j b) = (q i|j b)): the amplitudes
+      // reordered once to [i][a j b] and [a][i j b], then per batch of rows q two dgemm with the virtual and the occupied
+      // part of the rows
+      const std::size_t ajb = static_cast<std::size_t>(S.nv) * O.nact * O.nv, ijb = static_cast<std::size_t>(S.nact) * O.nact * O.nv;
+      Vec Ti(S.nact * ajb), Ta(S.nv * ijb);
+      for (int i = 0; i < S.nact; ++i)
+        for (int j = 0; j < O.nact; ++j)
+          for (int a = 0; a < S.nv; ++a)
+            for (int b = 0; b < O.nv; ++b) {
+              const double x = t(i, j, a, b);
+              Ti[((static_cast<std::size_t>(i) * S.nv + a) * O.nact + j) * O.nv + b] = x;
+              Ta[((static_cast<std::size_t>(a) * S.nact + i) * O.nact + j) * O.nv + b] = x;
+            }
+      if (ajb == 0 || ijb == 0) continue;
+      batches(*K[s][o], 0, n, [&](int q0, int m, const double* R) {
+        const int ld = static_cast<int>(K[s][o]->row_size());
+        Matrix Li(m, S.nact), La(m, S.nv);
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, m, S.nact, static_cast<int>(ajb), 2.0, R + el(o, S.no, 0, 0), ld, Ti.data(),
+                    static_cast<int>(ajb), 0.0, Li.a.data(), S.nact);
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, m, S.nv, static_cast<int>(ijb), 2.0, R + el(o, nfc, 0, 0), ld, Ta.data(),
+                    static_cast<int>(ijb), 0.0, La.a.data(), S.nv);
+        for (int r = 0; r < m; ++r) {
+          double* Lq = &L[s][static_cast<std::size_t>(q0 + r) * n];
+          for (int i = 0; i < S.nact; ++i) Lq[nfc + i] += Li(r, i);
+          for (int a = 0; a < S.nv; ++a) Lq[S.no + a] += La(r, a);
         }
       });
     }
@@ -270,6 +304,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
     }
   };
 
+  tm.emplace("mp2_zvector");
   // ---- Z-vector: unknowns z^s_ai (all occupied i incl. core), A z = g ----
   std::array<std::size_t, 2> off{0, static_cast<std::size_t>(sp[0].nv) * sp[0].no};
   const std::size_t N = off[1] + static_cast<std::size_t>(sp[1].nv) * sp[1].no;
@@ -310,7 +345,6 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
     for (std::size_t m = 0; m < N; ++m) d += x[m] * y[m];
     return d;
   };
-  // shortcut: plain loops for the Lagrangian above, O(N^5), upgrade together with the amplitude loops
   // preconditioned conjugate gradients (A is symmetric positive definite for a stable HF solution)
   Vec z(N, 0.0), r = g, pr(N), dir(N);
   for (std::size_t m = 0; m < N; ++m) pr[m] = r[m] / diag[m];

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -28,10 +29,72 @@ struct Tensor {
   std::vector<double> d;
 };
 
+// Recycled storage for the large tensors of the tape. A tensor of a few MB in fresh memory costs a page fault per 4 KB
+// on first use: on Windows allocating, touching and freeing 2.9 MB took 1.2 ms against 0.12 ms for writing it into
+// reused memory (2026-12-05), and every iteration of the tape frees and allocates the same sizes again. Inside a
+// PoolScope (cc(), mpn()) buffers of at least kPoolMin doubles that the tape frees are kept and handed out again by
+// take(); the last scope to end frees them. Outside every scope take() and give() allocate and free as before.
+inline constexpr std::size_t kPoolMin = 32768;  // 256 KB
+struct Pool {
+  std::mutex m;
+  std::multimap<std::size_t, std::vector<double>> free;  // by size
+  int scopes = 0;
+};
+inline Pool& pool() {
+  static Pool p;
+  return p;
+}
+struct PoolScope {
+  PoolScope() {
+    std::lock_guard<std::mutex> l(pool().m);
+    ++pool().scopes;
+  }
+  ~PoolScope() {
+    std::multimap<std::size_t, std::vector<double>> drop;  // freed outside the lock
+    std::lock_guard<std::mutex> l(pool().m);
+    if (--pool().scopes == 0) drop.swap(pool().free);
+  }
+  PoolScope(const PoolScope&) = delete;
+  PoolScope& operator=(const PoolScope&) = delete;
+};
+/// n doubles, a recycled buffer of that size when the pool has one; zero = false: its old contents are left (for an
+/// output that is written whole)
+inline std::vector<double> take(std::size_t n, bool zero = true) {
+  if (n >= kPoolMin) {
+    Pool& P = pool();
+    std::unique_lock<std::mutex> l(P.m);
+    const auto it = P.free.find(n);
+    if (it != P.free.end()) {
+      std::vector<double> x = std::move(it->second);
+      P.free.erase(it);
+      l.unlock();
+      if (zero) std::fill(x.begin(), x.end(), 0.0);
+      return x;
+    }
+  }
+  return std::vector<double>(n, 0.0);
+}
+/// hand a buffer that is no longer needed to the pool (inside a PoolScope; otherwise it is freed)
+inline void give(std::vector<double>&& x) {
+  if (x.capacity() < kPoolMin) return;
+  std::vector<double> drop = std::move(x);
+  Pool& P = pool();
+  std::lock_guard<std::mutex> l(P.m);
+  if (P.scopes > 0) P.free.emplace(drop.size(), std::move(drop));
+}
+/// a copy of x in a buffer from take()
+inline std::vector<double> copy_of(const std::vector<double>& x) {
+  std::vector<double> y = take(x.size(), false);
+  std::copy(x.begin(), x.end(), y.begin());
+  return y;
+}
+
 inline Tensor make(std::vector<std::size_t> dim, double v = 0.0) {
   std::size_t n = 1;
   for (auto x : dim) n *= x;
-  return Tensor{std::move(dim), std::vector<double>(n, v)};
+  Tensor t{std::move(dim), take(n)};
+  if (v != 0.0) std::fill(t.d.begin(), t.d.end(), v);
+  return t;
 }
 
 /// x *= a and y += a x, threaded for large vectors.
@@ -51,7 +114,8 @@ inline void axpy(double a, const std::vector<double>& x, std::vector<double>& y)
 }
 
 /// Result C with axes in the order `to`; `from` labels the axes of A. C(to) = A(from).
-// shortcut: the output is written in order and the input read with strides (threads over the first output axis), upgrade with cache-blocked transposes when it shows in a profile again
+// shortcut: tiles only between the input's last axis and the output's last axis, the other axes are walked in output
+// order, upgrade with fully blocked transposes when permutations show in a profile again
 inline Tensor permute(const Tensor& A, const std::string& from, const std::string& to) {
   if (from == to) return A;
   Timer tm("tn_permute");
@@ -67,7 +131,7 @@ inline Tensor permute(const Tensor& A, const std::string& from, const std::strin
   }
   Tensor C;
   C.dim = dim;
-  C.d.resize(A.d.size());
+  C.d = take(A.d.size(), false);
   const std::size_t n = C.d.size();
   if (n == 0) return C;
   const std::size_t last = dim[r - 1], ls = cs[r - 1];
@@ -85,10 +149,43 @@ inline Tensor permute(const Tensor& A, const std::string& from, const std::strin
     }
     return C;
   }
-  // one slab per value of the first output axis; inside it an odometer over the axes between the first and the last
-  const std::size_t slab = n / dim[0];
   const double* a = A.d.data();
   double* c = C.d.data();
+  if (ls != 1) {
+    // the input's last axis (output position q) is not the output's last: for each value of the other axes a 2-D
+    // transpose between the two, in tiles of 16 x 16, so that every cache line read or written is used whole (the
+    // slab loop below reads one element per cache line in that case)
+    std::size_t q = 0;
+    while (to[q] != from[r - 1]) ++q;
+    std::size_t os[8], ax[8], na = 0, outer = 1;
+    os[r - 1] = 1;
+    for (std::size_t k = r - 1; k-- > 0;) os[k] = os[k + 1] * dim[k + 1];
+    for (std::size_t k = 0; k + 1 < r; ++k)
+      if (k != q) ax[na++] = k, outer *= dim[k];
+    constexpr std::size_t T = 16;
+    const std::size_t nx = dim[r - 1], ny = dim[q], nty = (ny + T - 1) / T, oq = os[q];
+#pragma omp parallel for schedule(static) if (n >= 262144)
+    for (std::ptrdiff_t w = 0; w < (std::ptrdiff_t)(outer * nty); ++w) {
+      std::size_t rest = (std::size_t)w / nty, bi = 0, bo = 0;
+      for (std::size_t k = na; k-- > 0;) {
+        const std::size_t x = rest % dim[ax[k]];
+        rest /= dim[ax[k]];
+        bi += x * cs[ax[k]], bo += x * os[ax[k]];
+      }
+      const std::size_t y0 = ((std::size_t)w % nty) * T, y1 = std::min(ny, y0 + T);
+      for (std::size_t x0 = 0; x0 < nx; x0 += T) {
+        const std::size_t x1 = std::min(nx, x0 + T);
+        for (std::size_t y = y0; y < y1; ++y) {
+          const double* src = a + bi + y;
+          double* dst = c + bo + y * oq;
+          for (std::size_t x = x0; x < x1; ++x) dst[x] = src[x * ls];
+        }
+      }
+    }
+    return C;
+  }
+  // one slab per value of the first output axis; inside it an odometer over the axes between the first and the last
+  const std::size_t slab = n / dim[0];
 #pragma omp parallel for schedule(static) if (n >= 262144 && dim[0] > 1)
   for (std::ptrdiff_t s = 0; s < (std::ptrdiff_t)dim[0]; ++s) {
     std::size_t idx[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -217,7 +314,7 @@ inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, 
   Tensor C;
   for (char ch : fx) C.dim.push_back(dimof(ch));
   for (char ch : fy) C.dim.push_back(dimof(ch));
-  C.d.resize(m * n);
+  C.d = take(m * n, m * n * kk == 0);
   if (m * n * kk != 0) {
     Tensor xc, yc;  // permuted copies, where needed
     const double *px = X.d.data(), *py = Y.d.data();
@@ -231,8 +328,13 @@ inline Tensor einsum(const std::string& spec, const Tensor& A, const Tensor* B, 
     Timer tm("tn_gemm");
     cblas_dgemm(CblasRowMajor, tx ? CblasTrans : CblasNoTrans, ty ? CblasTrans : CblasNoTrans, (int)m, (int)n, (int)kk, alpha, px,
                 (int)(tx ? m : kk), py, (int)(ty ? kk : n), 0.0, C.d.data(), (int)n);
+    give(std::move(xc.d)), give(std::move(yc.d));
   }
-  if (sc != fx + fy) C = permute(C, fx + fy, sc);
+  if (sc != fx + fy) {
+    Tensor P = permute(C, fx + fy, sc);
+    give(std::move(C.d));
+    C = std::move(P);
+  }
   return C;
 }
 
@@ -317,6 +419,10 @@ struct Tape {
   };
   std::vector<Tensor> v, g;
   std::vector<char> nograd;  // leaves whose derivative is not wanted (the integrals)
+  // set by backward(): the variable depends on a leaf whose derivative is wanted. Results of operations on the integrals
+  // alone (permuted or combined copies of them) are not, and their derivatives are not formed (the spin-blocked
+  // residual has many such copies; their derivatives were outer products of o v^3 in every Lambda iteration)
+  std::vector<char> live;
   std::map<int, std::shared_ptr<const Streamed>> streamed;  // constants not in memory (v[id] empty), see stream_leaf
   std::vector<Op> ops;
 
@@ -328,9 +434,11 @@ struct Tape {
   }
   /// forget everything recorded after the first `base` variables (the constants)
   void reset(std::size_t base) {
+    for (std::size_t k = base; k < v.size(); ++k) give(std::move(v[k].d));
     v.resize(base);
     nograd.resize(base);
     ops.clear();
+    for (Tensor& x : g) give(std::move(x.d));
     g.clear();
   }
   /// A constant read in slices of its first axis instead of held (integrals on disk): ein() with it as one operand
@@ -466,7 +574,7 @@ struct Tape {
       bool first = true;
       for (const auto& [var, coef] : terms) {
         if (first) {
-          c = v[var];  // the first term is copied, not added to zeros
+          c.dim = v[var].dim, c.d = copy_of(v[var].d);  // the first term is copied, not added to zeros
           scale(c.d, coef);
           first = false;
           continue;
@@ -482,16 +590,26 @@ struct Tape {
 
   /// g[var] += t (in backward)
   void acc(int var, Tensor&& t) {
-    if (nograd[var]) return;
+    if (nograd[var] || !live[var]) return;
     if (g[var].d.empty()) g[var] = std::move(t);
     else if (reference_kernels) for (std::size_t i = 0; i < t.d.size(); ++i) g[var].d[i] += t.d[i];
-    else axpy(1.0, t.d, g[var].d);
+    else axpy(1.0, t.d, g[var].d), give(std::move(t.d));
   }
   /// `out` must be a scalar.
   void backward(int out) {
     Timer tm("tn_backward");  // its exclusive time: the sums of gradients
+    for (Tensor& x : g) give(std::move(x.d));
     g.assign(v.size(), Tensor{});
     g[out] = make({}, 1.0);
+    live.assign(v.size(), 0);
+    for (std::size_t k = 0; k < v.size(); ++k) live[k] = !nograd[k];
+    for (const Op& op : ops) {  // in recording order: an output is live when one of its inputs is
+      if (op.custom || op.out < 0) continue;
+      bool any = false;
+      for (const auto& [var, coef] : op.terms) any = any || live[var];
+      if (op.terms.empty()) any = live[op.a] || (op.b >= 0 && live[op.b]);
+      live[op.out] = any;
+    }
     for (std::size_t n = ops.size(); n-- > 0;) {
       const Op& op = ops[n];
       if (op.custom) {
@@ -506,27 +624,27 @@ struct Tape {
             Tensor t = go;
             for (double& x : t.d) x *= coef;
             acc(var, std::move(t));
-          } else if (!nograd[var]) {  // no temporary: the scaled gradient goes straight into g[var]
-            if (g[var].d.empty()) g[var] = go, scale(g[var].d, coef);
+          } else if (!nograd[var] && live[var]) {  // no temporary: the scaled gradient goes straight into g[var]
+            if (g[var].d.empty()) g[var].dim = go.dim, g[var].d = copy_of(go.d), scale(g[var].d, coef);
             else axpy(coef, go.d, g[var].d);
           }
         }
         continue;
       }
       if (op.adjoint) {
-        if (!nograd[op.a]) acc(op.a, op.adjoint(go));
+        if (!nograd[op.a] && live[op.a]) acc(op.a, op.adjoint(go));
         continue;
       }
       const auto arrow = op.spec.find("->");
       const std::string sc = op.spec.substr(arrow + 2);
       if (op.b < 0) {
-        acc(op.a, tn::einsum(sc + "->" + op.spec.substr(0, arrow), go, nullptr, op.alpha));
+        if (live[op.a]) acc(op.a, tn::einsum(sc + "->" + op.spec.substr(0, arrow), go, nullptr, op.alpha));
         continue;
       }
       const auto comma = op.spec.find(',');
       const std::string sa = op.spec.substr(0, comma), sb = op.spec.substr(comma + 1, arrow - comma - 1);
-      if (!nograd[op.a]) acc(op.a, tn::einsum(sc + "," + sb + "->" + sa, go, &v[op.b], op.alpha));
-      if (!nograd[op.b]) acc(op.b, tn::einsum(sa + "," + sc + "->" + sb, v[op.a], &go, op.alpha));
+      if (!nograd[op.a] && live[op.a]) acc(op.a, tn::einsum(sc + "," + sb + "->" + sa, go, &v[op.b], op.alpha));
+      if (!nograd[op.b] && live[op.b]) acc(op.b, tn::einsum(sa + "," + sc + "->" + sb, v[op.a], &go, op.alpha));
     }
   }
 };

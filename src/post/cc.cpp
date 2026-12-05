@@ -11,7 +11,10 @@
 // intermediates exist per occupied triple only and never go on the tape.
 #include "dusk/cc.hpp"
 
+#include <omp.h>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -19,7 +22,9 @@
 #include <string>
 #include <vector>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
+#include "core/omp_exceptions.hpp"
 #include "post/cc_internal.hpp"
 #include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
@@ -218,35 +223,50 @@ TriplesSlices triples_slices(const Tensor& t2, const Tensor& gvovv, const Tensor
 }
 
 // C = D t_c (conn) and V = D t_d (disc) of the triple (i, j, k) of distinct occupied spin orbitals in this order, all
-// abc (formulae above triples_energy); h is scratch of v^3.
+// abc (formulae above triples_energy); h and hd are scratch of v^3. P(a/bc) is linear, so the three P(i/jk) terms are
+// summed first (two dgemm each, straight into h) and P(a/bc) is applied once to each sum.
 void triples_cv(std::size_t i, std::size_t j, std::size_t k, const Tensor& t1, const Tensor& t2, const Tensor& goovv,
-                const Tensor& fov, const TriplesSlices& s, std::size_t o, std::size_t v, Vec& conn, Vec& disc, Vec& h) {
+                const Tensor& fov, const TriplesSlices& s, std::size_t o, std::size_t v, Vec& conn, Vec& disc, Vec& h, Vec& hd) {
   const std::size_t vv = v * v;
-  // P(a/bc) h = h(abc) - h(bac) - h(cba), added into `out` with weight w
-  auto pabc = [&](const Vec& x, Vec& out, double w) {
+  // out = P(a/bc) x = x(abc) - x(bac) - x(cba); the last term in tiles of a and c (its reads run along a)
+  auto pabc = [&](const Vec& x, Vec& out) {
     for (std::size_t a = 0; a < v; ++a)
-      for (std::size_t b = 0; b < v; ++b)
-        for (std::size_t c = 0; c < v; ++c)
-          out[(a * v + b) * v + c] += w * (x[(a * v + b) * v + c] - x[(b * v + a) * v + c] - x[(c * v + b) * v + a]);
+      for (std::size_t b = 0; b < v; ++b) {
+        const double *xab = &x[(a * v + b) * v], *xba = &x[(b * v + a) * v];
+        double* y = &out[(a * v + b) * v];
+        for (std::size_t c = 0; c < v; ++c) y[c] = xab[c] - xba[c];
+      }
+    constexpr std::size_t T = 16;
+    for (std::size_t b = 0; b < v; ++b)
+      for (std::size_t a0 = 0; a0 < v; a0 += T)
+        for (std::size_t c0 = 0; c0 < v; c0 += T)
+          for (std::size_t c = c0; c < std::min(v, c0 + T); ++c) {
+            const double* xc = &x[(c * v + b) * v];
+            for (std::size_t a = a0; a < std::min(v, a0 + T); ++a) out[(a * v + b) * v + c] -= xc[a];
+          }
   };
-  std::fill(conn.begin(), conn.end(), 0.0);
-  std::fill(disc.begin(), disc.end(), 0.0);
+  std::fill(h.begin(), h.end(), 0.0);
+  std::fill(hd.begin(), hd.end(), 0.0);
   const std::size_t perm[3][3] = {{i, j, k}, {j, i, k}, {k, j, i}};
   for (int p = 0; p < 3; ++p) {
     const std::size_t x = perm[p][0], y = perm[p][1], z = perm[p][2];
     const double w = p == 0 ? 1.0 : -1.0;
-    Matrix Tyz(v, v);
-    std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
-    const Matrix h1 = la::gemm(Tyz, false, s.Vi[x], false);         // [a][bc]
-    const Matrix h2 = la::gemm(s.Ti[x], true, s.Y[y * o + z], false);  // [bc][a]
-    for (std::size_t a = 0; a < v; ++a)
-      for (std::size_t bc = 0; bc < vv; ++bc) h[a * vv + bc] = h1(a, bc) - h2(bc, a);
-    pabc(h, conn, w);
-    for (std::size_t a = 0; a < v; ++a)
-      for (std::size_t bc = 0; bc < vv; ++bc)
-        h[a * vv + bc] = t1.d[x * v + a] * goovv.d[(y * o + z) * vv + bc] + fov.d[x * v + a] * t2.d[(y * o + z) * vv + bc];
-    pabc(h, disc, w);
+    const double* tyz = t2.d.data() + (y * o + z) * vv;
+    // h[a][bc] += w (sum_e t_yz^ae <ex||bc> - sum_m <ma||yz> t_xm^bc)
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)v, (int)vv, (int)v, w, tyz, (int)v, s.Vi[x].a.data(), (int)vv,
+                1.0, h.data(), (int)vv);
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)v, (int)vv, (int)o, -w, s.Y[y * o + z].a.data(), (int)v,
+                s.Ti[x].a.data(), (int)vv, 1.0, h.data(), (int)vv);
+    const double* gyz = goovv.d.data() + (y * o + z) * vv;
+    for (std::size_t a = 0; a < v; ++a) {
+      const double ta = w * t1.d[x * v + a], fa = w * fov.d[x * v + a];
+      if (ta == 0.0 && fa == 0.0) continue;
+      double* r = &hd[a * vv];
+      for (std::size_t bc = 0; bc < vv; ++bc) r[bc] += ta * gyz[bc] + fa * tyz[bc];
+    }
   }
+  pabc(h, conn);
+  pabc(hd, disc);
 }
 
 // (T) with the first occupied index turned to the spin orbital sum_i coef_i |i> (issue #10, local correlation):
@@ -257,7 +277,7 @@ double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, 
                        const Tensor& fov, const Vec& eo, const Vec& ev, const Vec& coef) {
   const std::size_t o = eo.size(), v = ev.size(), vvv = v * v * v;
   const TriplesSlices s = triples_slices(t2, gvovv, govoo, o, v);
-  Vec conn(vvv), disc(vvv), h(vvv), Cr(vvv), Yr(vvv);
+  Vec conn(vvv), disc(vvv), h(vvv), hd(vvv), Cr(vvv), Yr(vvv);
   double e = 0;
   for (std::size_t j = 0; j < o; ++j)
     for (std::size_t k = j + 1; k < o; ++k) {
@@ -268,7 +288,7 @@ double triples_central(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, 
         const double ci = coef[i];
         if (ci == 0.0 || i == j || i == k) continue;
         any = true;
-        triples_cv(i, j, k, t1, t2, goovv, fov, s, o, v, conn, disc, h);
+        triples_cv(i, j, k, t1, t2, goovv, fov, s, o, v, conn, disc, h, hd);
         for (std::size_t a = 0; a < v; ++a)
           for (std::size_t b = 0; b < v; ++b)
             for (std::size_t c = 0; c < v; ++c) {
@@ -323,117 +343,189 @@ double triples_energy(const Tensor& t1, const Tensor& t2, const Tensor& gvovv, c
   // t and z of every triple kept for the oo pass when they fit grad->keep_bytes less this function's own buffers (the
   // slices, the derivative tensors and the rows of the oo pass); otherwise that pass recomputes them
   bool keep = false;
+  double rest = 0;  // what keep_bytes leaves after that, for the buffers of more threads
   if (blocks) {
     double own = 8.0 * double(o * v * vv + o * o * vv + o * o * o * v + 2 * o * vvv + o * o * o);
     for (const Tensor* x : {&grad->t1, &grad->t2, &grad->fov, &grad->gvovv, &grad->govoo, &grad->goovv}) own += 8.0 * double(x->d.size());
     const double need = 16.0 * double(ntri) * double(vvv);
     keep = need + own <= grad->keep_bytes;
+    rest = grad->keep_bytes - own - (keep ? need : 0.0);
     if (!keep && grad->verbose)
       std::printf("     (T) density: the triples need %.0f MB, more than memory_mb leaves: recomputed for the occupied block\n",
                   need / 1048576.0);
   }
   if (grad) grad->kept = keep;
   Vec Tk(keep ? ntri * vvv : 0), Zk(keep ? ntri * vvv : 0);
-  std::vector<std::size_t> id(keep ? o * o * o : 0);  // position of the triple i<j<k in Tk, Zk
-  std::size_t ntk = 0;
-  Vec conn(vvv), disc(vvv), h(vvv);
-  Matrix Xm(v, vv), Ym(v, vv), Zm(blocks ? v : 0, blocks ? vv : 0);
-  double e = 0;
+  std::vector<std::size_t> id(o * o * o, 0);  // position of the triple i<j<k in the loop order (and in Tk, Zk, t3)
+  std::vector<std::array<std::size_t, 3>> tri;
+  tri.reserve(ntri);
   for (std::size_t i = 0; i < o; ++i)
     for (std::size_t j = i + 1; j < o; ++j)
-      for (std::size_t k = j + 1; k < o; ++k) {
-        triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h);
-        if (t3) t3->emplace_back(v * v * v);
-        double q = 0;  // sum_abc C (C + V) / d^2
+      for (std::size_t k = j + 1; k < o; ++k) id[(i * o + j) * o + k] = tri.size(), tri.push_back({i, j, k});
+  const std::size_t t3base = t3 ? t3->size() : 0;
+  if (t3) t3->resize(t3base + ntri);
+
+  // One triple per iteration, threads over the triples (static round robin, so the sums below do not depend on timing).
+  // Each thread keeps its own derivative sums, added in thread order at the end.
+  // shortcut: each thread holds its own copies of the derivative tensors (o^2 v^2, with grad->ints also o v^3), limited
+  // by keep_bytes when the caller sets it (CCSD(T) density) and not limited otherwise (mpn), upgrade to shared sums
+  // with per-block locks when that memory hurts
+  struct Acc {
+    Tensor t1, t2, fov, gvovv, govoo, goovv, fvv;
+    Vec eo, ev;
+  };
+  int nt = omp_get_max_threads();
+  if (grad && grad->keep_bytes > 0) {
+    double per = 8.0 * double(7 * vvv + t2.d.size() + 2 * t1.d.size() + o + v + (blocks ? vv : 0));
+    if (grad->ints) per += 8.0 * double(gvovv.d.size() + govoo.d.size() + goovv.d.size());
+    nt = static_cast<int>(std::clamp(1.0 + std::floor(std::max(rest, 0.0) / per), 1.0, double(nt)));
+  }
+  nt = std::max(1, std::min<int>(nt, static_cast<int>(std::max<std::size_t>(ntri, 1))));
+  std::vector<Acc> acc(grad ? nt : 0);
+  Vec et(ntri, 0.0);
+  OmpExceptions ex;
+#pragma omp parallel num_threads(nt)
+  {
+    const int saved = blas::set_num_threads_local(1);  // sequential BLAS inside our own parallel region
+    const int me = omp_get_thread_num();
+    Vec conn, disc, h, hd, Xm, Ym, Zm, B2;
+    Acc* A = grad ? &acc[me] : nullptr;
+    ex.run([&] {
+      conn.resize(vvv), disc.resize(vvv), h.resize(vvv), hd.resize(vvv);
+      if (grad) {
+        Xm.resize(vvv), Ym.resize(vvv), B2.resize(o * v);
+        if (blocks) Zm.resize(vvv);
+        A->t1 = tn::make(t1.dim), A->t2 = tn::make(t2.dim), A->fov = tn::make(t1.dim);
+        A->eo.assign(o, 0.0), A->ev.assign(v, 0.0);
+        if (grad->ints) A->gvovv = tn::make(gvovv.dim), A->govoo = tn::make(govoo.dim), A->goovv = tn::make(goovv.dim);
+        if (blocks) A->fvv = tn::make({v, v});
+      }
+    });
+#pragma omp for schedule(static, 1)
+    for (std::ptrdiff_t nn = 0; nn < (std::ptrdiff_t)ntri; ++nn)
+      ex.run([&] {
+        const std::size_t n = (std::size_t)nn, i = tri[n][0], j = tri[n][1], k = tri[n][2];
+        triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h, hd);
+        double* t3n = nullptr;
+        if (t3) (*t3)[t3base + n].assign(vvv, 0.0), t3n = (*t3)[t3base + n].data();
+        double e = 0, q = 0;  // q = sum_abc C (C + V) / d^2
         for (std::size_t a = 0; a < v; ++a) {
           double qa = 0;
           for (std::size_t b = 0; b < v; ++b)
             for (std::size_t c = 0; c < v; ++c) {
-              const std::size_t n = (a * v + b) * v + c;
+              const std::size_t m = (a * v + b) * v + c;
               const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[b] - ev[c];
-              e += conn[n] * (conn[n] + disc[n]) / d;
-              if (t3) t3->back()[n] = conn[n] / d;
+              e += conn[m] * (conn[m] + disc[m]) / d;
+              if (t3n) t3n[m] = conn[m] / d;
               if (grad) {
-                qa += conn[n] * (conn[n] + disc[n]) / (d * d);
-                Xm.a[n] = (2 * conn[n] + disc[n]) / d;
-                Ym.a[n] = conn[n] / d;
-                if (blocks) Zm.a[n] = (conn[n] + disc[n]) / d;
+                qa += conn[m] * (conn[m] + disc[m]) / (d * d);
+                Xm[m] = (2 * conn[m] + disc[m]) / d;
+                Ym[m] = conn[m] / d;
+                if (blocks) Zm[m] = (conn[m] + disc[m]) / d;
               }
             }
-          if (grad) grad->ev[a] += 0.5 * qa;
+          if (grad) A->ev[a] += 0.5 * qa;
           q += qa;
         }
-        if (!grad) continue;
-        grad->eo[i] -= q / 6, grad->eo[j] -= q / 6, grad->eo[k] -= q / 6;
+        et[n] = e;
+        if (!grad) return;
+        A->eo[i] -= q / 6, A->eo[j] -= q / 6, A->eo[k] -= q / 6;
         if (keep) {
-          id[(i * o + j) * o + k] = ntk;
-          std::copy(Ym.a.begin(), Ym.a.end(), Tk.begin() + ntk * vvv);
-          std::copy(Zm.a.begin(), Zm.a.end(), Zk.begin() + ntk * vvv);
-          ++ntk;
+          std::copy(Ym.begin(), Ym.end(), Tk.begin() + n * vvv);
+          std::copy(Zm.begin(), Zm.end(), Zk.begin() + n * vvv);
         }
-        if (blocks) {  // dE/df_ad += 1/2 sum_bc t^abc z^dbc
-          const Matrix G = la::gemm(Ym, false, Zm, true);
-          for (std::size_t n = 0; n < v * v; ++n) grad->fvv.d[n] += 0.5 * G.a[n];
-        }
+        if (blocks)  // dE/df_ad += 1/2 sum_bc t^abc z^dbc
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)v, (int)v, (int)vv, 0.5, Ym.data(), (int)vv, Zm.data(), (int)vv, 1.0,
+                      A->fvv.d.data(), (int)v);
         // all six orders (x, y, z) of the triple, X and Y carrying the sign of the permutation
         const std::size_t all[6][3] = {{i, j, k}, {j, k, i}, {k, i, j}, {j, i, k}, {k, j, i}, {i, k, j}};
         for (int p = 0; p < 6; ++p) {
           const std::size_t x = all[p][0], y = all[p][1], z = all[p][2];
           const double w = p < 3 ? 0.25 : -0.25;
-          const Matrix A = la::gemm(Xm, false, Vi[x], true);         // [a][e]: sum_bc X_abc <ex||bc>
-          const Matrix B = la::gemm(Y[y * o + z], false, Xm, false);  // [m][bc]: sum_a <ma||yz> X_abc
-          for (std::size_t n = 0; n < vv; ++n) grad->t2.d[(y * o + z) * vv + n] += w * A.a[n];
-          for (std::size_t n = 0; n < o * vv; ++n) grad->t2.d[x * o * vv + n] -= w * B.a[n];
+          // t2[yz][a][e] += w sum_bc X_abc <ex||bc>;  t2[x][m][bc] -= w sum_a <ma||yz> X_abc
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)v, (int)v, (int)vv, w, Xm.data(), (int)vv, Vi[x].a.data(), (int)vv,
+                      1.0, A->t2.d.data() + (y * o + z) * vv, (int)v);
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)o, (int)vv, (int)v, -w, Y[y * o + z].a.data(), (int)v, Xm.data(),
+                      (int)vv, 1.0, A->t2.d.data() + x * o * vv, (int)vv);
           for (std::size_t a = 0; a < v; ++a) {
             double s1 = 0, sf = 0;
             for (std::size_t bc = 0; bc < vv; ++bc) {
-              s1 += Ym(a, bc) * goovv.d[(y * o + z) * vv + bc];
-              sf += Ym(a, bc) * t2.d[(y * o + z) * vv + bc];
+              s1 += Ym[a * vv + bc] * goovv.d[(y * o + z) * vv + bc];
+              sf += Ym[a * vv + bc] * t2.d[(y * o + z) * vv + bc];
             }
-            grad->t1.d[x * v + a] += w * s1;
-            grad->fov.d[x * v + a] += w * sf;
+            A->t1.d[x * v + a] += w * s1;
+            A->fov.d[x * v + a] += w * sf;
           }
           if (grad->ints) {  // the same terms differentiated with respect to <ex||bc>, <ma||yz> and <yz||bc>
-            Matrix Tyz(v, v);
-            std::copy(t2.d.begin() + (y * o + z) * vv, t2.d.begin() + (y * o + z + 1) * vv, Tyz.a.begin());
-            const Matrix A2 = la::gemm(Tyz, true, Xm, false);    // [e][bc]: sum_a t_yz^ae X_abc
-            const Matrix B2 = la::gemm(sl.Ti[x], false, Xm, true);  // [m][a]: sum_bc t_xm^bc X_abc
-            for (std::size_t e2 = 0; e2 < v; ++e2)
-              for (std::size_t bc = 0; bc < vv; ++bc) grad->gvovv.d[(e2 * o + x) * vv + bc] += w * A2(e2, bc);
+            // gvovv[e][x][bc] += w sum_a t_yz^ae X_abc (rows e of stride o v^2)
+            cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)v, (int)vv, (int)v, w, t2.d.data() + (y * o + z) * vv, (int)v,
+                        Xm.data(), (int)vv, 1.0, A->gvovv.d.data() + x * vv, (int)(o * vv));
+            // B2[m][a] = sum_bc t_xm^bc X_abc
+            cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)o, (int)v, (int)vv, 1.0, sl.Ti[x].a.data(), (int)vv, Xm.data(),
+                        (int)vv, 0.0, B2.data(), (int)v);
             for (std::size_t m = 0; m < o; ++m)
-              for (std::size_t a = 0; a < v; ++a) grad->govoo.d[((m * v + a) * o + y) * o + z] -= w * B2(m, a);
-            for (std::size_t a = 0; a < v; ++a)
-              for (std::size_t bc = 0; bc < vv; ++bc) grad->goovv.d[(y * o + z) * vv + bc] += w * Ym(a, bc) * t1.d[x * v + a];
+              for (std::size_t a = 0; a < v; ++a) A->govoo.d[((m * v + a) * o + y) * o + z] -= w * B2[m * v + a];
+            // goovv[yz][bc] += w sum_a t_x^a Y_abc
+            cblas_dgemv(CblasRowMajor, CblasTrans, (int)v, (int)vv, w, Ym.data(), (int)vv, t1.d.data() + x * v, 1, 1.0,
+                        A->goovv.d.data() + (y * o + z) * vv, 1);
           }
         }
-      }
+      });
+    blas::set_num_threads_local(saved);
+  }
+  ex.rethrow();
+  double e = 0;
+  for (double x : et) e += x;
+  if (grad) {  // the threads' sums in thread order
+    auto add = [](Tensor& to, const Tensor& from) {
+      for (std::size_t m = 0; m < from.d.size(); ++m) to.d[m] += from.d[m];
+    };
+    for (const Acc& a : acc) {
+      add(grad->t1, a.t1), add(grad->t2, a.t2), add(grad->fov, a.fov);
+      for (std::size_t m = 0; m < o; ++m) grad->eo[m] += a.eo[m];
+      for (std::size_t m = 0; m < v; ++m) grad->ev[m] += a.ev[m];
+      if (grad->ints) add(grad->gvovv, a.gvovv), add(grad->govoo, a.govoo), add(grad->goovv, a.goovv);
+      if (blocks) add(grad->fvv, a.fvv);
+    }
+    acc.clear();
+  }
   if (blocks) {  // dE/df_il = -1/6 sum_{j<k} sum_abc t_ijk z_ljk: rows i of t and z per pair j<k (rows j, k zero)
     // shortcut: when t and z of all triples (o^3 v^3 / 3 doubles) do not fit keep_bytes, the C and V of every triple are
     // computed again here, three times per triple, upgrade with blocks of kept triples when such jobs take long
     Matrix Tr(o, vvv), Zr(o, vvv);
+    std::vector<std::array<Vec, 4>> scratch(keep ? 0 : nt);  // conn, disc, h, hd of each thread
     for (std::size_t j = 0; j < o; ++j)
       for (std::size_t k = j + 1; k < o; ++k) {
         for (std::size_t r : {j, k}) {
           std::fill_n(Tr.a.begin() + r * vvv, vvv, 0.0);
           std::fill_n(Zr.a.begin() + r * vvv, vvv, 0.0);
         }
-        for (std::size_t i = 0; i < o; ++i) {
-          if (i == j || i == k) continue;
-          if (keep) {  // the kept triple of {i, j, k} in ascending order; (j, i, k) is odd, (j, k, i) even
-            const std::size_t at = id[i < j ? (i * o + j) * o + k : i < k ? (j * o + i) * o + k : (j * o + k) * o + i];
-            const double sg = j < i && i < k ? -1.0 : 1.0;
-            for (std::size_t n = 0; n < vvv; ++n) Tr(i, n) = sg * Tk[at * vvv + n], Zr(i, n) = sg * Zk[at * vvv + n];
-            continue;
-          }
-          triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, conn, disc, h);
-          for (std::size_t a = 0; a < v; ++a)
-            for (std::size_t bc = 0; bc < vv; ++bc) {
-              const std::size_t n = a * vv + bc;
-              const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[bc / v] - ev[bc % v];
-              Tr(i, n) = conn[n] / d;
-              Zr(i, n) = (conn[n] + disc[n]) / d;
+        OmpExceptions ex2;
+#pragma omp parallel for schedule(static, 1) num_threads(nt)
+        for (std::ptrdiff_t ii = 0; ii < (std::ptrdiff_t)o; ++ii)
+          ex2.run([&] {
+            const std::size_t i = (std::size_t)ii;
+            if (i == j || i == k) return;
+            if (keep) {  // the kept triple of {i, j, k} in ascending order; (j, i, k) is odd, (j, k, i) even
+              const std::size_t at = id[i < j ? (i * o + j) * o + k : i < k ? (j * o + i) * o + k : (j * o + k) * o + i];
+              const double sg = j < i && i < k ? -1.0 : 1.0;
+              for (std::size_t n = 0; n < vvv; ++n) Tr(i, n) = sg * Tk[at * vvv + n], Zr(i, n) = sg * Zk[at * vvv + n];
+              return;
             }
-        }
+            const int saved = blas::set_num_threads_local(1);
+            std::array<Vec, 4>& s = scratch[omp_get_thread_num()];
+            for (Vec& x : s) x.resize(vvv);
+            triples_cv(i, j, k, t1, t2, goovv, fov, sl, o, v, s[0], s[1], s[2], s[3]);
+            for (std::size_t a = 0; a < v; ++a)
+              for (std::size_t bc = 0; bc < vv; ++bc) {
+                const std::size_t n = a * vv + bc;
+                const double d = eo[i] + eo[j] + eo[k] - ev[a] - ev[bc / v] - ev[bc % v];
+                Tr(i, n) = s[0][n] / d;
+                Zr(i, n) = (s[0][n] + s[1][n]) / d;
+              }
+            blas::set_num_threads_local(saved);
+          });
+        ex2.rethrow();
         const Matrix G = la::gemm(Tr, false, Zr, true);
         for (std::size_t n = 0; n < o * o; ++n) grad->foo.d[n] -= G.a[n] / 6;
       }
@@ -550,6 +642,7 @@ CCResult cc(SCF& scf, const Result& hf, const CCOptions& opt) {
   if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("cc: the reference must use exact integrals, not RI");
   if (w.restricted_open) throw std::invalid_argument("cc: restricted open-shell references are not supported");
   if (!hf.converged) throw std::invalid_argument("cc: the SCF did not converge");
+  const tn::PoolScope pool;  // the tape's tensors reuse their buffers from one iteration to the next
   const int n = static_cast<int>(w.nmo), nfc = opt.frozen_core;
   if (nfc < 0 || nfc > std::min(w.nalpha, w.nbeta)) throw std::invalid_argument("cc: bad number of frozen core orbitals");
   if (opt.triples_density && !(opt.triples && opt.density))

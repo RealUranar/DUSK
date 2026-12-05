@@ -22,18 +22,37 @@ std::vector<double> ao_eri(const bite::Basis& basis) {
 std::vector<double> transform_eri(std::vector<double> ao, std::size_t nbf, const Matrix& C1, const Matrix& C2,
                                   const Matrix& C3, const Matrix& C4) {
   Timer tm("post_transform");
-  // each step contracts the first index and moves the new one to the back: [mu nu la si] -> ... -> [p q r s]
+  // each step contracts the first index and moves the new one to the back: [mu nu la si] -> ... -> [p q r s]. The AO
+  // tensor is symmetric under (mu nu) <-> (la si), so it may be read as [la si mu nu] and the second pair transformed
+  // first, [r s p q] then swapped back; that is done when it costs fewer flops (MP2's (pq|jb): about four times fewer)
+  const double n = static_cast<double>(nbf);
+  auto flops = [n](const Matrix& A, const Matrix& B, const Matrix& C, const Matrix& D) {
+    const double a = A.cols, b = B.cols, c = C.cols, d = D.cols;
+    return n * n * n * n * a + n * n * n * a * b + n * n * a * b * c + n * a * b * c * d;
+  };
+  const bool swap = flops(C3, C4, C1, C2) < flops(C1, C2, C3, C4);
   Matrix X;
   X.rows = nbf, X.cols = nbf * nbf * nbf;
   X.a = std::move(ao);
-  for (const Matrix* C : {&C1, &C2, &C3, &C4}) {
+  for (const Matrix* C : swap ? std::array<const Matrix*, 4>{&C3, &C4, &C1, &C2} : std::array<const Matrix*, 4>{&C1, &C2, &C3, &C4}) {
     Matrix Y = la::gemm(X, true, *C, false);  // (rest x nbf)(nbf x ncol)
     X = Matrix();
     X.rows = nbf;
     X.cols = Y.size() / nbf;
     X.a = std::move(Y.a);
   }
-  return std::move(X.a);
+  if (!swap) return std::move(X.a);
+  // [r s][p q] -> [p q][r s], a transpose in tiles of 16 x 16
+  const std::size_t rs = C3.cols * C4.cols, pq = C1.cols * C2.cols;
+  std::vector<double> out(rs * pq);
+  const double* x = X.a.data();
+  constexpr std::size_t T = 16;
+#pragma omp parallel for schedule(static)
+  for (std::ptrdiff_t b0 = 0; b0 < (std::ptrdiff_t)pq; b0 += T)
+    for (std::size_t a0 = 0; a0 < rs; a0 += T)
+      for (std::size_t b = b0; b < std::min(pq, (std::size_t)b0 + T); ++b)
+        for (std::size_t a = a0; a < std::min(rs, a0 + T); ++a) out[b * rs + a] = x[a * pq + b];
+  return out;
 }
 
 namespace {

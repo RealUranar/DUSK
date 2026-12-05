@@ -104,6 +104,19 @@ Not changed: the angular orders. Compact molecules with Na-Ar or heavier atoms (
 angular error on levels 3 and 4; use level 5 for reference values. Measurements: [crosscheck.md](crosscheck.md),
 "Grid for heavy elements, rows 5 and 6".
 
+#### Threads and small molecules (issue #30)
+
+Nothing to set. The SAD guess solves the atoms of different kinds (element, shells, ECP) at the same time, one thread
+each, with their integrals stored in memory; `memory_mb` is shared among those atoms, and an atom whose integrals do not fit
+its share runs integral-direct. The atomic densities agree with the integral-direct ones to round-off, so converged
+energies move by less than 1e-10 Eh (4e-11 on sucrose, the convergence threshold's scale). A DFT run keeps the XC
+block buffers of one accumulation chunk (about 64 MB) between iterations instead of allocating them each time; they are
+not counted in `memory_mb`. What to expect from more threads on a molecule of 10 to 30 atoms: the RI-J step reads
+the whole three-index tensor twice per iteration and is limited by memory bandwidth, not by cores; the Fock-matrix
+diagonalisation runs on one thread below 1000 basis functions (threaded LAPACK was slower there, measured again for this
+change); the remaining time is spread over many short steps. Measurements and the thread counts at which each case stops
+gaining: [performance.md](performance.md), "Small-molecule fixed costs and thread scaling".
+
 ### Options the second-order solver ignores
 
 `level_shift`, `damping`, `diis_size`, `adiis`, `adiis_threshold`, `level_shift_off`, `damping_off`, `damping_eases` and

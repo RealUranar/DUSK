@@ -65,6 +65,16 @@ covers it. Commits and branches in brackets.
   naming that variable. docs/building.md. Results unchanged: the fast set passes against the submodule BITE on Windows and Linux (issue #36).
   Also checked on Windows: `tests/install_check` against an install of the submodule build with only the DUSK prefix
   given, and a `DUSK_SHARED=ON` build (`dusk.dll`, 21 `dusk_` exports, `c_api_demo` prints the static build's numbers).
+- MP2, MP3/MP4 and coupled cluster faster, results unchanged (issue #12; energies within 1e-12 Eh of before): relaxed
+  MP2 of benzene def2-SVP 2.4 times (1 thread) to 4.2 times (8 threads) faster, MP4 2.3 to 6.4 (its triples are
+  threaded), closed-shell CCSD(T) with density 1.5 to 2.2, UHF CCSD(T) 1.3 to 2.1, under a small `memory_mb` 1.05 to
+  1.5. Buffer pool for the tape, tiled permutations, packed (ac|bd) ladder (half its memory), threaded spin-orbital
+  (T) energy and gradient, dgemm in the MP2 and MPn densities. Some peaks grew (benzene CCSD(T) 3.0 -> 3.4 GB). Numbers
+  in `docs/performance.md`; tests "mp2*", "mpn*", "cc*", "slow-cc*", "slow-mp*" unchanged. (b9f8a1f)
+  After review (2bc2a3c): the threads of the (T) gradient (CCSD(T) density with its (T) part) are capped by what
+  `memory_mb` leaves, one thread holding no extra copy (before, a small `memory_mb` still gave every thread its copies);
+  the canonical (T) density is threaded too; the relaxed-MP2 Lagrangian holds one reordered amplitude copy, counted
+  in `memory_mb`. CH3CHO CCSD(T) (T) density 3.4 times faster than main at 8 threads.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

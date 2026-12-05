@@ -1,6 +1,6 @@
-// dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|cc> <frozen_core> <variant> <flags>
+// dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|mpn|cc> <frozen_core> <variant> <flags>
 // One post-HF call on a tightly converged HF reference; one line of output. Run one call per process (peak memory).
-//   flags  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density, T = (T) + density with the (T) part;  - = none
+//   method mp2 | mpn | cc;  flags  mpn: 3 = MP3 (default), s = MP4(SDQ), 4 = MP4, d = density;  mp2: r = relaxed density;  cc: t = (T), d = Lambda + density, T = (T) + density with the (T) part;  - = none
 //   variant  new = the default code path; the others switch single optimisations off, for old-against-new timings:
 //            so = cc with the equations on full spin-orbital tensors (CCOptions::spin_adapted = false), not the
 //                 closed-shell (restricted) or spin-blocked (unrestricted) ones
@@ -25,13 +25,14 @@
 #include "core/timer.hpp"
 #include "dusk/cc.hpp"
 #include "dusk/mp2.hpp"
+#include "dusk/mpn.hpp"
 #include "dusk/scf.hpp"
 #include "post/tape.hpp"
 
 int main(int argc, char** argv) {
   using namespace dusk;
   if (argc < 9) {
-    std::puts("usage: dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|cc> <frozen_core> <variant> <flags>");
+    std::puts("usage: dusk_post <xyz> <basis> <rhf|uhf> <multiplicity> <mp2|mpn|cc> <frozen_core> <variant> <flags>");
     return 2;
   }
   try {
@@ -76,6 +77,20 @@ int main(int argc, char** argv) {
         for (double x : r.D_relaxed[s].a) dsum += x * x;
       }
       std::printf(" e_hf=%.13f e_ss=%.14f e_os=%.14f dsum=%.12f", r.e_hf, r.e_same_spin, r.e_opposite_spin, dsum);
+    } else if (method == "mpn") {
+      MPnOptions po{.method = has('4') ? MPnMethod::MP4 : has('s') ? MPnMethod::MP4SDQ : MPnMethod::MP3, .frozen_core = nfc,
+                    .density = has('d')};
+      const auto t0 = std::chrono::steady_clock::now();
+      MPnResult r;
+      {
+        TimerScope scope(tab);
+        r = mpn(scf, hf, po);
+      }
+      wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      double dsum = 0;
+      for (int s = 0; s < 2; ++s)
+        for (double x : r.D[s].a) dsum += x * x;
+      std::printf(" e_hf=%.13f e2=%.14f e3=%.14f e4sdq=%.14f e4t=%.14f dsum=%.12f", r.e_hf, r.e2, r.e3, r.e4_sdq, r.e4_t, dsum);
     } else {
       CCOptions co{.frozen_core = nfc, .triples = has('t') || has('T'), .density = has('d') || has('T'), .triples_density = has('T')};
       co.spin_adapted = variant == "new";

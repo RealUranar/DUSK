@@ -75,6 +75,26 @@ covers it. Commits and branches in brackets.
   `memory_mb` leaves, one thread holding no extra copy (before, a small `memory_mb` still gave every thread its copies);
   the canonical (T) density is threaded too; the relaxed-MP2 Lagrangian holds one reordered amplitude copy, counted
   in `memory_mb`. CH3CHO CCSD(T) (T) density 3.4 times faster than main at 8 threads.
+- Double hybrids: `b2plyp`, `b2gp-plyp`, `mpw2plyp`, `dsd-pbep86` (the dispersion-free set), `revdsd-pbep86-d4` (with its
+  D4), `pwpb95`, `pbe0-dh`, `pbe-qidh`, RKS and UKS. `SCF::run()` converges the SCF part (it was refused before);
+  the new `double_hybrid(scf, r, {.aux_basis, .frozen_core})` in `dusk/mp2.hpp` adds the scaled opposite- and
+  same-spin MP2 on the KS orbitals (exact or RI, chemical frozen core by default) and returns the total; `dusk_cli
+  method=b2plyp` reports it as `energy` (new key, also for other methods: the SCF energy) and in `double_hybrid`,
+  `dh_aux=` selects an RI basis. `mp2` (unrelaxed) and `df_correlation` (MP2 only) accept a double-hybrid reference;
+  `SCF::gradient` and `response_products` refuse one. Functionals now carry per-component weights and libxc external
+  parameters (weight 1.0 for every earlier functional: their energies are bit-for-bit those of before). DSD and revDSD
+  use P86 on PZ81 as the papers, Gaussian and psi4; ORCA's P86 is on VWN5 (1.9e-3 Eh on water), and ORCA rounds PBE-QIDH.
+  Against pyscf on matched grids the SCF parts agree to 1.3e-8 Eh and the MP2 parts to 2.4e-9 Eh; against ORCA (all
+  but DSD/revDSD) the totals to 1.2e-8 Eh. Tests "dh: ..." and "slow-dh: double hybrids against pyscf (matched grids)
+  and ORCA 6.1.1" (`tests/ref/dh_refs.inc` from `tools/gen_dh_refs.py`); docs/double-hybrids.md.
+- Double hybrids, review fixes: the C API (`dusk_set_options`) and the occ input reader refuse a double-hybrid method
+  (their energy would be the SCF part only); `dusk_cli` refuses `post`, `density` and `gradient` with one, and D4 on
+  `dsd-pbep86` without `d4_functional=` (revDSD's D4 refusal now comes before the SCF). `d4_parameters` ignores `-` and
+  `_` (`b2gp-plyp`, `pbe0-dh` find their sets). `MP2Options::density = false` gives energies only (no amplitudes or
+  density kept); `double_hybrid` uses it, same energies. New `tests/ref/dh_p86vwn.inc` (`gen_dh_refs.py --p86vwn`) and
+  the fast test "dh: the DSD parameters of dh_table give ORCA's DSD energies ...": pyscf with ORCA's P86 (on VWN5) and
+  dh_table's DSD weights reproduces ORCA's SCF parts to 1.7e-9 Eh and MP2 parts to 4.8e-9 Eh, which ties the DSD and
+  revDSD parameters to ORCA's independently entered ones.
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

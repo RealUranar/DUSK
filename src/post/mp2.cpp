@@ -21,6 +21,9 @@
 #include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
+#include "dft/xc.hpp"
+#include "dusk/d4.hpp"
+#include "dusk/df_corr.hpp"
 #include "integrals/jk.hpp"
 #include "post/mo_integrals.hpp"
 
@@ -39,8 +42,15 @@ struct Spin {
 
 MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   const Wavefunction& w = hf.wfn;
-  if (scf.options().method != "hf") throw std::invalid_argument("mp2: the reference must be Hartree-Fock");
-  if (scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
+  // a double hybrid's SCF part is a reference for the energy (its KS orbitals and eigenvalues, no singles term)
+  const bool dh = scf.options().method != "hf" && dft::is_double_hybrid_method(scf.options().method);
+  if (scf.options().method != "hf" && !dh)
+    throw std::invalid_argument("mp2: the reference must be Hartree-Fock (or a double hybrid, energy only)");
+  // shortcut: no relaxed density of a double hybrid (its Z-vector needs the XC kernel and the DFT orbital Hessian),
+  // add it with double-hybrid gradients
+  if (dh && opt.relaxed) throw std::invalid_argument("mp2: no relaxed density on a double-hybrid reference (set relaxed = false)");
+  if (!opt.density && opt.relaxed) throw std::invalid_argument("mp2: density = false (energies only) needs relaxed = false");
+  if (!dh && scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
   if (w.restricted_open) throw std::invalid_argument("mp2: restricted open-shell references are not supported");
   if (!hf.converged) throw std::invalid_argument("mp2: the SCF did not converge");
   const int n = static_cast<int>(w.nmo), nfc = opt.frozen_core;
@@ -67,7 +77,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   // the largest amplitude block (Lagrangian); the rest is shared by the blocks and one read buffer
   const double reordered = opt.relaxed ? double(std::max({nss[0], nss[1], nos})) : 0.0;
   const double share = std::max(0.0, scf.options().memory_mb * 1048576.0 -
-                                         8.0 * (nss[0] + nss[1] + nos + reordered + 16.0 * n * n)) / (nblk + 1);
+                                         8.0 * ((opt.density ? nss[0] + nss[1] + nos : 0) + reordered + 16.0 * n * n)) / (nblk + 1);
   auto cols = [](const Matrix& C, int c0, int nc) {
     Matrix M(C.rows, nc);
     for (std::size_t r = 0; r < C.rows; ++r)
@@ -116,7 +126,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       e_ss *= 2;
       break;
     }
-    tSS[s].assign(nss[s], 0.0);
+    if (opt.density) tSS[s].assign(nss[s], 0.0);
     rows(*K[s][s], nfc, S.nact, [&](int pi, const double* row) {
       std::size_t idx = static_cast<std::size_t>(pi - nfc) * S.nact * S.nv * S.nv;
       for (int j = 0; j < S.nact; ++j)
@@ -125,12 +135,13 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
             const int pj = nfc + j, pa = S.no + a, pb = S.no + b;
             const double d = eps(s, pi) + eps(s, pj) - eps(s, pa) - eps(s, pb);
             const double g = row[el(s, pa, j, b)] - row[el(s, pb, j, a)];  // (ia|jb) - (ib|ja)
-            tSS[s][idx] = g / d;
-            e_ss += 0.25 * g * tSS[s][idx];
+            const double t = g / d;
+            if (opt.density) tSS[s][idx] = t;
+            e_ss += 0.25 * g * t;
           }
     });
   }
-  Vec tOS(nos, 0.0);
+  Vec tOS(opt.density ? nos : 0, 0.0);
   rows(*K[0][1], nfc, sp[0].nact, [&](int pi, const double* row) {
     std::size_t idx = static_cast<std::size_t>(pi - nfc) * sp[1].nact * sp[0].nv * sp[1].nv;
     for (int j = 0; j < sp[1].nact; ++j)
@@ -139,8 +150,9 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
           const int pj = nfc + j, pa = sp[0].no + a, pb = sp[1].no + b;
           const double d = eps(0, pi) + eps(1, pj) - eps(0, pa) - eps(1, pb);
           const double g = row[el(1, pa, j, b)];
-          tOS[idx] = g / d;
-          e_os += g * tOS[idx];
+          const double t = g / d;
+          if (opt.density) tOS[idx] = t;
+          e_os += g * t;
         }
   });
   auto tss = [&](int s, int i, int j, int a, int b) {
@@ -157,6 +169,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   res.e_opposite_spin = e_os;
   res.e_corr = res.e_same_spin + res.e_opposite_spin;
   res.e_total = res.e_hf + res.e_corr;
+  if (!opt.density) return res;
 
   tm.emplace("mp2_density");
   // ---- unrelaxed correlation density in the MO basis (n x n per spin) ----
@@ -379,6 +392,40 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       }
     res.D_relaxed[s] = to_ao(s, X);
   }
+  return res;
+}
+
+bool is_double_hybrid(const std::string& method) { return dft::is_double_hybrid_method(method); }
+
+DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOptions& opt) {
+  const std::string& method = scf.options().method;
+  if (!dft::is_double_hybrid_method(method))
+    throw std::invalid_argument("double_hybrid: Options::method '" + method + "' is not a double hybrid");
+  const dft::Functional f = dft::parse_functional(method);
+  DoubleHybridResult res;
+  res.frozen_core = opt.frozen_core;
+  if (res.frozen_core < 0) {
+    res.frozen_core = 0;
+    for (const bite::Atom& a : scf.molecule().atoms) {
+      // shortcut: the chemical core of H-Ar only; add ORCA's rows (and the ECP cores) when heavier atoms need it
+      if (a.Z > 18) throw std::invalid_argument("double_hybrid: no automatic frozen core beyond Ar; set frozen_core");
+      res.frozen_core += a.Z > 10 ? 5 : a.Z > 2 ? 1 : 0;
+    }
+  }
+  if (opt.aux_basis != nullptr) {
+    const DFCorrelationResult x = df_correlation(
+        scf, r, {.aux_basis = opt.aux_basis, .frozen_core = res.frozen_core, .open_shell = r.wfn.unrestricted});
+    res.e_mp2_os = x.e_mp2_os, res.e_mp2_ss = x.e_mp2_ss;
+  } else {
+    const MP2Result x = mp2(scf, r, {.frozen_core = res.frozen_core, .relaxed = false, .density = false});
+    res.e_mp2_os = x.e_opposite_spin, res.e_mp2_ss = x.e_same_spin;
+  }
+  res.e_scf = r.energy;
+  res.c_os = f.pt2_os, res.c_ss = f.pt2_ss;
+  res.e_pt2 = res.c_os * res.e_mp2_os + res.c_ss * res.e_mp2_ss;
+  if (f.d4[0] != 0)
+    res.e_dispersion = d4_dispersion(scf.molecule(), {.s6 = f.d4[0], .s8 = f.d4[1], .a1 = f.d4[2], .a2 = f.d4[3], .s9 = f.d4[4]}).energy;
+  res.e_total = res.e_scf + res.e_pt2 + res.e_dispersion;
   return res;
 }
 

@@ -459,10 +459,12 @@ TEST_CASE("dft: functional definitions") {
   CHECK(dft::XC(mol, basis, "vv10", 2, 1, 0, 0, 3).nl_grid().size() == dft::make_grid(mol, 3).size());
 }
 
-TEST_CASE("dft: double hybrids are rejected, ordinary hybrids are not") {
-  for (const char* name : {"b2plyp", "B2GP-PLYP", "dsd-blyp", "hyb_gga_xc_pwpb95", "xyg3"})
+TEST_CASE("dft: double hybrids outside dh_table are rejected, ordinary hybrids are not") {
+  for (const char* name : {"dsd-blyp", "hyb_gga_xc_pwpb95", "xyg3"})
     CHECK_THROWS_AS(dft::parse_functional(name), std::invalid_argument);
   CHECK_NOTHROW(dft::parse_functional("b3lyp"));
+  // since 2026-12-04 these are the SCF parts of double hybrids (tests/test_dh.cpp)
+  for (const char* name : {"b2plyp", "B2GP-PLYP"}) CHECK(dft::parse_functional(name).double_hybrid());
 }
 
 TEST_CASE("slow-dft: wB97X water converges, range-separated exchange") {

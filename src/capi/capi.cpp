@@ -12,6 +12,7 @@
 #include "dusk/ecp.hpp"
 #include "dusk/input.hpp"
 #include "dusk/io.hpp"
+#include "dusk/mp2.hpp"
 #include "dusk/scf.hpp"
 
 struct dusk_scf {
@@ -209,6 +210,10 @@ int dusk_set_options(dusk_scf* scf, const dusk_options* opt) {
     auto& target = need(scf).scf->options();
     dusk::Options m;  // filled completely before it replaces the live options: a rejected enum leaves them untouched
     m.method = c.method ? c.method : "hf";
+    bool dh = false;  // an unknown method name is refused by dusk_run, as before
+    try { dh = dusk::is_double_hybrid(m.method); } catch (const std::invalid_argument&) {}
+    // shortcut: dusk_result.energy would be the SCF part only; add result fields filled by dusk::double_hybrid if needed
+    if (dh) bad("double hybrids: the C API has no MP2 part (use dusk::double_hybrid in C++)");
     m.reference = static_cast<dusk::Reference>(in(c.reference, 2, "reference"));
     m.jk = static_cast<dusk::JKMethod>(in(c.jk, 3, "jk"));
     m.guess = static_cast<dusk::Guess>(in(c.guess, 3, "guess"));

@@ -100,6 +100,16 @@ methyl radical, def2-SVP, grid (150, 974) unpruned: traces of J/K of a non-symme
 wB97X exchange) and the lowest TDA/RPA excitation energies of the full A, B matrices (HF, SVWN5, PBE, B3LYP, CAM-B3LYP,
 wB97X, TPSS, r2SCAN, B3LYP RI-JK; UKS methyl: HF, PBE, B3LYP, wB97X, TPSS). The RI case is built from `gen_response`
 (pyscf's `get_ab` uses exact integrals for a density-fitted mf). Results: `docs/crosscheck.md`.
+## Double hybrids (`dh_refs.inc`, 14 cases, 2026-12-04)
+
+`tools/gen_dh_refs.py` (docstring: what makes the programs comparable) with pyscf 2.15.1 and ORCA 6.1.1 on the cluster
+head node, 4 threads, one run (`/home/lukas/agent-work/dusk/2026-12-04_double-hybrid/run`). Water and CH3 (UKS), def2-SVP,
+the eight double hybrids of `src/dft/xc.cpp`, exact and RI (def2-svp-rifit / def2-SVP/C) MP2 parts. pyscf: SCF part and
+unscaled MP2 parts on (400, 1454) unpruned; ORCA: SCF part, scaled MP2 part, D4, total on its own grid. Included as C++
+initialisers by `tests/test_dh.cpp`; tolerances and results in `docs/double-hybrids.md`. `dh_p86vwn.inc` (4 DSD cases,
+2026-12-05, `gen_dh_refs.py --p86vwn`, pyscf only, `/home/lukas/agent-work/dusk/2026-12-04_double-hybrid/p86vwn`): the
+same pyscf runs with ORCA's P86 (`gga_c_p86vwn`) in place of `gga_c_p86`, compared with the ORCA columns of
+`dh_refs.inc`.
 ## CASCI / full CI (`ci_pyscf.inc`, 7 cases, 2026-12-04, issue #42)
 Written by `tools/gen_ci_refs.py` (pyscf 2.15.1 `mcscf.CASCI` with `fci.direct_spin1`; its docstring gives the definition, the
 orbital-phase rule and what is stored); included as C++ initialisers by `tests/test_ci.cpp`. Tolerances fixed before the first

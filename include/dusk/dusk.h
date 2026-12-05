@@ -69,7 +69,8 @@ enum { DUSK_SPILL_AUTO = 0, DUSK_SPILL_NEVER = 1, DUSK_SPILL_ALWAYS = 2 };
  * size and every field beyond it keeps its default. New fields are only ever appended. */
 typedef struct dusk_options {
   size_t struct_size;
-  const char* method;      /* "hf", "pbe", "hyb_gga_xc_b3lyp", ...; copied by dusk_set_options */
+  const char* method;      /* "hf", "pbe", "hyb_gga_xc_b3lyp", ...; copied by dusk_set_options; double hybrids
+                              ("b2plyp", ...) are refused (no MP2 part here) */
   int reference, jk, guess;
   int verbosity;           /* 0 silent, 1 one line per iteration, 2 timings */
   const char* guess_basis; /* for DUSK_GUESS_SMALL_BASIS */

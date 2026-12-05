@@ -341,7 +341,9 @@ int run(Keys& K) {
       post.push_back(t);
     }
   }
-  const int frozen_core = K.i("frozen_core", 0);
+  // -1 (not given): no frozen core in post methods, the chemical core in the MP2 part of a double hybrid
+  const int frozen_core_in = K.i("frozen_core", -1), frozen_core = std::max(frozen_core_in, 0);
+  const std::string dh_aux = K.s("dh_aux", "none");
   const std::string dens = K.choice("density", "none", {"none", "unrelaxed", "relaxed", "both"});
   const bool want_unrelaxed = dens == "unrelaxed" || dens == "both", want_relaxed = dens == "relaxed" || dens == "both";
   const std::string corr_aux = K.s("corr_aux");
@@ -384,6 +386,19 @@ int run(Keys& K) {
     fail("corr_aux is used by df-* and l* methods only");
   if (corr_aux.empty() && std::any_of(post.begin(), post.end(), [](const std::string& t) { return t[0] == 'd'; }))
     fail("df-* methods need corr_aux= (an auxiliary basis name or autoaux)");
+  if (lower(dh_aux) != "none" && !dusk::is_double_hybrid(o.method)) fail("dh_aux is used by double-hybrid methods only");
+  if (dusk::is_double_hybrid(o.method)) {
+    // shortcut: no post methods, densities or gradient on a double hybrid (post=mp2 would be the unscaled KS-MP2),
+    // add them with double-hybrid gradients and relaxed densities
+    if (!post.empty() || want_gradient || dens != "none")
+      fail(o.method + ": a double hybrid takes no post methods, densities or gradient here");
+    std::string bare = lower(o.method);
+    std::erase_if(bare, [](char c) { return c == '-' || c == '_'; });
+    if (dispersion != "none" && bare == "revdsdpbep86d4") fail(o.method + " includes its D4 already (dispersion=none)");
+    // shortcut: which DSD-PBEP86 set dftd4's 'dsdpbep86' was fitted with is not checked, so it is not paired by default
+    if (dispersion == "d4" && bare == "dsdpbep86" && !K.has("d4_functional"))
+      fail(o.method + ": give d4_functional= (dftd4's dsdpbep86 set may belong to another DSD-PBEP86 parametrisation)");
+  }
   for (const auto& t : post) {  // densities a method cannot give are refused, not skipped
     if (dens == "none") break;
     if (t.rfind("df-", 0) == 0) fail(t + ": energies only, no density (density=none)");
@@ -473,12 +488,24 @@ int run(Keys& K) {
              {"nmo", num(r.wfn.nmo)},
              {"scf", obj(scf_out)}};
 
+  double e_method = r.energy;  // the SCF energy, or the double-hybrid total
+  if (dusk::is_double_hybrid(o.method)) {
+    std::unique_ptr<bite::Basis> ri;
+    if (lower(dh_aux) != "none") ri = std::make_unique<bite::Basis>(aux_by_name(mol, basis, dh_aux));
+    const auto x = dusk::double_hybrid(scf, r, {.aux_basis = ri.get(), .frozen_core = frozen_core_in});
+    e_method = x.e_total;
+    res.push_back({"double_hybrid", obj({{"e_scf", num(x.e_scf)}, {"e_mp2_os", num(x.e_mp2_os)}, {"e_mp2_ss", num(x.e_mp2_ss)},
+                                         {"c_os", num(x.c_os)}, {"c_ss", num(x.c_ss)}, {"e_pt2", num(x.e_pt2)},
+                                         {"e_dispersion", num(x.e_dispersion)}, {"e_total", num(x.e_total)},
+                                         {"frozen_core", num(x.frozen_core)}, {"aux_basis", str(dh_aux)}})});
+  }
   if (dispersion == "d4") {
     const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge);
     res.push_back({"dispersion", obj({{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)},
                                       {"e2", num(d4.e2)}, {"e3", num(d4.e3)}})});
-    res.push_back({"energy_with_dispersion", num(r.energy + d4.energy)});
+    res.push_back({"energy_with_dispersion", num(e_method + d4.energy)});
   }
+  res.push_back({"energy", num(e_method)});
   auto rows_of = [&](const dusk::Matrix& g) {
     std::string rows = "[";
     for (std::size_t a = 0; a < g.rows; ++a) rows += (a ? ", " : "") + arr3({g(a, 0), g(a, 1), g(a, 2)});
@@ -491,7 +518,7 @@ int run(Keys& K) {
                   {"energy", num(d3.energy)}, {"e2", num(d3.e2)}, {"e3", num(d3.e3)}};
     if (want_gradient) d3_out.push_back({"gradient", rows_of(d3.gradient)});
     res.push_back({"dispersion", obj(d3_out)});
-    res.push_back({"energy_with_dispersion", num(r.energy + d3.energy)});
+    res.push_back({"energy_with_dispersion", num(e_method + d3.energy)});
   }
   if (want_eeq) res.push_back({"eeq_charges", arr(dusk::eeq_charges(m))});
   if (want_gradient) {

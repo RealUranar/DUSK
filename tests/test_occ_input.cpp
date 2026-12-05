@@ -265,6 +265,7 @@ TEST_CASE("input: occ toml - malformed and unsupported input is refused with lin
   CHECK(has(refusal(kWater + "method = \"mp2\"\n"), "scf.method = \"mp2\" is a correlated method"));
   CHECK(has(refusal(kWater + "method = \"CCSD(T)\"\n"), "scf.method = \"ccsd(t)\" is a correlated method"));
   CHECK(has(refusal(kWater + "method = \"uks\"\n"), "names no functional"));
+  CHECK(has(refusal(kWater + "method = \"B2PLYP\"\n"), "scf.method = \"b2plyp\" is a double hybrid"));
   // a functional DUSK does not know passes the reader (Options::method) and is refused when the SCF is set up or run
   const Input unknown = parse(kWater + "method = \"not-a-functional\"\n");
   CHECK_THROWS_AS(make_scf(unknown).run(), std::invalid_argument);

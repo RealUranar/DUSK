@@ -2,6 +2,7 @@
 // (github.com/peterspackman/occ, src/io/occ_input.cpp and include/occ/io/occ_input.h at commit 3058350); only the
 // format was taken from there, no code. The TOML parser below is DUSK's own and covers the subset such files use.
 #include "dusk/occ_input.hpp"
+#include "dusk/mp2.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -473,6 +474,10 @@ Input build(const std::string& text, const std::string& label, const std::filesy
   } else if (method == "rks" || method == "uks") {
     r.fail(method_line, "scf.method = \"" + method + "\" names no functional: give the functional (\"pbe\", \"b3lyp\", ...) and scf.unrestricted");
   } else {
+    bool dh = false;  // an unknown functional passes here and is refused when the SCF is set up
+    try { dh = dusk::is_double_hybrid(method); } catch (const std::invalid_argument&) {}
+    if (dh)
+      r.fail(method_line, "scf.method = \"" + method + "\" is a double hybrid: the reader sets up the SCF part only (set Options::method yourself, then dusk::double_hybrid on the result)");
     o.method = method;  // a functional: Options::method takes occ's common names and libxc names
   }
   if (multiplicity > 1 && !unrestricted) {

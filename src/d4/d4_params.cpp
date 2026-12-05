@@ -1646,8 +1646,14 @@ double pauling_en(int Z) { return kEn[Z]; }
 double r4_over_r2(int Z) { return kR4OverR2[Z]; }
 
 const D4Parameters* find_functional(const std::string& lowercase_name) {
+  // '-' and '_' are ignored ("pbe0-dh" finds pbe0_dh); no two names of the table differ only in them
+  auto bare = [](std::string s) {
+    std::erase_if(s, [](char c) { return c == '-' || c == '_'; });
+    return s;
+  };
+  const std::string want = bare(lowercase_name);
   for (const Func& f : kFunctionals)
-    if (lowercase_name == f.name) return &f.p;
+    if (want == bare(f.name)) return &f.p;
   return nullptr;
 }
 

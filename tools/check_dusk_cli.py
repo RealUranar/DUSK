@@ -1,8 +1,8 @@
 """Correctness sweep of the command-line driver dusk_cli against the reference numbers of tests/ref and against
 finite differences of its own energies. Every tolerance below was fixed before the comparison (most are the test
-suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch dir> [parallel runs] [threads per run] [key prefix]
-(a key prefix such as "K:" runs only the jobs of that section)
-Prints the failures and a count; the full table goes to <scratch dir>/check_dusk_cli.txt."""
+suite's own). Usage:  python -I tools/check_dusk_cli.py <dusk_cli.exe> <scratch dir> [parallel runs] [threads per run]
+[sections, e.g. M or A,E: only those]. Prints the failures and a count; the full table goes to
+<scratch dir>/check_dusk_cli.txt."""
 import json
 import os
 import re
@@ -15,7 +15,7 @@ REF = os.path.join(ROOT, "tests", "ref")
 EXE, WORK = sys.argv[1], sys.argv[2]
 NPAR = int(sys.argv[3]) if len(sys.argv) > 3 else 6
 NTHR = int(sys.argv[4]) if len(sys.argv) > 4 else 4
-ONLY = sys.argv[5] if len(sys.argv) > 5 else ""
+ONLY = sys.argv[5].split(",") if len(sys.argv) > 5 else None
 os.makedirs(WORK, exist_ok=True)
 B2A = 1.8897261246257702  # bohr per angstrom (bite)
 SYM = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr "
@@ -45,7 +45,7 @@ jobs = {}  # key -> argument list
 
 
 def job(key, args):
-    if key.startswith(ONLY):
+    if ONLY is None or key.split(":")[0] in ONLY:
         jobs[key] = args + [f"threads={NTHR}"]
     return key
 
@@ -206,6 +206,26 @@ for f, zero, atm, _, _ in d3runs:
          "dispersion=" + ("d3zero" if zero else "d3bj"), f"d3_atm={str(atm).lower()}"])
 job("L:unknown", [f"xyz={W}", "units=bohr", "method=b3lyp", "basis=def2-svp", "dispersion=d3bj",
                   "d3_functional=nosuch", "verbosity=1"])  # must fail before the SCF prints its first iteration
+# ---- M. double hybrids against pyscf on matched grids (tests/ref/dh_refs.inc, tolerances of tests/test_dh.cpp) ----
+dh_cases = []
+for line in open(os.path.join(REF, "dh_refs.inc")):
+    if not line.startswith("{"):
+        continue
+    v = [s.strip().strip('"') for s in line.split("}")[0].lstrip("{").split(",")]
+    if v[5] == "NAN":
+        continue
+    dh_cases.append(v)
+    job(f"M:{v[0]}", [f"xyz={geom(v[1])}", "basis=def2-svp", f"multiplicity={v[2]}", "reference=" + ("uhf" if v[2] == "2" else "rhf"),
+                      f"method={v[3]}", "grid=5", "radial_points=400"] + (["dh_aux=def2-svp-rifit"] if v[4] == "true" else []) + TIGHT)
+# refused before the SCF runs (key -> extra arguments, expected message); K:dh_d4 runs: D4 by the method's spelling
+dh_refused = {"M:refuse_post": (["method=b2plyp", "post=mp2"], "takes no post methods"),
+              "M:refuse_grad": (["method=b2plyp", "gradient=true"], "takes no post methods"),
+              "M:refuse_dens": (["method=b2plyp", "post=mp2", "density=unrelaxed"], "takes no post methods"),
+              "M:refuse_revdsd_d4": (["method=revdsd-pbep86-d4", "dispersion=d4"], "includes its D4 already"),
+              "M:refuse_dsd_d4": (["method=dsd-pbep86", "dispersion=d4"], "give d4_functional=")}
+for k, (a, _) in dh_refused.items():
+    job(k, [f"xyz={geom('water')}", "basis=def2-svp"] + a)
+job("M:dh_d4", [f"xyz={geom('water')}", "basis=def2-svp", "method=b2gp-plyp", "dispersion=d4"])
 
 
 def run(key):
@@ -219,12 +239,14 @@ def run(key):
     return key, d
 
 
+if ONLY:
+    jobs = {k: v for k, v in jobs.items() if k.split(":")[0] in ONLY}
 order = sorted(jobs, key=lambda k: (not ("alanine" in k or k.startswith("C:") or k.startswith("F:c") or k.startswith("I")), k))
 with ThreadPoolExecutor(NPAR) as ex:
     R = dict(ex.map(run, order))
 
 for k, d in R.items():  # every run must have finished without an error and converged
-    if k != "L:unknown" and ("error" in d or d["_exit"] != 0):
+    if ("error" in d or d["_exit"] != 0) and k != "L:unknown" and k not in dh_refused:
         check(f"{k}: run", d.get("error", f"exit {d['_exit']}"), "ok", None)
 
 ok = lambda k: k in R and "error" not in R[k]
@@ -355,6 +377,22 @@ if ok("I:water_dimer_df"):
 for k in ("J:direct", "J:stored"):
     if ok(k):
         check(f"{k} E vs pyscf", R[k]["scf"]["energy"], cases[0]["pyscf_energy"], 1e-7)
+for v in dh_cases:
+    k = f"M:{v[0]}"
+    if not ok(k):
+        continue
+    x = R[k]["double_hybrid"]
+    check(f"{k} SCF part vs pyscf", x["e_scf"], float(v[5]), 1e-6)
+    check(f"{k} MP2 os vs pyscf", x["e_mp2_os"], float(v[6]), 1e-8)
+    check(f"{k} MP2 ss vs pyscf", x["e_mp2_ss"], float(v[7]), 1e-8)
+    check(f"{k} energy = e_total", R[k]["energy"], x["e_total"], 0.0)
+for k, (_, msg) in dh_refused.items():
+    if k in R:
+        check(f"{k} refused with '{msg}'", float(R[k]["_exit"] != 0 and msg in R[k].get("error", "")), 1.0, 0.0)
+if ok("M:dh_d4"):
+    d = R["M:dh_d4"]
+    check("M:dh_d4 D4 set b2gpplyp found", float(d["dispersion"]["energy"] < 0), 1.0, 0.0)
+    check("M:dh_d4 energy_with_dispersion", d["energy_with_dispersion"], d["energy"] + d["dispersion"]["energy"], 1e-12)
 
 def grouped(w, f):  # oscillator strengths summed over degenerate roots
     out = []

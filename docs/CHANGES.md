@@ -31,6 +31,16 @@ covers it. Commits and branches in brackets.
   `slaterdirac` D3(0), unknown to simple-dftd3); gradients against finite differences 1e-8 Eh/bohr. The vendored
   parameters.toml had OPBE-D3(0) s8 = 2.033 (BPBE's value; published 2.055) and lacked the D3(0) sets of bop, hcth120 and
   revpbe0: corrected in the generator, each checked against simple-dftd3 (`data/d3/README.md`).
+- Small-molecule fixed costs (issue #30): the SAD guess solves the atoms of different kinds in parallel (one thread
+  each) with stored atomic integrals (together 1/16 of `memory_mb` on top of the J/K builder; over it,
+  integral-direct, silently), about 4x faster at 1 thread, at 8 to 16 threads about 15x for def2-SVP and 3 to 8x
+  for def2-TZVP (alanine def2-TZVP at 16 threads: 0.23 -> 0.05 s); the XC object keeps its block buffers (one chunk, about 64 MB)
+  between calls; RI-K zeroes its work arrays inside the threads. Alanine HF/PBE/B3LYP def2-SVP/TZVP at 1 to 16
+  threads: 0.87 [0.84, 0.91] of the time, sucrose: no difference. Energies move by less than 1e-10 Eh (round-off of the
+  atomic densities). Threaded or dsyevr diagonalisation and a parallel grid bisection were measured and not taken.
+  docs/performance.md, "Small-molecule fixed costs and thread scaling"; docs/user-guide.md section 3. Covered by the
+  existing guess tests ("physics: SAD and core guesses, ...", "input: atoms of one element with different shells get
+  their own SAD density", "ecp: UHF doublets of the I and Ag atoms converge ...").
 - AutoAux (`auto_aux`) now gives the auxiliary basis of ORCA 6.1 and pyscf. It had l_max,aux = max(2 l_occ, l_occ + l_max +
   l_inc) instead of the paper's max(2 l_val, l_max + l_inc), so every element from Li on got up to l_val extra angular
   momenta (water cc-pVDZ: a g shell on O, 9 functions; DF-MP2 7.4e-6 Eh and DF-CCSD 8.5e-5 Eh off pyscf and ORCA). l_val is

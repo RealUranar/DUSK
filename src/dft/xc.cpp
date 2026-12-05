@@ -148,6 +148,9 @@ struct XC::Impl {
   std::size_t cache_bytes = 0;
   std::vector<std::vector<double>> ao;
   std::vector<std::size_t> chunk_end;  // accumulation chunks: blocks [chunk_end[i-1], chunk_end[i])
+  // shortcut: the block triangles of one chunk (at most about kChunkBytes) stay allocated for the life of the XC object
+  // and are not counted against memory_mb; free them after the SCF if a caller keeps the object for long
+  std::vector<std::vector<double>> blockbuf;
   std::vector<Matrix> kern_D;               // reference density of the kept response kernel
   std::vector<std::vector<double>> kern;    // per block, see response()
   // incremental evaluate: Vref = the semi-local Vxc of the last evaluate; per block, vref = the potential quantities at
@@ -410,9 +413,11 @@ void report_cpu(const std::vector<std::array<double, 4>>& cpu) {
 // Runs body(tid, k, Vb) over the grid blocks; body writes the block's compact upper triangles Vb[s] (nb x nb each, nb =
 // the size of the ascending function list it returns: bfs[k] or a subset) and returns null when the block contributes
 // nothing. The triangles are added to V in block order: every element sees the same summation order whatever the
-// thread count, and V is exactly symmetric.
+// thread count, and V is exactly symmetric. buf holds the triangles of one chunk; the caller keeps it across calls
+// (freeing and re-faulting it on every call costs page faults; every body overwrites the upper triangle it returns, as
+// it did when a buffer was reused between chunks).
 template <class Body>
-static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vector<std::size_t>>& bfs,
+static std::vector<Matrix> over_blocks(std::vector<std::vector<double>>& buf, const std::vector<std::vector<std::size_t>>& bfs,
                                        const std::vector<std::size_t>& chunk_end, std::size_t n, int ns, int threads,
                                        Body body) {
   const int nt = threads > 0 ? threads : omp_get_max_threads();
@@ -420,7 +425,7 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
   std::vector<Matrix> V(ns, Matrix(n, n));
   std::size_t maxc = 0;
   for (std::size_t i = 0, c0 = 0; i < chunk_end.size(); c0 = chunk_end[i++]) maxc = std::max(maxc, chunk_end[i] - c0);
-  std::vector<std::vector<double>> buf(maxc);
+  if (buf.size() < maxc) buf.resize(maxc);
   std::vector<const std::vector<std::size_t>*> used(maxc);
   talloc.reset();
   std::optional<Timer> tblocks(std::in_place, "xc_blocks");  // the parallel region, from outside
@@ -465,7 +470,6 @@ static std::vector<Matrix> over_blocks(const XC& xc, const std::vector<std::vect
   for (auto& M : V)
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < i; ++j) M(i, j) = M(j, i);
-  (void)xc;
   return V;
 }
 
@@ -488,7 +492,7 @@ double XC::evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& Vxc, bool
   I.Vref.clear();
   const bool inc = I.incremental && incremental && Vold.size() == (std::size_t)ns && Vold[0].rows == n && I.bound <= kIncCap;
 
-  Vxc = over_blocks(*this, I.bfs, I.chunk_end, n, ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
+  Vxc = over_blocks(I.blockbuf, I.bfs, I.chunk_end, n, ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, lap, rin, sigma, tin, lapl, zk, vrho, vsigma, vtau,
         vlapl, gv, z1, vr1, vs1, vl1, vt1, Z, sub;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
@@ -818,7 +822,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
   bool same = I.kern_D.size() == D.size();
   for (int s = 0; same && s < ns; ++s) same = I.kern_D[s].a == D[s].a;
   if (!same) I.kern_D = D, I.kern.assign(G.nblocks(), {});
-  dV = over_blocks(*this, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
+  dV = over_blocks(I.blockbuf, I.bfs, I.chunk_end, I.basis.nbf(), ns, I.threads, [&](int tid, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, Dl, X, rho, grad, tau, drho, dgrad, dtau, rin, sigma, tin, vr1, vs1, f1, f2,
         f3, vsigma, v2rr, v2rs, v2ss, dvr, gv, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
@@ -928,7 +932,7 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
 // The sums run over the points with rho >= kNlRho, i = j included (formulas and threshold of pyscf's numint._vv10nlc).
 // Cost: (number of such points)^2 kernel values per call. Returns E and V[s] = dE/dD_s in evaluate's convention; the
 // potential is the same for both spins. Each point's sum is formed by one thread: independent of the thread count.
-double XC::Impl::nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::vector<Matrix>& V) {
+double XC::Impl::nl_evaluate(const XC&, const std::vector<Matrix>& D, std::vector<Matrix>& V) {
   Timer tm("xc_nl");
   const Grid& G = nl_grid;
   const int ns = (int)D.size(), nt = threads > 0 ? threads : omp_get_max_threads();
@@ -1008,7 +1012,7 @@ double XC::Impl::nl_evaluate(const XC& xc, const std::vector<Matrix>& D, std::ve
     vr[i] = beta + F[m] + 1.5 * (U[m] * kap[m] / 6 + W[m] * dw0_dr);
     vs[i] = 1.5 * W[m] * dw0_dg;
   }
-  V = over_blocks(xc, nl_bfs, nl_chunk_end, basis.nbf(), ns, threads, [&](int, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
+  V = over_blocks(blockbuf, nl_bfs, nl_chunk_end, basis.nbf(), ns, threads, [&](int, std::size_t k, double* Vb) -> const std::vector<std::size_t>* {
     thread_local std::vector<double> aobuf, vrb, gv, Z;
     const std::size_t p0 = G.block[k], np = G.block[k + 1] - p0, nb = nl_bfs[k].size();
     if (nb == 0) return nullptr;

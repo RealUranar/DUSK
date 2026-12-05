@@ -89,11 +89,12 @@ std::vector<RIBuilder::Batch> make_batches(const bite::Basis& basis, const std::
 
 // Z[t][c][q] += sum over the rows (t s) of the batch: W[s][c] B[row][q0 + q], c < rw, q < nq (Z leading dim nq per c).
 // OpenMP over t with sequential MKL (sucrose def2-SVP: 1.6x / 2.6x faster than a serial loop of threaded dgemms at
-// 8 / 24 threads); each t is written by one thread, Z does not depend on the thread count.
+// 8 / 24 threads); each t is written by one thread, Z does not depend on the thread count. zero: Z[t] is cleared by its
+// thread first (a serial clear of Z, up to temp_bytes_, was 2 to 4 ms per build of alanine def2-TZVP at 16 threads).
 template <class T>
 void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, std::size_t q0, std::size_t nq,
                     const double* W, std::size_t ldw, std::size_t rw, double* Z, int nt,
-                    std::vector<std::vector<double>>& work) {
+                    std::vector<std::vector<double>>& work, bool zero = false) {
   const std::ptrdiff_t n = (std::ptrdiff_t)rows.ptr.size() - 1;
   work.resize(std::max<std::size_t>(work.size(), nt));
   OmpExceptions ex;  // bad_alloc of a work buffer ends the build with the exception, not the process
@@ -104,6 +105,7 @@ void half_transform(const T* B, std::size_t naux, const RIBuilder::Rows& rows, s
 #pragma omp for schedule(dynamic, 1)
     for (std::ptrdiff_t t = 0; t < n; ++t) ex.run([&] {
       const std::size_t j0 = rows.ptr[t], k = rows.ptr[t + 1] - j0;
+      if (zero) std::fill_n(Z + t * rw * nq, rw * nq, 0.0);
       if (k == 0) return;
       omp_fault_point(1);
       const std::size_t qs = std::min(kQSub, nq);
@@ -246,9 +248,8 @@ void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
   std::vector<std::vector<double>> work;
   for (std::size_t qb = 0; qb < na; qb += nq) {
     const std::size_t q = std::min(nq, na - qb);
-    std::fill(z.begin(), z.begin() + n * r * q, 0.0);
-    if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work);
-    else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work);
+    if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
+    else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
     cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * q), (int)n, 1.0, W.data(), (int)r, z.data(),
                 (int)(r * q), 0.0, t.data(), (int)(r * q));
     for (std::size_t ij = 0; ij < r * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
@@ -294,7 +295,8 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
   if (rtot == 0) return;
   // per thread and density a private upper triangle of K, summed at the end (measured against one threaded dsyrk
   // per segment, sucrose def2-SVP: no difference at 8 threads, 1.2x faster at 24; docs\performance-rijk.md)
-  kpriv_.assign((std::size_t)nt * nd * n * n, 0.0);
+  kpriv_.resize((std::size_t)nt * nd * n * n);  // cleared by the threads in the first contract, not serially here
+  bool clear = true;
   // Z for a block of columns [c0, c1) of W and nq values of Q; dsyrk per slice of columns of a segment
   auto contract = [&](std::size_t c0, std::size_t c1, std::size_t nq) {
     Timer tm("ri_k_dsyrk");
@@ -313,7 +315,10 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
 #pragma omp parallel num_threads(nt)
     {
       const int old = dusk::blas::set_num_threads_local(1);
-      double* kp = kpriv_.data() + (std::size_t)omp_get_thread_num() * nd * n * n;
+      const int tid = omp_get_thread_num(), nth = omp_get_num_threads();
+      if (clear)  // every slice, also of threads a smaller team leaves out: the fold below reads all nt
+        for (int u = tid; u < nt; u += nth) std::fill_n(kpriv_.data() + (std::size_t)u * nd * n * n, nd * n * n, 0.0);
+      double* kp = kpriv_.data() + (std::size_t)tid * nd * n * n;
       // static: slice x always goes to thread x % nt, accumulated in slice order, so the private K (and the fixed-order fold
       // below) do not depend on thread timing: bit-reproducible for a fixed thread count. The slices have equal length.
 #pragma omp for schedule(static, 1)
@@ -322,6 +327,7 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
                     z_.data() + (sl[x].a - c0) * nq, (int)(rw * nq), 1.0, kp + sl[x].g->spin * n * n, (int)n);
       dusk::blas::set_num_threads_local(old);
     }
+    clear = false;
   };
   if (in_core()) {
     const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * rtot), 1, na - q0);
@@ -330,9 +336,8 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
       const std::size_t q = std::min(nq, na - qb);
       {
         Timer tm("ri_k_dgemm");
-        std::fill(z_.begin(), z_.begin() + n * rtot * q, 0.0);
-        if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_);
-        else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_);
+        if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_, true);
+        else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), rtot, rtot, z_.data(), nt, work_, true);
       }
       contract(0, rtot, q);
     }
@@ -358,6 +363,7 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
         drop_disk("");
     }
   }
+  if (clear) std::fill(kpriv_.begin(), kpriv_.end(), 0.0);  // no contract ran (every Q dropped)
   {
     Timer tm("ri_k_reduce");
 #pragma omp parallel for schedule(static) num_threads(nt)

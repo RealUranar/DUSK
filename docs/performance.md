@@ -1,6 +1,130 @@
 # DUSK performance report
 
-The first section is the newest measurement (memory limits, 2026-12-03). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
+The first section is the newest measurement (small-molecule fixed costs, 2026-12-05). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
+
+## Small-molecule fixed costs and thread scaling (2026-12-05, issue #30, BITE f3438fc)
+
+Question: where do small molecules spend the time that occ does not, and why does nothing gain beyond 8 threads?
+`dusk_bench` (RI-JK, def2-universal-jkfit, grid 3, default convergence), Windows i9 machine, A = the main build
+(`D:/Claude_SCF/build/win-clang-release`, 4e296a2), B = this branch; A and B alternated run by run, the arm order
+flipped every round, n = 5 pairs per case, B/A = geometric mean of the paired ratios with a 95 % t-interval. The
+machine was loaded by other agents' builds and tests the whole time (others' CPU share 97 % in a parallel log), so
+runs at 8 and 16 threads competed for cores; see "Limits" below. Files, scripts and the raw CSVs (columns: round, case,
+arm, then `dusk_bench --header`, in `header.txt`): `bench/results/2026-12-05_small_fixed_costs/`.
+
+### What was slow
+
+Per-section times of main at 16 threads, alanine def2-SVP HF (0.36 s in all): the SAD guess 0.09 s was the largest
+part, then RI-K 0.09 s, the B tensor 0.04 s, RI-J 0.03 s, the Fock diagonalisation 0.02 s. The guess ran every atomic
+SCF (tens of damped iterations each) integral-direct, one kind after the other, each with all threads on a 5 to 30
+function problem. With DFT the `xc` section itself (allocating and freeing the block buffers of every XC call) took
+0.11 to 0.26 s per run at every thread count (alanine, 14 to 17 iterations).
+
+### Changes (B)
+
+1. SAD guess (`src/guess/sad.cpp`): the atomic SCFs of the different kinds run in parallel, one thread each, with
+   stored atomic integrals (over its share, integral-direct, never a file). In the measured B binary each worker got
+   `memory_mb`/workers; after review the atoms together get 1/16 of `memory_mb` on top of the molecule's J/K builder
+   (`dusk_bench` sets 100000 MB, so 6250 MB shared: every atom of these runs still stores its integrals, same timing).
+2. XC (`src/dft/xc.cpp`): the block-triangle buffers of `over_blocks` are kept in the XC object across calls.
+3. RI-K (`src/integrals/ri_jk.cpp`): Z and the per-thread K triangles are zeroed by the threads that fill them instead
+   of serial fills before the parallel parts (same sums, same order).
+
+### Results
+
+Time per run (wall_total, whole process, s) and the exclusive time of the guess section. Medians of A and B; the
+ratio is the paired one, so it can disagree with the ratio of the medians when one pair had a load spike.
+
+| case | n | wall_total A / B (s) | B/A [95 %] | guess A / B (s) | B/A [95 %] | max abs dE (Eh) |
+|---|---|---|---|---|---|---|
+| alanine def2-svp hf 1 | 5 | 1.398 / 1.376 | 0.99 [0.95, 1.03] | 0.065 / 0.016 | 0.25 [0.22, 0.30] | 1.4e-12 |
+| alanine def2-svp pbe 1 | 5 | 13.605 / 10.351 | 0.92 [0.72, 1.19] | 0.066 / 0.015 | 0.24 [0.20, 0.29] | 2.5e-12 |
+| alanine def2-svp b3lyp 1 | 5 | 12.382 / 10.944 | 0.96 [0.83, 1.11] | 0.071 / 0.017 | 0.28 [0.17, 0.45] | 0.0e+00 |
+| alanine def2-tzvp hf 1 | 5 | 3.300 / 3.950 | 0.96 [0.80, 1.16] | 0.501 / 0.122 | 0.22 [0.19, 0.27] | 1.5e-12 |
+| alanine def2-tzvp pbe 1 | 5 | 31.113 / 29.628 | 0.94 [0.91, 0.97] | 0.496 / 0.119 | 0.25 [0.23, 0.28] | 1.1e-12 |
+| alanine def2-tzvp b3lyp 1 | 5 | 36.206 / 38.936 | 0.99 [0.83, 1.19] | 0.534 / 0.110 | 0.20 [0.17, 0.24] | 2.7e-12 |
+| alanine def2-svp hf 4 | 5 | 0.499 / 0.547 | 0.73 [0.50, 1.06] | 0.081 / 0.008 | 0.07 [0.03, 0.16] | 0.0e+00 |
+| alanine def2-svp pbe 4 | 5 | 3.075 / 2.106 | 0.78 [0.70, 0.88] | 0.097 / 0.007 | 0.08 [0.05, 0.11] | 4.0e-13 |
+| alanine def2-svp b3lyp 4 | 5 | 3.185 / 2.401 | 0.76 [0.60, 0.95] | 0.085 / 0.006 | 0.08 [0.05, 0.14] | 5.7e-14 |
+| alanine def2-tzvp hf 4 | 5 | 1.754 / 1.488 | 0.92 [0.81, 1.04] | 0.255 / 0.046 | 0.18 [0.11, 0.28] | 1.3e-12 |
+| alanine def2-tzvp pbe 4 | 5 | 8.622 / 8.057 | 0.88 [0.76, 1.03] | 0.254 / 0.045 | 0.16 [0.11, 0.23] | 1.2e-12 |
+| alanine def2-tzvp b3lyp 4 | 5 | 8.773 / 8.020 | 0.94 [0.66, 1.33] | 0.214 / 0.047 | 0.22 [0.19, 0.24] | 6.5e-12 |
+| alanine def2-svp hf 8 | 5 | 0.499 / 0.352 | 0.70 [0.47, 1.06] | 0.089 / 0.008 | 0.07 [0.04, 0.14] | 8.5e-13 |
+| alanine def2-svp pbe 8 | 5 | 1.826 / 1.545 | 0.85 [0.78, 0.93] | 0.104 / 0.007 | 0.07 [0.06, 0.09] | 1.6e-12 |
+| alanine def2-svp b3lyp 8 | 5 | 2.026 / 1.753 | 0.85 [0.77, 0.95] | 0.129 / 0.007 | 0.06 [0.03, 0.12] | 1.2e-12 |
+| alanine def2-tzvp hf 8 | 5 | 1.365 / 1.075 | 0.83 [0.76, 0.90] | 0.191 / 0.044 | 0.24 [0.18, 0.33] | 5.7e-14 |
+| alanine def2-tzvp pbe 8 | 5 | 5.400 / 4.631 | 0.89 [0.83, 0.96] | 0.190 / 0.050 | 0.31 [0.22, 0.43] | 3.0e-12 |
+| alanine def2-tzvp b3lyp 8 | 5 | 5.831 / 5.168 | 0.86 [0.78, 0.95] | 0.173 / 0.048 | 0.30 [0.23, 0.39] | 3.6e-12 |
+| alanine def2-svp hf 16 | 5 | 0.611 / 0.370 | 0.93 [0.38, 2.25] | 0.105 / 0.007 | 0.07 [0.04, 0.11] | 1.6e-12 |
+| alanine def2-svp pbe 16 | 5 | 1.602 / 1.148 | 0.78 [0.61, 1.01] | 0.095 / 0.007 | 0.06 [0.02, 0.15] | 5.7e-14 |
+| alanine def2-svp b3lyp 16 | 5 | 1.717 / 1.341 | 0.86 [0.63, 1.19] | 0.106 / 0.007 | 0.06 [0.02, 0.17] | 1.9e-12 |
+| alanine def2-tzvp hf 16 | 5 | 1.411 / 1.107 | 1.01 [0.71, 1.42] | 0.255 / 0.053 | 0.15 [0.06, 0.36] | 2.1e-12 |
+| alanine def2-tzvp pbe 16 | 5 | 4.280 / 3.250 | 0.86 [0.73, 1.02] | 0.177 / 0.048 | 0.13 [0.04, 0.46] | 1.8e-12 |
+| alanine def2-tzvp b3lyp 16 | 5 | 4.454 / 4.046 | 0.84 [0.74, 0.95] | 0.230 / 0.047 | 0.17 [0.09, 0.33] | 0.0e+00 |
+| sucrose def2-svp hf 1 | 5 | 76.296 / 78.401 | 1.00 [0.87, 1.16] | 0.074 / 0.032 | 0.49 [0.37, 0.65] | 2.4e-11 |
+| sucrose def2-svp hf 4 | 5 | 41.545 / 28.120 | 0.95 [0.58, 1.57] | 0.133 / 0.015 | 0.09 [0.01, 0.61] | 4.1e-11 |
+| sucrose def2-svp hf 8 | 5 | 54.057 / 23.842 | 0.75 [0.38, 1.46] | 5.148 / 0.033 | 0.03 [0.00, 0.28] | 1.8e-11 |
+| sucrose def2-svp hf 16 | 5 | 13.558 / 26.808 | 1.32 [0.80, 2.18] | 0.217 / 0.043 | 0.17 [0.04, 0.83] | 3.4e-11 |
+
+Pooled over the 24 alanine cases (120 pairs; 80 for the DFT and RI-K sections; normal interval, `pool.py`):
+
+| quantity | B/A [95 %] |
+|---|---|
+| wall_total | 0.872 [0.838, 0.908] |
+| guess (exclusive) | 0.140 [0.123, 0.159] |
+| xc (exclusive: the buffer allocation) | 0.055 [0.052, 0.058] |
+| xc_blocks | 0.938 [0.911, 0.967] |
+| ri_k_dgemm (now with the zeroing of Z) | 0.875 [0.835, 0.917] |
+| ri_k_dsyrk (now with the zeroing of the K triangles) | 1.049 [0.993, 1.108] |
+| ri_k (exclusive) | 0.959 [0.932, 0.987] |
+| ri_j (code unchanged: control) | 1.005 [0.949, 1.063] |
+| fock_diag (code unchanged: control) | 0.933 [0.884, 0.986] |
+
+Two sections whose code is the same in A and B are the controls: ri_j shows no difference, fock_diag moved by 7 %
+with an interval that excludes 1. So in this loaded sitting unchanged code shifted by up to about 7 %, and the pooled
+normal intervals understate the run-to-run and load bias: wall-time differences below about 10 % are not
+distinguishable from load or order effects.
+
+Headline: the guess is no longer the largest part of a small run. Per basis: about 4x faster at 1 thread
+(B/A 0.20 to 0.28); at 8 to 16 threads about 15x for def2-SVP (0.06 to 0.08) and 3 to 8x for def2-TZVP (0.13 to 0.31);
+sucrose def2-SVP 2x at 1 thread, 6x at 16. Alanine runs are 13 % faster on average (0.87 [0.84, 0.91]), 11 to 17 % in
+the five 8-thread cases whose intervals exclude 1; that is close to the 7 % shift of the control above, so only
+the guess and xc gains (factors, not percent) are firm. Sucrose: no difference in wall time at any thread count (the guess is 0.1 % of it); its 8- and 16-thread
+rows are dominated by load (see "Limits"). Energies: all within 4.1e-11 Eh of main (sucrose; alanine 6.5e-12),
+the scale of the convergence threshold, since the stored atomic integrals give the same atomic densities to round-off.
+B also carried a fourth change, the grid bisection as OpenMP tasks and the block copy in parallel loops: grid_build
+B/A 1.000 [0.927, 1.078] pooled over the 16 DFT cases (80 pairs), so it was not taken (`git show cd1668d -- src/dft/grid.cpp`).
+
+### Thread scaling and what was not changed
+
+After the change, alanine HF stops gaining at 8 threads (def2-SVP 0.35 s at 8, 0.37 at 16; def2-TZVP 1.08 and 1.11 s);
+DFT still gains from 8 to 16 threads in `xc_blocks` (def2-SVP PBE 1.17 -> 0.79 s), the rest does not. Medians of B at
+16 threads, alanine def2-SVP HF: RI-K 0.11 s (dgemm 0.055, dsyrk 0.036, rest 0.018), B tensor 0.053, RI-J 0.043, Fock
+diagonalisation 0.032, fitter 0.029, one-electron 0.018: no section above a third of the run, each a few ms per call.
+
+- RI-J (`coulomb_rows`): two dgemv over B per call, already threaded by MKL. Sucrose def2-SVP (432 functions, 2143
+  auxiliary, working set 1.65 GB, nearly all of it B): 2.4 s at 1 thread and 0.76 s at 16 for about 12 calls (main,
+  medians of this run), i.e. about 0.06 s per call for twice the tensor: roughly 50 GB/s, the memory bandwidth of the
+  machine. More threads cannot help; less data can (`ri_single_precision` halves B).
+- Fock diagonalisation: dsyevd runs on one thread below 1000 functions (`kSerialDim`, `src/core/linalg.cpp`).
+  Threaded MKL dsyevd measured again (same B binary, `DUSK_SERIAL_DENSE=0` against the default, interleaved, n = 5):
+  fock_diag B/A 3.98 [1.52, 10.41] alanine def2-SVP 16 threads, 8.17 [1.99, 33.53] def2-TZVP 16 threads, 5.91
+  [0.97, 35.89] def2-TZVP 8 threads, 7.36 [2.55, 21.23] sucrose 16 threads (`ab2_eig.csv`): threaded is slower, the
+  serial default stays. dsyevr in place of dsyevd (a build of the earlier part of this work, not kept; `evr_earlier_run.csv`):
+  fock_diag 1.19 [1.01, 1.40] alanine def2-TZVP, 1.23 [0.68, 2.20] def2-SVP, 1.09 [0.96, 1.25] sucrose, 16 threads:
+  no gain.
+- SAD caching across SCF objects: the guess is now 7 to 50 ms; not worth a cache.
+
+### Limits
+
+- The 8- and 16-thread runs shared the 32 cores with other agents' jobs. Sections whose code is the same in A and B
+  moved with the load: in the sucrose 16-thread pairs, RI-J 1.31 [1.05, 1.64] and the fitter 0.6 -> 3.8 s (median), so
+  those rows, and any thread-scaling statement above 8 threads from this run, are not interpretable. A quiet-node run
+  (cluster, `bench/cluster_time.sbatch`) is open.
+- The guess column is the exclusive time of the `guess` section; in A the atoms' J/K builds may also have been booked
+  to other sections. wall_total is the number to trust.
+- The B binary of the tables still had the grid change of the paragraph above; HF runs do not build a grid, and the
+  grid build showed no difference, so the DFT totals stand for the final code within their intervals.
 
 ## CCSD(T) density: triples kept for the occupied block (2026-12-04, issue #46 follow-up, BITE f3438fc)
 

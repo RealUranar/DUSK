@@ -5,9 +5,14 @@
 #include <map>
 #include <stdexcept>
 
+#include <omp.h>
+
 #include <bite/ecp.hpp>
 
+#include "core/blas.hpp"
 #include "core/linalg.hpp"
+#include "core/omp_exceptions.hpp"
+#include "core/timer.hpp"
 #include "integrals/jk.hpp"
 
 namespace dusk {
@@ -79,7 +84,12 @@ Matrix atomic_density(const bite::Basis& ab, const bite::PointCharge& nucleus, i
     la::axpy(H, 1.0, U);
   }
   Options atom_opt = opt;
-  atom_opt.jk = JKMethod::Direct;  // one-atom problem: fitting or storing integrals buys nothing
+  // stored: the atomic SCF takes tens of damped iterations, integral-direct recomputed the ERIs in each (alanine
+  // def2-TZVP: guess 4.7x faster, docs/performance.md); the integrals of one atom are a few MB
+  atom_opt.jk = JKMethod::Stored;
+  atom_opt.eri_file.clear();       // never the molecule's integral file
+  atom_opt.spill = Spill::Never;   // over memory_mb: integral-direct, never a scratch file
+  atom_opt.verbosity = 0;          // no "stored integrals need ..." line per atom kind for a guess the user did not set up
   auto jk = make_jk(ab, nullptr, atom_opt);
 
   // radial functions of each l: first AO index of (shell, contraction); AO of magnetic component m is base + m
@@ -164,6 +174,18 @@ Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options&
     bool failed;
   };
   std::map<std::vector<double>, Atomic> cache;
+  struct Place {
+    std::size_t first, count;
+    Atomic* atomic;
+  };
+  std::vector<Place> place;
+  struct Job {
+    std::size_t atom;  // first atom of the kind
+    Atomic* out;
+    bite::Basis basis;
+    const bite::EcpCenter* ecp;
+  };
+  std::vector<Job> todo;
   for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
     std::vector<bite::Shell> shells;
     std::size_t first = 0, count = 0;
@@ -193,14 +215,45 @@ Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options&
     }
     auto it = cache.find(key);
     if (it == cache.end()) {
-      const bite::Basis ab(shells, basis.angular(), basis.normalization());
-      bool ok = true;
-      Matrix Da = atomic_density(ab, {mol.z_eff(a), mol.atoms[a].position}, Z, mine, opt, &ok);
-      it = cache.emplace(std::move(key), Atomic{std::move(Da), !ok && mine}).first;
+      it = cache.emplace(std::move(key), Atomic{Matrix(), false}).first;
+      todo.push_back({a, &it->second, bite::Basis(shells, basis.angular(), basis.normalization()), mine});
     }
-    if (it->second.failed && fallback) fallback->push_back((int)a);
-    for (std::size_t i = 0; i < count; ++i)
-      for (std::size_t j = 0; j < count; ++j) D(first + i, first + j) = it->second.D(i, j);
+    place.push_back({first, count, &it->second});
+  }
+  // the atoms of different kinds in parallel, each with one thread: a threaded atomic SCF (5-30 functions) spends its
+  // time in thread start-up and barriers, the more so on a loaded machine
+  const int workers = std::max(1, std::min<int>(opt.threads > 0 ? opt.threads : omp_get_max_threads(), (int)todo.size()));
+  Options atom_opt = opt;
+  atom_opt.threads = 1;
+  // the molecule's J/K builder already holds its share of memory_mb when the guess runs (FockModel is built first), so
+  // the atoms get a fixed 1/16 of it on top, split among the workers.
+  // shortcut: fixed 1/16 instead of what the builder left over, upgrade if a heavy-atom guess must store its integrals
+  // at a small memory_mb (over its share an atom only runs integral-direct, same density)
+  atom_opt.memory_mb = opt.memory_mb / 16 / workers;
+  OmpExceptions ex;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(workers)
+  for (std::ptrdiff_t t = 0; t < (std::ptrdiff_t)todo.size(); ++t)
+    ex.run([&] {
+      const int old = blas::set_num_threads_local(1);
+      TimerTable discard;  // the atoms on the master thread would otherwise add stored_eri_setup etc. to the SCF's table
+      const TimerScope scope(discard);
+      Job& j = todo[t];
+      bool ok = true;
+      try {
+        j.out->D = atomic_density(j.basis, {mol.z_eff(j.atom), mol.atoms[j.atom].position}, mol.atoms[j.atom].Z, j.ecp, atom_opt, &ok);
+      } catch (...) {
+        blas::set_num_threads_local(old);
+        throw;
+      }
+      j.out->failed = !ok && j.ecp;
+      blas::set_num_threads_local(old);
+    });
+  ex.rethrow();
+  for (std::size_t a = 0; a < place.size(); ++a) {
+    const Place& p = place[a];
+    if (p.atomic->failed && fallback) fallback->push_back((int)a);
+    for (std::size_t i = 0; i < p.count; ++i)
+      for (std::size_t j = 0; j < p.count; ++j) D(p.first + i, p.first + j) = p.atomic->D(i, j);
   }
   return D;
 }

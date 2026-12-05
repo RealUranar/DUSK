@@ -184,6 +184,15 @@ for line in open(os.path.join(REF, "dh_refs.inc")):
     dh_cases.append(v)
     job(f"K:{v[0]}", [f"xyz={geom(v[1])}", "basis=def2-svp", f"multiplicity={v[2]}", "reference=" + ("uhf" if v[2] == "2" else "rhf"),
                       f"method={v[3]}", "grid=5", "radial_points=400"] + (["dh_aux=def2-svp-rifit"] if v[4] == "true" else []) + TIGHT)
+# refused before the SCF runs (key -> extra arguments, expected message); K:dh_d4 runs: D4 by the method's spelling
+dh_refused = {"K:refuse_post": (["method=b2plyp", "post=mp2"], "takes no post methods"),
+              "K:refuse_grad": (["method=b2plyp", "gradient=true"], "takes no post methods"),
+              "K:refuse_dens": (["method=b2plyp", "post=mp2", "density=unrelaxed"], "takes no post methods"),
+              "K:refuse_revdsd_d4": (["method=revdsd-pbep86-d4", "dispersion=d4"], "includes its D4 already"),
+              "K:refuse_dsd_d4": (["method=dsd-pbep86", "dispersion=d4"], "give d4_functional=")}
+for k, (a, _) in dh_refused.items():
+    job(k, [f"xyz={geom('water')}", "basis=def2-svp"] + a)
+job("K:dh_d4", [f"xyz={geom('water')}", "basis=def2-svp", "method=b2gp-plyp", "dispersion=d4"])
 
 
 def run(key):
@@ -204,7 +213,7 @@ with ThreadPoolExecutor(NPAR) as ex:
     R = dict(ex.map(run, order))
 
 for k, d in R.items():  # every run must have finished without an error and converged
-    if "error" in d or d["_exit"] != 0:
+    if ("error" in d or d["_exit"] != 0) and k not in dh_refused:
         check(f"{k}: run", d.get("error", f"exit {d['_exit']}"), "ok", None)
 
 ok = lambda k: k in R and "error" not in R[k]
@@ -334,6 +343,13 @@ for v in dh_cases:
     check(f"{k} MP2 os vs pyscf", x["e_mp2_os"], float(v[6]), 1e-8)
     check(f"{k} MP2 ss vs pyscf", x["e_mp2_ss"], float(v[7]), 1e-8)
     check(f"{k} energy = e_total", R[k]["energy"], x["e_total"], 0.0)
+for k, (_, msg) in dh_refused.items():
+    if k in R:
+        check(f"{k} refused with '{msg}'", float(R[k]["_exit"] != 0 and msg in R[k].get("error", "")), 1.0, 0.0)
+if ok("K:dh_d4"):
+    d = R["K:dh_d4"]
+    check("K:dh_d4 D4 set b2gpplyp found", float(d["dispersion"]["energy"] < 0), 1.0, 0.0)
+    check("K:dh_d4 energy_with_dispersion", d["energy_with_dispersion"], d["energy"] + d["dispersion"]["energy"], 1e-12)
 
 nfail = 0
 with open(os.path.join(WORK, "check_dusk_cli.txt"), "w") as f:

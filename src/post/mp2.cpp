@@ -46,6 +46,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   // shortcut: no relaxed density of a double hybrid (its Z-vector needs the XC kernel and the DFT orbital Hessian),
   // add it with double-hybrid gradients
   if (dh && opt.relaxed) throw std::invalid_argument("mp2: no relaxed density on a double-hybrid reference (set relaxed = false)");
+  if (!opt.density && opt.relaxed) throw std::invalid_argument("mp2: density = false (energies only) needs relaxed = false");
   if (!dh && scf.options().jk == JKMethod::RI) throw std::invalid_argument("mp2: the reference must use exact integrals, not RI");
   if (w.restricted_open) throw std::invalid_argument("mp2: restricted open-shell references are not supported");
   if (!hf.converged) throw std::invalid_argument("mp2: the SCF did not converge");
@@ -71,7 +72,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   const int nblk = w.unrestricted ? 4 : 1;
   // what MP2 holds besides the blocks: amplitudes and a few n^2 matrices; the rest is shared by the blocks and one read buffer
   const double share = std::max(0.0, scf.options().memory_mb * 1048576.0 -
-                                         8.0 * (nss[0] + nss[1] + nos + 16.0 * n * n)) / (nblk + 1);
+                                         8.0 * ((opt.density ? nss[0] + nss[1] + nos : 0) + 16.0 * n * n)) / (nblk + 1);
   auto cols = [](const Matrix& C, int c0, int nc) {
     Matrix M(C.rows, nc);
     for (std::size_t r = 0; r < C.rows; ++r)
@@ -114,7 +115,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
       e_ss *= 2;
       break;
     }
-    tSS[s].assign(nss[s], 0.0);
+    if (opt.density) tSS[s].assign(nss[s], 0.0);
     rows(*K[s][s], nfc, S.nact, [&](int pi, const double* row) {
       std::size_t idx = static_cast<std::size_t>(pi - nfc) * S.nact * S.nv * S.nv;
       for (int j = 0; j < S.nact; ++j)
@@ -123,12 +124,13 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
             const int pj = nfc + j, pa = S.no + a, pb = S.no + b;
             const double d = eps(s, pi) + eps(s, pj) - eps(s, pa) - eps(s, pb);
             const double g = row[el(s, pa, j, b)] - row[el(s, pb, j, a)];  // (ia|jb) - (ib|ja)
-            tSS[s][idx] = g / d;
-            e_ss += 0.25 * g * tSS[s][idx];
+            const double t = g / d;
+            if (opt.density) tSS[s][idx] = t;
+            e_ss += 0.25 * g * t;
           }
     });
   }
-  Vec tOS(nos, 0.0);
+  Vec tOS(opt.density ? nos : 0, 0.0);
   rows(*K[0][1], nfc, sp[0].nact, [&](int pi, const double* row) {
     std::size_t idx = static_cast<std::size_t>(pi - nfc) * sp[1].nact * sp[0].nv * sp[1].nv;
     for (int j = 0; j < sp[1].nact; ++j)
@@ -137,8 +139,9 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
           const int pj = nfc + j, pa = sp[0].no + a, pb = sp[1].no + b;
           const double d = eps(0, pi) + eps(1, pj) - eps(0, pa) - eps(1, pb);
           const double g = row[el(1, pa, j, b)];
-          tOS[idx] = g / d;
-          e_os += g * tOS[idx];
+          const double t = g / d;
+          if (opt.density) tOS[idx] = t;
+          e_os += g * t;
         }
   });
   auto tss = [&](int s, int i, int j, int a, int b) {
@@ -155,6 +158,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& opt) {
   res.e_opposite_spin = e_os;
   res.e_corr = res.e_same_spin + res.e_opposite_spin;
   res.e_total = res.e_hf + res.e_corr;
+  if (!opt.density) return res;
 
   // ---- unrelaxed correlation density in the MO basis (n x n per spin) ----
   std::array<Vec, 2> P;
@@ -380,7 +384,7 @@ DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOp
         scf, r, {.aux_basis = opt.aux_basis, .frozen_core = res.frozen_core, .open_shell = r.wfn.unrestricted});
     res.e_mp2_os = x.e_mp2_os, res.e_mp2_ss = x.e_mp2_ss;
   } else {
-    const MP2Result x = mp2(scf, r, {.frozen_core = res.frozen_core, .relaxed = false});
+    const MP2Result x = mp2(scf, r, {.frozen_core = res.frozen_core, .relaxed = false, .density = false});
     res.e_mp2_os = x.e_opposite_spin, res.e_mp2_ss = x.e_same_spin;
   }
   res.e_scf = r.energy;

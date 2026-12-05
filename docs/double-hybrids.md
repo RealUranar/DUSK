@@ -38,8 +38,12 @@ Two places where DUSK and ORCA define a functional differently (both measured, w
 
 1. **P86.** ORCA's P86 is the P86 gradient correction on VWN5 local correlation (libxc `gga_c_p86vwn`): pyscf with
    `0.72*HF + 0.28*GGA_X_PBE, 0.44*GGA_C_P86VWN` on (150, 974) gives -76.11622547571 Eh, ORCA's DSD-PBEP86 SCF part is
-   -76.11622547462; with `GGA_C_P86` (PZ81) pyscf gives -76.11429074651, 1.93e-3 Eh away (script `p86.py` in
-   `/home/lukas/agent-work/dusk/2026-12-04_double-hybrid/` on the cluster). The parametrisations used
+   -76.11622547462; with `GGA_C_P86` (PZ81) pyscf gives -76.11429074651, 1.93e-3 Eh away. This is kept in the repository:
+   `tools/gen_dh_refs.py --p86vwn` runs the DSD cases in pyscf with `gga_c_p86vwn` and dh_table's weights
+   (`tests/ref/dh_p86vwn.inc`), and the fast test "dh: the DSD parameters of dh_table give ORCA's DSD energies ..."
+   asserts ORCA's SCF part (2e-5 Eh) and, scaled by dh_table's c_os and c_ss, ORCA's MP2 part (1e-6 Eh). ORCA's
+   parameters were entered independently, so this ties ax, the P86 weight and the scalings of `dsd-pbep86` and
+   `revdsd-pbep86-d4` to them (results below). The parametrisations used
    PZ81-P86 (Gaussian, Q-Chem; arXiv:2211.03105 discusses this and gives a separately fitted VWN5 set for revDSD), and
    so do psi4 and DUSK. ORCA's DSD-PBEP86 and revDSD-PBEP86-D4/2021 are therefore not DUSK's: 1.9e-3 / 1.4e-3 Eh
    (water / CH3), reported in the test, not asserted.
@@ -84,17 +88,25 @@ functionals use another P86 (see above), reported only. The D4 of revDSD-PBEP86-
 implementation, within the fixed 1e-7.
 
 Fast tests ("dh: ..."): the parameter table (exact-exchange sum rule ax + w_x = 1 for all), the total as the sum of its
-parts, the MP2 part = `mp2(..., {.relaxed = false})` on the KS reference, RI MP2 part within 1e-4 Eh of the exact one,
+parts, the MP2 part = `mp2(..., {.relaxed = false})` on the KS reference (and its energies-only path the same numbers), RI MP2 part within 1e-4 Eh of the exact one,
 the D4 of revDSD-PBEP86-D4 = `d4_dispersion` with its parameters, an RI-JK SCF part, and the refusals (gradient,
 response products, relaxed MP2 density, CCSD on a DH reference, `double_hybrid` on B3LYP, bad frozen core, XYG3,
 revDSD without its D4, DSD-BLYP, B2K-PLYP, PTPSS). `tools/check_dusk_cli.py ... K` runs the pyscf cases through
-`dusk_cli` (section K: the same tolerances, and `energy` = `double_hybrid.e_total`): 14 runs, 56 checks, none failed
-(2026-12-05).
+`dusk_cli` (section K: the same tolerances, and `energy` = `double_hybrid.e_total`; `post`, `density`, `gradient` and
+D4 on revDSD or, without `d4_functional`, on DSD-PBEP86 refused; `method=b2gp-plyp dispersion=d4` finds `b2gpplyp`):
+20 runs, 63 checks, none failed (2026-12-05).
+
+ORCA's own DSD energies with ORCA's P86 (fast test "dh: the DSD parameters of dh_table give ORCA's DSD energies ...",
+pyscf with `gga_c_p86vwn` and dh_table's weights minus ORCA, Eh; fixed tolerances 2e-5 and 1e-6 as for the other ORCA
+rows): water DSD-PBEP86 SCF part 3.4e-10, MP2 part 4.8e-9; water revDSD-PBEP86-D4 1.7e-9, 3.6e-9; water DSD-PBEP86 RI
+4.3e-10, 4.7e-9; CH3 DSD-PBEP86 -1.0e-10, 3.5e-10. So the 2e-3 Eh above is the P86 alone, and ax, the P86 weight,
+c_os and c_ss of both DSD rows equal ORCA's.
 
 ## Not done (shortcuts in the code)
 
 - Gradients, relaxed densities and response properties of double hybrids: refused (`SCF::gradient`,
   `response_products`, `mp2(..., {.relaxed = true})`); they need the MP2 Z-vector on the KS reference with the XC kernel.
 - Automatic frozen core beyond Ar (ORCA's table for K-Rn and ECP cores): `frozen_core` must be given.
-- The MP2 part is DUSK's plain O(N^5) MP2 (all amplitudes in memory) or the RI-MP2 of `df_correlation`: fine for small
-  molecules, no batching for large ones.
+- The MP2 part is DUSK's plain O(N^5) MP2 (energies only: no amplitudes or density kept, `MP2Options::density = false`;
+  the MO integral blocks in memory or on disk) or the RI-MP2 of `df_correlation`: fine for small molecules, no
+  batching for large ones.

@@ -217,6 +217,10 @@ TEST_CASE("d4: published parameters, case-insensitive names, errors") {
   CHECK(d4_parameters("wb97x").a1 == 0.45094893);
   CHECK(d4_parameters("wb97x").a2 == 6.78425255);
   for (const char* f : {"tpss", "r2scan", "blyp"}) CHECK(d4_parameters(f).a1 > 0.0);
+  // '-' and '_' are ignored: the double-hybrid method spellings find their sets
+  CHECK(d4_parameters("pbe0-dh").s8 == d4_parameters("pbe0_dh").s8);
+  CHECK(d4_parameters("B2GP-PLYP").a1 == d4_parameters("b2gpplyp").a1);
+  CHECK(d4_parameters("wb97x_2008").a2 == 6.78425255);
   CHECK_THROWS_AS(d4_parameters("no-such-functional"), std::invalid_argument);
 
   Molecule h2;

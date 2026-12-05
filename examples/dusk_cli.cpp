@@ -349,6 +349,18 @@ int run(Keys& K) {
   if (corr_aux.empty() && std::any_of(post.begin(), post.end(), [](const std::string& t) { return t[0] == 'd'; }))
     fail("df-* methods need corr_aux= (an auxiliary basis name or autoaux)");
   if (lower(dh_aux) != "none" && !dusk::is_double_hybrid(o.method)) fail("dh_aux is used by double-hybrid methods only");
+  if (dusk::is_double_hybrid(o.method)) {
+    // shortcut: no post methods, densities or gradient on a double hybrid (post=mp2 would be the unscaled KS-MP2),
+    // add them with double-hybrid gradients and relaxed densities
+    if (!post.empty() || want_gradient || dens != "none")
+      fail(o.method + ": a double hybrid takes no post methods, densities or gradient here");
+    std::string bare = lower(o.method);
+    std::erase_if(bare, [](char c) { return c == '-' || c == '_'; });
+    if (dispersion == "d4" && bare == "revdsdpbep86d4") fail(o.method + " includes its D4 already (dispersion=none)");
+    // shortcut: which DSD-PBEP86 set dftd4's 'dsdpbep86' was fitted with is not checked, so it is not paired by default
+    if (dispersion == "d4" && bare == "dsdpbep86" && !K.has("d4_functional"))
+      fail(o.method + ": give d4_functional= (dftd4's dsdpbep86 set may belong to another DSD-PBEP86 parametrisation)");
+  }
   for (const auto& t : post) {  // densities a method cannot give are refused, not skipped
     if (dens == "none") break;
     if (t.rfind("df-", 0) == 0) fail(t + ": energies only, no density (density=none)");
@@ -443,7 +455,6 @@ int run(Keys& K) {
     std::unique_ptr<bite::Basis> ri;
     if (lower(dh_aux) != "none") ri = std::make_unique<bite::Basis>(aux_by_name(mol, basis, dh_aux));
     const auto x = dusk::double_hybrid(scf, r, {.aux_basis = ri.get(), .frozen_core = frozen_core_in});
-    if (dispersion == "d4" && x.e_dispersion != 0) fail(o.method + " includes its D4 already (dispersion=none)");
     e_method = x.e_total;
     res.push_back({"double_hybrid", obj({{"e_scf", num(x.e_scf)}, {"e_mp2_os", num(x.e_mp2_os)}, {"e_mp2_ss", num(x.e_mp2_ss)},
                                          {"c_os", num(x.c_os)}, {"c_ss", num(x.c_ss)}, {"e_pt2", num(x.e_pt2)},

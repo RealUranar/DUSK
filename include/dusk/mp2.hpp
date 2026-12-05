@@ -18,6 +18,7 @@ namespace dusk {
 struct MP2Options {
   int frozen_core = 0;   ///< lowest occupied orbitals (per spin) left out of the correlation treatment
   bool relaxed = true;   ///< also solve the Z-vector (CPHF) equations for the relaxed density
+  bool density = true;   ///< false: energies only (amplitudes not kept, D_unrelaxed empty; needs relaxed = false)
 };
 
 struct MP2Result {

@@ -206,11 +206,15 @@ double e = dh.e_total;   // = e_scf + c_os e_mp2_os + c_ss e_mp2_ss (+ e_dispers
   the functional's `c_os`, `c_ss`. Frozen core: by default the chemical core as ORCA and pyscf freeze it (H-He none,
   Li-Ne 1s, Na-Ar 1s2s2p); `frozen_core` sets the number per spin (needed beyond Ar).
 - `revdsd-pbep86-d4` includes its D4 (`e_dispersion`); for the others add D4 yourself if wanted (`d4_parameters`
-  knows `b2plyp`, `b2gpplyp`, `mpw2plyp`, `pwpb95`, `pbe0_dh`). `dsd-pbep86` is the set Kozuch and Martin fitted
+  knows `b2plyp`, `b2gpplyp`, `mpw2plyp`, `pwpb95`, `pbe0_dh` and ignores `-` and `_`, so the method names work too). `dsd-pbep86` is the set Kozuch and Martin fitted
   WITHOUT dispersion; their dispersion-corrected sets (DSD-PBEP86-D3BJ: 0.69 / 0.44 / 0.52 / 0.22) are other functionals
   and are not implemented.
 - The SCF part may use any J/K method (RI-JK too); `mp2(scf, r, {.relaxed = false})` and `df_correlation` with
-  `ccsd = false` also accept the SCF part of a double hybrid (unscaled MP2).
+  `ccsd = false` also accept the SCF part of a double hybrid (unscaled MP2). `double_hybrid` asks `mp2` for energies
+  only (`MP2Options::density = false`: no amplitudes or density kept).
+- Only the C++ API gives the total: the C API (`dusk_set_options`) and the occ input reader refuse a double-hybrid
+  method, since their energy would be the SCF part alone. `dusk_cli` gives the total (below) and refuses `post`,
+  `density` and `gradient` with a double hybrid.
 - Refused with `std::invalid_argument`: `SCF::gradient` and `response_products` (the MP2 part has no derivative or
   response here), relaxed MP2 densities on a double-hybrid reference, RestrictedOpen.
 - P86 in `dsd-pbep86` and `revdsd-pbep86-d4` is P86 on PZ81 local correlation (libxc `gga_c_p86`, as Gaussian, Q-Chem,
@@ -936,7 +940,8 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `e_dispersion`, `e_total`, `frozen_core`, `aux_basis`); `energy`: the method's energy, `scf.energy` or, for a
   double hybrid, its `e_total` (`dusk_cli ... method=b2plyp` gives the B2PLYP total here);
 - `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`) and `energy_with_dispersion` (`energy` plus D4; refused
-  for `revdsd-pbep86-d4`, which has its D4); `eeq_charges`;
+  for `revdsd-pbep86-d4`, which has its D4, and for `dsd-pbep86` unless `d4_functional=` is given: which DSD-PBEP86
+  set dftd4's `dsdpbep86` belongs to is not checked); `eeq_charges`;
   `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr);
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,

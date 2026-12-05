@@ -38,6 +38,13 @@ struct DHRef {
 const DHRef kRefs[] = {
 #include "ref/dh_refs.inc"
 };
+struct VwnRef {  // pyscf with ORCA's P86 (gga_c_p86vwn) and the weights of dh_table, DSD rows only
+  const char* id;
+  double scf, os, ss;
+};
+const VwnRef kVwn[] = {
+#include "ref/dh_p86vwn.inc"
+};
 
 Molecule geom(const std::string& name, int mult) {
   return read_xyz(std::filesystem::path(DUSK_TEST_DIR) / "ref" / "geom" / (name + ".xyz"), 0, mult);
@@ -103,6 +110,13 @@ TEST_CASE("dh: total, scalings and refusals (water B2PLYP, coarse grid)") {
   const MP2Result m = mp2(scf, r, {.frozen_core = 1, .relaxed = false});
   CHECK(m.e_opposite_spin == x.e_mp2_os);
   CHECK(m.e_same_spin == x.e_mp2_ss);
+  // double_hybrid asks for energies only (density = false): same numbers, no density
+  const MP2Result e_only = mp2(scf, r, {.frozen_core = 1, .relaxed = false, .density = false});
+  CHECK(e_only.e_opposite_spin == m.e_opposite_spin);
+  CHECK(e_only.e_same_spin == m.e_same_spin);
+  CHECK(e_only.D_unrelaxed[0].rows == 0);
+  CHECK(m.D_unrelaxed[0].rows == r.wfn.nbf);
+  CHECK_THROWS_AS(mp2(scf, r, {.frozen_core = 1, .relaxed = true, .density = false}), std::invalid_argument);
   CHECK(double_hybrid(scf, r, {.frozen_core = 0}).e_pt2 < x.e_pt2);  // correlating the core lowers it
   // fitted MP2 part close to the exact one (def2-SVP/C fitting error: well below 1 mEh)
   const bite::Basis ri = load_basis(mol, "def2-svp-rifit");
@@ -136,6 +150,25 @@ TEST_CASE("dh: revDSD-PBEP86-D4 adds its own D4; RI-JK in the SCF part is accept
   CHECK(d4 < 0);
   CHECK(x.e_total == x.e_scf + x.e_pt2 + x.e_dispersion);
   CHECK(x.e_pt2 == doctest::Approx(0.5935 * x.e_mp2_os + 0.0566 * x.e_mp2_ss).epsilon(1e-14));
+}
+
+TEST_CASE("dh: the DSD parameters of dh_table give ORCA's DSD energies with ORCA's P86 (pyscf, gga_c_p86vwn)") {
+  // ORCA's DSD parameters were entered independently of dh_table; its P86 is on VWN5. pyscf with dh_table's weights and
+  // gga_c_p86vwn must give ORCA's SCF part (ties ax and the P86 weight) and, scaled by dh_table's c_os and c_ss, ORCA's
+  // MP2 part (ties the scalings). DUSK = dh_table with gga_c_p86 is pinned to pyscf in slow-dh.
+  int n = 0;
+  for (const VwnRef& v : kVwn)
+    for (const DHRef& c : kRefs) {
+      if (std::string(c.id) != v.id) continue;
+      CAPTURE(c.id);
+      const dft::Functional f = dft::parse_functional(c.method);
+      const double d_scf = v.scf - c.orca_scf, d_pt2 = f.pt2_os * v.os + f.pt2_ss * v.ss - c.orca_pt2;
+      std::printf("%-22s P86VWN vs ORCA: scf %10.2e pt2 %10.2e\n", c.id, d_scf, d_pt2);
+      CHECK(std::abs(d_scf) < kOrcaTotal);
+      CHECK(std::abs(d_pt2) < kOrcaPt2);
+      ++n;
+    }
+  CHECK(n == 4);  // water DSD-PBEP86 (exact and RI), water revDSD-PBEP86-D4, CH3 DSD-PBEP86
 }
 
 TEST_CASE("slow-dh: double hybrids against pyscf (matched grids) and ORCA 6.1.1") {

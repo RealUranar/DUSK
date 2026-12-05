@@ -569,6 +569,12 @@ TEST_CASE("capi: dusk_set_ecp, dusk_set_options and dusk_get_dims argument check
     CHECK(dusk_set_options(h.p, &o) == DUSK_ERR_INVALID_ARGUMENT);
     CHECK(last() == std::string("invalid ") + b.what);
   }
+  {  // a double hybrid would give only its SCF part as the energy: refused
+    dusk_options o = tight_c(false);
+    o.method = "B2GP-PLYP";
+    CHECK(dusk_set_options(h.p, &o) == DUSK_ERR_INVALID_ARGUMENT);
+    CHECK(has("double hybrids: the C API has no MP2 part"));
+  }
   CHECK(dusk_set_options(h.p, nullptr) == DUSK_ERR_INVALID_ARGUMENT);
   CHECK(dusk_options_default(nullptr) == DUSK_ERR_INVALID_ARGUMENT);
   dusk_result r;

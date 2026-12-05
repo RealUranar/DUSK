@@ -38,6 +38,28 @@ unless noted; CCSD(T) "+ density" = CCSD, (T), Lambda and the unrelaxed density;
 | CCSD(T) + density, CH3CHO, 10 MB: (ac\|bd), (ia\|bc) on disk | 8 | 6.90 | 4.65 | **1.48** [1.45, 1.50] | 265 / 266 |
 | UHF CCSD(T) + density, CH3, 20 MB: blocks streamed | 8 | 6.41 | 6.12 | **1.05** [1.04, 1.05] | 152 / 153 |
 
+After the review (B = 2bc2a3c: `memory_mb` caps the threads of the (T) gradient, the MP2 Lagrangian holds one
+reordered amplitude copy instead of two), a second sitting with the same A, 8 threads, n = 5 pairs,
+`bench/results/2026-12-05_post_ab_r2/`. "(T) density" = flag `T`: CCSD(T) with the (T) part of the density, the
+path whose (T) gradient is now threaded (the "+ density" rows above use the Lambda density only):
+
+| case (basis functions) | threads | A s | B s | A/B [95 %] | peak MB A / B |
+|---|---|---|---|---|---|
+| CCSD(T) (T) density, CH3CHO (62) | 8 | 388.40 | 116.66 | **3.37** [3.24, 3.51] | 5682 / 5871 |
+| CCSD(T) (T) density, water dimer (48), `memory_mb` 1 | 8 | 90.85 | 58.28 | **1.54** [1.50, 1.58] | 2222 / 2295 |
+| MP2 relaxed density, benzene (114) | 8 | 4.70 | 1.14 | **4.10** [3.99, 4.22] | 2932 / 1880 |
+| MP2 relaxed, benzene, 100 MB | 8 | 9.05 | 6.16 | **1.47** [1.45, 1.48] | 377 / 377 |
+
+At `memory_mb` 1 (below what `cc()` already holds) the (T) gradient now runs on one thread and holds no copy of the
+derivatives; at the default 8000 MB it takes all threads. Single runs of the water dimer (8 threads, n = 1 each,
+`(T)` stage timer / process peak): A 71 s / 2223 MB at 1 MB and 73 s / 2229 MB at 8000 MB; b9f8a1f 17 s / 2302 MB
+and 17 s / 2309 MB (the limit changed nothing); 2bc2a3c 47 s / 2295 MB and 17 s / 2309 MB. The process peak of these
+runs falls outside the (T) phase, so it does not show the per-thread copies; the remaining +73 MB against A is
+there at one thread as well (the buffer pool, see below). The MP2 rows did not change against b9f8a1f (4.19 and 1.48
+in the first sitting). Not measured: the canonical (T) density (`triples_semicanonical = false`), now threaded as far
+as `memory_mb` allows (before the fix always one thread), and the relaxed CCSD(T) density (integral derivatives per
+thread), which `bench_post` cannot run; both are covered by the tests.
+
 Same results: in every pair the printed energies (14 digits) and the density checksum of A and B differ by at most
 1.0e-12 (mostly 0); the tests below pass. Not run: allyl and benzene CCSD(T) at 1 thread (several minutes per arm),
 water trimer.
@@ -55,7 +77,9 @@ Where the time went (A, 8 threads, medians of the stage timers) and what was don
   route is unchanged). Benzene CCSD iterations (`s_cc_amplitudes`) 26.2 -> 14.3 s.
 - MP4 triples and the CCSD(T) density in spin orbitals (`src/post/cc.cpp`): the (T) energy and gradient loops ran on
   one thread (MP4 water dimer 17 s at 1 thread, 16 s at 8). Now threaded over the occupied triples with dgemm straight
-  into the sums and P(a/bc) applied once per triple; the t3 t3 density blocks in `mpn.cpp` by dgemm.
+  into the sums and P(a/bc) applied once per triple; the t3 t3 density blocks in `mpn.cpp` by dgemm. Every thread
+  after the first holds its own copy of the derivatives (o^2 v^2, relaxed also o v^3): in `cc()` only as many threads
+  as `memory_mb` leaves room for (one when nothing is left), in `mpn()` all (it has no memory limit).
 - MP2: the density, the Lagrangian and the transformation. A spent 3.6 of 5.1 s (8 threads) outside the timed
   integral steps, mostly in plain loops (density, Lagrangian; the Z-vector had no timer in A, 0.26 s in B); the loops
   are dgemm now (B: amplitudes, density, Lagrangian and Z-vector 0.34 s together, round 1). `transform_eri` contracts the
@@ -76,8 +100,9 @@ What is left (B, 8 threads):
   pass would be the next step.
 - Peak memory grew in some cases: benzene CCSD(T) 2987 -> 3373 MB, MP4 water dimer 1338 -> 1395 MB (1 thread) and
   1534 -> 1805 MB (16 threads): the buffer pool keeps freed tensors until the call ends, and the threaded (T) holds
-  per-thread work arrays. Not counted against `memory_mb` (the memory-limited runs above did not grow). Not measured
-  which of the two dominates.
+  per-thread work arrays. The pool is not counted against `memory_mb`; the per-thread copies of the (T) gradient are,
+  in `cc()` (since 2bc2a3c), not in `mpn()`. The memory-limited runs above did not grow, except the (T)-density water
+  dimer at 1 MB (+73 MB, also at one thread, so the pool). Not measured which of the two dominates elsewhere.
 
 ## CCSD(T) density: triples kept for the occupied block (2026-12-04, issue #46 follow-up, BITE f3438fc)
 

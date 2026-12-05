@@ -381,7 +381,10 @@ threads); closed-shell CCSD(T) with the density 1.5 to 2.2; UHF CCSD(T) with the
 small `Options::memory_mb` (integral blocks on disk or streamed) 1.05 to 1.5, since the disk passes did not change.
 The closed-shell ladder keeps (ac|bd) as its parts symmetric and antisymmetric in (c, d): half the memory of that
 block. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
-kept for reuse until the call returns; `memory_mb` does not count them.
+kept for reuse until the call returns; `memory_mb` does not count them. The (T) part of the CCSD(T) density
+(`CCOptions::triples_density`) runs on as many threads as `memory_mb` leaves room for, each thread after the first
+holding a copy of the derivative tensors: with a `memory_mb` below what `cc()` already holds it runs on one thread
+(CH3CHO def2-SVP: 3.4 times faster than before at 8 threads with the default `memory_mb`).
 
 ### Localised orbitals and local correlation (issue #10)
 

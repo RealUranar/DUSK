@@ -728,6 +728,31 @@ TEST_CASE("solver: stability analysis takes UHF water at 2 A from the saddle to 
   CHECK(saddle.lowest_hessian_eigenvalue < -0.1);
 }
 
+// Singlet O2 (1.208 A, def2-SVP, UHF with Ms = 0): the closed-shell solution -149.4049443674 is a saddle; pyscf 2.15.1
+// (tools/pyscf_stability_refs.py o2, 8 starts, mf.stability() followed until stable) has one broken-symmetry minimum,
+// -149.4637690877 (<S^2> 1.01523), and passes a second broken-symmetry saddle -149.4616539674 (<S^2> 1.01872) on the
+// way from its atom and 1e guesses. DUSK's DIIS path stops on that saddle after the first follow; until 2026-12-04 the
+// stability analysis took it for a minimum (it accepted the zero mode of the rotation about the bond at residual 1e-3,
+// lowest eigenvalue -3.7e-7, and missed -0.073), so DIIS ended 2.1e-3 Eh above pyscf.
+TEST_CASE("solver: stability analysis takes singlet UHF O2 to pyscf's broken-symmetry minimum, DIIS and second order") {
+  const Molecule o2 = make_mol({{8, {0, 0, 0}}, {8, {0, 0, 1.208}}});
+  for (SecondOrder so : {SecondOrder::Off, SecondOrder::Auto, SecondOrder::On}) {
+    Options o = tight(true);
+    o.second_order = so;
+    o.max_iterations = 300;
+    o.stability_check = true;
+    const Result r = run(o2, "def2-svp", o);
+    CAPTURE(int(so));
+    MESSAGE("O2 singlet, second order ", int(so), ": ", r.stability_follows, " follows, E - E(pyscf) = ", r.energy + 149.4637690877, ", <S^2> ",
+            r.s_squared, ", lowest Hessian eigenvalue ", r.lowest_hessian_eigenvalue);
+    REQUIRE(r.converged);
+    CHECK(r.stability_follows >= 1);
+    CHECK(std::abs(r.energy + 149.4637690877) < 1e-7);
+    CHECK(std::abs(r.s_squared - 1.01523) < 1e-4);
+    CHECK(r.lowest_hessian_eigenvalue > -1e-4);
+  }
+}
+
 TEST_CASE("solver: stability analysis with a perturbation whose energy rises along the eigenvector ends without a follow") {
   // stretched H2, UHF from the closed-shell guess: a saddle of the unperturbed energy (follows == 1 below). The
   // perturbation adds -K Tr(DSDS) with no Fock contribution; the trace falls when the spin symmetry breaks, so every

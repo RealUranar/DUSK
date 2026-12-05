@@ -85,7 +85,7 @@ Frequently used fields:
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 300 to 400 where level 5 has 150 |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
-| `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1, again if the run does not converge: raise it to 1e-5. Nothing else changes |
+| `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) the density-change criteria are judged in the orthonormal basis and a warning is printed at `verbosity` >= 1 (subsection below) |
 | `memory_mb` | 8000 | budget for stored integrals and the RI tensor |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 
@@ -103,6 +103,30 @@ of H-Kr are unchanged by the radial part; the cutoff change moves Na-Ar results 
 Not changed: the angular orders. Compact molecules with Na-Ar or heavier atoms (CCl4, [PdCl4]2-) keep 1e-5 Eh of
 angular error on levels 3 and 4; use level 5 for reference values. Measurements: [crosscheck.md](crosscheck.md),
 "Grid for heavy elements, rows 5 and 6".
+
+#### Near-linear dependence and saddle points (2026-12-04)
+
+Canonical orthogonalisation drops the overlap eigenvectors with eigenvalue below `linear_dependence` (default 1e-7,
+pyscf's `remove_linear_dep_` and ORCA's `sthresh` do the same). When the smallest kept eigenvalue s is below 1e-6
+(`Result::near_linear_dependence`), the two density-change criteria are judged on the orthonormal-basis density
+X^T S D S X instead of the AO density D: the AO density carries rounding noise amplified by up to 1/s along the
+near-null directions, and with s = 1.5e-7 its change stayed at 1e-4 (rms) and 1e-2 (max) after the energy and the
+commutator had converged, so such runs never ended. Runs with s >= 1e-6 are judged as before (AO density).
+
+What is left: the energy and the commutator of a full Fock build carry rounding noise of the same origin, about
+5e-8 Eh and 3e-7 at s = 1.5e-7 for the test case (two H atoms 0.05 A apart with an s-g basis). DIIS, whose
+difference builds do not see it, converges to `Convergence::tight()`; `second_order = On` (every build full) reaches
+the default criteria but not the tight commutator 1e-7 there. Raising `linear_dependence` lowers the noise; the energy
+moves with the number of functions dropped (0.06 Eh for that case from 1e-7 to 1e-5, 7e-9 Eh for ethylene/def2-QZVPPD
+from 1e-7 to 1e-6). Diffuse sets of ordinary molecules (ethylene/def2-QZVPPD, benzene/aug-cc-pVTZ and def2-QZVPPD,
+s = 2e-9 to 3e-7) agree with pyscf at the same threshold to 1e-10 Eh ([crosscheck.md](crosscheck.md)).
+
+`stability_check` accepts the lowest eigenpair of the orbital Hessian at a residual of 1e-5 (was 1e-3): a looser
+residual accepted the zero mode of a continuous symmetry (rotation about the bond of broken-symmetry singlet O2) and
+missed a negative eigenvalue of -0.073 next to it, so a DIIS run ended on a saddle 2.1e-3 Eh above the minimum. The
+analysis costs a few more response builds (13 to 16 instead of 7 to 12 there). Saddle points are still followed at most
+twice per run; a third one is reported in `Result::lowest_hessian_eigenvalue` and a second `run()` of the same object
+goes on from it (N2 at 2.2 A, `docs/conventions.md`).
 
 ### Options the second-order solver ignores
 

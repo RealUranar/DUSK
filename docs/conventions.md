@@ -20,6 +20,7 @@ directory. A file in the current directory whose name equals the argument wins o
 Spin index 0 = alpha, 1 = beta. A restricted wavefunction stores index 0 only; `D[0]` is the ALPHA density (half of the total), `F[0]`
 the closed-shell Fock matrix, `Wavefunction::total_density()` the total. `C` is nbf x nmo with MOs in columns, ascending `eps`;
 `nmo < nbf` when overlap eigenvalues below `Options::linear_dependence` (default 1e-7) were projected out (canonical orthogonalisation).
+When the smallest kept eigenvalue is below 1e-6 (`Result::near_linear_dependence`) the density-change criteria are judged on X^T S D S X (orthonormal basis), otherwise on the AO density.
 RHF needs a closed shell (`multiplicity = 1` with an even electron count), otherwise `std::invalid_argument`.
 
 ### ROHF / ROKS (`Reference::RestrictedOpen`): HIGHLY EXPERIMENTAL, DO NOT USE YET
@@ -105,7 +106,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
     are RI already; no effect with `second_order = Off` unless `stability_check` is on; `hessian_df` without the basis throws at `run()`.
     The stability eigenvalue is that of the fitted Hessian. The option is part of the model key (the C API has no setter yet).
   - `stability_check`: after convergence, Davidson for the lowest orbital Hessian eigenvalue (3 seeded starts, at most 40 response
-    builds, residual 1e-3, stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
+    builds, residual 1e-5 (1e-3 until 2026-12-04: accepted a zero mode above a negative one, singlet O2), stops early once a Ritz value below -1e-4 proves a saddle). A saddle is followed: rotations by
     0.1, 0.2, 0.4, 0.8 along the eigenvector (the other sign if the first rises), the run goes on from the lowest point as from a
     warm start; at most two follows per run (`Result::stability_follows`). Within the run's parametrisation: RHF stays RHF,
     a spin-symmetric UHF (alpha = beta, e.g. a singlet from SAD) breaks its symmetry this way. The eigenvalue is reported even when

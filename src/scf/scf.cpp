@@ -45,6 +45,11 @@ constexpr double kStepSecant = 0.1;
 // energy or a halved gradient that end the run; SOSCF entries per run; the hand-over commutator of check_hessian
 constexpr double kNoise = 1e-8;
 constexpr int kStabilityProducts = 40, kStabilityFollows = 2, kStallHandoffs = 2, kSoscfEntries = 3;
+// the residual at which the stability analysis accepts its lowest Ritz pair. A converged Ritz pair need not be the
+// lowest: at the broken-symmetry UHF saddle of singlet O2 (def2-SVP, -149.4616539674) a residual of 1e-3 accepted the
+// zero mode of the rotation about the bond (-3.7e-7, residual 5.4e-4) and missed the eigenvalue -0.073; at 1e-5 the
+// search goes on and finds it (13 to 16 response builds instead of 7 to 12)
+constexpr double kStabilityResidual = 1e-5;
 constexpr double kCheckHessianStart = 1e-2;
 // The resolution of the total energy, in units of the rounding of |E| (machine epsilon * |E|): E is a sum of terms of
 // ~|E| each, and J/K and the dot products round in a thread-dependent order. Measured (#38, alanine RHF/def2-SVP,
@@ -251,10 +256,13 @@ Result SCF::Impl::run() {
   const std::size_t n = basis.nbf();
   double s_kept = 0;
   const Matrix X = la::orthogonalizer(S, opt.linear_dependence, &s_kept);
-  // see Result::near_linear_dependence: a warning only, nothing is changed
+  // see Result::near_linear_dependence: the density-change criteria are then judged in the orthonormal basis
   const bool near_dep = s_kept < kNearDependence;
+  // P = X^T S D S X: the AO density amplifies rounding noise along overlap eigenvectors of eigenvalue s by 1/s, and
+  // with s ~ 1e-7 its change never fell below 1e-4 (rms) although P, E and the commutator had converged (#18)
+  const Matrix SX = near_dep ? la::gemm(S, false, X, false) : Matrix();
   if (near_dep && opt.verbosity >= 1)
-    std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): the SCF may not converge, try Options::linear_dependence = 1e-5\n", s_kept);
+    std::printf("     warning: the overlap matrix is nearly singular (smallest kept eigenvalue %.1e): density changes are judged in the orthonormal basis, rounding noise in E and the commutator grows as 1/eigenvalue\n", s_kept);
   if (X.cols < (std::size_t)nalpha) throw std::runtime_error("fewer orbitals than electrons");
   if (!fock || fock_key != model_key()) {
     fock.reset();  // free the old integrals before the new ones are made
@@ -465,10 +473,11 @@ Result SCF::Impl::run() {
     for (int s = 0; s < ns; ++s) {
       Matrix d = Da[s];
       la::axpy(d, -1.0, Db[s]);
+      if (near_dep) d = la::gemm(la::gemm(SX, true, d, false), false, SX, false);
       for (double v : d.a) sq += v * v, dmax = std::max(dmax, std::abs(v));
       if (dD) (*dD)[s] = std::move(d);
     }
-    drms = std::sqrt(sq / (double(ns) * n * n));
+    drms = std::sqrt(sq / (double(ns) * (near_dep ? X.cols * X.cols : n * n)));
   };
   // the run goes on from C as from a warm start: second order unless it is off (NoSpherA2 after a confirmation iteration
   // that did not hold, or a saddle point followed)
@@ -594,7 +603,7 @@ Result SCF::Impl::run() {
         E = r.energy = model.build(D, true, F, &r.components);
       }
       trah.set_reference(C, Deval.empty() ? D : Deval, F);
-      const Trah::Mode m = trah.lowest_mode(3, 1e-3, kStabilityProducts, true);
+      const Trah::Mode m = trah.lowest_mode(3, kStabilityResidual, kStabilityProducts, true);
       r.lowest_hessian_eigenvalue = m.value;
       const bool saddle = m.value < -1e-4;
       if (opt.verbosity >= 1)
@@ -736,7 +745,7 @@ Result SCF::Impl::run() {
     if (!dDprev.empty() && !dDprev[0].a.empty() && !dD[0].a.empty()) {
       double d01 = 0, n0 = 0, n1 = 0;
       for (int s = 0; s < ns; ++s)
-        for (std::size_t k = 0; k < n * n; ++k)
+        for (std::size_t k = 0; k < dD[s].a.size(); ++k)
           d01 += dD[s].a[k] * dDprev[s].a[k], n0 += dDprev[s].a[k] * dDprev[s].a[k], n1 += dD[s].a[k] * dD[s].a[k];
       oscillating = d01 < 0 && n1 >= n0;
     }
@@ -902,7 +911,7 @@ Result SCF::Impl::run() {
       std::printf("     warning: the run used only the second-order solver, which ignores %s\n", names.c_str());
   }
   if (opt.verbosity >= 1 && !r.converged && near_dep)
-    std::printf("     not converged with a nearly singular overlap matrix: try Options::linear_dependence = 1e-5\n");
+    std::printf("     not converged with a nearly singular overlap matrix: criteria below its noise floor? Options::linear_dependence = 1e-5 lowers it\n");
   if (opt.verbosity >= 1 && !r.converged) {
     const struct { const char* what; double target, current; } rows[] = {
         {"energy change", c.energy, r.criteria.energy}, {"commutator", c.commutator, r.criteria.commutator},

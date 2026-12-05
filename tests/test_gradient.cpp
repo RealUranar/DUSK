@@ -534,6 +534,42 @@ TEST_CASE("gradient: the run stamp accepts the last run's Result only") {
     scf.add_perturbation(electric_field(scf, {0.01, 0.0, 0.0}), 0.0);
     CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
   }
+  {  // SCF::source_gradient refuses the same: an earlier Result, a changed strength or term, an ECP set after run()
+    SCF scf(m1, load_basis(m1, "sto-3g"), gopt());
+    const std::size_t q = scf.add_perturbation(point_charges(scf, kCharges));
+    const Result r0 = scf.run(), r = scf.run();
+    REQUIRE(r.converged);
+    CHECK_NOTHROW(scf.source_gradient(r, q));
+    CHECK_THROWS_AS(scf.source_gradient(r0, q), std::invalid_argument);
+    scf.set_strength(q, 0.5);
+    CHECK_THROWS_AS(scf.source_gradient(r, q), std::logic_error);
+    scf.set_strength(q, 1.0);
+    CHECK_NOTHROW(scf.source_gradient(r, q));
+    const std::size_t f = scf.add_perturbation(electric_field(scf, {0.0, 0.0, 0.01}), 0.0);
+    CHECK_THROWS_AS(scf.source_gradient(r, q), std::logic_error);
+    const Result r2 = scf.run();
+    CHECK_NOTHROW(scf.source_gradient(r2, q));
+  }
+  {  // set_ecp after run() rebuilds H and z_eff (here the same ECP again): the Result no longer belongs to this object
+    const Molecule hi = hi_d();
+    SCF scf(hi, load_basis(hi, "def2-svp"), gopt());
+    scf.set_ecp(load_ecp(hi, "def2-svp"));
+    const std::size_t q = scf.add_perturbation(point_charges(scf, kCharges));
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    CHECK_NOTHROW(scf.source_gradient(r, q));
+    scf.set_ecp(load_ecp(hi, "def2-svp"));
+    CHECK_THROWS_AS(scf.source_gradient(r, q), std::invalid_argument);
+    CHECK_THROWS_AS(scf.gradient(r), std::logic_error);
+  }
+  {  // a run that did not converge has no source gradient
+    SCF scf(m1, load_basis(m1, "sto-3g"), gopt());
+    const std::size_t q = scf.add_perturbation(point_charges(scf, kCharges));
+    scf.options().max_iterations = 1;
+    const Result r = scf.run();
+    REQUIRE(!r.converged);
+    CHECK_THROWS_AS(scf.source_gradient(r, q), std::runtime_error);
+  }
 }
 
 TEST_CASE("slow-gradient: DFT against pyscf on fine grids (LDA, PBE, B3LYP, wB97X, TPSS, H2S, UKS, ECP)") {
@@ -668,7 +704,8 @@ TEST_CASE("gradient: RI-JK with the fitted tensor not in memory: B on disk, or t
 // through hcore and the gradient hooks; each row agrees with pyscf's own finite differences to 2e-10). Tolerances fixed
 // before the runs: 1e-7 Eh/bohr against pyscf and against the five-point finite differences of DUSK's energy (in the
 // atoms, and in the charge positions for the charge gradient); 1e-8 for the total translational invariance
-// sum_A dE/dR_A + sum_k dE/dC_k = 0 (a neutral molecule in a homogeneous field: sum_A dE/dR_A = 0).
+// sum_A dE/dR_A + sum_k dE/dC_k = 0, which holds for these neutral molecules with grid response (a field adds -Q F to
+// the sum for a molecule of charge Q, since it acts on the molecule and not on the point charges).
 namespace {
 
 struct ExtGrad {
@@ -749,12 +786,36 @@ TEST_CASE("gradient: field and point charges together, CH3 UHF and HI with ECP, 
   check_external("HI RHF with ECP, field and point charges", "hi_svp_hf_field_pc", e);
 }
 
-TEST_CASE("gradient: field and point charges with DFT (grid response, ECP), against finite differences") {
-  for (const char* m : {"pbe", "b3lyp"}) {
-    Job d{water_d(), "def2-svp", gopt(m, false, 1)};
-    d.field = true, d.charges = kCharges;
-    check_external(std::string("water ") + m + " grid 1, field and point charges", "", d);
-  }
+TEST_CASE("gradient: perturbation strengths scale both gradients (CH3 UHF, against the pyscf rows of strength 1)") {
+  // field 100 F at strength 0.01 and charges 2q at strength 0.5 are the same energy as the reference job
+  Job j{ch3_d(), "def2-svp", gopt("hf", true)};
+  SCF scf = make(j);
+  std::array<double, 3> f100;
+  for (int c = 0; c < 3; ++c) f100[c] = 100 * kField[c];
+  std::vector<bite::PointCharge> q2 = kCharges;
+  for (auto& q : q2) q.charge *= 2;
+  scf.add_perturbation(electric_field(scf, f100, kOrigin), 0.01);
+  const std::size_t iq = scf.add_perturbation(point_charges(scf, q2), 0.5);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const double dev = max_diff(scf.gradient(r), pyscf("ch3_svp_uhf_field_pc"));
+  const double dq = max_diff(scf.source_gradient(r, iq), pyscf("ch3_svp_uhf_field_pc_mm"));
+  MESSAGE("strengths 0.01 and 0.5: max |DUSK - pyscf| atoms ", dev, ", charges ", dq, " Eh/bohr");
+  CHECK(dev < 1e-7);
+  CHECK(dq < 1e-7);
+}
+
+TEST_CASE("gradient: field and point charges with DFT (grid response), water PBE, against finite differences") {
+  Job d{water_d(), "def2-svp", gopt("pbe", false, 1)};
+  d.field = true, d.charges = kCharges;
+  check_external("water pbe grid 1, field and point charges", "", d);
+}
+
+// the terms do not depend on the XC code: the hybrid and the ECP case only add run time to the fast set
+TEST_CASE("slow-gradient: field and point charges with DFT (B3LYP, PBE with ECP), against finite differences") {
+  Job d{water_d(), "def2-svp", gopt("b3lyp", false, 1)};
+  d.field = true, d.charges = kCharges;
+  check_external("water b3lyp grid 1, field and point charges", "", d);
   Job ecp{hi_d(), "def2-svp", gopt("pbe", false, 1), true};
   ecp.field = true, ecp.charges = kCharges;
   check_external("HI PBE with ECP, field and point charges", "", ecp);

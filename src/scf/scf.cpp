@@ -204,6 +204,7 @@ struct SCF::Impl {
     nalpha = (nel + unpaired) / 2;
     nbeta = nel - nalpha;
     fock.reset();  // holds the nuclear repulsion and refers to H
+    run_stamp = 0;  // H or z_eff (set_ecp) changed: no earlier Result fits any more (source_gradient checks only the stamp)
     h_threshold = opt.integral_threshold;
     for (std::size_t i = 0; i < mol.atoms.size(); ++i) {
       for (double x : mol.atoms[i].position)
@@ -956,6 +957,7 @@ SCF::SCF(SCF&&) noexcept = default;
 SCF& SCF::operator=(SCF&&) noexcept = default;
 
 Options& SCF::options() { return impl_->opt; }
+const Options& SCF::options() const { return impl_->opt; }
 void SCF::set_aux_basis(bite::Basis aux) {
   impl_->fock.reset();  // its RI builder refers to the old auxiliary basis
   impl_->aux = std::move(aux);

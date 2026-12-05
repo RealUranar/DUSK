@@ -44,9 +44,9 @@ namespace {
 class FieldTerm final : public Perturbation {
  public:
   FieldTerm(const SCF& scf, std::array<double, 3> field, std::array<double, 3> origin)
-      : mol_(&scf.molecule()), basis_(&scf.basis()), field_(field), origin_(origin) {
+      : mol_(&scf.molecule()), basis_(&scf.basis()), opt_(&scf.options()), field_(field), origin_(origin) {
     const std::size_t n = basis_->nbf();
-    const std::vector<double> r = bite::multipole(*basis_, origin, 1);  // <mu|r-O|nu>: x, y, z
+    const std::vector<double> r = bite::multipole(*basis_, origin, 1, exec());  // <mu|r-O|nu>: x, y, z
     V_ = Matrix(n, n);
     for (int c = 0; c < 3; ++c)
       for (std::size_t k = 0; k < n * n; ++k) V_.a[k] += field[c] * r[c * n * n + k];  // E_p = -F.mu_nuc + F.Tr(D r)
@@ -88,8 +88,14 @@ class FieldTerm final : public Perturbation {
   }
 
  private:
+  bite::ExecOptions exec() const {  // Options::threads of the SCF, read at each call
+    bite::ExecOptions e;
+    e.nthreads = opt_->threads;
+    return e;
+  }
   const Molecule* mol_;
   const bite::Basis* basis_;
+  const Options* opt_;
   std::array<double, 3> field_, origin_;
   Matrix V_;
 };
@@ -97,9 +103,9 @@ class FieldTerm final : public Perturbation {
 class ChargeTerm final : public Perturbation {
  public:
   ChargeTerm(const SCF& scf, std::vector<bite::PointCharge> charges)
-      : mol_(&scf.molecule()), basis_(&scf.basis()), q_(std::move(charges)) {
+      : mol_(&scf.molecule()), basis_(&scf.basis()), opt_(&scf.options()), q_(std::move(charges)) {
     V_ = Matrix(basis_->nbf(), basis_->nbf());
-    V_.a = bite::nuclear(*basis_, q_);  // already carries the minus sign of the electron attraction
+    V_.a = bite::nuclear(*basis_, q_, exec());  // already carries the minus sign of the electron attraction
   }
   double evaluate(const Matrix& D, Matrix& F) override {
     double e0 = 0;
@@ -118,14 +124,14 @@ class ChargeTerm final : public Perturbation {
     const int nat = (int)mol_->atoms.size();
     const std::vector<int> nowhere(q_.size(), -1);
     std::vector<double> t(3 * (std::size_t)nat);
-    bite::nuclear_gradient(*basis_, q_, D.a.data(), nowhere, nat, t.data());
+    bite::nuclear_gradient(*basis_, q_, D.a.data(), nowhere, nat, t.data(), exec());
     for (std::size_t i = 0; i < t.size(); ++i) g.a[i] += t[i];
     nuclear_pairs([&](std::size_t a, std::size_t, int c, double f) { g(a, c) += f; });
     return true;
   }
   Matrix source_gradient(const Matrix& D) override {
     Matrix g(q_.size(), 3);
-    bite::nuclear_charge_deriv(*basis_, q_, D.a.data(), g.a.data());
+    bite::nuclear_charge_deriv(*basis_, q_, D.a.data(), g.a.data(), exec());
     nuclear_pairs([&](std::size_t, std::size_t k, int c, double f) { g(k, c) -= f; });
     return g;
   }
@@ -142,8 +148,14 @@ class ChargeTerm final : public Perturbation {
         for (int x = 0; x < 3; ++x) add(a, k, x, s * (p[x] - c[x]));
       }
   }
+  bite::ExecOptions exec() const {  // Options::threads of the SCF, read at each call
+    bite::ExecOptions e;
+    e.nthreads = opt_->threads;
+    return e;
+  }
   const Molecule* mol_;
   const bite::Basis* basis_;
+  const Options* opt_;
   std::vector<bite::PointCharge> q_;
   Matrix V_;
 };

@@ -160,6 +160,7 @@ class SCF {
   SCF& operator=(SCF&&) noexcept;
 
   Options& options();
+  const Options& options() const;
   /// Auxiliary basis for density fitting (JKMethod::RI or Auto).
   void set_aux_basis(bite::Basis aux);
   /// Auxiliary basis of Options::hessian_df (any fitting basis, usually the same set as set_aux_basis would take).
@@ -225,7 +226,8 @@ class SCF {
   /// strength * dE_p/dC of perturbation `term` with respect to its own source coordinates at the converged density of
   /// `r` (point_charges: ncharge x 3, hartree/bohr, the force on charge k is minus row k; empty for a term without
   /// sources). Exact for a converged energy (Hellmann-Feynman: the basis does not move with the sources). Same run-stamp,
-  /// strength and convergence checks as gradient(); std::out_of_range for a bad index.
+  /// strength and convergence checks as gradient() (set_ecp after run() invalidates the Result); std::out_of_range for a
+  /// bad index.
   Matrix source_gradient(const Result& r, std::size_t term);
 
   const Molecule& molecule() const;

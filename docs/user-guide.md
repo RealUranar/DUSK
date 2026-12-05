@@ -772,8 +772,9 @@ orbital response needs nothing more: the overlap term of the gradient uses the F
 perturbation. `source_gradient` is the derivative with respect to the charge positions (electrons and nuclei),
 exact for a converged energy because the basis does not move with the charges; it is what a QM/MM program adds to the
 force on its MM atoms. Gradients of both are scaled by the strength. A term of your own can take part by overriding
-`Perturbation::nuclear_gradient` (and `source_gradient`). The forces on atoms and charges together sum to zero; for
-a neutral molecule in a field the atomic gradient alone does.
+`Perturbation::nuclear_gradient` (and `source_gradient`). With grid response (DFT) the forces on atoms and charges
+together sum to zero, except that a field adds -Q F to the sum for a molecule of charge Q (the field acts on the
+molecule, not on the point charges).
 
 Checked in `tests/test_gradient.cpp` (water, CH3, HI with ECP, def2-SVP; a field of (0.01, -0.02, 0.015) au and
 three charges of +0.5, -0.7, +0.3 at 4 to 5 bohr): against pyscf 2.15.1 (`qmmm.mm_charge`, and a field through

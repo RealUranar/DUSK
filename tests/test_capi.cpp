@@ -701,6 +701,19 @@ TEST_CASE("capi: gradients with a field and point charges, dusk_source_gradient 
   CHECK(dusk_source_gradient(h.p, 0, gf, 1) == 0);  // the field has no sources: nothing written
   CHECK(gf[0] == 7.0);
   CHECK(dusk_source_gradient(h.p, 2, gq, 6) == DUSK_ERR_INVALID_ARGUMENT);
+  {  // set_ecp after the run (HI, the same ECP again) refuses both gradients
+    Handle e{create(make_mol({{53, {0, 0, 0}}, {1, {0.10, 0, 1.609}}}), "def2-svp")};
+    REQUIRE(e.p);
+    REQUIRE(dusk_set_options(e.p, &o) == 0);
+    REQUIRE(dusk_set_ecp(e.p, "def2-svp") == 1);
+    REQUIRE(dusk_add_point_charges(e.p, 2, q, xyz, 1.0) == 0);
+    REQUIRE(dusk_run(e.p, nullptr) == 0);
+    double g2[6], gq2[6];
+    REQUIRE(dusk_source_gradient(e.p, 0, gq2, 6) == 0);
+    REQUIRE(dusk_set_ecp(e.p, "def2-svp") == 1);
+    CHECK(dusk_source_gradient(e.p, 0, gq2, 6) == DUSK_ERR_FAILED);
+    CHECK(dusk_nuclear_gradient(e.p, 1, g2, 6) == DUSK_ERR_FAILED);
+  }
 }
 
 TEST_CASE("capi: dusk_nuclear_gradient equals SCF::gradient (RHF, density-fitted PBE) and checks its arguments") {

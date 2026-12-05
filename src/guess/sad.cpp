@@ -89,6 +89,7 @@ Matrix atomic_density(const bite::Basis& ab, const bite::PointCharge& nucleus, i
   atom_opt.jk = JKMethod::Stored;
   atom_opt.eri_file.clear();       // never the molecule's integral file
   atom_opt.spill = Spill::Never;   // over memory_mb: integral-direct, never a scratch file
+  atom_opt.verbosity = 0;          // no "stored integrals need ..." line per atom kind for a guess the user did not set up
   auto jk = make_jk(ab, nullptr, atom_opt);
 
   // radial functions of each l: first AO index of (shell, contraction); AO of magnetic component m is base + m
@@ -224,7 +225,11 @@ Matrix sad_density(const Molecule& mol, const bite::Basis& basis, const Options&
   const int workers = std::max(1, std::min<int>(opt.threads > 0 ? opt.threads : omp_get_max_threads(), (int)todo.size()));
   Options atom_opt = opt;
   atom_opt.threads = 1;
-  atom_opt.memory_mb = opt.memory_mb / workers;  // the stored atomic integrals of all workers together stay within memory_mb
+  // the molecule's J/K builder already holds its share of memory_mb when the guess runs (FockModel is built first), so
+  // the atoms get a fixed 1/16 of it on top, split among the workers.
+  // shortcut: fixed 1/16 instead of what the builder left over, upgrade if a heavy-atom guess must store its integrals
+  // at a small memory_mb (over its share an atom only runs integral-direct, same density)
+  atom_opt.memory_mb = opt.memory_mb / 16 / workers;
   OmpExceptions ex;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(workers)
   for (std::ptrdiff_t t = 0; t < (std::ptrdiff_t)todo.size(); ++t)

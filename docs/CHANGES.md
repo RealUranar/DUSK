@@ -6,8 +6,9 @@ covers it. Commits and branches in brackets.
 ## 2026-12-04
 
 - Small-molecule fixed costs (issue #30): the SAD guess solves the atoms of different kinds in parallel (one thread
-  each) with stored atomic integrals (`memory_mb` shared among them; over it, integral-direct), 4x to 15x faster
-  (alanine def2-TZVP at 16 threads: 0.23 -> 0.05 s); the XC object keeps its block buffers (one chunk, about 64 MB)
+  each) with stored atomic integrals (together 1/16 of `memory_mb` on top of the J/K builder; over it,
+  integral-direct, silently), about 4x faster at 1 thread, at 8 to 16 threads about 15x for def2-SVP and 3 to 8x
+  for def2-TZVP (alanine def2-TZVP at 16 threads: 0.23 -> 0.05 s); the XC object keeps its block buffers (one chunk, about 64 MB)
   between calls; RI-K zeroes its work arrays inside the threads. Alanine HF/PBE/B3LYP def2-SVP/TZVP at 1 to 16
   threads: 0.87 [0.84, 0.91] of the time, sucrose: no difference. Energies move by less than 1e-10 Eh (round-off of the
   atomic densities). Threaded or dsyevr diagonalisation and a parallel grid bisection were measured and not taken.

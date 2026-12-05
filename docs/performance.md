@@ -23,7 +23,9 @@ function problem. With DFT the `xc` section itself (allocating and freeing the b
 ### Changes (B)
 
 1. SAD guess (`src/guess/sad.cpp`): the atomic SCFs of the different kinds run in parallel, one thread each, with
-   stored atomic integrals (`memory_mb` split among the workers; over it, integral-direct, never a file).
+   stored atomic integrals (over its share, integral-direct, never a file). In the measured B binary each worker got
+   `memory_mb`/workers; after review the atoms together get 1/16 of `memory_mb` on top of the molecule's J/K builder
+   (`dusk_bench` sets 100000 MB, so 6250 MB shared: every atom of these runs still stores its integrals, same timing).
 2. XC (`src/dft/xc.cpp`): the block-triangle buffers of `over_blocks` are kept in the XC object across calls.
 3. RI-K (`src/integrals/ri_jk.cpp`): Z and the per-thread K triangles are zeroed by the threads that fill them instead
    of serial fills before the parallel parts (same sums, same order).
@@ -75,11 +77,19 @@ Pooled over the 24 alanine cases (120 pairs; 80 for the DFT and RI-K sections; n
 | ri_k_dgemm (now with the zeroing of Z) | 0.875 [0.835, 0.917] |
 | ri_k_dsyrk (now with the zeroing of the K triangles) | 1.049 [0.993, 1.108] |
 | ri_k (exclusive) | 0.959 [0.932, 0.987] |
-| ri_j (code unchanged: the noise floor) | 1.005 [0.949, 1.063] |
+| ri_j (code unchanged: control) | 1.005 [0.949, 1.063] |
+| fock_diag (code unchanged: control) | 0.933 [0.884, 0.986] |
 
-Headline: the guess is 4x (1 thread) to 15x (8 to 16 threads) faster and no longer the largest part of a small run;
-alanine runs are 13 % faster on average (0.87 [0.84, 0.91]), 11 to 17 % at 8 threads
-(the five 8-thread cases whose intervals exclude 1). Sucrose: no difference in wall time at any thread count (the guess is 0.1 % of it); its 8- and 16-thread
+Two sections whose code is the same in A and B are the controls: ri_j shows no difference, fock_diag moved by 7 %
+with an interval that excludes 1. So in this loaded sitting unchanged code shifted by up to about 7 %, and the pooled
+normal intervals understate the run-to-run and load bias: wall-time differences below about 10 % are not
+distinguishable from load or order effects.
+
+Headline: the guess is no longer the largest part of a small run. Per basis: about 4x faster at 1 thread
+(B/A 0.20 to 0.28); at 8 to 16 threads about 15x for def2-SVP (0.06 to 0.08) and 3 to 8x for def2-TZVP (0.13 to 0.31);
+sucrose def2-SVP 2x at 1 thread, 6x at 16. Alanine runs are 13 % faster on average (0.87 [0.84, 0.91]), 11 to 17 % in
+the five 8-thread cases whose intervals exclude 1; that is close to the 7 % shift of the control above, so only
+the guess and xc gains (factors, not percent) are firm. Sucrose: no difference in wall time at any thread count (the guess is 0.1 % of it); its 8- and 16-thread
 rows are dominated by load (see "Limits"). Energies: all within 4.1e-11 Eh of main (sucrose; alanine 6.5e-12),
 the scale of the convergence threshold, since the stored atomic integrals give the same atomic densities to round-off.
 B also carried a fourth change, the grid bisection as OpenMP tasks and the block copy in parallel loops: grid_build

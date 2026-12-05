@@ -237,8 +237,10 @@ old "RI budget" too: the benchmarks' `memory_mb = 100000` is the same option. Wh
 | local and DF correlation | not checked | runs over the limit |
 
 | integral-direct J/K (`bite::build_jk` buffers) | 3/4 | fewer buffers alive at once (same results) |
+| SAD guess atomic integrals (one atom per kind, in parallel) | 1/16 split among the parallel atoms, on top of the J/K builder | that atom integral-direct (same density) |
 
-NOT counted: Fock/density matrices, the DIIS history (diis_size x 3 x spins x nbf^2 doubles).
+NOT counted: Fock/density matrices, the DIIS history (diis_size x 3 x spins x nbf^2 doubles), the XC block buffers that a
+DFT run keeps between builds (one accumulation chunk, about 64 MB).
 
 `spill` decides what happens to data that does not fit but could be kept on disk, in `scratch_dir` (empty = the current working
 directory; on a cluster point it at node-local disk, e.g. `$TMP_JOBDIR`). Files are `dusk-<pid>-<n>.tmp`, deleted when the builder

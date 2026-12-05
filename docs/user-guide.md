@@ -107,8 +107,9 @@ angular error on levels 3 and 4; use level 5 for reference values. Measurements:
 #### Threads and small molecules (issue #30)
 
 Nothing to set. The SAD guess solves the atoms of different kinds (element, shells, ECP) at the same time, one thread
-each, with their integrals stored in memory; `memory_mb` is shared among those atoms, and an atom whose integrals do not fit
-its share runs integral-direct. The atomic densities agree with the integral-direct ones to round-off, so converged
+each, with their integrals stored in memory. Those integrals come on top of the molecule's J/K builder: together the
+atoms may use 1/16 of `memory_mb`, split evenly among them, and an atom whose integrals do not fit its share runs
+integral-direct (silently, same density). The atomic densities agree with the integral-direct ones to round-off, so converged
 energies move by less than 1e-10 Eh (4e-11 on sucrose, the convergence threshold's scale). A DFT run keeps the XC
 block buffers of one accumulation chunk (about 64 MB) between iterations instead of allocating them each time; they are
 not counted in `memory_mb`. What to expect from more threads on a molecule of 10 to 30 atoms: the RI-J step reads

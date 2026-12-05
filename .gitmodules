@@ -1,0 +1,3 @@
+[submodule "extern/bite-src"]
+	path = extern/bite-src
+	url = https://github.com/RealUranar/BITE.git

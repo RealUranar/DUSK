@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Toolchain, BITE and DUSK from a shell: Linux, macOS (Apple silicon) and the Windows CI job (Git Bash inside a
+# Toolchain and DUSK from a shell: Linux, macOS (Apple silicon) and the Windows CI job (Git Bash inside a
 # Visual Studio developer environment). The Windows development machine uses tools\build.ps1 and the presets.
+# BITE is the submodule extern/bite-src (git submodule update --init), built by DUSK's configure.
 #
-#   tools/build.sh toolchain <root> <BITE checkout>   micromamba prefixes, nothing system-wide:
+#   tools/build.sh toolchain <root> [<BITE checkout>] micromamba prefixes, nothing system-wide (BITE's
+#                                                     environment files; default checkout: extern/bite-src):
 #                                                       <root>/llvm  clang, OpenMP header, cmake, ninja, ccache
 #                                                       <root>/env   static MKL + Intel OpenMP
 #                                                     macOS: nothing; Apple clang, Accelerate and Homebrew's
 #                                                       libomp (brew install cmake ninja libomp [ccache])
-#   tools/build.sh bite <root> <BITE checkout>        build BITE without its tests, install into extern/bite
 #   tools/build.sh dusk <root> [ctest arguments]      configure, build, test (e.g. -L fast; none = all tests;
 #                                                       --no-test = build only)
 #
 # Environment: JOBS (parallel compile jobs, default: ninja's), BUILD_DIR (build/release), CMAKE_ARGS (extra
-# configure arguments for DUSK, split on spaces), BITE_CMAKE_ARGS (the same for the `bite` step, e.g.
-# -DCMAKE_POSITION_INDEPENDENT_CODE=ON for a BITE that a shared DUSK can link).
+# configure arguments, split on spaces; -DBITE_... reach the BITE subproject, -DDUSK_BITE_PREFIX=<install> uses
+# an installed BITE instead of the submodule).
 set -euo pipefail
 cmd=$1
 mkdir -p "$2"
@@ -33,7 +34,8 @@ toolchain() {
     [ -d "$(brew --prefix libomp 2>/dev/null)" ] || { echo 'macOS: brew install cmake ninja libomp' >&2; exit 1; }
     return
   fi
-  local bite=$1 llvm=$src/tools/env/llvm-$plat.yaml
+  local bite=${1:-$src/extern/bite-src} llvm=$src/tools/env/llvm-$plat.yaml
+  [ -f "$bite/environment.yaml" ] || { echo "no BITE checkout in $bite (git submodule update --init)" >&2; exit 1; }
   [ $os != windows ] || llvm=$bite/environment-llvm-win.yaml
   mkdir -p "$root/bootstrap"
   [ -x "$M" ] || curl -Ls "https://micro.mamba.pm/api/micromamba/$plat/latest" | tar -xj -C "$root/bootstrap" "$mm"
@@ -45,7 +47,7 @@ toolchain() {
   [ -d "$root/env/conda-meta" ] || "$M" create -y -q -p "$root/env" -f "$bite/environment.yaml"
 }
 
-# compilers on PATH and in CC/CXX; tc_args = configure arguments common to BITE and DUSK
+# compilers on PATH and in CC/CXX; tc_args = configure arguments
 use_toolchain() {
   tc_args=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo)
   case $os in
@@ -63,19 +65,12 @@ use_toolchain() {
   esac
 }
 
-bite() {
-  local b=$1 flags
-  use_toolchain
-  if [ $os = macos ]; then flags=(-DBITE_OPENMP=SYSTEM -DBITE_BLAS=ACCELERATE)
-  else flags=(-DBITE_OPENMP=IOMP -DBITE_BLAS=MKL "-DBITE_ENV_PREFIX=$root/env"); fi
-  cmake -S "$b" -B "$b/build/dusk-install" "${tc_args[@]}" "${flags[@]}" \
-    -DBITE_BUILD_TESTS=OFF -DBITE_BUILD_BENCH=OFF -DBITE_WITH_LIBCINT_REF=OFF ${BITE_CMAKE_ARGS:-}
-  cmake --build "$b/build/dusk-install" ${JOBS:+-j "$JOBS"}
-  cmake --install "$b/build/dusk-install" --prefix "$src/extern/bite"
-}
-
 dusk() {
   local B=${BUILD_DIR:-$src/build/release}
+  case "${CMAKE_ARGS:-}" in
+    *DUSK_BITE_PREFIX* | *bite_DIR*) ;;
+    *) [ -f "$src/extern/bite-src/CMakeLists.txt" ] || git -C "$src" submodule update --init extern/bite-src ;;
+  esac
   use_toolchain
   if command -v ccache > /dev/null; then
     tc_args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
@@ -83,6 +78,7 @@ dusk() {
     [ $os != windows ] || tc_args+=(-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
                                     "-DCMAKE_USER_MAKE_RULES_OVERRIDE=$src/tools/clang-cl-showincludes.cmake")
   fi
+  # macOS: CMakeLists.txt gives the BITE subproject SYSTEM OpenMP + Accelerate; elsewhere IOMP + MKL from this env
   # shellcheck disable=SC2086
   cmake -S "$src" -B "$B" "${tc_args[@]}" "-DDUSK_ENV_PREFIX=$root/env" ${CMAKE_ARGS:-}
   cmake --build "$B" ${JOBS:+-j "$JOBS"}
@@ -90,6 +86,6 @@ dusk() {
 }
 
 case $cmd in
-  toolchain | bite | dusk) $cmd ${1+"$@"} ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  toolchain | dusk) $cmd ${1+"$@"} ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

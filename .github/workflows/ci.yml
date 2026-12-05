@@ -15,9 +15,10 @@ permissions:
   actions: write   # deleting superseded ccache entries
 
 env:
-  # The BITE commit DUSK is built against (main f3438fc: mo_eri_half, streaming StoredJK). BITE keeps no backward compatibility: read
-  # its docs/breaking-changes.md before moving this forward. A new value rebuilds the cached BITE install.
-  BITE_REF: f3438fcdb2b702930feb18881ad9e6dda927ded3
+  # BITE is the submodule extern/bite-src, pinned to the commit DUSK is tested with and built as a CMake subproject
+  # (its objects go through ccache like DUSK's; on Windows that needs the respelling of BITE's /clang: flags in
+  # CMakeLists.txt, since ccache refuses them). BITE keeps no backward compatibility: read its
+  # docs/breaking-changes.md before moving the submodule forward.
   LIBXC_VERSION: 6.2.2   # must match the FetchContent URL in CMakeLists.txt
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_MAXSIZE: 1G
@@ -39,13 +40,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-
-      - name: BITE source
-        uses: actions/checkout@v4
         with:
-          repository: RealUranar/BITE
-          ref: ${{ env.BITE_REF }}
-          path: bite-src
+          submodules: true
 
       - name: Visual Studio environment (MSVC STL and Windows SDK for clang-cl)
         if: runner.os == 'Windows'
@@ -66,11 +62,11 @@ jobs:
           path: |
             .toolchain
             !.toolchain/root
-          key: toolchain-v2-${{ matrix.os }}-${{ hashFiles('tools/env/*.yaml', 'bite-src/environment*.yaml') }}
+          key: toolchain-v2-${{ matrix.os }}-${{ hashFiles('tools/env/*.yaml', 'extern/bite-src/environment*.yaml') }}
 
       - name: Toolchain
         if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
-        run: bash tools/build.sh toolchain .toolchain bite-src
+        run: bash tools/build.sh toolchain .toolchain
 
       - name: Save toolchain
         if: runner.os != 'macOS' && steps.toolchain.outputs.cache-hit != 'true'
@@ -92,24 +88,6 @@ jobs:
           echo "$v"
           echo "id=$(echo "$v" | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - name: Restore BITE install
-        id: bite
-        uses: actions/cache/restore@v4
-        with:
-          path: extern/bite
-          key: bite-${{ matrix.os }}-${{ env.BITE_REF }}-${{ steps.cc.outputs.id }}-${{ hashFiles('tools/build.sh') }}
-
-      - name: BITE
-        if: steps.bite.outputs.cache-hit != 'true'
-        run: bash tools/build.sh bite .toolchain bite-src
-
-      - name: Save BITE install
-        if: steps.bite.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: extern/bite
-          key: ${{ steps.bite.outputs.cache-primary-key }}
-
       # the libxc tarball (gitlab), handed to FetchContent; its objects come from ccache
       - name: Cache libxc source
         id: libxc
@@ -124,7 +102,7 @@ jobs:
           mkdir -p .deps
           curl -fsSL "https://gitlab.com/libxc/libxc/-/archive/$LIBXC_VERSION/libxc-$LIBXC_VERSION.tar.gz" | tar -xz -C .deps --exclude="libxc-$LIBXC_VERSION/ChangeLog" --exclude="libxc-$LIBXC_VERSION/README"   # doc symlinks: tar cannot create them on Windows
 
-      # object files of libxc and DUSK: a new entry per commit, restored from the latest one
+      # object files of libxc, BITE and DUSK: a new entry per commit, restored from the latest one
       - name: Restore compiler output
         id: ccache
         uses: actions/cache/restore@v4

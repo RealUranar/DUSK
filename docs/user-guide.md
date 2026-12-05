@@ -13,6 +13,14 @@ build/release/c_tour
 
 Conventions (basis-function order, spin storage, every option in detail) are in [conventions.md](conventions.md).
 
+### Getting DUSK and BITE (issue #36)
+
+BITE, the integral library under DUSK, is a git submodule (`extern/bite-src`) pinned to the BITE commit this DUSK
+commit was tested with, and DUSK's configure builds it: `git clone --recursive`, then one configure and one build
+([building.md](building.md)). `git -C extern/bite-src log -1` names the BITE in use. A prebuilt BITE still works
+with `-DDUSK_BITE_PREFIX=<install>`, and a parent project that adds BITE itself before DUSK (NoSpherA2) keeps its
+own; the API of this guide is the same in all three cases.
+
 ## 1. Molecule and basis
 
 ```cpp

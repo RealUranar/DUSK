@@ -15,6 +15,11 @@ $BuildDir = Join-Path $Root "build\$Preset"
 $LogDir = Join-Path $BuildDir 'logs'
 if ($Clean -and (Test-Path $BuildDir)) { Remove-Item -Recurse -Force $BuildDir }
 New-Item -ItemType Directory -Force $LogDir | Out-Null
+# BITE: the submodule extern/bite-src, built by DUSK's configure (a clone without --recursive lacks it)
+if (-not (Test-Path (Join-Path $Root 'extern\bite-src\CMakeLists.txt')) -and $CMakeArgs -notmatch 'DUSK_BITE_PREFIX|bite_DIR') {
+  git -C $Root submodule update --init extern/bite-src
+  if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: git submodule update --init extern/bite-src"; exit 2 }
+}
 
 # VS x64 environment (MSVC STL + Windows SDK for clang-cl), found through vswhere
 if (-not $env:VSCMD_VER -and -not $env:VCINSTALLDIR) {

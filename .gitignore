@@ -1,6 +1,7 @@
 build/
-extern/
+extern/*
+!extern/bite-src
 CMakeUserPresets.json
 .toolchain/
-bite-src/
+/bite-src/
 .ccache/

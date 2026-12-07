@@ -75,6 +75,9 @@ class Trah {
   /// Energy and |gradient| of the current reference (the last accepted orbitals)
   double reference_energy() const { return Eref_; }
   double reference_gradient() const;
+  /// Energy change the model predicted for the step last solved; false from stepped() before the first
+  double predicted() const { return pred_; }
+  bool stepped() const { return !kappa_.empty(); }
 
   int rejected = 0;
 

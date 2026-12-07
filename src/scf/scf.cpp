@@ -1,5 +1,6 @@
 #include "dusk/scf.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -60,6 +61,13 @@ constexpr double kCheckHessianStart = 1e-2;
 // |E| = 321.6 Eh, 2 threads): with the density converged (commutator 1e-13) |dE| still scattered up to 2.0e-11 Eh
 // (280 of these units) between iterations; this resolution is 7.1e-11 Eh there.
 constexpr double kEnergyResolutionUlps = 1000;
+// The noise floor of a model term (NoSpherA2's XCW criterion, SuperSugar def2-SVP at lambda 0.67): under second order
+// the target quantity scattered by +-3e-7 Eh between iterations with steps predicted to gain 1e-11, and commutator,
+// gradient and largest density change stayed at 1.2-1.6 times their thresholds for 100 iterations. A run whose worst
+// criterion stays within kFloorFactor of its threshold for kFloorIterations such iterations, with the energy rising beyond
+// ten times the predicted change at least twice there (a step without noise misses its prediction by less), stops there
+constexpr int kFloorIterations = 4;
+constexpr double kFloorFactor = 10;
 
 // Result::run_stamp: a process-wide counter, so that no two run() calls of any SCF objects share a stamp
 std::uint64_t next_run_stamp() {
@@ -442,6 +450,14 @@ Result SCF::Impl::run() {
     const double res = resolution(E);
     return r.energy_resolution_limited = c.energy < res && q.energy <= res;
   };
+  // at the noise floor: the energy met, the other four within kFloorFactor of their thresholds
+  auto near = [&](const Criteria& q) {
+    const double w = std::max({q.commutator / c.commutator, q.gradient / c.gradient, q.density_rms / c.density_rms,
+                               q.density_max / c.density_max});
+    return q.energy < c.energy && w < kFloorFactor ? w : inf;
+  };
+  double floor_worst = inf;
+  int floor_count = 0, floor_rises = 0;
   // commutator FDS - SDF (orthogonal basis, or AO basis with commutator_ao) with its orthogonal-basis DIIS error
   // vector, and the orbital gradient from the occupied-virtual block of C^T F C (largest element, or NoSpherA2's norm)
   auto measure = [&](std::vector<double>* evec, double& comm, double& grad) {
@@ -569,6 +585,20 @@ Result SCF::Impl::run() {
 
     r.criteria = {std::abs(dE), comm, grad, drms, dmax};
     bool converged = it > 1 && passes(r.criteria, E);
+    r.noise_floor_limited = false;
+    // the noise floor: under second order, steps predicted to gain less than the noise of a Fock build, the worst
+    // criterion near its threshold and neither halved nor doubled in kFloorIterations iterations, and the energy rising
+    // by ten times the predicted change at least twice there: a step without noise misses its prediction by less
+    const double pred = trah.predicted(), fw = second && trah.stepped() && -pred < noise(E) ? near(r.criteria) : inf;
+    if (fw == inf || fw < 0.5 * floor_worst || fw > 2 * floor_worst) floor_worst = fw, floor_count = floor_rises = 0;
+    else ++floor_count, floor_rises += dE > 10 * std::abs(pred) + resolution(E);
+    const bool at_floor = !converged && floor_count >= kFloorIterations && floor_rises >= 2;
+    if (at_floor) {
+      converged = r.noise_floor_limited = true, r.energy_resolution_limited = false;
+      if (opt.verbosity >= 1)
+        std::printf("     noise floor: criteria within %.0f of their thresholds for %d steps, the energy rising %d times\n",
+                    kFloorFactor, kFloorIterations, floor_rises);
+    }
     r.energy = E;
     if (converged && opt.confirm_convergence) {
       // NoSpherA2's confirmation iteration: a full Fock build at the converged density, then F C = S C eps without
@@ -586,7 +616,10 @@ Result SCF::Impl::run() {
       }
       density_change(D, Dc, drms, dmax, nullptr);
       r.criteria = {std::abs(E1 - E), comm, grad, drms, dmax};
-      converged = passes(r.criteria, E1);
+      const bool met = passes(r.criteria, E1);
+      converged = met || (at_floor && near(r.criteria) < inf);
+      r.noise_floor_limited = converged && !met;
+      if (!met) r.energy_resolution_limited = false;
       if (opt.verbosity >= 1) std::printf("%4d %18.10f %12.3e %12.3e  confirmation%s\n", it, E1, E1 - E, comm, converged ? "" : ", not converged");
       if (on_iteration) on_iteration({it, E1, E1 - E, comm, false, model.term_energies, grad, false, true});
       E = Eprev = r.energy = E1;
@@ -893,11 +926,14 @@ Result SCF::Impl::run() {
     }
   }
   r.iterations = it;
-  if (!r.converged) r.energy_resolution_limited = false;
+  if (!r.converged) r.energy_resolution_limited = r.noise_floor_limited = false;
   if (opt.verbosity >= 1 && r.energy_resolution_limited)
     std::printf("     note: energy threshold %.1e is below the resolution of the energy (%.1e Eh = %.0f x machine epsilon x |E|): "
                 "met with |dE| = %.1e, the other four criteria met\n", c.energy, resolution(r.energy), kEnergyResolutionUlps,
                 r.criteria.energy);
+  if (opt.verbosity >= 1 && r.noise_floor_limited)
+    std::printf("     note: converged at the noise floor: commutator %.1e, gradient %.1e, density change rms %.1e max %.1e\n",
+                r.criteria.commutator, r.criteria.gradient, r.criteria.density_rms, r.criteria.density_max);
   if (newton_ran && !diis_ran) {
     // the second-order solver (or SOSCF) took every step (SecondOrder::On, or a warm start that never fell back to DIIS):
     // the stabilisers and DIIS options the caller changed were not used (not an error: the values are valid). A run that

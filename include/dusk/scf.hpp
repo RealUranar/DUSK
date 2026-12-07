@@ -104,6 +104,12 @@ struct Result {
   /// density is converged (#38). Then the energy criterion counts as met when |dE| is at most that resolution and the
   /// other four criteria are met (they are never relaxed); printed at verbosity >= 1. false for every other run.
   bool energy_resolution_limited = false;
+  /// The run converged at the noise floor of its energy and Fock matrix (a model term evaluated on a grid, NoSpherA2's
+  /// XCW criterion): under second order, with the energy criterion met, the steps predicted to gain less than the noise
+  /// of a Fock build (1e-10 |E|, at least 1e-8 Eh) and the worst of the other four criteria within 10 times its threshold
+  /// for 4 iterations, neither halved nor doubled, and E rising by 10 times the predicted change at least twice in them; the
+  /// confirmation iteration accepts the same factor 10. `criteria` holds where it stopped.
+  bool noise_floor_limited = false;
   /// <S^2> of the determinant: sz (sz + 1) for a restricted one, plus the spin contamination for an unrestricted one
   double s_squared = 0.0;
   int stability_follows = 0;     ///< saddle points followed downhill (Options::stability_check)

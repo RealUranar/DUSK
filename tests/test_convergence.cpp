@@ -449,6 +449,83 @@ TEST_CASE("convergence: an energy threshold below the energy's resolution is met
   CHECK(std::abs(r.energy - ref.energy) < 1e-10);
 }
 
+// A term whose energy and Fock matrix scatter as a grid-evaluated one does (NoSpherA2's XCW criterion): seeded noise
+// of amplitude e on E_p and f on every element of F_p, no curvature
+struct Jitter : Counter {
+  double e, f;
+  std::mt19937 rng{11};
+  Jitter(double e_, double f_) : e(e_), f(f_) {}
+  double evaluate(const Matrix& D, Matrix& F) override {
+    Counter::evaluate(D, F);
+    std::uniform_real_distribution<double> u(-1, 1);
+    F = Matrix(D.rows, D.cols);
+    for (std::size_t i = 0; i < D.rows; ++i)
+      for (std::size_t j = 0; j <= i; ++j) F(i, j) = F(j, i) = f * u(rng);
+    return e * u(rng);
+  }
+  bool response(const Matrix& D, const Matrix& dD, Matrix& F1) override {
+    Counter::response(D, dD, F1);
+    F1 = Matrix(dD.rows, dD.cols);
+    return true;
+  }
+};
+
+TEST_CASE("convergence: second order stops at the noise floor of a model term") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  Options o;
+  o.convergence = Convergence::nosphera2();
+  o.second_order = SecondOrder::On;
+  o.confirm_convergence = true;
+  o.max_iterations = 40;
+  const Result ref = SCF(mol, basis, o).run();
+  auto run = [&](double f) {
+    SCF s(mol, basis, o);
+    s.add_perturbation(std::make_shared<Jitter>(3e-7, f), 1.0);
+    return s.run();
+  };
+  const Result r = run(5e-6), far = run(1e-3);
+  const Criteria& q = r.criteria;
+  MESSAGE("water RHF/def2-SVP + noise 5e-6 on F: converged ", r.converged, " (noise floor ", r.noise_floor_limited, ") in ",
+          r.iterations, " iterations, commutator ", q.commutator, ", gradient ", q.gradient, ", density max ", q.density_max,
+          ", E - E(ref) ", r.energy - ref.energy, "; noise 1e-3: converged ", far.converged, " in ", far.iterations);
+  CHECK(ref.converged);
+  CHECK(!ref.noise_floor_limited);
+  CHECK(r.converged);
+  CHECK(r.noise_floor_limited);
+  CHECK(r.iterations < o.max_iterations);
+  CHECK(std::max({q.commutator / 1e-5, q.gradient / 7e-5, q.density_rms / 1e-6, q.density_max / 1e-5}) < 10);
+  CHECK(std::abs(r.energy - ref.energy) < 1e-5);
+  CHECK(!far.converged);  // noise far above the thresholds: second order gives up, no noise floor
+  CHECK(!far.noise_floor_limited);
+}
+
+// A term without response() leaves the model Hessian wrong and second order converging linearly; without noise the
+// energy only falls, so that is no noise floor however slow it is
+struct NoResponse : SquareDeviation {
+  using SquareDeviation::SquareDeviation;
+  bool response(const Matrix&, const Matrix&, Matrix&) override { return false; }
+};
+
+TEST_CASE("convergence: a slow second-order descent without noise is no noise floor") {
+  const auto mol = water();
+  const auto basis = load_basis(mol, "def2-svp");
+  const Matrix M = dipole_z(basis);
+  Options o;
+  o.convergence = Convergence::nosphera2();
+  o.second_order = SecondOrder::On;
+  o.confirm_convergence = true;
+  o.max_iterations = 100;
+  const double t = la::dot(SCF(mol, basis, tight()).run().wfn.total_density(), M) - 1.0;
+  SCF s(mol, basis, o);
+  s.add_perturbation(std::make_shared<NoResponse>(M, t), 1.0);
+  const Result r = s.run();
+  MESSAGE("water RHF/def2-SVP + (Tr(DM) - t)^2 without response: converged ", r.converged, " (noise floor ",
+          r.noise_floor_limited, ") in ", r.iterations, " iterations");
+  CHECK(r.converged);
+  CHECK(!r.noise_floor_limited);
+}
+
 // #38 as reported: bench_post's reference SCF (RHF alanine zwitterion/def2-SVP, energy 1e-13, integral threshold 1e-14)
 // did not converge in 100 iterations on the cluster (23 threads); here (2 threads) it stopped at iteration 83 only on
 // dE = 0.0. pyscf 2.15.1 RHF, conv_tol 1e-12, same geometry: -321.566884417453 Eh (15 cycles).

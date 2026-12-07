@@ -3,6 +3,22 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-07
+
+- SCF: second order stops at the noise floor of a model term. NoSpherA2's XCW criterion (SuperSugar, def2-SVP,
+  lambda 0.67) made E scatter by +-3e-7 Eh between iterations on steps predicted to gain 1e-11 Eh, and the commutator,
+  gradient and largest density change stayed at 1.2-1.8 times their thresholds for 100 iterations; the run failed and
+  NoSpherA2 halved its lambda step. Now a second-order run whose steps are predicted to gain less than the noise
+  (1e-10 |E|, at least 1e-8 Eh), with the energy met and the worst other criterion within 10 times its threshold,
+  neither halved nor doubled for 4 iterations, and E rising by more than 10 times the predicted change at least twice in
+  them, is converged; new `Result::noise_floor_limited`, the criteria where it stopped in `Result::criteria`. The
+  confirmation iteration accepts the same factor. SuperSugar lambda 0.67: 8 iterations instead of three failed runs of
+  100. Tests "convergence: second order stops at the noise floor of a model term" (seeded noise on E and F of water) and
+  "convergence: a slow second-order descent without noise is no noise floor" (a term without response(), 69 iterations,
+  not flagged). Other results unchanged: the fast suite passes, and the rule fired in no other test. [scf-noise-floor]
+- tests/CMakeLists.txt takes doctest and the sources from `PROJECT_SOURCE_DIR`, so `DUSK_BUILD_TESTS` also builds inside
+  a parent project (NoSpherA2). [scf-noise-floor]
+
 ## 2026-12-04
 
 - Excited states (issue #41): `dusk::tddft` (`include/dusk/tddft.hpp`) gives TDA and RPA (CIS, TDHF, TDDFT) roots of

@@ -536,17 +536,13 @@ TEST_CASE("slow-ecp: SAD guess for every ECP element Rb..Rn (valence occupations
 
 TEST_CASE("slow-ecp: ECP matrix wall time (report only): HI, AgH, CH3I, iodobenzene, def2-SVP") {
   struct Case { std::string name; Molecule mol; };
-  std::vector<Case> cases = {{"HI", hi()}, {"AgH", agh()}, {"CH3I", ch3i()}};
-  // bite::ecp throws for many geometries (radial quadrature); try C-I distances until one works and say which
-  for (double rci : {2.10, 2.11, 2.12, 2.09, 2.13, 2.08, 2.14, 2.07})
-    try {
-      const Molecule m = iodobenzene(rci);
-      bite::ecp(load_basis(m, "def2-svp"), load_ecp(m, "def2-svp"));
-      cases.push_back({"iodobenzene C-I " + std::to_string(rci), m});
-      break;
-    } catch (const std::exception& ex) {
-      MESSAGE("iodobenzene C-I ", rci, " A: bite::ecp throws: ", ex.what());
-    }
+  std::vector<Case> cases = {{"HI", hi()}, {"AgH", agh()}, {"CH3I", ch3i()}, {"iodobenzene", iodobenzene(2.10)}};
+  // bite::ecp used to throw "did not converge" for some of these C-I distances (radial quadrature, fixed in BITE PR #40)
+  for (double rci : {2.11, 2.12, 2.09, 2.13, 2.08, 2.14, 2.07}) {
+    const Molecule m = iodobenzene(rci);
+    CAPTURE(rci);
+    CHECK_NOTHROW(bite::ecp(load_basis(m, "def2-svp"), load_ecp(m, "def2-svp")));
+  }
   for (const auto& c : cases) {
     const auto basis = load_basis(c.mol, "def2-svp");
     const auto ecp = load_ecp(c.mol, "def2-svp");

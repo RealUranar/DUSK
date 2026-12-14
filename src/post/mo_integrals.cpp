@@ -120,7 +120,10 @@ MOBlock::MOBlock(const bite::Basis& basis, const Options& opt, double budget_byt
                  const Matrix& C3, const Matrix& C4)
     : rows_(C1.cols), row_(C2.cols * C3.cols * C4.cols) {
   const double bytes = static_cast<double>(rows_) * row_ * sizeof(double);
-  if (bytes <= budget_bytes || opt.spill == Spill::Never) {
+  // bite::mo_eri's symmetric pass holds row buffers of up to max(out / 2, 2^22 doubles) on top of the output
+  // shortcut: counts that bound even when mo_eri takes the AO route (smaller), upgrade if blocks near the budget spill needlessly
+  const double scratch = std::max(bytes / 2, 32 * kMB);
+  if (bytes + scratch <= budget_bytes || opt.spill == Spill::Never) {
     if (bytes > budget_bytes && opt.verbosity >= 1)
       std::printf("     post-HF: an MO block of %.0f MB exceeds the memory budget, spill is Never: held in memory\n", bytes / kMB);
     mem_ = mo_eri(basis, opt, C1, C2, C3, C4);

@@ -106,7 +106,9 @@ Integrals for these, checked by the BITE session against its headers on 2026-11-
 `Engine::coulomb(a, b, c, d, omega)` for the MO transformation (no whole-tensor `mo_eri` driver exists);
 `bite::nuclear_charge_deriv(basis, charges, D, out)` gives the density-contracted derivative of the point
 potential with respect to the point, i.e. the electric field for the CE polarisation (check the sign once against
-a finite difference). Not in BITE: Fourier integrals, field gradients, the shell-pair envelope per grid block.
+a finite difference). Also in BITE (corrected 2026-12-14; the line said "not in BITE"): Fourier integrals
+(`bite/fourier.hpp`), field gradients at points (`point_potential_hessian`, `contract_point_potential_hessian`) and
+per-shell radii for a threshold (`ao_shell_radii`, with derivative order).
 
 References for 1 and 2: pyscf on the cluster (`~/source/dusk-pyscf/env`; MP2, CCSD and CCSD(T) densities) and
 finite differences of the energy in an electric field for the relaxed density. Tolerances are set before the

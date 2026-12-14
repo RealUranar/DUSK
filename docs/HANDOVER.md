@@ -4,6 +4,19 @@ For whoever continues the work. Everything here was true at commit `ca1dbdc` plu
 `docs/STATUS.md` is the chronological working log of the first two days (newest block on top, old names
 "molscf"/"gtoint"/"libgtoint" in it); read it only for history. This file is the summary.
 
+## NEXT (2026-12-14): BITE PR #40 (1cc7fa2) in the submodule
+
+- Submodule moved f3438fc -> 1cc7fa2 (218 BITE commits: J-engine NaN fix #34, ECP quadrature fixes, ECP 0.3-0.6,
+  Hessian integrals, `coulomb_3c_deriv_bounds`; read BITE `docs/breaking-changes.md`, none affects DUSK). Linux/MKL
+  head node: 28/28 at 997dadf (the merge adds only a Windows C-ABI fix); Windows not built here (CI does).
+- DUSK changes with it: `ri_exchange_gradient` skips (pair, P) triples with |w| B sum|Gamma| < integral_threshold
+  (gradient change 9.7e-12 on n-octane/def2-TZVP B3LYP, energy bit-identical; whole run 1.004 [0.982, 1.026], n = 10,
+  shared head node: no difference end to end; BITE measured the RI-K gradient part at 0.89-0.90 on an exclusive node);
+  `MOBlock` counts mo_eri's working memory (max(out/2, 32 MiB)) before holding a block in memory; the iodobenzene
+  ECP test checks all eight C-I distances instead of retrying.
+- Not taken: PointPotentialPlan (DUSK builds V once per SCF), the Hessian integrals (no analytic Hessian in DUSK; the
+  answer on BITE #17 parks `ri_jk_deriv`/`ri_jk_hessian` until one is started), AVX-512 dispatch (cluster only).
+
 ## NEXT (2026-12-05): three rounds of improvements on main
 
 Each item was implemented in its own worktree, adversarially reviewed, fixed, fast set passing there; then merged.
@@ -927,7 +940,9 @@ Every item below and in `docs/TODO.md` is also a GitHub issue (#3 to #35, create
 
 1. **XC build**: DUSK's own density and Vxc assembly loops are 61 % (PBE) to 83 % (r2SCAN) of a DFT run on
    sucrose (`src/dft/xc.cpp`). Next step written up in `docs/performance-xc.md`: incremental XC with a rigorous
-   per-block bound, which needs a shell-pair envelope max|chi_mu chi_nu| from BITE (asked for, not delivered).
+   per-block bound, which needs a shell-pair envelope max|chi_mu chi_nu|. BITE has `ao_shell_radii` (per-shell
+   radius for a threshold, with derivative order), from which
+   a pair envelope per block can be formed; the BITE session counts the request as delivered (2026-12-14).
    The Becke partition is still O(N_atom^2) per point; the AO cache budget is a fixed `memory_mb / 4`.
 2. **RI-K**: dgemm/dsyrk are 69 % of density-fitted HF on sucrose (`src/integrals/ri_jk.cpp`). BITE has two
    requests in its `docs/optimization-backlog.md` (a half-transform over shell pairs; a Q range for the tensor).

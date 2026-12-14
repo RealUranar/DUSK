@@ -89,6 +89,10 @@ void ri_exchange_gradient(const bite::Basis& basis, RIBuilder& ri, const std::ve
 
   // three-index part
   const std::vector<bite::ShellPair> pairs = ri.pairs();
+  // density-weighted screening: |every element of d(ab|P)| <= bnd(k, p), so a triple with |w| bnd sum|Gamma| < tau changes
+  // every gradient element by less than tau (bite::coulomb_3c_deriv_bounds; 9.7e-12 on n-octane at tau = 1e-12)
+  const double tau = ef.screening.enabled && std::isfinite(ef.screening.threshold) ? std::max(0.0, ef.screening.threshold) : 0.0;
+  const bite::Coulomb3cDerivBounds bnd = tau > 0 ? bite::coulomb_3c_deriv_bounds(basis, pairs, aux, ef) : bite::Coulomb3cDerivBounds{};
   std::vector<std::vector<double>> gt(nt, std::vector<double>(3 * nat, 0.0));
   OmpExceptions ex;
 #pragma omp parallel num_threads(nt)
@@ -110,6 +114,12 @@ void ri_exchange_gradient(const bite::Basis& basis, RIBuilder& ri, const std::ve
       for (std::size_t p = 0; p < aux.nshell(); ++p) {
         const bite::ShellView sp = aux.shell(p);
         const std::size_t fp = sp.nfunc;
+        if (tau > 0) {
+          double gs = 0;
+          for (std::size_t mn = 0; mn < fa * fb; ++mn)
+            for (std::size_t q = 0; q < fp; ++q) gs += std::abs(gamma[mn * na + sp.offset + q]);
+          if (std::abs(w) * bnd(static_cast<std::size_t>(ip), p) * gs < tau) continue;
+        }
         const std::span<const double> d = eng->coulomb(sa, sb, sp, ef.omega);  // [centre A, B, P][xyz][a][b][p]
         const int atom[3] = {sa.atom, sb.atom, sp.atom};
         for (int cen = 0; cen < 3; ++cen)

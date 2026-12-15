@@ -8,6 +8,7 @@
 //   T_pq = E_pq c, G_rs = 1/2 sum_pq (rs|pq) T_pq + h'_rs c (one GEMM), sigma = sum_rs E_rs G_rs; in blocks of alpha
 //   strings so that T and G fit the memory left beside the Davidson vectors.
 // RDMs: <E_pq E_rs> = sum_I (E_qp c)_I (E_rs c)_I per spin pair, a GEMM of the same T blocks.
+// CIOperator holds the strings, integrals and blocks; ci() is one CIOperator::solve.
 #include "dusk/ci.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -143,156 +145,62 @@ CIRoot rotate_rdms(const CIRoot& root, const Matrix& U) {
   return r;
 }
 
-CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
-  Timer tm("ci");
-  const Wavefunction& w = ref.wfn;
-  const Options& so = scf.options();
-  if (!ref.converged) throw std::invalid_argument("ci: the reference SCF did not converge");
-  if (w.unrestricted && !w.restricted_open) throw std::invalid_argument("ci: the reference must be restricted (RHF, ROHF, RKS), not unrestricted");
-  // the strengths (as SCF::gradient checks them): a term with zero energy can still have polarised the orbitals
-  bool perturbed = false;
-  if (auto it = ref.components.find("perturbation"); it != ref.components.end() && it->second != 0.0) perturbed = true;
-  for (std::size_t i = 0; i < scf.perturbation_count(); ++i) perturbed = perturbed || scf.strength(i) != 0.0;
-  if (perturbed) throw std::invalid_argument("ci: the reference has perturbations of non-zero strength; the CI Hamiltonian cannot carry them");
-  const int nmo = static_cast<int>(w.nmo), nfc = opt.frozen_core;
-  if (nfc < 0 || nfc > nmo) throw std::invalid_argument("ci: frozen_core outside the orbitals");
-  const int n = opt.active_orbitals < 0 ? nmo - nfc : opt.active_orbitals;
-  if (n < 1 || nfc + n > nmo) throw std::invalid_argument("ci: the active space (frozen_core + active_orbitals) is outside the " + std::to_string(nmo) + " orbitals");
-  if (n > 63) throw std::invalid_argument("ci: more than 63 active orbitals");
-  const int nel = opt.active_electrons < 0 ? w.nalpha + w.nbeta - 2 * nfc : opt.active_electrons;
-  const int spin = opt.spin == -1 ? w.nalpha - w.nbeta : opt.spin;
-  if (spin < 0 || nel < 0 || (nel + spin) % 2 != 0)
-    throw std::invalid_argument("ci: " + std::to_string(nel) + " active electrons and spin " + std::to_string(spin) + " (na - nb) do not give integer na, nb >= 0");
-  const int na = (nel + spin) / 2, nb = (nel - spin) / 2;
-  if (nb < 0 || na > n) throw std::invalid_argument("ci: " + std::to_string(na) + " alpha electrons do not fit " + std::to_string(n) + " active orbitals");
-  // the core holds doubly occupied orbitals of the reference and the CI the molecule's own electrons (as in pyscf)
-  if (2 * nfc + nel != w.nalpha + w.nbeta || nfc > std::min(w.nalpha, w.nbeta))
-    throw std::invalid_argument("ci: 2 x " + std::to_string(nfc) + " core + " + std::to_string(nel) + " active electrons are not the " +
-                                std::to_string(w.nalpha + w.nbeta) + " electrons of the reference, or the core reaches into its open shells");
-  const double ndet_d = binom(n, na) * binom(n, nb);
-  if (ndet_d > static_cast<double>(std::numeric_limits<int>::max()))  // the BLAS calls take the vector length as int
-    throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet_d)) + " determinants: more than 2^31 - 1 per CI vector");
-  if (opt.nroots < 1 || opt.nroots > ndet_d) throw std::invalid_argument("ci: nroots must be between 1 and the number of determinants");
-  const int nroots = opt.nroots;
-  const std::size_t n2 = static_cast<std::size_t>(n) * n;
+struct CIOperator::Impl {
+  int nfc = 0, n = 0, nel = 0, na = 0, nb = 0, multiplicity = 0, max_iter = 300, verbosity = 0, maxs = 0, iterations = 0;
+  double e_core = 0, budget = 0, conv = 1e-9;
+  std::size_t n2 = 0, N = 0, nbc = 0, mblk = 1;
+  Matrix Fc, C, Ca, Dcore;
+  std::vector<double> eri, V2, hp, hd;
+  std::unique_ptr<Strings> A, B;
+  mutable std::vector<double> T, G;  // the E_pq c and G_rs blocks of the sigma build, also the RDM products
 
-  // ---- memory: Davidson vectors and S = H V (2 maxs), Ritz vectors, H X, corrections (3 nroots), the diagonal and c;
+  Space space() const { return Space{n, *A, *B}; }
+  double g(int p, int q, int r, int s) const { return eri[((static_cast<std::size_t>(p) * n + q) * n + r) * n + s]; }
+
+  // ---- memory: Davidson vectors and S = H V (2 maxs), Ritz vectors, H X, corrections (3 k), the diagonal and c;
   //      n^4 arrays (integrals twice, three RDM products, four RDM2 per root); the T and G blocks of the sigma build get
   //      the rest (at least one alpha string). The MO integral transformation follows its own rule (mo_integrals.hpp). ----
-  const double budget = so.memory_mb * kMB, vec = 8.0 * ndet_d, nbs = binom(n, nb);
-  const double block_min = 2.0 * 8.0 * n2 * nbs;  // T and G for one alpha string
-  // the string link tables: per link three ints and a sign; the strings themselves
-  const double links = (13.0 * na * (n - na + 1) + 8.0) * binom(n, na) + (13.0 * nb * (n - nb + 1) + 8.0) * nbs;
-  const double fixed = 8.0 * n2 * n2 * (5.0 + 4.0 * nroots) + links;
-  int maxs = static_cast<int>(std::min(ndet_d, std::max(20.0, 4.0 * nroots)));
-  auto need = [&](int ms) { return vec * (2.0 * ms + 3.0 * nroots + 2.0) + block_min + fixed; };
-  // at least 2 nroots + 1: the nroots + 1 start vectors (the random one included) and a thick restart that keeps one
-  // vector more than nroots; with 2 nroots and no random vector a missing symmetry gave wrong roots (review of #42)
-  while (maxs > std::min<double>(ndet_d, 2 * nroots + 1) && need(maxs) > budget) --maxs;
-  if (need(maxs) > budget)
-    throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet_d)) + " determinants (CAS(" + std::to_string(nel) + "," +
-                             std::to_string(n) + ")) need at least " + std::to_string(static_cast<long long>(need(maxs) / kMB)) +
-                             " MB for the CI vectors, memory_mb is " + std::to_string(static_cast<long long>(so.memory_mb)));
-
-  CIResult res;
-  res.e_ref = ref.energy;
-  res.frozen_core = nfc, res.active_orbitals = n, res.active_electrons = nel, res.nalpha = na, res.nbeta = nb;
-
-  // ---- integrals: active (tu|vw), core Fock Fc and core energy from (xx|cc) and (xc|cx), x = core + active ----
-  const Matrix& C = w.C[0];
-  auto cols = [&](int c0, int nc) {
-    Matrix M(C.rows, nc);
-    for (std::size_t r = 0; r < C.rows; ++r)
-      for (int c = 0; c < nc; ++c) M(r, c) = C(r, c0 + c);
-    return M;
-  };
-  const int nx = nfc + n;
-  const Matrix Cc = cols(0, nfc), Ca = cols(nfc, n), Cx = cols(0, nx);
-  {
-    const double blocks = 8.0 * (static_cast<double>(n2) * n2 + 2.0 * nx * nx * nfc * nfc);
-    MOSource src(scf.basis(), so, blocks);
-    res.eri = src(Ca, Ca, Ca, Ca);
-    const Matrix hx = la::gemm(la::gemm(Cx, true, scf.core_hamiltonian(), false), false, Cx, false);
-    Matrix Fx = hx;
-    if (nfc > 0) {
-      const std::vector<double> Jb = src(Cx, Cx, Cc, Cc), Kb = src(Cx, Cc, Cc, Cx);
-      for (int p = 0; p < nx; ++p)
-        for (int q = 0; q < nx; ++q)
-          for (int c = 0; c < nfc; ++c)
-            Fx(p, q) += 2 * Jb[((static_cast<std::size_t>(p) * nx + q) * nfc + c) * nfc + c] -
-                        Kb[((static_cast<std::size_t>(p) * nfc + c) * nfc + c) * nx + q];
-    }
-    res.e_core = scf.molecule().nuclear_repulsion();
-    for (int c = 0; c < nfc; ++c) res.e_core += hx(c, c) + Fx(c, c);
-    res.Fc = Matrix(n, n);
-    for (int t = 0; t < n; ++t)
-      for (int u = 0; u < n; ++u) res.Fc(t, u) = 0.5 * (Fx(nfc + t, nfc + u) + Fx(nfc + u, nfc + t));
+  void plan(int k) {
+    const double ndet = binom(n, na) * binom(n, nb), vec = 8.0 * ndet, nbs = binom(n, nb);
+    const double block_min = 2.0 * 8.0 * n2 * nbs;  // T and G for one alpha string
+    // the string link tables: per link three ints and a sign; the strings themselves
+    const double links = (13.0 * na * (n - na + 1) + 8.0) * binom(n, na) + (13.0 * nb * (n - nb + 1) + 8.0) * nbs;
+    const double fixed = 8.0 * n2 * n2 * (5.0 + 4.0 * k) + links;
+    int ms = static_cast<int>(std::min(ndet, std::max(20.0, 4.0 * k)));
+    auto need = [&](int s) { return vec * (2.0 * s + 3.0 * k + 2.0) + block_min + fixed; };
+    // at least 2 k + 1: the k + 1 start vectors (the random one included) and a thick restart that keeps one vector
+    // more than k; with 2 k and no random vector a missing symmetry gave wrong roots (review of #42)
+    while (ms > std::min<double>(ndet, 2 * k + 1) && need(ms) > budget) --ms;
+    if (need(ms) > budget)
+      throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet)) + " determinants (CAS(" + std::to_string(nel) + "," +
+                               std::to_string(n) + ")) need at least " + std::to_string(static_cast<long long>(need(ms) / kMB)) +
+                               " MB for the CI vectors, memory_mb is " + std::to_string(static_cast<long long>(budget / kMB)));
+    maxs = ms;
+    // alpha strings per block: T and G (2 n^2 m nb doubles) in what the vectors leave
+    mblk = std::clamp<std::size_t>(static_cast<std::size_t>((budget - need(ms) + block_min) / block_min), 1,
+                                   static_cast<std::size_t>(binom(n, na)));
   }
-  const std::vector<double>& eri = res.eri;
-  auto g = [&](int p, int q, int r, int s) { return eri[((static_cast<std::size_t>(p) * n + q) * n + r) * n + s]; };
+  void allocate() {
+    T.assign(n2 * mblk * nbc, 0.0);
+    G.assign(n2 * mblk * nbc, 0.0);
+  }
 
-  const Strings A(n, na), B(n, nb);
-  const Space sp{n, A, B};
-  const std::size_t N = sp.size(), nbc = B.count;
-  res.determinants = N, res.davidson_space = maxs;
-  // alpha strings per block: T and G (2 n^2 m nb doubles) in what the vectors leave
-  const std::size_t mblk = std::clamp<std::size_t>(static_cast<std::size_t>((budget - need(maxs) + block_min) / block_min), 1, A.count);
-  if (so.verbosity >= 1)
-    std::printf("     CI: CAS(%d,%d), %d core, %d alpha x %d beta electrons, %zu determinants, %d roots; Davidson space %d, "
-                "sigma in blocks of %zu of %zu alpha strings\n", nel, n, nfc, na, nb, N, nroots, maxs, mblk, A.count);
-
-  // ---- sigma = H c (active part, without e_core) ----
-  std::vector<double> V2(n2 * n2), hp(n2);
-  for (std::size_t i = 0; i < n2 * n2; ++i) V2[i] = 0.5 * eri[i];
-  for (int r = 0; r < n; ++r)
-    for (int s = 0; s < n; ++s) {
-      double x = res.Fc(r, s);
-      for (int p = 0; p < n; ++p) x -= 0.5 * g(r, p, p, s);
-      hp[r * n + s] = x;
-    }
-  std::vector<double> T(n2 * mblk * nbc), G(n2 * mblk * nbc);
-  auto sigma = [&](const double* c, double* out) {
-    Timer ts("ci_sigma");
-    std::fill(out, out + N, 0.0);
-    for (std::size_t a0 = 0; a0 < A.count; a0 += mblk) {
-      const std::size_t m = std::min(mblk, A.count - a0), ld = m * nbc;
-      sp.apply_E(c, a0, m, T.data(), T.data());
-      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)n2, (int)ld, (int)n2, 1.0, V2.data(), (int)n2, T.data(),
-                  (int)ld, 0.0, G.data(), (int)ld);
-      const double* cb = c + a0 * nbc;
-      for (std::size_t rs = 0; rs < n2; ++rs)
-        for (std::size_t x = 0; x < ld; ++x) G[rs * ld + x] += hp[rs] * cb[x];
-      // beta: sigma[Ia][Jb] += <Jb|E_pq|Ib> G_pq[Ia][Ib]; rows of this block only
-#pragma omp parallel for schedule(dynamic) if (sp.big(m))
-      for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(m); ++ii) {
-        double* o = out + (a0 + static_cast<std::size_t>(ii)) * nbc;
-        for (std::size_t Ib = 0; Ib < nbc; ++Ib)
-          for (std::size_t l = Ib * B.nlink; l < (Ib + 1) * B.nlink; ++l) o[B.J[l]] += B.sg[l] * G[B.pq[l] * ld + static_cast<std::size_t>(ii) * nbc + Ib];
+  // h' = Fc - 1/2 sum_p (rp|ps) and the diagonal of H
+  void set_one_electron(const Matrix& F) {
+    Fc = F;
+    hp.assign(n2, 0.0);
+    for (int r = 0; r < n; ++r)
+      for (int s = 0; s < n; ++s) {
+        double x = Fc(r, s);
+        for (int p = 0; p < n; ++p) x -= 0.5 * g(r, p, p, s);
+        hp[r * n + s] = x;
       }
-      // alpha: sigma[Ja][:] += <Ja|E_pq|Ia> G_pq[Ia][:]; any Ja, so threads own column ranges
-      const std::size_t chunk = std::max<std::size_t>(64, (nbc + 63) / 64);
-#pragma omp parallel for schedule(dynamic) if (sp.big(m))
-      for (std::ptrdiff_t b0 = 0; b0 < static_cast<std::ptrdiff_t>(nbc); b0 += chunk) {
-        const std::size_t b1 = std::min(nbc, static_cast<std::size_t>(b0) + chunk);
-        for (std::size_t i = 0; i < m; ++i)
-          for (std::size_t l = (a0 + i) * A.nlink; l < (a0 + i + 1) * A.nlink; ++l) {
-            double* o = out + static_cast<std::size_t>(A.J[l]) * nbc;
-            const double* gi = G.data() + A.pq[l] * ld + i * nbc;
-            const double f = A.sg[l];
-            for (std::size_t b = b0; b < b1; ++b) o[b] += f * gi[b];
-          }
-      }
-    }
-  };
-
-  // ---- diagonal ----
-  std::vector<double> hd(N);
-  {
+    hd.assign(N, 0.0);
     auto own = [&](const Strings& S, std::size_t i, double& e, std::vector<double>* wj) {
       const std::vector<int> o = S.occ(i);
       e = 0;
       for (int p : o) {
-        e += res.Fc(p, p);
+        e += Fc(p, p);
         for (int q : o) e += 0.5 * (g(p, p, q, q) - g(p, q, q, p));
       }
       if (wj) {
@@ -303,12 +211,13 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
     };
     std::vector<double> eb(nbc);
     std::vector<std::vector<int>> ob(nbc);
-    for (std::size_t j = 0; j < nbc; ++j) own(B, j, eb[j], nullptr), ob[j] = B.occ(j);
-#pragma omp parallel for schedule(dynamic) if (sp.big(A.count))
-    for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(A.count); ++ii) {
+    for (std::size_t j = 0; j < nbc; ++j) own(*B, j, eb[j], nullptr), ob[j] = B->occ(j);
+    const Space sp = space();
+#pragma omp parallel for schedule(dynamic) if (sp.big(A->count))
+    for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(A->count); ++ii) {
       double ea;
       std::vector<double> wj;
-      own(A, static_cast<std::size_t>(ii), ea, &wj);
+      own(*A, static_cast<std::size_t>(ii), ea, &wj);
       for (std::size_t j = 0; j < nbc; ++j) {
         double x = ea + eb[j];
         for (int q : ob[j]) x += wj[q];
@@ -317,132 +226,85 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
     }
   }
 
-  // ---- block Davidson (Liu): lowest nroots of the active Hamiltonian ----
-  std::vector<double> V(static_cast<std::size_t>(maxs) * N), S(static_cast<std::size_t>(maxs) * N);
-  std::vector<double> X(nroots * N), SX(nroots * N), R(nroots * N);
-  std::vector<double> Am(static_cast<std::size_t>(maxs) * maxs, 0.0);
-  int m = 0, known = 0;  // vectors in V; Am is filled for the first `known`
-  auto dot = [&](const double* a, const double* b) { return cblas_ddot((int)N, a, 1, b, 1); };
-  // orthonormalise v against V[0 .. m) (two passes); true when it was added
-  auto add = [&](double* v) {
-    double nrm = std::sqrt(dot(v, v));
-    if (nrm == 0) return false;
-    cblas_dscal((int)N, 1 / nrm, v, 1);
-    for (int pass = 0; pass < 2 && m > 0; ++pass) {
-      std::vector<double> ov(m);
-      cblas_dgemv(CblasRowMajor, CblasNoTrans, m, (int)N, 1.0, V.data(), (int)N, v, 1, 0.0, ov.data(), 1);
-      cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, -1.0, V.data(), (int)N, ov.data(), 1, 1.0, v, 1);
-    }
-    nrm = std::sqrt(dot(v, v));
-    if (nrm < 1e-8) return false;
-    double* dst = V.data() + static_cast<std::size_t>(m) * N;
-    for (std::size_t i = 0; i < N; ++i) dst[i] = v[i] / nrm;
-    ++m;
-    return true;
-  };
-  {
-    std::vector<std::size_t> order(N);
-    for (std::size_t i = 0; i < N; ++i) order[i] = i;
-    const std::size_t nunit = N <= static_cast<std::size_t>(maxs) ? N : static_cast<std::size_t>(nroots);
-    std::partial_sort(order.begin(), order.begin() + nunit, order.end(),
-                      [&](std::size_t a, std::size_t b) { return hd[a] < hd[b] || (hd[a] == hd[b] && a < b); });
-    std::vector<double> v(N);
-    for (std::size_t k = 0; k < nunit; ++k) {
-      std::fill(v.begin(), v.end(), 0.0);
-      v[order[k]] = 1;
-      add(v.data());
-    }
-    if (nunit < N) {  // N > maxs >= 2 nroots + 1: there is room
-      // one deterministic pseudo-random vector: a component in every symmetry, so no low state is missed because
-      // the lowest diagonal determinants all belong to other irreducible representations
-      u64 st = 0x9E3779B97F4A7C15ull;
-      for (std::size_t i = 0; i < N; ++i) {
-        st ^= st << 13, st ^= st >> 7, st ^= st << 17;
-        v[i] = static_cast<double>(st >> 11) / 9007199254740992.0 - 0.5;
+  // out = (sum_rs h1_rs E_rs + [two] 1/2 sum (rs|pq) E_rs E_pq) c
+  void apply(const double* c, double* out, const double* h1, bool two) const {
+    Timer ts("ci_sigma");
+    const Space sp = space();
+    std::fill(out, out + N, 0.0);
+    for (std::size_t a0 = 0; a0 < A->count; a0 += mblk) {
+      const std::size_t m = std::min(mblk, A->count - a0), ld = m * nbc;
+      const double* cb = c + a0 * nbc;
+      if (two) {
+        sp.apply_E(c, a0, m, T.data(), T.data());
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)n2, (int)ld, (int)n2, 1.0, V2.data(), (int)n2, T.data(),
+                    (int)ld, 0.0, G.data(), (int)ld);
+        for (std::size_t rs = 0; rs < n2; ++rs)
+          for (std::size_t x = 0; x < ld; ++x) G[rs * ld + x] += h1[rs] * cb[x];
+      } else {
+        for (std::size_t rs = 0; rs < n2; ++rs)
+          for (std::size_t x = 0; x < ld; ++x) G[rs * ld + x] = h1[rs] * cb[x];
       }
-      add(v.data());
-    }
-  }
-  int done = 0;  // vectors of V with S computed
-  std::vector<double> theta;
-  Matrix Y;
-  for (int it = 1;; ++it) {
-    for (; done < m; ++done) sigma(V.data() + static_cast<std::size_t>(done) * N, S.data() + static_cast<std::size_t>(done) * N);
-    Matrix Asub(m, m);
-    for (int i = 0; i < m; ++i)
-      for (int j = i < known ? known : 0; j < m; ++j)
-        Am[i * maxs + j] = dot(V.data() + static_cast<std::size_t>(i) * N, S.data() + static_cast<std::size_t>(j) * N);
-    known = m;
-    for (int i = 0; i < m; ++i)
-      for (int j = 0; j < m; ++j) Asub(i, j) = 0.5 * (Am[i * maxs + j] + Am[j * maxs + i]);
-    Y = la::eigh(Asub, theta);
-    // Ritz vectors X = V^T y, H X = S^T y, residuals
-    double worst = 0;
-    std::vector<double> rn(nroots);
-    for (int k = 0; k < nroots; ++k) {
-      std::vector<double> y(m);
-      for (int i = 0; i < m; ++i) y[i] = Y(i, k);
-      cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, 1.0, V.data(), (int)N, y.data(), 1, 0.0, X.data() + k * N, 1);
-      cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, 1.0, S.data(), (int)N, y.data(), 1, 0.0, SX.data() + k * N, 1);
-      double* r = R.data() + k * N;
-      for (std::size_t i = 0; i < N; ++i) r[i] = SX[k * N + i] - theta[k] * X[k * N + i];
-      rn[k] = std::sqrt(dot(r, r));
-      worst = std::max(worst, rn[k]);
-    }
-    if (so.verbosity >= 2) std::printf("     CI Davidson %3d: subspace %3d, E0 %.12f, max residual %.2e\n", it, m, theta[0] + res.e_core, worst);
-    res.iterations = it;
-    if (worst < opt.conv_residual) break;
-    if (it >= opt.max_iter)
-      throw std::runtime_error("ci: Davidson not converged in " + std::to_string(opt.max_iter) + " iterations (residual " + std::to_string(worst) + ")");
-    int nnew = 0;
-    for (int k = 0; k < nroots; ++k) nnew += rn[k] >= opt.conv_residual;
-    if (m + nnew > maxs) {
-      // thick restart: V, S <- the lowest `keep` Ritz vectors (more than nroots: keeping only those stalled the higher
-      // roots in a small space), in place in column blocks
-      const int keep = std::min({m, std::max(2 * nroots, maxs / 2), maxs - nroots});
-      const std::size_t bw = 4096;
-      std::vector<double> tmp(static_cast<std::size_t>(keep) * bw), Yk(static_cast<std::size_t>(m) * keep);
-      for (int i = 0; i < m; ++i)
-        for (int k = 0; k < keep; ++k) Yk[static_cast<std::size_t>(i) * keep + k] = Y(i, k);
-      for (double* M : {V.data(), S.data()})
-        for (std::size_t c0 = 0; c0 < N; c0 += bw) {
-          const std::size_t w = std::min(bw, N - c0);
-          cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, keep, (int)w, m, 1.0, Yk.data(), keep, M + c0, (int)N, 0.0,
-                      tmp.data(), (int)w);
-          for (int k = 0; k < keep; ++k) std::copy(tmp.begin() + k * w, tmp.begin() + (k + 1) * w, M + static_cast<std::size_t>(k) * N + c0);
-        }
-      m = done = keep;
-      known = 0;
-    }
-    const int m0 = m;
-    for (int k = 0; k < nroots; ++k) {
-      if (rn[k] < opt.conv_residual) continue;
-      double* r = R.data() + k * N;
-      for (std::size_t i = 0; i < N; ++i) {
-        double d = theta[k] - hd[i];
-        if (std::abs(d) < 1e-8) d = d < 0 ? -1e-8 : 1e-8;
-        r[i] /= d;
+      // beta: sigma[Ia][Jb] += <Jb|E_pq|Ib> G_pq[Ia][Ib]; rows of this block only
+#pragma omp parallel for schedule(dynamic) if (sp.big(m))
+      for (std::ptrdiff_t ii = 0; ii < static_cast<std::ptrdiff_t>(m); ++ii) {
+        double* o = out + (a0 + static_cast<std::size_t>(ii)) * nbc;
+        for (std::size_t Ib = 0; Ib < nbc; ++Ib)
+          for (std::size_t l = Ib * B->nlink; l < (Ib + 1) * B->nlink; ++l) o[B->J[l]] += B->sg[l] * G[B->pq[l] * ld + static_cast<std::size_t>(ii) * nbc + Ib];
       }
-      add(r);
+      // alpha: sigma[Ja][:] += <Ja|E_pq|Ia> G_pq[Ia][:]; any Ja, so threads own column ranges
+      const std::size_t chunk = std::max<std::size_t>(64, (nbc + 63) / 64);
+#pragma omp parallel for schedule(dynamic) if (sp.big(m))
+      for (std::ptrdiff_t b0 = 0; b0 < static_cast<std::ptrdiff_t>(nbc); b0 += chunk) {
+        const std::size_t b1 = std::min(nbc, static_cast<std::size_t>(b0) + chunk);
+        for (std::size_t i = 0; i < m; ++i)
+          for (std::size_t l = (a0 + i) * A->nlink; l < (a0 + i + 1) * A->nlink; ++l) {
+            double* o = out + static_cast<std::size_t>(A->J[l]) * nbc;
+            const double* gi = G.data() + A->pq[l] * ld + i * nbc;
+            const double f = A->sg[l];
+            for (std::size_t b = b0; b < b1; ++b) o[b] += f * gi[b];
+          }
+      }
     }
-    if (m == m0) throw std::runtime_error("ci: Davidson stalled (no new direction) at residual " + std::to_string(worst));
   }
 
-  // ---- per root: RDMs from the same E_pq blocks, <S^2>, AO densities, natural orbitals ----
-  const std::size_t nbf = C.rows;
-  Matrix Dcore(nbf, nbf);
-  if (nfc > 0) Dcore = la::gemm(Cc, false, Cc, true);
-  std::vector<double>& Ta = T;
-  std::vector<double>& Tb = G;
-  for (int k = 0; k < nroots; ++k) {
+  // spin-summed <bra|E_tu|ket>
+  Matrix transition(const double* bra, const double* ket) const {
+    const Space sp = space();
+    Matrix d(n, n);
+    for (std::size_t a0 = 0; a0 < A->count; a0 += mblk) {
+      const std::size_t m = std::min(mblk, A->count - a0), ld = m * nbc;
+      sp.apply_E(ket, a0, m, T.data(), T.data());
+      for (std::size_t pq = 0; pq < n2; ++pq) d.a[pq] += cblas_ddot((int)ld, bra + a0 * nbc, 1, T.data() + pq * ld, 1);
+    }
+    return d;
+  }
+
+  // <S^2> = Ms^2 + (na + nb) / 2 - sum_pq <E^alpha_pq E^beta_qp> (c normalised)
+  double s_squared(const double* c) const {
+    const Space sp = space();
+    double sab = 0;
+    for (std::size_t a0 = 0; a0 < A->count; a0 += mblk) {
+      const std::size_t m = std::min(mblk, A->count - a0), ld = m * nbc;
+      sp.apply_E(c, a0, m, T.data(), G.data());
+      sab += cblas_ddot((int)(n2 * ld), T.data(), 1, G.data(), 1);
+    }
+    const double ms = 0.5 * (na - nb);
+    return ms * ms + 0.5 * (na + nb) - sab;
+  }
+
+  // RDMs, <S^2>, AO densities and natural orbitals of the normalised c
+  CIRoot state(const double* c, double energy) const {
     Timer tr("ci_rdm");
-    const double* c = X.data() + k * N;
+    const Space sp = space();
     CIRoot root;
-    root.energy = theta[k] + res.e_core;
+    root.energy = energy;
+    root.c.assign(c, c + N);
+    std::vector<double>& Ta = T;
+    std::vector<double>& Tb = G;
     Matrix M[3] = {Matrix(n2, n2), Matrix(n2, n2), Matrix(n2, n2)};  // <E_qp E_rs> per spin pair, at [(q p), (r s)]
     for (int s = 0; s < 2; ++s) root.dm1[s] = Matrix(n, n);
-    for (std::size_t a0 = 0; a0 < A.count; a0 += mblk) {
-      const std::size_t mm = std::min(mblk, A.count - a0), ld = mm * nbc;
+    for (std::size_t a0 = 0; a0 < A->count; a0 += mblk) {
+      const std::size_t mm = std::min(mblk, A->count - a0), ld = mm * nbc;
       sp.apply_E(c, a0, mm, Ta.data(), Tb.data());
       const double* cb = c + a0 * nbc;
       for (std::size_t pq = 0; pq < n2; ++pq) {
@@ -489,17 +351,348 @@ CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
       for (int j = 0; j < n; ++j) root.U(t, j) = Uasc(t, n - 1 - j);
     const Matrix CaU = la::gemm(Ca, false, root.U, false);
     root.natural_orbitals = C;
-    root.occupations.assign(nmo, 0.0);
+    root.occupations.assign(C.cols, 0.0);
     for (int i = 0; i < nfc; ++i) root.occupations[i] = 2;
     for (int j = 0; j < n; ++j) {
       root.occupations[nfc + j] = occ[n - 1 - j];
-      for (std::size_t mu = 0; mu < nbf; ++mu) root.natural_orbitals(mu, nfc + j) = CaU(mu, j);
+      for (std::size_t mu = 0; mu < C.rows; ++mu) root.natural_orbitals(mu, nfc + j) = CaU(mu, j);
     }
-    res.roots.push_back(std::move(root));
+    return root;
   }
+
+  // ---- block Davidson (Liu): lowest k roots of the active Hamiltonian; the guess vectors start the subspace ----
+  void davidson(int k, const std::vector<std::vector<double>>& guess, std::vector<double>& theta, std::vector<double>& X) {
+    const int nroots = k;
+    std::vector<double> V(static_cast<std::size_t>(maxs) * N), S(static_cast<std::size_t>(maxs) * N);
+    std::vector<double> SX(nroots * N), R(nroots * N);
+    X.assign(nroots * N, 0.0);
+    std::vector<double> Am(static_cast<std::size_t>(maxs) * maxs, 0.0);
+    int m = 0, known = 0;  // vectors in V; Am is filled for the first `known`
+    auto dot = [&](const double* a, const double* b) { return cblas_ddot((int)N, a, 1, b, 1); };
+    // orthonormalise v against V[0 .. m) (two passes); true when it was added
+    auto add = [&](double* v) {
+      if (m >= maxs) return false;
+      double nrm = std::sqrt(dot(v, v));
+      if (nrm == 0) return false;
+      cblas_dscal((int)N, 1 / nrm, v, 1);
+      for (int pass = 0; pass < 2 && m > 0; ++pass) {
+        std::vector<double> ov(m);
+        cblas_dgemv(CblasRowMajor, CblasNoTrans, m, (int)N, 1.0, V.data(), (int)N, v, 1, 0.0, ov.data(), 1);
+        cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, -1.0, V.data(), (int)N, ov.data(), 1, 1.0, v, 1);
+      }
+      nrm = std::sqrt(dot(v, v));
+      if (nrm < 1e-8) return false;
+      double* dst = V.data() + static_cast<std::size_t>(m) * N;
+      for (std::size_t i = 0; i < N; ++i) dst[i] = v[i] / nrm;
+      ++m;
+      return true;
+    };
+    {
+      std::vector<double> v(N);
+      for (std::size_t j = 0; j < guess.size() && j < static_cast<std::size_t>(nroots); ++j) {
+        if (guess[j].size() != N) throw std::invalid_argument("ci: a guess vector does not have one element per determinant");
+        v = guess[j];
+        add(v.data());
+      }
+      std::vector<std::size_t> order(N);
+      for (std::size_t i = 0; i < N; ++i) order[i] = i;
+      const std::size_t nunit = N <= static_cast<std::size_t>(maxs) ? N : static_cast<std::size_t>(nroots);
+      std::partial_sort(order.begin(), order.begin() + nunit, order.end(),
+                        [&](std::size_t a, std::size_t b) { return hd[a] < hd[b] || (hd[a] == hd[b] && a < b); });
+      for (std::size_t j = 0; j < nunit; ++j) {
+        std::fill(v.begin(), v.end(), 0.0);
+        v[order[j]] = 1;
+        add(v.data());
+      }
+      if (nunit < N) {  // N > maxs >= 2 nroots + 1: there is room
+        // one deterministic pseudo-random vector: a component in every symmetry, so no low state is missed because
+        // the lowest diagonal determinants all belong to other irreducible representations
+        u64 st = 0x9E3779B97F4A7C15ull;
+        for (std::size_t i = 0; i < N; ++i) {
+          st ^= st << 13, st ^= st >> 7, st ^= st << 17;
+          v[i] = static_cast<double>(st >> 11) / 9007199254740992.0 - 0.5;
+        }
+        add(v.data());
+      }
+    }
+    int done = 0;  // vectors of V with S computed
+    Matrix Y;
+    for (int it = 1;; ++it) {
+      for (; done < m; ++done) apply(V.data() + static_cast<std::size_t>(done) * N, S.data() + static_cast<std::size_t>(done) * N, hp.data(), true);
+      Matrix Asub(m, m);
+      for (int i = 0; i < m; ++i)
+        for (int j = i < known ? known : 0; j < m; ++j)
+          Am[i * maxs + j] = dot(V.data() + static_cast<std::size_t>(i) * N, S.data() + static_cast<std::size_t>(j) * N);
+      known = m;
+      for (int i = 0; i < m; ++i)
+        for (int j = 0; j < m; ++j) Asub(i, j) = 0.5 * (Am[i * maxs + j] + Am[j * maxs + i]);
+      Y = la::eigh(Asub, theta);
+      // Ritz vectors X = V^T y, H X = S^T y, residuals
+      double worst = 0;
+      std::vector<double> rn(nroots);
+      for (int r = 0; r < nroots; ++r) {
+        std::vector<double> y(m);
+        for (int i = 0; i < m; ++i) y[i] = Y(i, r);
+        cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, 1.0, V.data(), (int)N, y.data(), 1, 0.0, X.data() + r * N, 1);
+        cblas_dgemv(CblasRowMajor, CblasTrans, m, (int)N, 1.0, S.data(), (int)N, y.data(), 1, 0.0, SX.data() + r * N, 1);
+        double* res = R.data() + r * N;
+        for (std::size_t i = 0; i < N; ++i) res[i] = SX[r * N + i] - theta[r] * X[r * N + i];
+        rn[r] = std::sqrt(dot(res, res));
+        worst = std::max(worst, rn[r]);
+      }
+      if (verbosity >= 2) std::printf("     CI Davidson %3d: subspace %3d, E0 %.12f, max residual %.2e\n", it, m, theta[0] + e_core, worst);
+      iterations = it;
+      if (worst < conv) break;
+      if (it >= max_iter)
+        throw std::runtime_error("ci: Davidson not converged in " + std::to_string(max_iter) + " iterations (residual " + std::to_string(worst) + ")");
+      int nnew = 0;
+      for (int r = 0; r < nroots; ++r) nnew += rn[r] >= conv;
+      if (m + nnew > maxs) {
+        // thick restart: V, S <- the lowest `keep` Ritz vectors (more than nroots: keeping only those stalled the higher
+        // roots in a small space), in place in column blocks
+        const int keep = std::min({m, std::max(2 * nroots, maxs / 2), maxs - nroots});
+        const std::size_t bw = 4096;
+        std::vector<double> tmp(static_cast<std::size_t>(keep) * bw), Yk(static_cast<std::size_t>(m) * keep);
+        for (int i = 0; i < m; ++i)
+          for (int r = 0; r < keep; ++r) Yk[static_cast<std::size_t>(i) * keep + r] = Y(i, r);
+        for (double* M : {V.data(), S.data()})
+          for (std::size_t c0 = 0; c0 < N; c0 += bw) {
+            const std::size_t w = std::min(bw, N - c0);
+            cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, keep, (int)w, m, 1.0, Yk.data(), keep, M + c0, (int)N, 0.0,
+                        tmp.data(), (int)w);
+            for (int r = 0; r < keep; ++r) std::copy(tmp.begin() + r * w, tmp.begin() + (r + 1) * w, M + static_cast<std::size_t>(r) * N + c0);
+          }
+        m = done = keep;
+        known = 0;
+      }
+      const int m0 = m;
+      for (int r = 0; r < nroots; ++r) {
+        if (rn[r] < conv) continue;
+        double* res = R.data() + r * N;
+        for (std::size_t i = 0; i < N; ++i) {
+          double d = theta[r] - hd[i];
+          if (std::abs(d) < 1e-8) d = d < 0 ? -1e-8 : 1e-8;
+          res[i] /= d;
+        }
+        add(res);
+      }
+      if (m == m0) throw std::runtime_error("ci: Davidson stalled (no new direction) at residual " + std::to_string(worst));
+    }
+    theta.resize(nroots);
+  }
+};
+
+CIOperator::CIOperator(SCF& scf, const Result& ref, const CIOptions& opt) : p_(std::make_unique<Impl>()) {
+  Impl& I = *p_;
+  const Wavefunction& w = ref.wfn;
+  const Options& so = scf.options();
+  if (!ref.converged) throw std::invalid_argument("ci: the reference SCF did not converge");
+  if (w.unrestricted && !w.restricted_open) throw std::invalid_argument("ci: the reference must be restricted (RHF, ROHF, RKS), not unrestricted");
+  // the strengths (as SCF::gradient checks them): a term with zero energy can still have polarised the orbitals
+  bool perturbed = false;
+  if (auto it = ref.components.find("perturbation"); it != ref.components.end() && it->second != 0.0) perturbed = true;
+  for (std::size_t i = 0; i < scf.perturbation_count(); ++i) perturbed = perturbed || scf.strength(i) != 0.0;
+  if (perturbed) throw std::invalid_argument("ci: the reference has perturbations of non-zero strength; the CI Hamiltonian cannot carry them");
+  const int nmo = static_cast<int>(w.nmo), nfc = opt.frozen_core;
+  if (nfc < 0 || nfc > nmo) throw std::invalid_argument("ci: frozen_core outside the orbitals");
+  const int n = opt.active_orbitals < 0 ? nmo - nfc : opt.active_orbitals;
+  if (n < 1 || nfc + n > nmo) throw std::invalid_argument("ci: the active space (frozen_core + active_orbitals) is outside the " + std::to_string(nmo) + " orbitals");
+  if (n > 63) throw std::invalid_argument("ci: more than 63 active orbitals");
+  const int nel = opt.active_electrons < 0 ? w.nalpha + w.nbeta - 2 * nfc : opt.active_electrons;
+  const int spin = opt.spin == -1 ? w.nalpha - w.nbeta : opt.spin;
+  if (spin < 0 || nel < 0 || (nel + spin) % 2 != 0)
+    throw std::invalid_argument("ci: " + std::to_string(nel) + " active electrons and spin " + std::to_string(spin) + " (na - nb) do not give integer na, nb >= 0");
+  const int na = (nel + spin) / 2, nb = (nel - spin) / 2;
+  if (nb < 0 || na > n) throw std::invalid_argument("ci: " + std::to_string(na) + " alpha electrons do not fit " + std::to_string(n) + " active orbitals");
+  // the core holds doubly occupied orbitals of the reference and the CI the molecule's own electrons (as in pyscf)
+  if (2 * nfc + nel != w.nalpha + w.nbeta || nfc > std::min(w.nalpha, w.nbeta))
+    throw std::invalid_argument("ci: 2 x " + std::to_string(nfc) + " core + " + std::to_string(nel) + " active electrons are not the " +
+                                std::to_string(w.nalpha + w.nbeta) + " electrons of the reference, or the core reaches into its open shells");
+  if (opt.multiplicity < 0 || (opt.multiplicity > 0 && (opt.multiplicity - 1 < spin || (opt.multiplicity - 1 - spin) % 2 != 0)))
+    throw std::invalid_argument("ci: multiplicity " + std::to_string(opt.multiplicity) + " has no states at spin " + std::to_string(spin) + " (na - nb)");
+  const double ndet_d = binom(n, na) * binom(n, nb);
+  if (ndet_d > static_cast<double>(std::numeric_limits<int>::max()))  // the BLAS calls take the vector length as int
+    throw std::runtime_error("ci: " + std::to_string(static_cast<long long>(ndet_d)) + " determinants: more than 2^31 - 1 per CI vector");
+  if (opt.nroots < 1 || opt.nroots > ndet_d) throw std::invalid_argument("ci: nroots must be between 1 and the number of determinants");
+  I.nfc = nfc, I.n = n, I.nel = nel, I.na = na, I.nb = nb, I.multiplicity = opt.multiplicity;
+  I.conv = opt.conv_residual, I.max_iter = opt.max_iter, I.verbosity = so.verbosity;
+  I.n2 = static_cast<std::size_t>(n) * n;
+  I.budget = so.memory_mb * kMB;
+  I.plan(opt.nroots);
+
+  // ---- integrals: active (tu|vw), core Fock Fc and core energy from (xx|cc) and (xc|cx), x = core + active ----
+  const Matrix& C = w.C[0];
+  auto cols = [&](int c0, int nc) {
+    Matrix M(C.rows, nc);
+    for (std::size_t r = 0; r < C.rows; ++r)
+      for (int c = 0; c < nc; ++c) M(r, c) = C(r, c0 + c);
+    return M;
+  };
+  const int nx = nfc + n;
+  const Matrix Cc = cols(0, nfc), Cx = cols(0, nx);
+  I.C = C, I.Ca = cols(nfc, n);
+  Matrix Fc(n, n);
+  {
+    const double blocks = 8.0 * (static_cast<double>(I.n2) * I.n2 + 2.0 * nx * nx * nfc * nfc);
+    MOSource src(scf.basis(), so, blocks);
+    I.eri = src(I.Ca, I.Ca, I.Ca, I.Ca);
+    const Matrix hx = la::gemm(la::gemm(Cx, true, scf.core_hamiltonian(), false), false, Cx, false);
+    Matrix Fx = hx;
+    if (nfc > 0) {
+      const std::vector<double> Jb = src(Cx, Cx, Cc, Cc), Kb = src(Cx, Cc, Cc, Cx);
+      for (int p = 0; p < nx; ++p)
+        for (int q = 0; q < nx; ++q)
+          for (int c = 0; c < nfc; ++c)
+            Fx(p, q) += 2 * Jb[((static_cast<std::size_t>(p) * nx + q) * nfc + c) * nfc + c] -
+                        Kb[((static_cast<std::size_t>(p) * nfc + c) * nfc + c) * nx + q];
+    }
+    I.e_core = scf.molecule().nuclear_repulsion();
+    for (int c = 0; c < nfc; ++c) I.e_core += hx(c, c) + Fx(c, c);
+    for (int t = 0; t < n; ++t)
+      for (int u = 0; u < n; ++u) Fc(t, u) = 0.5 * (Fx(nfc + t, nfc + u) + Fx(nfc + u, nfc + t));
+  }
+  I.Dcore = Matrix(C.rows, C.rows);
+  if (nfc > 0) I.Dcore = la::gemm(Cc, false, Cc, true);
+  I.A = std::make_unique<Strings>(n, na);
+  I.B = std::make_unique<Strings>(n, nb);
+  I.N = I.A->count * I.B->count, I.nbc = I.B->count;
+  I.V2.resize(I.n2 * I.n2);
+  for (std::size_t i = 0; i < I.n2 * I.n2; ++i) I.V2[i] = 0.5 * I.eri[i];
+  I.set_one_electron(Fc);
+  I.allocate();
   if (so.verbosity >= 1)
-    for (int k = 0; k < nroots; ++k)
-      std::printf("     CI root %d: E = %.10f  <S^2> = %.6f\n", k, res.roots[k].energy, res.roots[k].s_squared);
+    std::printf("     CI: CAS(%d,%d), %d core, %d alpha x %d beta electrons, %zu determinants, %d roots; Davidson space %d, "
+                "sigma in blocks of %zu of %zu alpha strings\n", nel, n, nfc, na, nb, I.N, opt.nroots, I.maxs, I.mblk, I.A->count);
+}
+
+CIOperator::~CIOperator() = default;
+CIOperator::CIOperator(CIOperator&&) noexcept = default;
+CIOperator& CIOperator::operator=(CIOperator&&) noexcept = default;
+
+int CIOperator::frozen_core() const { return p_->nfc; }
+int CIOperator::active_orbitals() const { return p_->n; }
+int CIOperator::active_electrons() const { return p_->nel; }
+int CIOperator::nalpha() const { return p_->na; }
+int CIOperator::nbeta() const { return p_->nb; }
+std::size_t CIOperator::determinants() const { return p_->N; }
+double CIOperator::e_core() const { return p_->e_core; }
+const Matrix& CIOperator::Fc() const { return p_->Fc; }
+const std::vector<double>& CIOperator::eri() const { return p_->eri; }
+const std::vector<std::uint64_t>& CIOperator::alpha_strings() const { return p_->A->s; }
+const std::vector<std::uint64_t>& CIOperator::beta_strings() const { return p_->B->s; }
+int CIOperator::iterations() const { return p_->iterations; }
+int CIOperator::davidson_space() const { return p_->maxs; }
+
+void CIOperator::set_Fc(const Matrix& Fc) {
+  if (Fc.rows != static_cast<std::size_t>(p_->n) || Fc.cols != Fc.rows) throw std::invalid_argument("CIOperator::set_Fc: Fc must be n x n (active orbitals)");
+  p_->set_one_electron(Fc);
+}
+
+namespace {
+void check_vector(const std::vector<double>& c, std::size_t N, const char* what) {
+  if (c.size() != N) throw std::invalid_argument(std::string("CIOperator::") + what + ": the vector does not have one element per determinant");
+}
+}  // namespace
+
+std::vector<double> CIOperator::sigma(const std::vector<double>& c, const Matrix* dh) const {
+  const Impl& I = *p_;
+  check_vector(c, I.N, "sigma");
+  std::vector<double> h = I.hp, out(I.N);
+  if (dh) {
+    if (dh->rows != static_cast<std::size_t>(I.n) || dh->cols != dh->rows) throw std::invalid_argument("CIOperator::sigma: dh must be n x n (active orbitals)");
+    for (std::size_t i = 0; i < I.n2; ++i) h[i] += dh->a[i];
+  }
+  I.apply(c.data(), out.data(), h.data(), true);
+  return out;
+}
+
+std::vector<double> CIOperator::one_electron(const Matrix& dh, const std::vector<double>& c) const {
+  const Impl& I = *p_;
+  check_vector(c, I.N, "one_electron");
+  if (dh.rows != static_cast<std::size_t>(I.n) || dh.cols != dh.rows) throw std::invalid_argument("CIOperator::one_electron: dh must be n x n (active orbitals)");
+  std::vector<double> out(I.N);
+  I.apply(c.data(), out.data(), dh.data(), false);
+  return out;
+}
+
+double CIOperator::energy(const std::vector<double>& c) const {
+  const std::vector<double> s = sigma(c);
+  const int N = static_cast<int>(p_->N);
+  return cblas_ddot(N, c.data(), 1, s.data(), 1) / cblas_ddot(N, c.data(), 1, c.data(), 1) + p_->e_core;
+}
+
+Matrix CIOperator::transition_dm1(const std::vector<double>& bra, const std::vector<double>& ket) const {
+  check_vector(bra, p_->N, "transition_dm1");
+  check_vector(ket, p_->N, "transition_dm1");
+  return p_->transition(bra.data(), ket.data());
+}
+
+double CIOperator::s_squared(const std::vector<double>& c) const {
+  check_vector(c, p_->N, "s_squared");
+  const double nrm = cblas_ddot(static_cast<int>(p_->N), c.data(), 1, c.data(), 1);
+  if (!(nrm > 0)) throw std::invalid_argument("CIOperator::s_squared: zero vector");
+  std::vector<double> x = c;
+  for (double& v : x) v /= std::sqrt(nrm);
+  return p_->s_squared(x.data());
+}
+
+CIRoot CIOperator::state(const std::vector<double>& c) const {
+  check_vector(c, p_->N, "state");
+  const double nrm = cblas_ddot(static_cast<int>(p_->N), c.data(), 1, c.data(), 1);
+  if (!(nrm > 0)) throw std::invalid_argument("CIOperator::state: zero vector");
+  std::vector<double> x = c;
+  for (double& v : x) v /= std::sqrt(nrm);
+  return p_->state(x.data(), energy(x));
+}
+
+std::vector<CIRoot> CIOperator::solve(int nroots, const std::vector<std::vector<double>>& guess) {
+  Impl& I = *p_;
+  if (nroots < 1 || static_cast<std::size_t>(nroots) > I.N) throw std::invalid_argument("ci: nroots must be between 1 and the number of determinants");
+  const double S = 0.5 * (I.multiplicity - 1), s2 = S * (S + 1);
+  std::vector<std::vector<double>> start = guess;
+  for (int k = nroots;;) {
+    const std::size_t mb = I.mblk;
+    I.plan(k);
+    if (I.mblk != mb) I.allocate();
+    std::vector<double> theta, X;
+    I.davidson(k, start, theta, X);
+    std::vector<int> keep;
+    for (int r = 0; r < k; ++r)
+      if (I.multiplicity == 0 || std::abs(I.s_squared(X.data() + r * I.N) - s2) < 1e-3) keep.push_back(r);
+    if (static_cast<int>(keep.size()) >= nroots) {
+      std::vector<CIRoot> roots;
+      for (int j = 0; j < nroots; ++j) roots.push_back(I.state(X.data() + keep[j] * I.N, theta[keep[j]] + I.e_core));
+      return roots;
+    }
+    if (static_cast<std::size_t>(k) == I.N)
+      throw std::runtime_error("ci: only " + std::to_string(keep.size()) + " states of multiplicity " + std::to_string(I.multiplicity) +
+                               " among all " + std::to_string(I.N) + " determinants, " + std::to_string(nroots) + " asked for");
+    // roots of other spin below: twice as many, from the vectors found so far
+    start.clear();
+    for (int r = 0; r < k; ++r) start.emplace_back(X.begin() + r * I.N, X.begin() + (r + 1) * I.N);
+    k = static_cast<int>(std::min<std::size_t>(2 * static_cast<std::size_t>(k), I.N));
+  }
+}
+
+CIResult ci(SCF& scf, const Result& ref, const CIOptions& opt) {
+  Timer tm("ci");
+  CIOperator op(scf, ref, opt);
+  CIResult res;
+  res.e_ref = ref.energy;
+  res.e_core = op.e_core();
+  res.frozen_core = op.frozen_core(), res.active_orbitals = op.active_orbitals(), res.active_electrons = op.active_electrons();
+  res.nalpha = op.nalpha(), res.nbeta = op.nbeta();
+  res.determinants = op.determinants();
+  res.Fc = op.Fc();
+  res.eri = op.eri();
+  res.alpha_strings = op.alpha_strings();
+  res.beta_strings = op.beta_strings();
+  res.roots = op.solve(opt.nroots);
+  res.iterations = op.iterations();
+  res.davidson_space = op.davidson_space();
+  if (scf.options().verbosity >= 1)
+    for (std::size_t k = 0; k < res.roots.size(); ++k)
+      std::printf("     CI root %zu: E = %.10f  <S^2> = %.6f\n", k, res.roots[k].energy, res.roots[k].s_squared);
   return res;
 }
 

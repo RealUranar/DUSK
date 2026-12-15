@@ -2,6 +2,7 @@
 // and internal checks: traces, partial traces of the 2-RDM, energy from the RDMs, single-determinant limits.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -388,4 +389,150 @@ TEST_CASE("ci: refused inputs") {
   // full CI of water in cc-pVDZ: 1.8e9 determinants do not fit memory_mb
   Run B(water(), "cc-pvdz", false);
   CHECK_THROWS_AS(ci(*B.scf, B.hf, {}), std::runtime_error);
+}
+
+namespace {
+// a fixed one-electron operator over n active orbitals, not symmetric
+Matrix probe(int n, double scale) {
+  Matrix d(n, n);
+  for (int t = 0; t < n; ++t)
+    for (int u = 0; u < n; ++u) d(t, u) = scale * std::sin(1.0 + 1.3 * t + 0.7 * u * u);
+  return d;
+}
+double dot(const std::vector<double>& a, const std::vector<double>& b) {
+  double s = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
+  return s;
+}
+double maxdiff(const Matrix& a, const Matrix& b) {
+  double d = 0;
+  for (std::size_t i = 0; i < a.a.size(); ++i) d = std::max(d, std::abs(a.a[i] - b.a[i]));
+  return d;
+}
+}  // namespace
+
+TEST_CASE("ci: CIOperator gives the roots, RDMs and strings of ci(), and its one-electron term is the derivative of E") {
+  Run R(water(), "cc-pvdz", false);
+  const CIOptions o = cas(3, 4, 4, 0, 3);
+  const CIResult r = ci(*R.scf, R.hf, o);
+  CIOperator op(*R.scf, R.hf, o);
+  const int n = op.active_orbitals();
+  REQUIRE(op.determinants() == r.determinants);
+  REQUIRE(op.alpha_strings().size() * op.beta_strings().size() == op.determinants());
+  CHECK(r.alpha_strings == op.alpha_strings());
+  for (std::size_t i = 0; i < op.alpha_strings().size(); ++i) {
+    CHECK(std::popcount(op.alpha_strings()[i]) == op.nalpha());
+    if (i) CHECK(op.alpha_strings()[i] > op.alpha_strings()[i - 1]);
+  }
+  CHECK(std::abs(op.e_core() - r.e_core) < 1e-14);
+  const std::vector<CIRoot> roots = op.solve(3);
+  double drdm = 0, dres = 0;
+  for (int k = 0; k < 3; ++k) {
+    const std::vector<double>& c = r.roots[k].c;
+    REQUIRE(c.size() == op.determinants());
+    CHECK(std::abs(dot(c, c) - 1) < 1e-12);
+    CHECK(std::abs(roots[k].energy - r.roots[k].energy) < 1e-11);
+    CHECK(std::abs(op.energy(c) - r.roots[k].energy) < kEnergyTol);
+    const std::vector<double> s = op.sigma(c);
+    for (std::size_t i = 0; i < c.size(); ++i) dres = std::max(dres, std::abs(s[i] - (r.roots[k].energy - r.e_core) * c[i]));
+    const CIRoot x = op.state(c);
+    CHECK(std::abs(x.s_squared - r.roots[k].s_squared) < 1e-10);
+    CHECK(std::abs(op.s_squared(c) - r.roots[k].s_squared) < 1e-10);
+    drdm = std::max({drdm, maxdiff(x.dm1_total, r.roots[k].dm1_total), maxdiff(x.dm2_total, r.roots[k].dm2_total), maxdiff(x.dm2[1], r.roots[k].dm2[1]),
+                     maxdiff(op.transition_dm1(c, c), r.roots[k].dm1_total)});
+  }
+  CHECK(dres < 1e-8);
+  CHECK(drdm < 1e-10);
+  // sigma with dh is H c plus the one-electron term; its expectation value and matrix elements are dh . transition 1-RDM
+  const Matrix dh = probe(n, 0.01);
+  const std::vector<double>&c0 = r.roots[0].c, &c1 = r.roots[1].c;
+  const std::vector<double> s0 = op.sigma(c0), sd = op.sigma(c0, &dh), e0 = op.one_electron(dh, c0);
+  double dlin = 0;
+  for (std::size_t i = 0; i < c0.size(); ++i) dlin = std::max(dlin, std::abs(sd[i] - s0[i] - e0[i]));
+  CHECK(dlin < 1e-14);
+  const Matrix T00 = op.transition_dm1(c0, c0), T10 = op.transition_dm1(c1, c0), T01 = op.transition_dm1(c0, c1);
+  CHECK(std::abs(dot(c0, e0) - la::dot(dh, T00)) < 1e-13);
+  CHECK(std::abs(dot(c1, e0) - la::dot(dh, T10)) < 1e-13);
+  double dtr = 0, tr = 0;
+  for (int t = 0; t < n; ++t) {
+    tr += T10(t, t);
+    for (int u = 0; u < n; ++u) dtr = std::max(dtr, std::abs(T10(t, u) - T01(u, t)));
+  }
+  CHECK(dtr < 1e-14);
+  CHECK(std::abs(tr) < 1e-12);  // orthogonal states: no trace
+  // set_Fc(Fc + dh) is the same Hamiltonian as sigma with dh; dE/deps of the lowest root along a symmetric dh is
+  // tr(dh dm1_total) (Hellmann-Feynman), central differences at eps = 1e-4
+  {
+    Matrix F = op.Fc();
+    la::axpy(F, 1.0, dh);
+    CIOperator shifted(*R.scf, R.hf, o);
+    shifted.set_Fc(F);
+    const std::vector<double> sf = shifted.sigma(c0);
+    double d = 0;
+    for (std::size_t i = 0; i < c0.size(); ++i) d = std::max(d, std::abs(sf[i] - sd[i]));
+    CHECK(d < 1e-14);
+  }
+  Matrix hs = dh;
+  for (int t = 0; t < n; ++t)
+    for (int u = 0; u < n; ++u) hs(t, u) = 0.5 * (dh(t, u) + dh(u, t));
+  const double eps = 1e-4;
+  double e[2];
+  for (int sgn = 0; sgn < 2; ++sgn) {
+    CIOperator p(*R.scf, R.hf, cas(3, 4, 4, 0, 1));
+    Matrix F = p.Fc();
+    la::axpy(F, sgn ? -eps : eps, hs);
+    p.set_Fc(F);
+    e[sgn] = p.solve(1)[0].energy;
+  }
+  const double fd = (e[0] - e[1]) / (2 * eps), hf = la::dot(hs, r.roots[0].dm1_total);
+  MESSAGE("dE/deps ", fd, " vs tr(dh dm1) ", hf, ": ", std::abs(fd - hf));
+  CHECK(std::abs(fd - hf) < 1e-7);
+  // a warm start from the converged vector converges at once
+  CIOperator w(*R.scf, R.hf, cas(3, 4, 4, 0, 1));
+  const double cold = w.solve(1)[0].energy;
+  const int cold_it = w.iterations();
+  const double warm = w.solve(1, {c0})[0].energy;
+  MESSAGE("Davidson iterations cold ", cold_it, ", warm ", w.iterations());
+  CHECK(std::abs(warm - cold) < 1e-11);
+  CHECK(w.iterations() <= 2);
+  CHECK(w.iterations() < cold_it);
+  CHECK_THROWS_AS(op.sigma(std::vector<double>(3, 1.0)), std::invalid_argument);
+  CHECK_THROWS_AS(op.one_electron(Matrix(n + 1, n + 1), c0), std::invalid_argument);
+}
+
+TEST_CASE("ci: multiplicity keeps the roots of one S, at Ms = 0 the same states as at Ms = S") {
+  Run R(water(), "cc-pvdz", false);
+  const CIResult all = ci(*R.scf, R.hf, cas(2, 6, 6, 0, 12));
+  std::vector<double> singlets, triplets;
+  for (const CIRoot& x : all.roots) {
+    if (std::abs(x.s_squared) < 1e-6) singlets.push_back(x.energy);
+    if (std::abs(x.s_squared - 2) < 1e-6) triplets.push_back(x.energy);
+  }
+  REQUIRE(singlets.size() >= 3);
+  REQUIRE(triplets.size() >= 2);
+  CIOptions s = cas(2, 6, 6, 0, 3);
+  s.multiplicity = 1;
+  const CIResult rs = ci(*R.scf, R.hf, s);
+  REQUIRE(rs.roots.size() == 3);
+  for (int k = 0; k < 3; ++k) {
+    CHECK(std::abs(rs.roots[k].s_squared) < 1e-8);
+    CHECK(std::abs(rs.roots[k].energy - singlets[k]) < kEnergyTol);
+  }
+  CIOptions t = cas(2, 6, 6, 0, 2);
+  t.multiplicity = 3;
+  const CIResult rt = ci(*R.scf, R.hf, t), ms1 = ci(*R.scf, R.hf, cas(2, 6, 6, 2, 2));
+  for (int k = 0; k < 2; ++k) {
+    CHECK(std::abs(rt.roots[k].s_squared - 2) < 1e-8);
+    CHECK(std::abs(rt.roots[k].energy - triplets[k]) < kEnergyTol);
+    CHECK(std::abs(rt.roots[k].energy - ms1.roots[k].energy) < kEnergyTol);
+  }
+  CIOptions bad = cas(2, 6, 6, 0, 1);
+  bad.multiplicity = 2;  // Ms = 0 has no doublets
+  CHECK_THROWS_AS(ci(*R.scf, R.hf, bad), std::invalid_argument);
+  bad = cas(2, 6, 6, 2, 1);
+  bad.multiplicity = 1;  // Ms = 1 has no singlets
+  CHECK_THROWS_AS(ci(*R.scf, R.hf, bad), std::invalid_argument);
+  CIOptions few = cas(4, 2, 2, 0, 2);
+  few.multiplicity = 3;  // CAS(2,2): 4 determinants, one triplet
+  CHECK_THROWS_AS(ci(*R.scf, R.hf, few), std::runtime_error);
 }

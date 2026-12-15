@@ -406,3 +406,48 @@ TEST_CASE("tddft: imaginary RPA roots are skipped, ethylene HF triplets") {
   t.nroots = 3;
   CHECK(tddft(scf, r, t).skipped == 0);
 }
+
+// ethylene PBE's bright pi pi* (B1u, TDA root 3 of 5 at 0.3312 Eh) starts above the 5 lowest Ritz values of the guesses:
+// with corrections for those 5 only, the Davidson converged 5 roots without it (NoSpherA2 TddftOccTests, 2026-12-15)
+TEST_CASE("tddft: Davidson finds a root whose Ritz value starts above the requested ones, ethylene PBE TDA") {
+  const Molecule mol = make_mol({{6, {0, 0, 0.66748}}, {6, {0, 0, -0.66748}}, {1, {0, 0.92297, 1.23701}}, {1, {0, -0.92297, 1.23701}},
+                                 {1, {0, 0.92297, -1.23701}}, {1, {0, -0.92297, -1.23701}}});
+  Options o = conv(false);
+  o.method = "pbe";
+  o.grid_level = 3;
+  SCF scf(mol, load_basis(mol, "def2-svp"), o);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  TDOptions t;
+  t.kind = TDKind::TDA;
+  t.nroots = 5;
+  t.solver = TDSolver::Dense;
+  const TDResult d = tddft(scf, r, t);
+  t.solver = TDSolver::Davidson;
+  t.residual = 1e-8;
+  const TDResult v = tddft(scf, r, t);
+  MESSAGE("dense ", energies(d)[3], " f ", strengths(d)[3], "; Davidson ", energies(v)[3], ", ", v.iterations, " iterations, ", v.products, " products");
+  CHECK(max_abs_diff(energies(d), energies(v)) < kSolverTol);
+  CHECK(max_abs_diff(strengths(d), strengths(v)) < kStrengthTol);
+}
+
+
+// meta-GGA kernel products are finite differences; at step 1e-4 their step error made them asymmetric by about 2e-8 of a
+// residual and the Davidson of water r2SCAN RPA stalled at 1.8e-8 (NoSpherA2 TddftOccTests, 2026-12-15)
+TEST_CASE("tddft: meta-GGA Davidson converges to 1e-8, water r2SCAN RPA") {
+  Options o = conv(false);
+  o.method = "r2scan";
+  o.grid_level = 3;
+  SCF scf(water(), load_basis(water(), "def2-svp"), o);
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  TDOptions t;
+  t.kind = TDKind::RPA;
+  t.nroots = 5;
+  t.solver = TDSolver::Davidson;
+  t.residual = 1e-8;
+  t.max_iterations = 30;
+  const TDResult v = tddft(scf, r, t);
+  MESSAGE(v.iterations, " iterations, ", v.products, " products");
+  CHECK(v.states.size() == 5);
+}

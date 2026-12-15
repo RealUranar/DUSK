@@ -5,6 +5,16 @@ covers it. Commits and branches in brackets.
 
 ## 2026-12-15
 
+- `tddft` Davidson: corrections go to every guess root (at least `nroots` + 3), only the lowest `nroots` must converge.
+  It converged five roots of ethylene PBE TDA without the bright pi pi* (root 3, 0.33115 Eh, f 0.555), whose Ritz value
+  started above them. Test "tddft: Davidson finds a root whose Ritz value starts above the requested ones, ethylene PBE
+  TDA" (fails with corrections for `nroots` roots: 0.343314 for 0.33115). It costs more products (that case 54 instead
+  of 28). `TDResult::skipped` is the most imaginary roots the subspace held: a collapse keeps only real
+  roots, and ethylene HF's triplet count fell to 0. [nosphera2-ci-operator]
+- `tddft`: meta-GGA (finite-difference) kernel products at step 1e-5 instead of 1e-4, as the relaxed density already
+  used. The step error made the products asymmetric by about 2e-8 of a residual; water r2SCAN RPA stalled at 1.8e-8
+  and threw after 100 iterations at `residual` 1e-8 (NoSpherA2 TddftOccTests.WaterR2scanMatchesPyscf); at 1e-5 it
+  reaches 3e-10 in 7 iterations, roots moving by at most 1.3e-8 Eh. [nosphera2-ci-operator]
 - CI as an operator, for NoSpherA2's CI-XCW (fit of the CI weights to structure factors) and its `-occ` CASCI route:
   `dusk::CIOperator` (`include/dusk/ci.hpp`) keeps the setup of `ci()` (checks, integrals, strings, sigma blocks) and
   offers `sigma(c, &dh)` = (H + sum_tu dh_tu E_tu) c, `one_electron(dh, c)`, `energy(c)`, `transition_dm1(bra, ket)`

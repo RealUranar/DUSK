@@ -1290,7 +1290,9 @@ for (const dusk::ExcitedState& s : x.states) { /* s.energy, s.oscillator_strengt
 Solvers. Dense builds A (TDA) or A + B and A - B (RPA) column by column from the products and diagonalises
 (A - B)^1/2 (A + B) (A - B)^1/2. Davidson: TDA the usual one with the orbital-energy-difference preconditioner; RPA the
 Stratmann-Scuseria-Frisch form (X + Y and X - Y in one subspace, the small problem solved in the same symmetric
-form). Without exact exchange A - B is diagonal and needs no product. RPA throws `std::runtime_error` when A - B is not
+form). Every guess vector (the lowest max(2 `nroots`, `nroots` + 3) pairs) keeps a root that gets corrections; only the
+lowest `nroots` must converge. With corrections for `nroots` roots only, ethylene PBE's bright pi pi* (TDA root 3 of 5),
+whose Ritz value starts above the five lowest, was never found. Without exact exchange A - B is diagonal and needs no product. RPA throws `std::runtime_error` when A - B is not
 positive definite (a reference instability: use TDA). Roots with w^2 <= 1e-6 (imaginary or zero, w <= 1e-3 Eh as pyscf's
 `positive_eig_threshold`) are skipped as pyscf and occ skip them: `TDResult::skipped` counts them, a warning is printed at
 verbosity >= 1, and the states are the next real roots (fewer than `nroots` only when the space has no more).
@@ -1321,11 +1323,13 @@ solver gives static polarisabilities (right-hand side: the dipole integrals in t
 Memory. The solver's own vectors stay within half of `Options::memory_mb`: products in batches of at most 32 trials
 (about 5 nbf^2 doubles per trial and spin), `Auto` takes Davidson when the dense matrices (3 N^2 doubles for TDA, 5 N^2
 for RPA, N pairs) do not fit, and the Davidson subspace is capped to fit. `TDSolver::Dense`, or a Davidson subspace
-smaller than 4 `nroots` vectors (TDA 2), over that limit throws `std::invalid_argument`.
+smaller than 4 (TDA 2) vectors per guess vector, over that limit throws `std::invalid_argument`.
 
 Limits. The third XC derivative of the relaxed density is a central difference of the kernel (step 1e-4; meta-GGA a
-second difference of Vxc). Meta-GGA kernels are finite differences, and the relaxed products use the step 1e-5 / max|dD|
-instead of the 1e-4 of section 14: with 1e-4 the relaxed dipole of r2SCAN was 3.1e-5 au off -dw/dF (TPSS 3e-7), the
+second difference of Vxc). Meta-GGA kernels are finite differences, and all TDDFT products use the step 1e-5 / max|dD|
+instead of the 1e-4 of section 14. At 1e-4 the step error made the products asymmetric by about 2e-8 of a residual,
+which the Davidson cannot remove (water r2SCAN RPA stalled at 1.8e-8 against `residual` 1e-8; at 1e-5 it reaches
+3e-10 in 7 iterations, and the roots move by at most 1.3e-8 Eh). For the relaxed density: with 1e-4 the relaxed dipole of r2SCAN was 3.1e-5 au off -dw/dF (TPSS 3e-7), the
 error scaling as the step squared (3e-4: 2.8e-4 au). Measured now (water def2-SVP, grid 3, against a Richardson finite
 field): PBE, TPSS within 1e-8 au, r2SCAN 4e-7 to 6e-7 au (TDA and RPA, restricted and unrestricted alike); a smaller step (1e-6) does
 not reduce the r2SCAN rest, and the excitation energies move by 2e-9 Eh between the steps. A host J/K builder

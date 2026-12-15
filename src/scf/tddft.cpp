@@ -128,7 +128,9 @@ std::vector<Vec> apply(Ctx& c, const std::vector<Vec>& vs, Op op) {
         }
         trial.push_back(std::move(M));
       }
-    const ResponseProducts p = response_products(c.scf, c.r, trial, sp.spin);
+    // meta-GGA (FD kernel): step 1e-5, as relax(). At 1e-4 the O(h^2) error left the products asymmetric by ~2e-8 of a
+    // residual (water r2SCAN RPA), which no correction removes: the Davidson stalled above 1e-8; at 1e-5 it reached 3e-10
+    const ResponseProducts p = response_products(c.scf, c.r, trial, sp.spin, 1e-5);
     c.products += (int)trial.size();
     for (std::size_t k = k0; k < k1; ++k)
       for (int s = 0; s < sp.nblocks; ++s) {
@@ -255,11 +257,14 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
   std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return sp.de[a] < sp.de[b]; });
   std::size_t n0 = std::min(N, std::max(2 * k, k + 3));
   while (n0 < N && sp.de[order[n0]] - sp.de[order[n0 - 1]] < 1e-8) ++n0;
-  // subspace vectors B, AP (and AM for RPA) of N doubles each, within budget(); after a collapse it holds up to 2 k
-  // (TDA: k) Ritz vectors plus as many corrections
+  // corrections go to n0 roots, k converge: a root whose leading pair is in the guess but whose Ritz value starts above
+  // the k lowest (ethylene PBE's bright pi pi*) never got one, and the k converged without it
+  const std::size_t kw = n0;
+  // subspace vectors B, AP (and AM for RPA) of N doubles each, within budget(); after a collapse it holds up to 2 kw
+  // (TDA: kw) Ritz vectors plus as many corrections
   const std::size_t fit = (std::size_t)(budget(c) / ((rpa ? 3.0 : 2.0) * 8 * N));
   const std::size_t max_space = std::min({N, std::max<std::size_t>(20 * k, 60), fit});
-  if (fit < std::min(N, std::max(n0, (rpa ? 4 : 2) * k)))
+  if (fit < std::min(N, (rpa ? 4 : 2) * kw))
     throw std::invalid_argument("tddft: the Davidson subspace of " + std::to_string(k) + " roots does not fit memory_mb (" +
                                 std::to_string(fit) + " vectors of " + std::to_string(N) + " pairs)");
   std::vector<Vec> B, AP, AM, fresh;
@@ -269,6 +274,7 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
     fresh.push_back(std::move(e));
   }
   Eig out;
+  skipped = 0;
   for (iterations = 1; iterations <= opt.max_iterations; ++iterations) {
     const std::vector<Vec> p = apply(c, fresh, rpa ? Op::Plus : Op::A);
     AP.insert(AP.end(), p.begin(), p.end());
@@ -280,8 +286,11 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
     fresh.clear();
     Matrix u, v;
     std::vector<double> w;
-    small_problem(kind, gram(B, AP), rpa ? gram(B, AM) : Matrix(), k, w, u, v, skipped);
-    out = Eig{w, {}, {}};
+    // a collapse keeps the real roots only, so an imaginary one leaves the subspace: count the most seen
+    std::size_t sk = 0;
+    small_problem(kind, gram(B, AP), rpa ? gram(B, AM) : Matrix(), kw, w, u, v, sk);
+    skipped = std::max(skipped, sk);
+    out = Eig{std::vector<double>(w.begin(), w.begin() + std::min(k, w.size())), {}, {}};
     std::vector<Vec> corrections;
     double worst = 0;
     for (std::size_t j = 0; j < w.size(); ++j) {
@@ -296,8 +305,7 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
         rn += dot(r2, r2);
       }
       rn = std::sqrt(rn);
-      worst = std::max(worst, rn);
-      out.U.push_back(std::move(U)), out.V.push_back(std::move(V));
+      if (j < k) worst = std::max(worst, rn), out.U.push_back(std::move(U)), out.V.push_back(std::move(V));
       if (rn <= opt.residual) continue;
       for (Vec* r : {&r1, rpa ? &r2 : nullptr}) {
         if (!r) continue;
@@ -308,7 +316,7 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
         corrections.push_back(std::move(*r));
       }
     }
-    if (worst <= opt.residual && w.size() == k) return out;
+    if (worst <= opt.residual && out.w.size() == k) return out;
     if (B.size() + corrections.size() > max_space) {
       // collapse onto the current Ritz vectors (U and V of every root); the products transform with them
       std::vector<Vec> coef;  // in subspace coordinates, orthonormal there because B is

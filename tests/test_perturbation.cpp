@@ -11,6 +11,7 @@
 
 #include "common.hpp"
 #include "core/linalg.hpp"
+#include "dusk/ci.hpp"
 #include "dusk/io.hpp"
 
 using namespace dusk;
@@ -334,6 +335,36 @@ TEST_CASE("perturbation: Molden RHF water and UHF methyl read back") {
       CHECK(diff(C, r.wfn.C[s]) < 1e-13);
     }
   }
+}
+
+TEST_CASE("perturbation: Molden with given occupations (CASCI natural orbitals) reads back") {
+  const auto mol = water();
+  SCF scf(mol, load_basis(mol, "def2-svp"), tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const CIRoot x = ci(scf, r, {.frozen_core = 3, .active_orbitals = 4, .active_electrons = 4}).roots[0];
+  Wavefunction w = r.wfn;
+  w.C[0] = x.natural_orbitals;
+  const std::array<std::vector<double>, 2> occ{x.occupations, {}};
+  write_molden(tmp("dusk_water_nat.molden"), mol, scf.basis(), w, &occ);
+  const MoldenFile f = read_molden(tmp("dusk_water_nat.molden"));
+  REQUIRE(f.mos.size() == w.nmo);
+  double docc = 0, sum = 0;
+  for (std::size_t i = 0; i < w.nmo; ++i) docc = std::max(docc, std::abs(f.mos[i].occ - x.occupations[i])), sum += f.mos[i].occ;
+  CHECK(docc < 1e-12);
+  CHECK(f.mos[5].occ > 1e-4);  // the weakly occupied active natural orbitals are fractional
+  CHECK(f.mos[5].occ < 0.5);
+  CHECK(std::abs(sum - 10) < 1e-10);
+  // sum_k n_k C_k C_k^T from the file is the CI's total density
+  const Matrix C = to_bite(f, 0, w.nmo, w.nbf);
+  Matrix D(w.nbf, w.nbf), Dci = x.D[0];
+  la::axpy(Dci, 1.0, x.D[1]);
+  for (std::size_t m = 0; m < w.nbf; ++m)
+    for (std::size_t n = 0; n < w.nbf; ++n)
+      for (std::size_t k = 0; k < w.nmo; ++k) D(m, n) += f.mos[k].occ * C(m, k) * C(n, k);
+  CHECK(diff(D, Dci) < 1e-10);
+  const std::array<std::vector<double>, 2> short_occ{std::vector<double>(3, 2.0), {}};
+  CHECK_THROWS_AS(write_molden(tmp("dusk_water_nat.molden"), mol, scf.basis(), w, &short_occ), std::invalid_argument);
 }
 
 TEST_CASE("perturbation: Molden with g functions (Ne cc-pVQZ)") {

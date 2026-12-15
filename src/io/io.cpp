@@ -40,7 +40,9 @@ std::string rows(const Matrix& M) {
 }  // namespace
 
 void write_molden(const std::filesystem::path& file, const Molecule& mol, const bite::Basis& basis,
-                  const Wavefunction& wfn) {
+                  const Wavefunction& wfn, const std::array<std::vector<double>, 2>* occupations) {
+  for (int s = 0; occupations && s < (wfn.unrestricted ? 2 : 1); ++s)
+    if ((*occupations)[s].size() != wfn.C[s].cols) throw std::invalid_argument("write_molden: one occupation per orbital and spin");
   if (basis.angular() != bite::Angular::Spherical || basis.normalization() != bite::Normalization::Unit)
     throw std::invalid_argument("write_molden: needs a spherical basis with Normalization::Unit");
   if (basis.max_l() > 4) throw std::invalid_argument("write_molden: shells above g (l = 4) are not supported");
@@ -94,8 +96,9 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
   for (int s = 0; s < (wfn.unrestricted ? 2 : 1); ++s) {
     const int nocc = s ? wfn.nbeta : wfn.nalpha;
     for (std::size_t i = 0; i < wfn.C[s].cols; ++i) {
-      put(" Sym= A\n Ene= %.16e\n Spin= %s\n Occup= %.1f\n", wfn.eps[s][i], s ? "Beta" : "Alpha",
-          (int)i < nocc ? (wfn.unrestricted ? 1.0 : 2.0) : 0.0);
+      put(" Sym= A\n Ene= %.16e\n Spin= %s\n", wfn.eps[s][i], s ? "Beta" : "Alpha");
+      if (occupations) put(" Occup= %.12f\n", (*occupations)[s][i]);
+      else put(" Occup= %.1f\n", (int)i < nocc ? (wfn.unrestricted ? 1.0 : 2.0) : 0.0);
       for (std::size_t m = 0; m < order.size(); ++m) put(" %zu %.16e\n", m + 1, wfn.C[s](order[m], i));
     }
   }

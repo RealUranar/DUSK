@@ -3,6 +3,26 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2026-12-15
+
+- CI as an operator, for NoSpherA2's CI-XCW (fit of the CI weights to structure factors) and its `-occ` CASCI route:
+  `dusk::CIOperator` (`include/dusk/ci.hpp`) keeps the setup of `ci()` (checks, integrals, strings, sigma blocks) and
+  offers `sigma(c, &dh)` = (H + sum_tu dh_tu E_tu) c, `one_electron(dh, c)`, `energy(c)`, `transition_dm1(bra, ket)`
+  (spin-summed <bra|E_tu|ket>), `s_squared(c)`, `state(c)` (the full `CIRoot`), `solve(nroots, guess)` (the Davidson,
+  warm-started from guess vectors) and `set_Fc`. `ci()` is now one `CIOperator::solve`, the same sigma code (Knowles-Handy).
+  New `CIRoot::c` (the CI vector), `CIResult::alpha_strings` / `beta_strings` (bit strings in the vector's order) and
+  `CIOptions::multiplicity` (keep the roots of one S by `<S^2>`; the Davidson asks for twice as many until enough).
+  Tests "ci: CIOperator gives the roots, RDMs and strings of ci(), ..." (operator vs ci() 1e-11 Eh, RDMs 1e-10, the
+  one-electron term linear to 1e-14, dE/deps of a one-electron shift vs tr(dh dm1) by central differences, warm start)
+  and "ci: multiplicity keeps the roots of one S, ..." (water CAS(6,6): singlets and the Ms = 0 triplets equal the
+  filtered roots and the Ms = 1 roots). Existing CI tests unchanged. [nosphera2-ci-operator]
+- `write_molden` takes optional occupations per spin (`Occup= %.12f`), for natural orbitals with fractional occupations;
+  test "perturbation: Molden with given occupations (CASCI natural orbitals) reads back" (occupations 1e-12, the density
+  sum_k n_k C_k C_k^T equals the CI's to 1e-10). Without them the file is unchanged. [nosphera2-ci-operator]
+- `tddft`: RPA roots with w^2 <= 1e-6 (imaginary or zero: an instability of the reference) are skipped with a warning,
+  as pyscf and occ do, instead of throwing; new `TDResult::skipped`, the states are the next real roots. Test "tddft:
+  imaginary RPA roots are skipped, ethylene HF triplets" (dense and Davidson agree). [nosphera2-ci-operator]
+
 ## 2026-12-07
 
 - SCF: second order stops at the noise floor of a model term. NoSpherA2's XCW criterion (SuperSugar, def2-SVP,

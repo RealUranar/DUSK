@@ -676,15 +676,44 @@ same element order, in the orbitals its WFN holds. Its reader requires the 1-RDM
 occupations, so write the WFN with `root.natural_orbitals` / `root.occupations` and the RDMs of
 `y = dusk::rotate_rdms(root, root.U)`: `first = r.frozen_core`, `n = r.active_orbitals`, `g1[0] = y.dm1[0].a`,
 `g1[1] = y.dm1[1].a`, `G = y.dm2_total.a`, `Gab = y.dm2[1].a` (copies of the `std::vector<double>`s); then
-`write_ci_rdm2`. DUSK itself does not read or write the file.
+`write_ci_rdm2`. DUSK itself does not read or write the file. The molden beside it takes the fractional occupations:
+`dusk::write_molden(file, mol, basis, w, &occ)` with `w.C[0] = root.natural_orbitals` and `occ[0] = root.occupations`.
+
+**Spin.** `CIOptions::multiplicity` (default 0: every S) keeps only roots whose `<S^2>` is within 1e-3 of S(S + 1);
+when roots of other S lie below, the Davidson is rerun for twice as many roots, started from the vectors it has, until
+`nroots` of that S are found (std::runtime_error when the determinants hold fewer). A multiplicity the Ms cannot reach
+(2S < na - nb, or of the other parity) is std::invalid_argument.
+
+**CI vectors and strings.** `CIRoot::c` is the normalised CI vector over the canonical active orbitals, element
+Ia nb + Ib, and `CIResult::alpha_strings` / `beta_strings` the strings in that order: bit t set = active orbital t
+occupied, |Ia Ib> = (alpha creators of Ia in ascending t)(beta creators of Ib in ascending t)|0>. Written in the
+1a 1b 2a 2b ... order of ORCA's determinant printout, a coefficient takes the sign (-1)^(number of (alpha t, beta u)
+pairs with u < t).
+
+**CIOperator.** `dusk::CIOperator op(scf, hf, options)` does the setup of `ci()` (checks, integrals, strings, sigma
+blocks) and keeps it for callers with their own iterations, e.g. NoSpherA2's fit of the CI weights to structure factors:
+
+| method | |
+|---|---|
+| `sigma(c, &dh)` | (H + sum_tu dh_tu E_tu) c without `e_core`; `dh = nullptr`: H c |
+| `one_electron(dh, c)` | sum_tu dh_tu E_tu c |
+| `energy(c)` | <c\|H\|c> / <c\|c> + `e_core` |
+| `transition_dm1(bra, ket)` | spin-summed <bra\|E_tu\|ket>, not symmetrised; (bra = ket) `dm1_total` |
+| `s_squared(c)`, `state(c)` | `<S^2>`; the full `CIRoot` of c (RDMs, densities, natural orbitals, c) |
+| `solve(nroots, guess)` | the Davidson of `ci()` started from up to nroots guess vectors (warm start), with the options' multiplicity |
+| `set_Fc(F)` | replaces the active one-electron integrals for every later call |
+
+E_tu = sum_s a+_ts a_us. `e_core()`, `Fc()`, `eri()`, `alpha_strings()`, `frozen_core()`, `active_orbitals()`,
+`determinants()` report the space. The methods share the work buffers: one call at a time per object.
 
 Tests "ci: ..." against pyscf 2.15.1 `mcscf.CASCI` / `fci.direct_spin1` (`tools/gen_ci_refs.py`,
 `tests/ref/ci_pyscf.inc`): water cc-pVDZ CAS(6,6) singlet and triplet roots, water and CH2 sto-3g full CI on RHF
 and ROHF orbitals, LiH cc-pVDZ full CI (29241 determinants), water CAS(8,12) with one core orbital (245025
 determinants, "slow-ci"): energies within 6.2e-11 Eh, `<S^2>` 1e-14, MO-basis RDM elements within 1.9e-9, densities and
-pair densities at points 2.8e-10 (relative), all against tolerances of 1e-9 Eh and 1e-8. Not yet: CASSCF, spin
-adaptation or spin penalty, point-group symmetry, the CI energy with a one-electron perturbation and its density
-derivative (CI-XCW, item 5 of issue #42).
+pair densities at points 2.8e-10 (relative), all against tolerances of 1e-9 Eh and 1e-8. Tests "ci: CIOperator ..."
+check the operator against `ci()`, the one-electron term against finite differences and Hellmann-Feynman, the transition
+1-RDM, the warm start, the multiplicity filter and the strings. Not yet: CASSCF, spin adaptation or spin penalty,
+point-group symmetry.
 #### Which MP4 density (issue #46 follow-up, 2026-12-04)
 
 The MPn energies are orbital-invariant (the canonical formulae in the semicanonical basis of the Fock matrix, like the
@@ -790,6 +819,7 @@ pass the total AO density.
 #include <dusk/io.hpp>
 
 dusk::write_molden("water.molden", mol, scf.basis(), r.wfn);   // orbitals for viewers (l <= 4)
+dusk::write_molden("nat.molden", mol, scf.basis(), w, &occ);    // given occupations, e.g. natural orbitals (Occup= %.12f)
 dusk::write_json("water.json", r);                              // energies, components, orbital energies
 dusk::write_json("water_full.json", r, /*matrices=*/true);      // plus C, D, F
 ```
@@ -1261,7 +1291,9 @@ Solvers. Dense builds A (TDA) or A + B and A - B (RPA) column by column from the
 (A - B)^1/2 (A + B) (A - B)^1/2. Davidson: TDA the usual one with the orbital-energy-difference preconditioner; RPA the
 Stratmann-Scuseria-Frisch form (X + Y and X - Y in one subspace, the small problem solved in the same symmetric
 form). Without exact exchange A - B is diagonal and needs no product. RPA throws `std::runtime_error` when A - B is not
-positive definite or w^2 <= 0 (a reference instability: use TDA).
+positive definite (a reference instability: use TDA). Roots with w^2 <= 1e-6 (imaginary or zero, w <= 1e-3 Eh as pyscf's
+`positive_eig_threshold`) are skipped as pyscf and occ skip them: `TDResult::skipped` counts them, a warning is printed at
+verbosity >= 1, and the states are the next real roots (fewer than `nroots` only when the space has no more).
 
 Per root (`ExcitedState`), per spin s (a restricted reference fills both):
 

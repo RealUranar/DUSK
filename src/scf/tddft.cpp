@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -164,11 +165,17 @@ Matrix sqrtm(const Matrix& M, const char* what) {
   return la::gemm(Ue, false, U, true);
 }
 
-// Solves the projected problem on subspace matrices P = (A + B) (or A for TDA) and M = (A - B): eigenvalues w and
-// coefficient vectors u, v (columns) of U and V
-void small_problem(TDKind kind, const Matrix& P, const Matrix& M, std::size_t k, std::vector<double>& w, Matrix& u, Matrix& v) {
+// RPA roots with w^2 at or below this (w <= 1e-3 Eh, pyscf's positive_eig_threshold) are imaginary or zero: skipped
+constexpr double kRealW2 = 1e-6;
+
+// Solves the projected problem on subspace matrices P = (A + B) (or A for TDA) and M = (A - B): the lowest k roots w
+// (fewer when the subspace has fewer real ones) and coefficient vectors u, v (columns) of U and V; skipped counts the RPA
+// roots with w^2 <= kRealW2 below them
+void small_problem(TDKind kind, const Matrix& P, const Matrix& M, std::size_t k, std::vector<double>& w, Matrix& u, Matrix& v,
+                   std::size_t& skipped) {
   const std::size_t m = P.rows;
   std::vector<double> e;
+  skipped = 0;
   if (kind == TDKind::TDA) {
     u = la::eigh(symmetrised(P), e);
     v = u;
@@ -178,19 +185,17 @@ void small_problem(TDKind kind, const Matrix& P, const Matrix& M, std::size_t k,
   const Matrix h = sqrtm(symmetrised(M), "A - B");
   const Matrix Ps = symmetrised(P);
   const Matrix T = la::eigh(la::gemm(la::gemm(h, false, Ps, false), false, h, false), e);
-  w.resize(k);
-  for (std::size_t j = 0; j < k; ++j) {
-    if (e[j] <= 0)
-      throw std::runtime_error("tddft: RPA eigenvalue w^2 = " + std::to_string(e[j]) +
-                               " <= 0: the reference is unstable, use TDA");
-    w[j] = std::sqrt(e[j]);
-  }
-  u = la::gemm(h, false, T, false);
+  while (skipped < m && e[skipped] <= kRealW2) ++skipped;
+  const std::size_t nk = std::min(k, m - skipped);
+  w.resize(nk);
+  for (std::size_t j = 0; j < nk; ++j) w[j] = std::sqrt(e[skipped + j]);
+  const Matrix hT = la::gemm(h, false, T, false);
+  u = Matrix(m, nk);
   for (std::size_t i = 0; i < m; ++i)
-    for (std::size_t j = 0; j < m; ++j) u(i, j) /= std::sqrt(std::sqrt(std::max(e[j], 1e-300)));
+    for (std::size_t j = 0; j < nk; ++j) u(i, j) = hT(i, skipped + j) / std::sqrt(w[j]);
   v = la::gemm(Ps, false, u, false);
   for (std::size_t i = 0; i < m; ++i)
-    for (std::size_t j = 0; j < m; ++j) v(i, j) /= std::sqrt(std::max(e[j], 1e-300));
+    for (std::size_t j = 0; j < nk; ++j) v(i, j) /= w[j];
 }
 
 // sum_j B[j] c(j, col)
@@ -210,7 +215,7 @@ Matrix gram(const std::vector<Vec>& B, const std::vector<Vec>& AB) {
   return G;
 }
 
-Eig dense(Ctx& c, TDKind kind, std::size_t k) {
+Eig dense(Ctx& c, TDKind kind, std::size_t k, std::size_t& skipped) {
   const std::size_t N = c.sp.N;
   std::vector<Vec> I(N, Vec(N, 0.0));
   for (std::size_t m = 0; m < N; ++m) I[m][m] = 1;
@@ -219,8 +224,8 @@ Eig dense(Ctx& c, TDKind kind, std::size_t k) {
   Matrix Pm = gram(I, P), Mm = kind == TDKind::TDA ? Matrix() : gram(I, M);
   Eig e;
   Matrix u, v;
-  small_problem(kind, Pm, Mm, k, e.w, u, v);
-  for (std::size_t j = 0; j < k; ++j) e.U.push_back(combine(I, u, j)), e.V.push_back(combine(I, v, j));
+  small_problem(kind, Pm, Mm, k, e.w, u, v, skipped);
+  for (std::size_t j = 0; j < e.w.size(); ++j) e.U.push_back(combine(I, u, j)), e.V.push_back(combine(I, v, j));
   return e;
 }
 
@@ -240,7 +245,7 @@ bool add_orthonormal(std::vector<Vec>& B, Vec x) {
   return true;
 }
 
-Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iterations) {
+Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iterations, std::size_t& skipped) {
   const Space& sp = c.sp;
   const std::size_t N = sp.N;
   const bool rpa = kind == TDKind::RPA;
@@ -275,11 +280,11 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
     fresh.clear();
     Matrix u, v;
     std::vector<double> w;
-    small_problem(kind, gram(B, AP), rpa ? gram(B, AM) : Matrix(), k, w, u, v);
+    small_problem(kind, gram(B, AP), rpa ? gram(B, AM) : Matrix(), k, w, u, v, skipped);
     out = Eig{w, {}, {}};
     std::vector<Vec> corrections;
     double worst = 0;
-    for (std::size_t j = 0; j < k; ++j) {
+    for (std::size_t j = 0; j < w.size(); ++j) {
       Vec U = combine(B, u, j), V = rpa ? combine(B, v, j) : U;
       // residuals: (A + B) U - w V and (A - B) V - w U (TDA: A X - w X)
       Vec r1 = combine(AP, u, j), r2;
@@ -303,11 +308,11 @@ Eig davidson(Ctx& c, TDKind kind, std::size_t k, const TDOptions& opt, int& iter
         corrections.push_back(std::move(*r));
       }
     }
-    if (worst <= opt.residual) return out;
+    if (worst <= opt.residual && w.size() == k) return out;
     if (B.size() + corrections.size() > max_space) {
       // collapse onto the current Ritz vectors (U and V of every root); the products transform with them
       std::vector<Vec> coef;  // in subspace coordinates, orthonormal there because B is
-      for (std::size_t j = 0; j < k; ++j) {
+      for (std::size_t j = 0; j < w.size(); ++j) {
         Vec cu(B.size()), cv(B.size());
         for (std::size_t i = 0; i < B.size(); ++i) cu[i] = u(i, j), cv[i] = v(i, j);
         add_orthonormal(coef, cu);
@@ -508,12 +513,15 @@ TDResult tddft(SCF& scf, const Result& r, const TDOptions& opt) {
   Eig e;
   {
     Timer tm("tddft_solve");
-    e = out.dense ? dense(c, opt.kind, k) : davidson(c, opt.kind, k, opt, out.iterations);
+    e = out.dense ? dense(c, opt.kind, k, out.skipped) : davidson(c, opt.kind, k, opt, out.iterations, out.skipped);
   }
+  if (out.skipped && scf.options().verbosity >= 1)
+    std::printf("     warning: tddft skipped %zu RPA root(s) with w^2 <= 1e-6 (imaginary: the reference is unstable)%s\n",
+                out.skipped, e.w.size() < k ? ", fewer roots than asked for" : "");
   const bool tda = opt.kind == TDKind::TDA;
   const std::array<Matrix, 3> dip = dipole_matrices(scf.basis());
   const double spin_factor = spin == ResponseSpin::Unrestricted ? 1.0 : 1.0 / std::sqrt(2.0);
-  for (std::size_t j = 0; j < k; ++j) {
+  for (std::size_t j = 0; j < e.w.size(); ++j) {
     ExcitedState st;
     st.energy = e.w[j];
     for (int s = 0; s < 2; ++s) {

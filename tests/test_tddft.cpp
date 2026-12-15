@@ -371,3 +371,38 @@ TEST_CASE("tddft: z_vector gives the static polarisability (finite field of the 
     CHECK(std::abs(an - fd) < kPolarTol);
   }
 }
+
+// ethylene RHF has a triplet instability: its lowest RPA triplet root has w^2 < 0. It is skipped (as pyscf and occ do),
+// the next real roots come back, dense and Davidson agree; the singlets skip nothing
+TEST_CASE("tddft: imaginary RPA roots are skipped, ethylene HF triplets") {
+  const Molecule mol = make_mol({{6, {0, 0, 0.66748}}, {6, {0, 0, -0.66748}}, {1, {0, 0.92297, 1.23701}}, {1, {0, -0.92297, 1.23701}},
+                                 {1, {0, 0.92297, -1.23701}}, {1, {0, -0.92297, -1.23701}}});
+  SCF scf(mol, load_basis(mol, "def2-svp"), conv(false));
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  TDOptions t;
+  t.kind = TDKind::RPA;
+  t.triplet = true;
+  t.nroots = 3;
+  t.solver = TDSolver::Dense;
+  const TDResult d = tddft(scf, r, t);
+  t.solver = TDSolver::Davidson;
+  t.residual = 1e-8;
+  const TDResult v = tddft(scf, r, t);
+  MESSAGE("skipped ", d.skipped, " (dense), ", v.skipped, " (Davidson); roots ", energies(d)[0], " ", energies(d)[1], " ", energies(d)[2]);
+  CHECK(d.skipped >= 1);
+  CHECK(v.skipped == d.skipped);
+  REQUIRE(d.states.size() == 3);
+  REQUIRE(v.states.size() == 3);
+  CHECK(max_abs_diff(energies(d), energies(v)) < kSolverTol);
+  for (std::size_t k = 0; k < 3; ++k) {
+    CHECK(d.states[k].energy > 1e-3);
+    if (k) CHECK(d.states[k].energy >= d.states[k - 1].energy);
+  }
+  t.kind = TDKind::TDA;
+  CHECK(tddft(scf, r, t).skipped == 0);
+  t.kind = TDKind::RPA;
+  t.triplet = false;
+  t.nroots = 3;
+  CHECK(tddft(scf, r, t).skipped == 0);
+}

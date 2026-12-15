@@ -62,11 +62,14 @@ struct ExcitedState {
 };
 
 struct TDResult {
-  std::vector<ExcitedState> states;  ///< ascending in energy
+  std::vector<ExcitedState> states;  ///< ascending in energy; fewer than nroots only when RPA roots were skipped
   std::size_t pairs = 0;             ///< occupied-virtual pairs of the problem (both spins for unrestricted)
   bool dense = false;                ///< the dense solver was used
   int iterations = 0;                ///< Davidson iterations (0 for dense)
   int products = 0;                  ///< trial matrices passed to response_products (Z-vector included)
+  /// RPA roots with w^2 <= 1e-6 (imaginary or zero: an instability of the reference) below the returned ones, skipped
+  /// as pyscf and occ do (warning printed at verbosity >= 1); the states are the next real ones
+  std::size_t skipped = 0;
 };
 
 /// The lowest opt.nroots excited states of the converged reference `r` (the Result of this object's last run(); RHF,
@@ -79,7 +82,8 @@ struct TDResult {
 /// roots than pairs, triplet with an unrestricted reference, TDSolver::Dense or the smallest Davidson subspace over
 /// that memory, and what response_products refuses (ROHF, a host J/K builder with exact exchange,
 /// a perturbation with a non-zero second derivative, ...); std::runtime_error when Davidson or the Z-vector does not
-/// converge, and for RPA when A - B is not positive definite or w^2 <= 0 (an instability of the reference: use TDA).
+/// converge, and for RPA when A - B is not positive definite (an instability of the reference: use TDA). RPA roots
+/// with w^2 <= 1e-6 are skipped (TDResult::skipped), not refused.
 TDResult tddft(SCF& scf, const Result& r, const TDOptions& opt = {});
 
 /// Solves the Z-vector (coupled-perturbed HF / KS) equations sum_jb (A + B)_{ia,jb} Z_jb = rhs_ia for each right-hand

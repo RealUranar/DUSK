@@ -1958,10 +1958,12 @@ already differ by 3e-10). Cost: alanine/def2-SVP on 16 threads, HF 11 s against 
 `hessian_fd` (PBE 23 s against 132 s; HF with RI-JK 19 s against 25 s). `HessianAnalyticOptions`:
 `cphf_tolerance` (1e-9, largest residual element), `cphf_max_iterations` (60), `verbosity` (1: the time and, on Linux,
 the resident memory of every part), `cphf_batch` (0: right-hand sides per response call from `memory_mb`). `asymmetry` is
-here the asymmetry of the unsymmetrised analytic matrix (1e-10 when converged). Unrestricted (2026-12-19, U9): UHF
+here the asymmetry of the unsymmetrised analytic matrix; it shows only errors of the response products, not how well the SCF or the
+coupled-perturbed equations are converged (`cphf_residual`: the largest residual of the latter). Unrestricted (2026-12-19, U9): UHF
 against pyscf `hessian.uhf` / `df.hessian.uhf` <= 1e-9 (NH2, CH2 triplet, CH3, allyl; exact and RI-JK), UKS PBE and
 B3LYP against `hessian.uks` on the same grid <= 7e-10; alanine cation UHF/def2-SVP on 16 threads 43 s against 137 s for
-`hessian_fd` (RI-JK: 55 s against 69 s; frequencies within 0.004 cm^-1 of the FD ones). Point charges (2026-12-19, Y8):
+`hessian_fd` (RI-JK: 55 s against 69 s; frequencies within 0.004 cm^-1 of the FD ones). `cphf_block` (true): one subspace for all
+right-hand sides of the coupled-perturbed equations; false: conjugate gradients for each. Point charges (2026-12-19, Y8):
 `point_charges` with a non-zero strength is differentiated twice (RHF / UHF / RKS / UKS, exact and RI); the charges stay
 fixed in space, so the Hessian is over the 3N nuclear coordinates only (no derivatives with respect to the charge
 positions; `SCF::source_gradient` has their first derivative) and is not translationally invariant. Water and NH3 in
@@ -2133,6 +2135,7 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 | `freq_cphf_max_iterations`, `freq_cphf_batch` | int >= 1 (60), int >= 0 (0) | `HessianAnalyticOptions::cphf_max_iterations`, `cphf_batch`; need `freq_method=analytic` |
 | `freq_step` | bohr (0.001) | `HessianOptions::step`; with `freq_method=analytic` only together with D3 |
 | `freq_temperature`, `freq_pressure` | K (298.15), Pa (101325) | of the thermochemistry |
+| `freq_cphf_block` | bool (true) | `HessianAnalyticOptions::cphf_block`: all right-hand sides in one subspace; false: conjugate gradients for each; needs `freq_method=analytic` |
 | `freq_symmetry` | `auto` or an integer >= 1 (auto) | rotational symmetry number; auto: from the geometry (2 for water, 3 for ammonia); before 2026-12-19 the default was 1 |
 | `freq_symmetry_tolerance` | bohr (0.01) | largest deviation of an atom from its symmetric image for auto |
 | `freq_qrrho` | true/false (false) | quasi-RRHO entropy (Grimme 2012) |
@@ -2234,7 +2237,7 @@ A UHF reference sets `open_shell` of the DF and local methods.
   optimised energy, D3 included), `energies`, `grms`, `gmax` (one per evaluation) and `final_geometry` (angstrom);
   every other entry belongs to the final geometry;
 - `frequencies` (`task=freq`, `opt+freq`): `method` (`fd` or `analytic`), `step`, `evaluations` (6N + 1, or 1),
-  `cphf_iterations` (analytic; else 0), `seconds` (wall time of the Hessian), `asymmetry` (largest |H_ij - H_ji| / 2
+  `cphf_iterations`, `cphf_residual` (analytic; else 0; the largest residual of the coupled-perturbed equations), `seconds` (wall time of the Hessian), `asymmetry` (largest |H_ij - H_ji| / 2
   before the symmetrisation), `energy` (the reference energy, D3 included), `linear`, `imaginary` (count), `frequencies` (cm^-1,
   imaginary ones negative; any imaginary one also prints a warning on stderr), `reduced_masses`, `masses` (amu), `thermo` (`temperature`, `pressure`, `symmetry_number`,
   `symmetry_detected`, `qrrho_entropy`, `qrrho_enthalpy`, `qrrho_freq0` (cm^-1), `qrrho_bav` (kg m^2), `rotational_constants` (GHz), `energy`, `zpe`, `e_trans`, `e_rot`, `e_vib`, `s_elec`, `s_trans`, `s_rot`, `s_vib`,

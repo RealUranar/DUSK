@@ -62,6 +62,11 @@ struct HessianResult {
   int evaluations = 0;         ///< 6N + 1 (hessian_analytic: 1)
   int cphf_iterations = 0;     ///< hessian_analytic: iterations of the coupled-perturbed equations (0 for hessian_fd)
   int cphf_restarts = 0;       ///< hessian_analytic: how often the XC screening was tightened or dropped
+  bool cphf_block = false;     ///< hessian_analytic: solved by the block solver (HessianAnalyticOptions::cphf_block)
+  /// hessian_analytic: the largest element of the residuals of the coupled-perturbed equations, over all right-hand sides (0 for
+  /// hessian_fd). Block solver: the true one, with the response of the solution itself. Conjugate gradients (the fallback too): with the
+  /// sum of the responses of their steps, so that errors of those (integral_threshold) do not show.
+  double cphf_residual = 0;
   std::optional<Result> scf;   ///< SCF overloads: the SCF result at `molecule`
 };
 
@@ -106,6 +111,9 @@ struct HessianAnalyticOptions {
   /// Factor on the threshold of that screening (>= 0; 0: nothing is left out). Speed only: the check does not depend on it,
   /// and a value so large that the iterations break down costs a second solution.
   double cphf_xc_screening = 1;
+  /// All right-hand sides in one common subspace (fewer response products, and a check of the true residual at the end), with
+  /// the conjugate gradients per right-hand side as the fallback; false: only those. HessianResult::cphf_block tells which.
+  bool cphf_block = true;
 };
 
 /// Analytic Hessian of the SCF energy of `r` (restricted or unrestricted), the Result of scf's last run(): the second derivative at

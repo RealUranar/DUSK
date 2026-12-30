@@ -353,6 +353,19 @@ TEST_CASE("hessian: analytic UHF Hessian against pyscf (NH2, CH2 triplet, CH3, a
   }
 }
 
+TEST_CASE("hessian: analytic Hessian with a conjugate gradient iteration per right-hand side (cphf_block = false) against pyscf") {
+  dusk::HessianAnalyticOptions ho;
+  ho.cphf_block = false;  // the fallback of the block solver, which all other cases use
+  for (const char* id : {"water_svp_hf", "co2_svp_hf_ri", "ch2_svp_uhf", "water_svp_b3lyp"}) {
+    const HessRef& r = ref(id);
+    const dusk::Molecule m = molecule(r);
+    dusk::SCF scf = make_scf_of(r, m, scf_options(r));
+    const dusk::HessianResult h = dusk::hessian_analytic(scf, scf.run(), ho);
+    CHECK(!h.cphf_block);
+    compare_analytic(r, h, r.grid_level == 0 ? 1e-7 : 1e-6);
+  }
+}
+
 TEST_CASE("hessian: analytic RI-JK Hessian of range-separated hybrids against pyscf (wB97X, CAM-B3LYP; restricted, unrestricted)") {
   // DUSK fits the short-range exchange with erfc(omega r)/r in the three-index integrals and the metric (its own
   // fitter); pyscf.df.hessian with auxbasis_response = 2 made to fit the same (dusk_rsh in tools/gen_hessian_refs.py),
@@ -1020,7 +1033,11 @@ TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors agains
     dusk::HessianAnalyticOptions ho;
     ho.cphf_tolerance = 1e-9, ho.cphf_batch = c.batch, ho.cphf_xc_screening = c.screening;
     ho.cphf_grid_level = c.kernel;
+    ho.cphf_block = false;  // the conjugate gradients first
     const dusk::HessianResult occ = dusk::hessian_analytic(scf, r, ho);
+    ho.cphf_block = true;  // the block solver tightens the screening itself, up to none
+    const dusk::HessianResult block = dusk::hessian_analytic(scf, r, ho);
+    ho.cphf_block = false;
     ho.cphf_xc_occupied = false;
     const dusk::HessianResult full = dusk::hessian_analytic(scf, r, ho);
     const double d = max_diff(occ.hessian, full.hessian);
@@ -1034,6 +1051,15 @@ TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors agains
     }
     CHECK(occ.cphf_restarts >= c.restarts);
     CHECK(full.cphf_restarts == 0);
+    // The error of `full` itself (linear in its residual) is about 1e-10, that of the block solver far less: a tight reference
+    ho.cphf_tolerance = 1e-12;
+    const dusk::HessianResult tight = dusk::hessian_analytic(scf, r, ho);
+    const double e = max_diff(block.hessian, tight.hessian);
+    MESSAGE("against 1e-12: block solver max |dH| = " << e << ", conjugate gradients " << max_diff(full.hessian, tight.hessian) << "; rounds "
+                                                      << block.cphf_iterations << ", restarts " << block.cphf_restarts);
+    CHECK(block.cphf_block);
+    CHECK(e < (c.screening <= 1 ? 1e-10 : 1e-9));
+    CHECK(block.cphf_restarts >= c.restarts);
   }
 }
 
@@ -1051,7 +1077,7 @@ TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
     CHECK_THROWS_AS(dusk::hessian_analytic(scf, r, ho), std::invalid_argument);
     ho.cphf_max_iterations = 2;  // not enough
     CHECK_THROWS_AS(dusk::hessian_analytic(scf, r, ho), std::runtime_error);
-    // a loose CPHF tolerance shows in the asymmetry and the error, the default does not
+    // a loose CPHF tolerance shows in cphf_residual, not in the asymmetry (that sees only errors of the response products)
     ho = {};
     const dusk::HessianResult tight = dusk::hessian_analytic(scf, r, ho);
     ho.cphf_tolerance = 1e-4;
@@ -1060,6 +1086,9 @@ TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
                << "; CPHF 1e-4 " << loose.cphf_iterations << " iterations, asymmetry " << loose.asymmetry
                << ", max |dH| = " << max_diff(tight.hessian, loose.hessian));
     CHECK(loose.cphf_iterations < tight.cphf_iterations);
+    CHECK(tight.cphf_residual < 1e-9);
+    CHECK(loose.cphf_residual < 1e-4);
+    CHECK(loose.cphf_residual > 1e-9);
     CHECK(max_diff(tight.hessian, loose.hessian) < 1e-4);
     // another object's Result
     dusk::SCF other(m, dusk::load_basis(m, "def2-svp"), o);

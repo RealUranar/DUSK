@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <new>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -23,6 +24,7 @@
 #include <bite/ecp.hpp>
 #include <bite/hessians.hpp>
 
+#include "hessian/cphf_block.hpp"
 #include "core/blas.hpp"
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
@@ -561,6 +563,18 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
   return out;
 }
 
+// The unknowns as the block solver has them: the nv x no matrices of the spins one after the other
+Matrix from_flat(const std::vector<Orbitals>& orbs, const double* u, std::size_t s) {
+  for (std::size_t t = 0; t < s; ++t) u += orbs[t].nv * orbs[t].no;
+  Matrix U(orbs[s].nv, orbs[s].no);
+  std::copy(u, u + U.a.size(), U.a.begin());
+  return U;
+}
+// the virtual-occupied part of R_s (all MOs x occupied) of all spins
+void to_flat(const std::vector<Orbitals>& orbs, const std::vector<Matrix>& R, double* u) {
+  for (std::size_t s = 0; s < orbs.size(); ++s) u = std::copy(R[s].a.begin() + orbs[s].no * orbs[s].no, R[s].a.end(), u);
+}
+
 // X = Cv U Co^T + Co U^T Cv^T (the spin density change of the virtual-occupied rotation U, nv x no)
 Matrix vo_trial(const Orbitals& orb, const Matrix& U) {
   const Matrix h = la::gemm(la::gemm(orb.Cv, false, U, false), false, orb.Co, true);
@@ -649,6 +663,8 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     }
   }
   const double budget = 0.75 * std::max(0.25 * ctx.opt.memory_mb * mb, ctx.opt.memory_mb * mb - held);
+  // the memory of the coarser response kernel (cphf_grid_level), which exists during the coupled-perturbed equations
+  const double kernel_bytes = model.xc() && ho.cphf_grid_level > 0 && ho.cphf_grid_level < ctx.opt.grid_level ? 0.25 * budget : 0.0;
   // per trial and spin: the trial and its scaled copy, J, K, fxc of response_products and their sum (doubles of nbf^2)
   const std::size_t cphf_batch =
       ho.cphf_batch > 0
@@ -817,8 +833,8 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   // fixed part of the first-order spin densities: dP_s,oo = -C_os S^y_oo C_os^T
   // the kernel on the SCF grid or, with cphf_grid_level, on a coarser one: every XC response below, that of the checks as well
   std::unique_ptr<dft::XC> kernel;
-  if (model.xc() && ho.cphf_grid_level > 0 && ho.cphf_grid_level < ctx.opt.grid_level)
-    kernel = std::make_unique<dft::XC>(mol, basis, ctx.opt.method, ho.cphf_grid_level, ctx.opt.threads, 0.25 * budget / mb, 0, 0, false, ns == 2, ctx.opt.grid_pruning);
+  if (kernel_bytes > 0)
+    kernel = std::make_unique<dft::XC>(mol, basis, ctx.opt.method, ho.cphf_grid_level, ctx.opt.threads, kernel_bytes / mb, 0, 0, false, ns == 2, ctx.opt.grid_pruning);
   // XC response from the orbital factors of the trials (docs/hessian-analytic.md, "XC response of the CPHF")
   dft::XC* const xc = kernel ? kernel.get() : model.xc();
   XcOcc occ_xc;
@@ -908,7 +924,122 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     }
     for (std::size_t k = 0; k < n3; ++k) solved[k] = k;
   };
-  start(xc_eps(size));
+  const double fixed_size = size;
+  start(xc_eps(fixed_size));
+  // All right-hand sides in one subspace (hessian/cphf_block.hpp). Where that does not work, the conjugate gradients below solve
+  // everything from the start.
+  BlockCphfResult block;
+  std::vector<std::vector<Matrix>> block_R(n3);  // [k][s]: R_s[dP(U)] of the block solver's solution
+  std::vector<double> gap;                       // eps_a - eps_i, the spins one after the other
+  for (const Orbitals& o : orbs)
+    for (std::size_t a = 0; a < o.nv; ++a)
+      for (std::size_t i = 0; i < o.no; ++i) gap.push_back(o.eps[o.no + a] - o.eps[i]);
+  const auto fixed_factor = [&](std::size_t k, std::size_t s) {  // y of the fixed part Co y^T + y Co^T
+    const std::size_t no = orbs[s].no;
+    Matrix Soo(no, no);
+    for (std::size_t i = 0; i < no; ++i)
+      for (std::size_t j = 0; j < no; ++j) Soo(i, j) = -0.5 * Smo[s][k](i, j);
+    return la::gemm(orbs[s].Co, false, Soo, false);
+  };
+  if (ho.cphf_block && nvo > 0 && !active.empty()) {
+    // Memory: the solver has the right-hand sides, residuals and solutions and a pair of vectors per direction. It may use what the
+    // conjugate gradients below take in any case (5 matrices per right-hand side), and beyond that what memory_mb leaves, or half
+    // of the quarter of memory_mb that is meant for the trials, whose batches then get the other half.
+    double all = 0;
+    for (const Orbitals& o : orbs) all += static_cast<double>(o.n * o.no);
+    const double vo = 8.0 * static_cast<double>(nvo), rows = static_cast<double>(n3), eighth = ctx.opt.memory_mb * mb / 8,
+                 per_trial = 8.0 * 10.0 * static_cast<double>(ns * nn), same = rows * (3 * vo + 2 * 8 * all);
+    std::size_t batch = cphf_batch;
+    double more = ctx.opt.memory_mb * mb - held - kernel_bytes - per_trial * static_cast<double>(std::min(batch, n3)) - 3 * rows * 8 * all - same;
+    if (more < eighth) {
+      more = eighth;
+      if (ho.cphf_batch == 0) batch = std::max<std::size_t>(1, std::min(batch, static_cast<std::size_t>(eighth / per_trial)));
+    }
+    BlockCphfOptions bo;
+    bo.tolerance = ho.cphf_tolerance, bo.max_iterations = ho.cphf_max_iterations, bo.verbosity = ho.verbosity;
+    bo.max_vectors = static_cast<std::size_t>(std::max(0.0, same + more - rows * (3 * vo + 8 * all)) / (2 * vo));
+    BlockCphfProblem bp;
+    bp.n = nvo, bp.nrhs = n3, bp.gap = gap;
+    bp.apply = [&](std::size_t count, double* u, int pass) {
+      double largest = 0;
+      for (std::size_t i = 0; i < count * nvo; ++i) largest = std::max(largest, std::abs(u[i]));
+      level = std::min(pass, 2);
+      std::vector<std::vector<Matrix>> Rx;
+      bool left_out = false;  // the solver checks in any case
+      const std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, count, batch, kernel.get(), xc_occ ? &occ_xc : nullptr, xc_eps(largest), Rx,
+                                                             left_out, [&](std::size_t q, bool factors) {
+        std::vector<Matrix> x(ns);
+        for (std::size_t s = 0; s < ns; ++s) {
+          const Matrix Us = from_flat(orbs, u + q * nvo, s);
+          x[s] = factors ? la::gemm(orbs[s].Cv, false, Us, false) : vo_trial(orbs[s], Us);
+        }
+        return x;
+      });
+      level = 0;
+      for (std::size_t q = 0; q < count; ++q) to_flat(orbs, R[q], u + q * nvo);
+    };
+    const auto rhs = [&](std::size_t k, double* b) {
+      for (std::size_t s = 0; s < ns; ++s)
+        for (std::size_t p = orbs[s].no; p < n; ++p)
+          for (std::size_t i = 0; i < orbs[s].no; ++i) *b++ = -(Fmo[s][k](p, i) - orbs[s].eps[i] * Smo[s][k](p, i) + R0[k][s](p, i));
+    };
+    bp.residual = [&](std::span<const std::size_t> columns, const double* x, double* res) {
+      // with the occupied-orbital form the XC part is that of the whole first-order density with nothing left out, less what R0
+      // has of it, so that the errors of R0 count as well
+      std::vector<std::vector<Matrix>> Rx;
+      bool left_out = false;
+      std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, columns.size(), batch, kernel.get(), xc_occ ? &occ_xc : nullptr, 0.0, Rx, left_out,
+                                                       [&](std::size_t q, bool factors) {
+        std::vector<Matrix> y(ns);
+        for (std::size_t s = 0; s < ns; ++s) {
+          const Matrix Us = from_flat(orbs, x + q * nvo, s);
+          y[s] = factors ? la::gemm(orbs[s].Cv, false, Us, false) : vo_trial(orbs[s], Us);
+          if (factors) la::axpy(y[s], 1.0, fixed_factor(columns[q], s));
+        }
+        return y;
+      });
+      if (xc_occ)
+        for (std::size_t q = 0; q < columns.size(); ++q)
+          for (std::size_t s = 0; s < ns; ++s) la::axpy(R[q][s], -1.0, RX[columns[q]][s]);
+      std::vector<double> b(nvo);
+      for (std::size_t q = 0; q < columns.size(); ++q) {
+        double* to = res + q * nvo;
+        to_flat(orbs, R[q], to), rhs(columns[q], b.data());
+        for (std::size_t i = 0; i < nvo; ++i) to[i] = b[i] - gap[i] * x[q * nvo + i] - to[i];
+        block_R[columns[q]] = std::move(R[q]);
+      }
+    };
+    if (bo.max_vectors < 3 * n3) {
+      block.reason = "too little memory for the subspace";
+    } else {
+      std::vector<double> b(n3 * nvo);
+      for (std::size_t k = 0; k < n3; ++k) rhs(k, &b[k * nvo]);
+      for (std::size_t s = 0; s < ns; ++s) U[s] = {}, RU[s] = {}, res[s] = {}, dir[s] = {};
+      try {
+        block = solve_cphf_block(bp, std::move(b), bo);
+      } catch (const std::bad_alloc&) {
+        block.reason = "out of memory";
+      }
+      active.clear();
+    }
+    if (block.converged) {
+      iterations = block.iterations, restarts = std::max(0, block.checks - 1), screened = false;
+      for (std::size_t s = 0; s < ns; ++s) {
+        U[s].assign(n3, Matrix()), RU[s].assign(n3, Matrix(n, orbs[s].no));
+        for (std::size_t k = 0; k < n3; ++k) {
+          U[s][k] = from_flat(orbs, &block.x[k * nvo], s);
+          if (!block_R[k].empty()) RU[s][k] = std::move(block_R[k][s]);  // (empty: nothing to solve, U = 0)
+        }
+      }
+    } else {
+      block_R.clear(), trim_heap();  // before the conjugate gradients take their own
+      if (ho.verbosity > 0)
+        std::printf("hessian_analytic: block CPHF not used (%s); every right-hand side is solved with its own conjugate gradients\n",
+                    block.reason.c_str()), std::fflush(stdout);
+      if (active.empty()) start(xc_eps(fixed_size));
+    }
+    trim_heap();
+  }
   // The CG broke down. Where something was left out so far, everything is solved again from the start with nothing left out, which is
   // what the route with the full density changes does (true); otherwise the failure is real (false).
   bool any_screened = false;
@@ -1051,12 +1182,15 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
         std::fflush(stdout);
 
   // ---- (2) response part: occ sum_s [2 F^x_pi U^y_pi - 2 S^x_pi U^y_pi eps_i - S^x_ij eps^y_ij] ----
+  // plus 2 occ sum_s U^x_ai g^y_ai with g^y = -(the residual of U^y): an error dU^y of U^y changes the terms above by 2 occ U^x . g^y
+  // to first order, whatever solver it comes from, so that only the term of second order, g^x A^-1 g^y, is left.
   Matrix Hm(n3, n3);
   Hm.a = H;
+  double residual = 0;  // the largest element of a right-hand side minus the orbital Hessian times its solution
   for (std::size_t s = 0; s < ns; ++s) {
     const Orbitals& o = orbs[s];
     const std::size_t no = o.no, nv = o.nv;
-    Matrix Uf(n, no), E1(no, no);
+    Matrix Uf(n, no), E1(no, no), rest(nv, no);
     for (std::size_t y = 0; y < n3; ++y) {
       for (std::size_t j = 0; j < no; ++j)
         for (std::size_t i = 0; i < no; ++i) {
@@ -1064,14 +1198,19 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
           E1(i, j) = Fmo[s][y](i, j) + R0[y][s](i, j) + RU[s][y](i, j) - 0.5 * (o.eps[i] + o.eps[j]) * Smo[s][y](i, j);
         }
       for (std::size_t a = 0; a < nv; ++a)
-        for (std::size_t i = 0; i < no; ++i) Uf(no + a, i) = U[s][y](a, i);
+        for (std::size_t i = 0; i < no; ++i) {
+          Uf(no + a, i) = U[s][y](a, i);
+          rest(a, i) = Fmo[s][y](no + a, i) - o.eps[i] * Smo[s][y](no + a, i) + R0[y][s](no + a, i) + RU[s][y](no + a, i) +
+                       (o.eps[no + a] - o.eps[i]) * U[s][y](a, i);
+        }
+      residual = std::max(residual, la::maxabs(rest));
       for (std::size_t x = 0; x < n3; ++x) {
         double v = 0;
         for (std::size_t p = 0; p < n; ++p)
           for (std::size_t i = 0; i < no; ++i) v += 2 * occ * (Fmo[s][x](p, i) - o.eps[i] * Smo[s][x](p, i)) * Uf(p, i);
         for (std::size_t i = 0; i < no; ++i)
           for (std::size_t j = 0; j < no; ++j) v -= occ * Smo[s][x](i, j) * E1(i, j);
-        Hm(x, y) += v;
+        Hm(x, y) += v + 2 * occ * la::dot(U[s][x], rest);
       }
     }
   }
@@ -1087,9 +1226,12 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   out.hessian = std::move(Hm);
   out.evaluations = 1;
   out.cphf_iterations = iterations, out.cphf_restarts = restarts;
+  out.cphf_block = block.converged;
+  out.cphf_residual = residual;
   out.scf = r;
   if (ho.verbosity > 0)
-    std::printf("hessian_analytic: total %.2f s, %d CPHF iterations, asymmetry %.2e\n", seconds_since(t_start), iterations, out.asymmetry),
+    std::printf("hessian_analytic: total %.2f s, %d CPHF iterations, asymmetry %.2e, CPHF residual %.2e\n", seconds_since(t_start), iterations,
+                out.asymmetry, residual),
         std::fflush(stdout);
   return out;
 }

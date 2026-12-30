@@ -12,6 +12,7 @@ struct HessianAnalyticOptions {
   int cphf_max_iterations = 60;
   int verbosity = 0;              // 1: one line per CPHF iteration, the timings and (Linux) resident memory of the parts
   int cphf_batch = 0;             // right-hand sides per response call; 0: as many as fit 1/4 of Options::memory_mb
+  bool cphf_block = true;         // all right-hand sides in one subspace; false: a conjugate gradient iteration for each
 };
 // r: the Result of scf's last run() (the checks of SCF::gradient). RHF / RKS and UHF / UKS (not ROHF).
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& o = {});
@@ -20,8 +21,9 @@ HessianResult hessian_analytic(const Molecule& m, const std::string& basis, cons
                                const HessianAnalyticOptions& ho = {});
 ```
 
-`HessianResult`: `hessian` symmetrised, `asymmetry` = largest |H_ij - H_ji| / 2 before that (here a measure of the
-CPHF and SCF convergence, not of a difference step), `gradient` = `SCF::gradient(r, false)` for DFT (fixed grid, as the
+`HessianResult`: `hessian` symmetrised, `asymmetry` = largest |H_ij - H_ji| / 2 before that (here only the
+errors of the response products show in it, not the convergence of the SCF or the CPHF), `cphf_residual` = the largest residual of the
+CPHF over all right-hand sides (block solver: the true one; conjugate gradients: from the sum of their products, whose errors it does not see), `gradient` = `SCF::gradient(r, false)` for DFT (fixed grid, as the
 Hessian) and `SCF::gradient(r)` for HF, `evaluations` = 1, `scf` = r.
 
 ## Formulas (closed shell; P = 2 C_o C_o^T the total density, W = 2 C_o eps_o C_o^T; x, y = two of the 3N coordinates)
@@ -42,7 +44,13 @@ The layout of pyscf `hessian.rhf` (partial Hessian at fixed density + skeleton d
   - eps^y_ij = F^y_ij + R[dP^y]_ij - 1/2 (eps_i + eps_j) S^y_ij.
 * In the MO basis (p: all MOs, i, j: occupied), with F^x, S^x transformed to nmo x nocc blocks:
   (2) = 4 sum_pi F^x_pi U^y_pi - 4 sum_pi S^x_pi U^y_pi eps_i - 2 sum_ij S^x_ij eps^y_ij.
-* The sum (1) + (2) is symmetric in x, y only at convergence; it is symmetrised and the asymmetry reported.
+* Residual term: 2 occ sum_s sum_ai U^x_ai g^y_ai is added to (2), g^y = -(residual of U^y) from the U^y and R[dP_vo(U^y)] in use. (2) is
+  linear in the error of U^y, with just this term as the first order (R is symmetric), so the error left is 2 occ g^x A^-1 g^y, A the
+  orbital Hessian. This holds for both solvers, also with screened products or a full space, as long as R[dP_vo(U^y)] is the response
+  of the final U^y. It costs no product.
+* The sum (1) + (2) is symmetrised and the asymmetry before that reported. It shows only the errors of the response products (coarse
+  integral or XC screening). With the residual term what is left of the CPHF error is symmetric, and the error of an unconverged SCF does
+  not show in it either. For the CPHF look at `cphf_residual`.
 
 **Unrestricted (U9).** pyscf `hessian.uhf` / `uks`: per spin s the pseudo-canonical orbitals C_s (occupation 1),
 P_s = C_os C_os^T, P = P_a + P_b, W = sum_s C_os eps_os C_os^T. The fixed-density part has 1/2 Tr(P J^xy[P]) -
@@ -55,6 +63,44 @@ product over both spins (a stable reference). The response part is
 (2) = sum_s [2 sum_pi F^x_s,pi U^y_s,pi - 2 sum_pi S^x_s,pi U^y_s,pi eps_i - sum_ij S^x_s,ij eps^y_s,ij]
 (the closed-shell 4, 4, 2 are twice that). Density fitting: E_K = -ax/2 sum_s sum_ij q(b_s^ij), the K parts per spin
 with the formulas below, the J parts with r_J summed over both spins.
+
+## Block solver
+
+`src/hessian/cphf_block.cpp`, the default (`cphf_block`); the conjugate gradients of the next section are the fallback. The right-hand sides are similar, so conjugate gradients for each of them compute much the same
+products again and again. Here all trial vectors go into one subspace, and every right-hand side is solved in the whole space.
+
+With s = (eps_a - eps_i)^(1/2) the equations read (1 + s^-1 K s^-1)(s U) = s^-1 b, K U = C_v^T R[dP_vo(U)] C_o. Per round:
+
+1. The scaled residuals of the open right-hand sides (at first b) are projected against the space V and orthonormalised by a
+   Cholesky decomposition with pivoting. Directions that would change no residual by more than a tenth of `cphf_tolerance` are left
+   out, so dependent or zero right-hand sides cost no products.
+2. One response product per new direction, computed with the size that the direction has in the residuals.
+3. V^T A V y = V^T b for all right-hand sides, and the residuals b - A V y. The projected matrix is solved as it is. It is
+   symmetric only up to the errors of the products; if it is made symmetric, the residual can stall. A Cholesky
+   decomposition of its symmetric part shows whether the orbital Hessian is positive definite.
+
+A right-hand side is closed at half of `cphf_tolerance`. **At the end the response of all solutions is computed once more**, which gives
+the true residuals and the response matrices that the Hessian needs. Right-hand sides above `cphf_tolerance` go on from there with a
+new space, at most three times.
+
+The residual is orthogonal to the space only with exact products and while nothing has been set aside. The accuracy of the Hessian does
+not rest on it: the residual term of the response part makes the error quadratic in the residual in every case.
+
+**Fallback.** If the solver stops, the conjugate gradients solve everything from the start, and `verbosity = 1` prints one line with the
+reason: not positive definite, a value that is not finite, no convergence in `cphf_max_iterations` rounds, no progress in 12 rounds,
+a true residual that does not fall below the tolerance, or too little memory. `HessianResult::cphf_block` tells which solver gave the result,
+`cphf_iterations` counts its rounds or iterations.
+
+**With the XC response from occupied-orbital factors** (section "XC response of the CPHF"). The products leave out what that
+section describes; the check at the end leaves out nothing. Right-hand sides above the tolerance go on with eps / 100 and then with
+nothing left out; `HessianResult::cphf_restarts` counts these passes. After a fallback the conjugate gradients start with the
+usual eps and keep their own unscreened restart.
+
+**Memory.** A direction takes two vectors of nvo = sum_s nocc nvirt doubles. The solver may use what the conjugate gradients take in any case
+(U, residual, direction and two response matrices per right-hand side), plus what `memory_mb` leaves beside the SCF object and the trials,
+at least 1/8 of `memory_mb`; the batches of trials then get 1/8 instead of 1/4. When the space is full, the solution so far is
+set aside and only the last step of every open right-hand side stays in it. This costs more products but keeps at least the convergence of
+conjugate gradients. Below 3 vectors per right-hand side the solver is not used.
 
 ## CPHF solver
 
@@ -293,6 +339,14 @@ stage listed as missing in the status line below would need.
   small batches, fallback)", 1e-10 (measured <= 1.5e-11), 1e-9 after a screening 1e3 and 1e4 times too loose, 1e-12 after a breakdown; "dft: XC response of many
   trials in occupied-orbital form equals the response of their density changes" (suite `dft`; eps 0 to 1e-12 relative,
   bit-identical between 1 and 4 threads and for any buffer size).
+* "hessian: block solver of the CPHF on model matrices (...)": dependent and zero right-hand sides, a full space, products with errors,
+  and every kind of breakdown.
+* "hessian: the block solver of the CPHF and conjugate gradients per right-hand side give the same Hessian" (water B3LYP, CH2 triplet
+  UKS PBE, acetylene HF and TPSS), 2e-9 against a tolerance of 1e-12.
+* "hessian: the error of the analytic Hessian is of second order in the residual of the CPHF, with either solver" (CH2 triplet HF, PBE), 1e-6 at a
+  tolerance of 1e-4.
+* "hessian: analytic Hessian with a conjugate gradient iteration per right-hand side (cphf_block = false) against pyscf", 1e-7 (HF), 1e-6 (B3LYP).
+* "slow-hessian: a radical with a nearly singular orbital Hessian and the screened XC response of the CPHF" (C5H5 TPSS), 1e-9.
 * "hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian", 1e-12 (U11).
 * "hessian: analytic RI-JK Hessian of range-separated hybrids against pyscf (wB97X, CAM-B3LYP; restricted,
   unrestricted)", 1e-7 (V8; pyscf `df.hessian` with DUSK's short-range fit, grid level 3 without pyscf's points of

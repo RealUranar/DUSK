@@ -362,7 +362,7 @@ TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies 
   MESSAGE("PBE-D3(BJ)/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
   CHECK(dmax < 0.5);
   // refused: the keys of the other method, and what hessian_analytic refuses (an ROHF reference)
-  for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_max_iterations=5"}) {
+  for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_block=false", "freq_cphf_max_iterations=5"}) {
     auto a = base("hf", "sto-3g");
     a.push_back("task=freq");
     a.push_back(bad);

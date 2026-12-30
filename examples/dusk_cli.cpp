@@ -545,9 +545,10 @@ int run(Keys& K) {
   if (hao.cphf_grid_level < 0 || hao.cphf_grid_level > 5) fail("freq_cphf_grid must be 0 (that of the SCF) to 5");
   hao.cphf_max_iterations = K.i("freq_cphf_max_iterations", hao.cphf_max_iterations);
   hao.cphf_batch = K.i("freq_cphf_batch", hao.cphf_batch);
+  hao.cphf_block = K.b("freq_cphf_block", hao.cphf_block);
   if (hao.cphf_max_iterations < 1) fail("freq_cphf_max_iterations must be >= 1");
   if (hao.cphf_batch < 0) fail("freq_cphf_batch must be >= 0 (0: by the memory)");
-  for (const char* k : {"freq_cphf_max_iterations", "freq_cphf_batch", "freq_cphf_grid"})
+  for (const char* k : {"freq_cphf_max_iterations", "freq_cphf_batch", "freq_cphf_grid", "freq_cphf_block"})
     if (K.kv.count(k) && !freq_analytic) fail(std::string("'") + k + "' needs freq_method=analytic");
   hao.verbosity = o.verbosity;
   if (!(hao.cphf_tolerance > 0)) fail("freq_cphf_tolerance must be > 0");
@@ -1075,7 +1076,7 @@ int run(Keys& K) {
                     {"s_rot", num(t.s_rot)}, {"s_vib", num(t.s_vib)}, {"cv", num(t.cv)}, {"u", num(t.u)},
                     {"h", num(t.h)}, {"s", num(t.s)}, {"g", num(t.g)}};
     Obj fo = {{"method", str(freq_analytic ? "analytic" : "fd")}, {"step", num(ho.step)}, {"evaluations", num(h.evaluations)},
-              {"cphf_iterations", num(h.cphf_iterations)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
+              {"cphf_iterations", num(h.cphf_iterations)}, {"cphf_residual", num(h.cphf_residual)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
               {"energy", num(h.energy)}, {"linear", boolean(f.linear)}, {"imaginary", num(f.imaginary)},
               {"frequencies", arr(f.frequencies)}, {"reduced_masses", arr(f.reduced_masses)},
               {"masses", arr(f.masses)}, {"thermo", obj(th)}};

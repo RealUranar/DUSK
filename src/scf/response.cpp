@@ -36,9 +36,14 @@ void jk_all(JKBuilder& b, bool host, bool nonsym, std::span<const Matrix> d, std
   }
 }
 
+struct Factors {  // response_products_occ
+  const std::vector<Matrix>&Co, &Y;
+  std::vector<Matrix>& KCo;
+};
+
 // response_products; with_xc false: response_products_jk
 ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin, double xc_step, bool with_xc,
-                          dft::XC* kernel = nullptr) {
+                          dft::XC* kernel = nullptr, const Factors* f = nullptr) {
   FockModel& fm = response_model(scf, r);
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("response_products: " + what); };
   const Wavefunction& wf = r.wfn;
@@ -73,12 +78,25 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
     Timer tm("response_jk");
     std::vector<Matrix> J, K, KS;
     const ResponseModeScope rm{fm.jk(), fm.jk_short()};  // self-adjoint K (COSX: without the overlap fit)
-    if (want_j || want_k) {
-      // a host builder gets the symmetric parts when K is not needed (J depends on nothing else)
-      const bool ns = nonsym && want_k;
-      jk_all(*fm.jk(), host, ns, ns ? trial : std::span<const Matrix>(sym), want_j ? &J : nullptr, want_k ? &K : nullptr);
+    // the exchange from the factors where the builder can; what is left goes the way of any other trial
+    std::vector<Matrix> V, VS;
+    const bool occ = f && want_k && fm.jk()->response_exchange_occ(f->Co, f->Y, V), full_k = want_k && !occ;
+    const bool occ_s = f && fm.jk_short() && fm.jk_short()->response_exchange_occ(f->Co, f->Y, VS);
+    if (occ || occ_s) {
+      f->KCo.clear();
+      for (std::size_t t = 0; t < nt; ++t) {
+        f->KCo.emplace_back(n, f->Y[t].cols);
+        if (occ) la::axpy(f->KCo[t], ax, V[t]), V[t] = Matrix();
+        if (occ_s) la::axpy(f->KCo[t], bx, VS[t]), VS[t] = Matrix();
+      }
+      if (!full_k && (occ_s || !fm.jk_short())) out.K.assign(nt, Matrix());
     }
-    if (fm.jk_short()) jk_all(*fm.jk_short(), host, nonsym, nonsym ? trial : std::span<const Matrix>(sym), nullptr, &KS);
+    if (want_j || full_k) {
+      // a host builder gets the symmetric parts when K is not needed (J depends on nothing else)
+      const bool ns = nonsym && full_k;
+      jk_all(*fm.jk(), host, ns, ns ? trial : std::span<const Matrix>(sym), want_j ? &J : nullptr, full_k ? &K : nullptr);
+    }
+    if (fm.jk_short() && !occ_s) jk_all(*fm.jk_short(), host, nonsym, nonsym ? trial : std::span<const Matrix>(sym), nullptr, &KS);
     // Options::solvent: the equilibrium reaction field of the total density change, a Coulomb-like kernel like J (zero
     // for Triplet and for antisymmetric trials, as pyscf's equilibrium_solvation response)
     const Matrix Dt = wf.total_density();
@@ -105,7 +123,7 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
         }
         if (!solv.a.empty()) la::axpy(out.J[t], 1.0, solv);
       }
-      if (want_k) la::axpy(out.K[t], ax, K[t]);
+      if (full_k) la::axpy(out.K[t], ax, K[t]);
       if (!KS.empty()) la::axpy(out.K[t], bx, KS[t]);
     }
   }
@@ -143,6 +161,13 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
 
 ResponseProducts response_products_jk(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin) {
   return products(scf, r, trial, spin, 1e-4, false);
+}
+
+ResponseProducts response_products_occ(SCF& scf, const Result& r, std::span<const Matrix> trial, const std::vector<Matrix>& Co,
+                                       const std::vector<Matrix>& Y, std::vector<Matrix>& KCo, ResponseSpin spin, bool with_xc, dft::XC* kernel) {
+  KCo.clear();
+  const Factors f{Co, Y, KCo};
+  return products(scf, r, trial, spin, 1e-4, with_xc, kernel, &f);
 }
 
 }  // namespace dusk

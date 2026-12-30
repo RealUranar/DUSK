@@ -133,6 +133,15 @@ calculation (tolerance 1e-9, same grid):
 The zero-point energy moves by less than 0.001 kcal/mol at 1e-6. Reaction paths use grid 1 with 1e-6 for the frequencies they show and 1e-4 for their own steps. The default is
 the full calculation.
 
+## Exchange response of the CPHF
+
+A trial is X = C_o Y^T + Y C_o^T and only K[X] C_o is needed of its exchange (`response_products_occ`, `JKBuilder::response_exchange_occ`).
+With RI-K and B in core the half-transformed integrals B C_o are made once per call for all trials, and per trial only B Y (nocc
+columns). Through the density X a trial needs a diagonalisation and 2 nocc columns. Range-separated hybrids do the same with the short-range
+builder; open shells take the columns of both spins together. Builders without this route (exact integrals, B not in core)
+get the densities, as before. B C_o (nbf nocc naux doubles) is counted in the memory plan of the Hessian; where it would leave less than half
+of `memory_mb`, the densities are used. The result differs from that route by rounding.
+
 ## Integral derivatives and the BITE functions used
 
 | term | BITE function | remark |

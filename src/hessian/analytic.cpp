@@ -467,6 +467,10 @@ void trim_heap() {
 #endif
 }
 
+// What the callback of mo_response makes for a trial: the matrices X_s = Co_s y_s^T + y_s Co_s^T, their factors y_s, or the factors for the
+// XC part, to which a caller may add the fixed part of the first-order density.
+enum class Trial { Density, Factors, XCFactors };
+
 // The XC part of the trials X_s = Co_s y_s^T + y_s Co_s^T from their factors y (XC::response_occ), apart from J/K and in batches of
 // its own: the factors are smaller than the trials, and a pass over the grid pays only for several of them.
 struct XcOcc {
@@ -476,7 +480,7 @@ struct XcOcc {
   std::size_t batch = 1;
   double buffer_bytes = 0;
 };
-// out[t][s] = C_s^T fxc[X]_s Co_s (nmo x nocc); trial(t, true): the factors y. Where the factors do not pay (few trials, or many
+// out[t][s] = C_s^T fxc[X]_s Co_s (nmo x nocc); trial(t, XCFactors): the factors y. Where the factors do not pay (few trials, or many
 // occupied orbitals for the basis), XC::response for each trial. screened is set when something was left out.
 template <class MakeTrial>
 std::vector<std::vector<Matrix>> xc_response_mo(const XcOcc& o, const std::vector<Orbitals>& orbs, std::size_t count, double eps,
@@ -491,7 +495,7 @@ std::vector<std::vector<Matrix>> xc_response_mo(const XcOcc& o, const std::vecto
     const std::size_t nb = std::min(batch, count - b0);
     std::vector<Matrix> Y, V;
     for (std::size_t t = 0; t < nb; ++t)
-      for (Matrix& y : trial(b0 + t, true)) Y.push_back(std::move(y));
+      for (Matrix& y : trial(b0 + t, Trial::XCFactors)) Y.push_back(std::move(y));
     if (pays) {
       o.xc->response_occ(o.D, o.Co, Y, V, eps, o.scale, o.buffer_bytes);
       screened = screened || eps > 0;
@@ -513,10 +517,11 @@ std::vector<std::vector<Matrix>> xc_response_mo(const XcOcc& o, const std::vecto
   return out;
 }
 
-// With xc: the XC part from the factors, also given in xc_part (trial(t, true) makes them); else xc_part stays empty.
+// exchange: K from the factors of the trials where the builder can (response_products_occ).
+// With xc: the XC part from the factors, also given in xc_part (trial(t, XCFactors) makes them); else xc_part stays empty.
 template <class MakeTrial>
 std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const std::vector<Orbitals>& orbs, std::size_t count,
-                                             std::size_t batch, dft::XC* kernel, const XcOcc* xc, double xc_eps,
+                                             std::size_t batch, bool exchange, dft::XC* kernel, const XcOcc* xc, double xc_eps,
                                              std::vector<std::vector<Matrix>>& xc_part, bool& screened, MakeTrial&& trial) {
   const std::size_t ns = orbs.size();
   if (xc) {
@@ -525,13 +530,16 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
   }
   std::vector<std::vector<Matrix>> out(count, std::vector<Matrix>(ns));
   batch = std::max<std::size_t>(batch, 1);
+  std::vector<Matrix> Co;
+  if (exchange)
+    for (const Orbitals& o : orbs) Co.push_back(o.Co);
   for (std::size_t b0 = 0; b0 < count; b0 += batch) {
     const std::size_t nb = std::min(batch, count - b0);
-    std::vector<Matrix> X;
+    std::vector<Matrix> X, Y, KCo;  // Y, KCo: the exchange from the factors (response_products_occ)
     X.reserve(nb * ns);
     std::vector<double> scale(nb, 1.0);
     for (std::size_t t = 0; t < nb; ++t) {
-      std::vector<Matrix> x = trial(b0 + t, false);
+      std::vector<Matrix> x = trial(b0 + t, Trial::Density);
       double m = 0;
       for (const Matrix& xs : x) m = std::max(m, la::maxabs(xs));
       for (Matrix& xs : x) {
@@ -540,21 +548,30 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
         }
         X.push_back(std::move(xs));
       }
+      if (exchange)
+        for (Matrix& y : trial(b0 + t, Trial::Factors)) {
+          if (m > 0)
+            for (double& v : y.a) v /= m;
+          Y.push_back(std::move(y));
+        }
       if (m > 0) scale[t] = m;
     }
     {
       const ResponseSpin spin = ns == 1 ? ResponseSpin::Singlet : ResponseSpin::Unrestricted;
-      ResponseProducts rp = xc ? response_products_jk(scf, r, X, spin) : response_products(scf, r, X, spin, 1e-4, kernel);
-      X.clear(), X.shrink_to_fit();
+      ResponseProducts rp = exchange ? response_products_occ(scf, r, X, Co, Y, KCo, spin, !xc, kernel)
+                            : xc     ? response_products_jk(scf, r, X, spin)
+                                     : response_products(scf, r, X, spin, 1e-4, kernel);
+      X.clear(), X.shrink_to_fit(), Y.clear(), Y.shrink_to_fit();
       for (std::size_t t = 0; t < nb; ++t)
         for (std::size_t s = 0; s < ns; ++s) {
           const std::size_t q = t * ns + s;
           Matrix R = std::move(rp.J[q]);
-          la::axpy(R, -1.0, rp.K[q]);
+          if (!rp.K[q].a.empty()) la::axpy(R, -1.0, rp.K[q]);
           if (!xc) la::axpy(R, 1.0, rp.fxc[q]), rp.fxc[q] = Matrix();
           rp.K[q] = Matrix();
           for (double& v : R.a) v *= scale[t];
           out[b0 + t][s] = mo_block(orbs[s], R);
+          if (!KCo.empty()) la::axpy(out[b0 + t][s], -scale[t], la::gemm(orbs[s].C, true, KCo[q], false)), KCo[q] = Matrix();
           if (xc) la::axpy(out[b0 + t][s], 1.0, xc_part[b0 + t][s]);
         }
     }
@@ -670,6 +687,17 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
       ho.cphf_batch > 0
           ? static_cast<std::size_t>(ho.cphf_batch)
           : std::max<std::size_t>(1, static_cast<std::size_t>(0.25 * ctx.opt.memory_mb * mb / (8.0 * 10.0 * static_cast<double>(ns * n * n))));
+  // The exchange of the CPHF from the factors of the trials: the bytes the builders need for it (one after the other) exist during the
+  // CPHF only, so they do not reduce the budget of the derivative integrals. Not taken where less than half of memory_mb would be left.
+  bool k_occ = model.exchange_full() != 0 || model.exchange_short() != 0;
+  if (k_occ) {
+    std::size_t occupied = 0;
+    for (const Orbitals& o : orbs) occupied += o.no;
+    double more = model.exchange_full() != 0 ? static_cast<double>(model.jk()->response_exchange_bytes(occupied)) : 0.0;
+    if (model.jk_short()) more = std::max(more, static_cast<double>(model.jk_short()->response_exchange_bytes(occupied)));
+    if (more > 0 && held + kernel_bytes + more > 0.5 * ctx.opt.memory_mb * mb) k_occ = false;
+    else held += more;
+  }
   e.buffer_bytes = static_cast<std::size_t>(std::max(budget, 64.0 * mb));
   if (ho.verbosity > 0)
     std::printf("hessian_analytic: memory_mb %.0f, kept by the SCF %.0f MB (XC AO cache of %.0f MB freed), "
@@ -889,7 +917,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   std::vector<std::size_t> active, solved(n3);  // right-hand sides not converged; all of this round
   int iterations = 0;
   const auto start = [&](double eps) {  // the response of the fixed part and U = 0
-    R0 = mo_response(scf, r, orbs, n3, cphf_batch, kernel.get(), xc_occ ? &occ_xc : nullptr, eps, RX, screened, [&](std::size_t k, bool factors) {
+    R0 = mo_response(scf, r, orbs, n3, cphf_batch, k_occ, kernel.get(), xc_occ ? &occ_xc : nullptr, eps, RX, screened, [&](std::size_t k, Trial what) {
       std::vector<Matrix> x(ns);
       for (std::size_t s = 0; s < ns; ++s) {
         const std::size_t no = orbs[s].no;
@@ -897,7 +925,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
         for (std::size_t i = 0; i < no; ++i)
           for (std::size_t j = 0; j < no; ++j) Soo(i, j) = -Smo[s][k](i, j);
         x[s] = la::gemm(orbs[s].Co, false, Soo, false);
-        if (!factors) x[s] = la::gemm(x[s], false, orbs[s].Co, true);
+        if (what == Trial::Density) x[s] = la::gemm(x[s], false, orbs[s].Co, true);
         else
           for (double& v : x[s].a) v *= 0.5;  // Soo is symmetric: X = Co y^T + y Co^T with y = Co Soo / 2
       }
@@ -966,12 +994,12 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
       level = std::min(pass, 2);
       std::vector<std::vector<Matrix>> Rx;
       bool left_out = false;  // the solver checks in any case
-      const std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, count, batch, kernel.get(), xc_occ ? &occ_xc : nullptr, xc_eps(largest), Rx,
-                                                             left_out, [&](std::size_t q, bool factors) {
+      const std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, count, batch, k_occ, kernel.get(), xc_occ ? &occ_xc : nullptr, xc_eps(largest), Rx,
+                                                             left_out, [&](std::size_t q, Trial what) {
         std::vector<Matrix> x(ns);
         for (std::size_t s = 0; s < ns; ++s) {
           const Matrix Us = from_flat(orbs, u + q * nvo, s);
-          x[s] = factors ? la::gemm(orbs[s].Cv, false, Us, false) : vo_trial(orbs[s], Us);
+          x[s] = what == Trial::Density ? vo_trial(orbs[s], Us) : la::gemm(orbs[s].Cv, false, Us, false);
         }
         return x;
       });
@@ -988,13 +1016,13 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
       // has of it, so that the errors of R0 count as well
       std::vector<std::vector<Matrix>> Rx;
       bool left_out = false;
-      std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, columns.size(), batch, kernel.get(), xc_occ ? &occ_xc : nullptr, 0.0, Rx, left_out,
-                                                       [&](std::size_t q, bool factors) {
+      std::vector<std::vector<Matrix>> R = mo_response(scf, r, orbs, columns.size(), batch, k_occ, kernel.get(), xc_occ ? &occ_xc : nullptr, 0.0, Rx, left_out,
+                                                       [&](std::size_t q, Trial what) {
         std::vector<Matrix> y(ns);
         for (std::size_t s = 0; s < ns; ++s) {
           const Matrix Us = from_flat(orbs, x + q * nvo, s);
-          y[s] = factors ? la::gemm(orbs[s].Cv, false, Us, false) : vo_trial(orbs[s], Us);
-          if (factors) la::axpy(y[s], 1.0, fixed_factor(columns[q], s));
+          y[s] = what == Trial::Density ? vo_trial(orbs[s], Us) : la::gemm(orbs[s].Cv, false, Us, false);
+          if (what == Trial::XCFactors) la::axpy(y[s], 1.0, fixed_factor(columns[q], s));
         }
         return y;
       });
@@ -1065,11 +1093,11 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
       for (std::size_t s = 0; s < ns; ++s)
         for (const std::size_t k : active) size = std::max(size, la::maxabs(dir[s][k]));
       std::vector<std::vector<Matrix>> Rx;
-      const std::vector<std::vector<Matrix>> Rp = mo_response(scf, r, orbs, active.size(), cphf_batch, kernel.get(), xc_occ ? &occ_xc : nullptr,
-                                                              xc_eps(size), Rx, screened, [&](std::size_t q, bool factors) {
+      const std::vector<std::vector<Matrix>> Rp = mo_response(scf, r, orbs, active.size(), cphf_batch, k_occ, kernel.get(), xc_occ ? &occ_xc : nullptr,
+                                                              xc_eps(size), Rx, screened, [&](std::size_t q, Trial what) {
         std::vector<Matrix> x(ns);
         for (std::size_t s = 0; s < ns; ++s)
-          x[s] = factors ? la::gemm(orbs[s].Cv, false, dir[s][active[q]], false) : vo_trial(orbs[s], dir[s][active[q]]);
+          x[s] = what == Trial::Density ? vo_trial(orbs[s], dir[s][active[q]]) : la::gemm(orbs[s].Cv, false, dir[s][active[q]], false);
         return x;
       });
       std::vector<std::size_t> still;
@@ -1127,7 +1155,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     // (which needs no further check).
     if (!screened || level == 2) break;
     screened = false, any_screened = true;
-    std::vector<std::vector<Matrix>> full = xc_response_mo(occ_xc, orbs, solved.size(), 0.0, screened, [&](std::size_t q, bool) {
+    std::vector<std::vector<Matrix>> full = xc_response_mo(occ_xc, orbs, solved.size(), 0.0, screened, [&](std::size_t q, Trial) {
       std::vector<Matrix> y(ns);
       for (std::size_t s = 0; s < ns; ++s) {
         const std::size_t no = orbs[s].no;

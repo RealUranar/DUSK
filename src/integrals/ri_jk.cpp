@@ -1351,6 +1351,40 @@ bool RIBuilder::exchange_occupied(const std::vector<Matrix>& Co, const std::vect
   return true;
 }
 
+std::size_t RIBuilder::response_exchange_bytes(std::size_t columns) const {
+  return memory_bytes(columns) - memory_bytes();  // B Co, 0 where it does not fit
+}
+
+bool RIBuilder::response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) {
+  const std::size_t n = basis_.nbf(), ns = Co.size();
+  if (sym_ || !in_core() || ns == 0) return false;
+  if (Y.size() % ns != 0) throw std::invalid_argument("RIBuilder::response_exchange_occ: Y needs one matrix per spin and perturbation");
+  for (std::size_t t = 0; t < Y.size(); ++t)
+    if (Y[t].rows != n || Y[t].cols != Co[t % ns].cols || Co[t % ns].rows != n)
+      throw std::invalid_argument("RIBuilder::response_exchange_occ: Co and Y must both be nbf x nocc per spin");
+  std::size_t r = 0;
+  for (const Matrix& c : Co) r += c.cols;
+  if (r == 0) return false;
+  // the limit of build_response()
+  const double held = 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_;
+  if (held + 8.0 * (double)n * (double)r * (double)(ncol_ - q0_) > budget_) return false;
+  Timer tm("ri_k_response");
+  const MklThreads guard(threads_);
+  release_response();  // B Co of other products: its place is taken here
+  zf_ = std::vector<float>();
+  fit_tensor();
+  std::vector<double> zo;
+  std::vector<Matrix> v;
+  V.clear();
+  for (std::size_t p = 0; p < Y.size(); p += ns) {
+    const std::vector<Matrix> y(Y.begin() + p, Y.begin() + p + ns);
+    exchange_columns<double>(Co, {}, &y, v, &zo, z_);
+    for (Matrix& m : v) V.push_back(std::move(m));
+  }
+  release_response();  // the orbitals exchange_columns() noted for zo
+  return true;
+}
+
 void RIBuilder::build_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD,
                                std::vector<Matrix>* J, std::vector<Matrix>* K) {
   const std::size_t n = basis_.nbf(), nq = ncol_ - q0_;

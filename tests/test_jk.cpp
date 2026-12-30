@@ -724,6 +724,56 @@ TEST_CASE("jk: RIBuilder::exchange_occupied = K Co (factors and full-rank densit
       }
 }
 
+TEST_CASE("jk: RI-K of many response densities times Co = K of the densities: CH3 UHF, water RHF, threads, small budget") {
+  for (const bool uhf : {true, false}) {
+    const Molecule mol = uhf ? methyl() : water();
+    const bite::Basis basis = load_basis(mol, "def2-svp"), aux = load_basis(mol, "def2-universal-jkfit");
+    const std::size_t n = basis.nbf(), np = 5;
+    std::mt19937_64 g(11);
+    std::uniform_real_distribution<double> u(-0.5, 0.5);
+    const auto fill = [&](std::size_t cols) {
+      Matrix m(n, cols);
+      for (double& v : m.a) v = u(g);
+      return m;
+    };
+    std::vector<Matrix> Co = {fill(uhf ? 5 : 12)}, Y, dD;  // few and many (> nbf / 3) occupied orbitals
+    if (uhf) Co.push_back(fill(4));
+    const std::size_t ns = Co.size();
+    for (std::size_t t = 0; t < np * ns; ++t) {
+      Y.push_back(fill(Co[t % ns].cols));
+      dD.push_back(la::gemm(Co[t % ns], false, Y[t], true));
+      la::axpy(dD.back(), 1.0, la::gemm(Y[t], false, Co[t % ns], true));
+    }
+    Options o = with(JKMethod::RI, uhf), osmall = o;
+    osmall.memory_mb = 0.01;
+    for (const double omega : {0.0, -0.3}) {
+      RIBuilder ri(basis, aux, o, omega), direct_ri(basis, aux, osmall, omega);
+      REQUIRE(ri.in_core());
+      std::vector<Matrix> K, V, V1;
+      ri.build(dD, nullptr, &K);
+      const std::size_t before = ri.estimated_bytes();
+      REQUIRE(ri.response_exchange_occ(Co, Y, V));
+      CHECK(ri.estimated_bytes() == before);
+      REQUIRE(V.size() == np * ns);
+      double kmax = 0, diff = 0;
+      for (std::size_t t = 0; t < V.size(); ++t) {
+        const Matrix ref = la::gemm(K[t], false, Co[t % ns], false);
+        kmax = std::max(kmax, la::maxabs(ref)), diff = std::max(diff, max_diff(V[t], ref));
+      }
+      MESSAGE(std::string(uhf ? "UHF" : "RHF"), ", omega ", omega, ": relative difference ", diff / kmax);
+      CHECK(diff < 1e-12 * kmax);
+      Options one = o;
+      one.threads = 1;
+      RIBuilder ri1(basis, aux, one, omega);
+      REQUIRE(ri1.response_exchange_occ(Co, Y, V1));
+      for (std::size_t t = 0; t < V.size(); ++t) CHECK(max_diff(V1[t], V[t]) < 1e-12 * kmax);
+      V.clear();
+      CHECK_FALSE(direct_ri.response_exchange_occ(Co, Y, V));  // B not in core: the caller builds K
+      CHECK(V.empty());
+    }
+  }
+}
+
 TEST_CASE("jk: RI-JK SCF: second order = DIIS, threads 1 = 8, orbitals = incremental") {
   for (const bool uhf : {false, true}) {
     const Molecule mol = uhf ? methyl() : water();

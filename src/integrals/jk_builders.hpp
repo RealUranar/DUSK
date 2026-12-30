@@ -162,6 +162,10 @@ class RIBuilder final : public JKBuilder {
   /// skeleton in some columns only, which no average completes).
   bool exchange_occupied(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, bool low,
                          std::vector<Matrix>& V) override;
+  /// By the loops of exchange_occupied() in double precision, B Co made once for all perturbations and freed at the end; false when
+  /// B is not in core or B Co does not fit the budget next to it, and for a reduced builder.
+  bool response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) override;
+  std::size_t response_exchange_bytes(std::size_t columns) const override;
   // a new vector, not `= {}` (operator=(initializer_list) keeps the capacity)
   void release_response() override {
     zo_ = std::vector<double>(), zof_ = zv_ = std::vector<float>(), zo_w_ = zv_w_ = Matrix();

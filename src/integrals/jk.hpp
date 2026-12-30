@@ -51,6 +51,18 @@ class JKBuilder {
     (void)Co, (void)D, (void)Y, (void)low, (void)V;
     return false;
   }
+  /// Exchange of many response densities at once, projected on their fixed orbitals: V[p ns + s] = K[X] Co[s] (nbf x nocc_s) for
+  /// X = Co[s] Y[p ns + s]^T + Y[p ns + s] Co[s]^T, ns = Co.size() spins, Y.size() / ns perturbations p. False: this builder has
+  /// no such route here (V is not touched); the caller uses build().
+  virtual bool response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) {
+    (void)Co, (void)Y, (void)V;
+    return false;
+  }
+  /// Bytes response_exchange_occ() takes during a call beyond memory_bytes(), for `columns` occupied orbitals of all spins.
+  virtual std::size_t response_exchange_bytes(std::size_t columns) const {
+    (void)columns;
+    return 0;
+  }
   /// Frees what build_response() and exchange_occupied() kept for their reference orbitals (no more products with them will come).
   virtual void release_response() {}
   /// True if a full build from orbitals is cheaper than an incremental build from a density difference (rank 2 nocc).

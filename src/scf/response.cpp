@@ -7,6 +7,7 @@
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
 #include "scf/fock.hpp"
+#include "scf/response_jk.hpp"
 
 namespace dusk {
 namespace {
@@ -35,10 +36,9 @@ void jk_all(JKBuilder& b, bool host, bool nonsym, std::span<const Matrix> d, std
   }
 }
 
-}  // namespace
-
-ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin,
-                                   double xc_step, dft::XC* kernel) {
+// response_products; with_xc false: response_products_jk
+ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin, double xc_step, bool with_xc,
+                          dft::XC* kernel = nullptr) {
   FockModel& fm = response_model(scf, r);
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("response_products: " + what); };
   const Wavefunction& wf = r.wfn;
@@ -50,7 +50,8 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
     if (m.rows != n || m.cols != n || m.a.size() != n * n) refuse("a trial matrix is not nbf x nbf");
   ResponseProducts out;
   out.J.assign(nt, Matrix(n, n));
-  out.K = out.J, out.fxc = out.J;
+  out.K = out.J;
+  if (with_xc) out.fxc = out.J;
   if (nt == 0) return out;
   std::vector<Matrix> sym(nt);
   bool nonsym = false;
@@ -110,7 +111,7 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
   }
 
   dft::XC* xc = kernel && fm.xc() ? kernel : fm.xc();
-  if (!xc) return out;
+  if (!xc || !with_xc) return out;
   Timer tm("response_xc");
   // the XC object's convention: one alpha density (restricted, both spins change alike) or alpha and beta
   std::vector<Matrix> D{wf.D[0]};
@@ -131,6 +132,17 @@ ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Ma
     for (std::size_t s = 0; s < per; ++s) out.fxc[t + s] = std::move(dV[s]);
   }
   return out;
+}
+
+}  // namespace
+
+ResponseProducts response_products(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin,
+                                   double xc_step, dft::XC* kernel) {
+  return products(scf, r, trial, spin, xc_step, true, kernel);
+}
+
+ResponseProducts response_products_jk(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin) {
+  return products(scf, r, trial, spin, 1e-4, false);
 }
 
 }  // namespace dusk

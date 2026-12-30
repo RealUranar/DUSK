@@ -987,6 +987,56 @@ TEST_CASE("hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hes
   }
 }
 
+TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (diffuse basis, fine grid, small batches, fallback)") {
+  struct Case {
+    const char *method, *basis;
+    bool open;
+    int grid, batch;
+    double screening;  // HessianAnalyticOptions::cphf_xc_screening
+    int restarts;      // at least
+    int kernel = 0;    // HessianAnalyticOptions::cphf_grid_level
+  };
+  for (const Case c : {Case{"svwn", "def2-svpd", false, 5, 0, 1, 0}, Case{"b3lyp", "def2-tzvp", false, 5, 0, 1, 0},
+                       Case{"r2scan", "def2-svpd", true, 5, 0, 1, 0},
+                       // diffuse functions; the coarse grid is little work and takes the full density changes, the fine ones do not
+                       Case{"pbe", "def2-svpd", false, 2, 0, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 1, 0},
+                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0},
+                       // one trial per J/K batch; nothing left out
+                       Case{"pbe", "def2-svpd", false, 5, 1, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 0, 0},
+                       // a screening far too loose: the check finds it and the iterations go on
+                       Case{"pbe", "def2-svpd", false, 5, 0, 1e4, 1}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1e3, 1},
+                       // so loose that the CG itself breaks down: solved again without a screening
+                       Case{"b3lyp", "def2-svpd", true, 5, 0, 1e5, 1}, Case{"pbe", "def2-svpd", false, 5, 0, 1e9, 1},
+                       // the kernel from a coarser grid
+                       Case{"pbe", "def2-svpd", false, 5, 0, 1, 0, 4}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1, 0, 4},
+                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0, 4}}) {
+    const dusk::Molecule m = c.open ? molecule(ref("ch2_svp_uhf")) : testing_dusk::water();
+    dusk::Options o = testing_dusk::tight();
+    o.method = c.method, o.grid_level = c.grid;
+    if (c.open) o.reference = dusk::Reference::Unrestricted;
+    dusk::SCF scf(m, dusk::load_basis(m, c.basis), o);
+    scf.set_aux_basis(dusk::load_basis(m, "def2-universal-jkfit"));
+    const dusk::Result r = scf.run();
+    dusk::HessianAnalyticOptions ho;
+    ho.cphf_tolerance = 1e-9, ho.cphf_batch = c.batch, ho.cphf_xc_screening = c.screening;
+    ho.cphf_grid_level = c.kernel;
+    const dusk::HessianResult occ = dusk::hessian_analytic(scf, r, ho);
+    ho.cphf_xc_occupied = false;
+    const dusk::HessianResult full = dusk::hessian_analytic(scf, r, ho);
+    const double d = max_diff(occ.hessian, full.hessian);
+    const std::string name = std::string(c.method) + "/" + c.basis + (c.open ? " UKS CH2" : " RKS water") + ", grid " + std::to_string(c.grid) + ", kernel " + std::to_string(c.kernel);
+    MESSAGE(name << ", batch " << c.batch << ", screening " << c.screening << ": max |dH| = " << d << ", iterations " << occ.cphf_iterations
+                 << " / " << full.cphf_iterations << ", restarts " << occ.cphf_restarts);
+    CHECK(d < (c.screening <= 1 ? 1e-10 : 1e-9));
+    if (c.screening == 0 || c.screening >= 1e5) {  // the last solution is the exact one, with its number of iterations
+      CHECK(d < 1e-12);
+      CHECK(occ.cphf_iterations == full.cphf_iterations);
+    }
+    CHECK(occ.cphf_restarts >= c.restarts);
+    CHECK(full.cphf_restarts == 0);
+  }
+}
+
 TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
   const dusk::Molecule m = testing_dusk::water();
   dusk::Options o = testing_dusk::tight();

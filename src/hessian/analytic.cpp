@@ -25,6 +25,8 @@
 
 #include "core/blas.hpp"
 #include "core/linalg.hpp"
+#include "core/timer.hpp"
+#include "scf/response_jk.hpp"
 #include "core/omp_exceptions.hpp"
 #include "core/scratch.hpp"
 #include "dusk/ecp.hpp"
@@ -463,10 +465,62 @@ void trim_heap() {
 #endif
 }
 
+// The XC part of the trials X_s = Co_s y_s^T + y_s Co_s^T from their factors y (XC::response_occ), apart from J/K and in batches of
+// its own: the factors are smaller than the trials, and a pass over the grid pays only for several of them.
+struct XcOcc {
+  dft::XC* xc = nullptr;
+  std::vector<Matrix> D, Co;  // per spin (restricted: alpha)
+  std::vector<double> scale;  // XC::response_occ's
+  std::size_t batch = 1;
+  double buffer_bytes = 0;
+};
+// out[t][s] = C_s^T fxc[X]_s Co_s (nmo x nocc); trial(t, true): the factors y. Where the factors do not pay (few trials, or many
+// occupied orbitals for the basis), XC::response for each trial. screened is set when something was left out.
+template <class MakeTrial>
+std::vector<std::vector<Matrix>> xc_response_mo(const XcOcc& o, const std::vector<Orbitals>& orbs, std::size_t count, double eps,
+                                                bool& screened, MakeTrial&& trial) {
+  Timer tm("response_xc");
+  const std::size_t ns = orbs.size(), passes = (count + o.batch - 1) / o.batch, batch = passes ? (count + passes - 1) / passes : 0;
+  std::vector<std::vector<Matrix>> out(count, std::vector<Matrix>(ns));
+  std::size_t nocc = 0;
+  for (const Matrix& c : o.Co) nocc += c.cols;
+  const bool pays = o.xc->response_occ_pays(batch, nocc, ns, eps, o.scale);
+  for (std::size_t b0 = 0; b0 < count; b0 += batch) {
+    const std::size_t nb = std::min(batch, count - b0);
+    std::vector<Matrix> Y, V;
+    for (std::size_t t = 0; t < nb; ++t)
+      for (Matrix& y : trial(b0 + t, true)) Y.push_back(std::move(y));
+    if (pays) {
+      o.xc->response_occ(o.D, o.Co, Y, V, eps, o.scale, o.buffer_bytes);
+      screened = screened || eps > 0;
+    } else {
+      for (std::size_t t = 0; t < nb; ++t) {
+        std::vector<Matrix> X(ns), dV;
+        for (std::size_t s = 0; s < ns; ++s) {
+          X[s] = la::gemm(o.Co[s], false, Y[t * ns + s], true);
+          for (std::size_t i = 0; i < X[s].rows; ++i)
+            for (std::size_t j = 0; j <= i; ++j) X[s](i, j) = X[s](j, i) = X[s](i, j) + X[s](j, i);
+        }
+        o.xc->response(o.D, X, dV);
+        for (std::size_t s = 0; s < ns; ++s) V.push_back(la::gemm(dV[s], false, o.Co[s], false));
+      }
+    }
+    for (std::size_t t = 0; t < nb; ++t)
+      for (std::size_t s = 0; s < ns; ++s) out[b0 + t][s] = la::gemm(orbs[s].C, true, V[t * ns + s], false);
+  }
+  return out;
+}
+
+// With xc: the XC part from the factors, also given in xc_part (trial(t, true) makes them); else xc_part stays empty.
 template <class MakeTrial>
 std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const std::vector<Orbitals>& orbs, std::size_t count,
-                                             std::size_t batch, dft::XC* kernel, MakeTrial&& trial) {
+                                             std::size_t batch, dft::XC* kernel, const XcOcc* xc, double xc_eps,
+                                             std::vector<std::vector<Matrix>>& xc_part, bool& screened, MakeTrial&& trial) {
   const std::size_t ns = orbs.size();
+  if (xc) {
+    xc_part = xc_response_mo(*xc, orbs, count, xc_eps, screened, trial);
+    trim_heap();
+  }
   std::vector<std::vector<Matrix>> out(count, std::vector<Matrix>(ns));
   batch = std::max<std::size_t>(batch, 1);
   for (std::size_t b0 = 0; b0 < count; b0 += batch) {
@@ -475,7 +529,7 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
     X.reserve(nb * ns);
     std::vector<double> scale(nb, 1.0);
     for (std::size_t t = 0; t < nb; ++t) {
-      std::vector<Matrix> x = trial(b0 + t);
+      std::vector<Matrix> x = trial(b0 + t, false);
       double m = 0;
       for (const Matrix& xs : x) m = std::max(m, la::maxabs(xs));
       for (Matrix& xs : x) {
@@ -487,17 +541,19 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
       if (m > 0) scale[t] = m;
     }
     {
-      ResponseProducts rp = response_products(scf, r, X, ns == 1 ? ResponseSpin::Singlet : ResponseSpin::Unrestricted, 1e-4, kernel);
+      const ResponseSpin spin = ns == 1 ? ResponseSpin::Singlet : ResponseSpin::Unrestricted;
+      ResponseProducts rp = xc ? response_products_jk(scf, r, X, spin) : response_products(scf, r, X, spin, 1e-4, kernel);
       X.clear(), X.shrink_to_fit();
       for (std::size_t t = 0; t < nb; ++t)
         for (std::size_t s = 0; s < ns; ++s) {
           const std::size_t q = t * ns + s;
           Matrix R = std::move(rp.J[q]);
           la::axpy(R, -1.0, rp.K[q]);
-          la::axpy(R, 1.0, rp.fxc[q]);
-          rp.K[q] = Matrix(), rp.fxc[q] = Matrix();
+          if (!xc) la::axpy(R, 1.0, rp.fxc[q]), rp.fxc[q] = Matrix();
+          rp.K[q] = Matrix();
           for (double& v : R.a) v *= scale[t];
           out[b0 + t][s] = mo_block(orbs[s], R);
+          if (xc) la::axpy(out[b0 + t][s], 1.0, xc_part[b0 + t][s]);
         }
     }
     trim_heap();  // the builders' per-thread buffers of this batch, before the next one allocates its own
@@ -519,6 +575,7 @@ Matrix vo_trial(const Orbitals& orb, const Matrix& U) {
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& ho) {
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("hessian_analytic: " + what); };
   if (!(ho.cphf_tolerance > 0) || !std::isfinite(ho.cphf_tolerance)) refuse("cphf_tolerance must be > 0");
+  if (!(ho.cphf_xc_screening >= 0) || !std::isfinite(ho.cphf_xc_screening)) refuse("cphf_xc_screening must be >= 0");
   if (ho.cphf_max_iterations < 1) refuse("cphf_max_iterations must be >= 1");
   if (ho.cphf_batch < 0) refuse("cphf_batch must be >= 0");
   const AnalyticHessianContext ctx = analytic_hessian_context(scf, r);
@@ -758,20 +815,47 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
 
   // ---- coupled-perturbed equations, all 3N right-hand sides, both spins together ----
   // fixed part of the first-order spin densities: dP_s,oo = -C_os S^y_oo C_os^T
+  // the kernel on the SCF grid or, with cphf_grid_level, on a coarser one: every XC response below, that of the checks as well
   std::unique_ptr<dft::XC> kernel;
   if (model.xc() && ho.cphf_grid_level > 0 && ho.cphf_grid_level < ctx.opt.grid_level)
     kernel = std::make_unique<dft::XC>(mol, basis, ctx.opt.method, ho.cphf_grid_level, ctx.opt.threads, 0.25 * budget / mb, 0, 0, false, ns == 2, ctx.opt.grid_pruning);
-  const std::vector<std::vector<Matrix>> R0 = mo_response(scf, r, orbs, n3, cphf_batch, kernel.get(), [&](std::size_t k) {
-    std::vector<Matrix> x(ns);
-    for (std::size_t s = 0; s < ns; ++s) {
-      const std::size_t no = orbs[s].no;
-      Matrix Soo(no, no);
-      for (std::size_t i = 0; i < no; ++i)
-        for (std::size_t j = 0; j < no; ++j) Soo(i, j) = -Smo[s][k](i, j);
-      x[s] = la::gemm(la::gemm(orbs[s].Co, false, Soo, false), false, orbs[s].Co, true);
+  // XC response from the orbital factors of the trials (docs/hessian-analytic.md, "XC response of the CPHF")
+  dft::XC* const xc = kernel ? kernel.get() : model.xc();
+  XcOcc occ_xc;
+  // VV10 is refused above. A small molecule (up to about half a second) takes the full density changes: the check at the end costs
+  // more than the factors and the screening save
+  const bool xc_occ = ho.cphf_xc_occupied && xc && xc->analytic_kernel() && (double)(n3 * ns) * xc->grid_products() > 3e9;
+  std::vector<std::vector<Matrix>> RX;  // [k][s]: XC part of the response to the whole first-order density, as summed up
+  if (xc_occ) {
+    occ_xc.xc = xc, occ_xc.D = unr ? std::vector<Matrix>{r.wfn.D[0], r.wfn.D[1]} : std::vector<Matrix>{r.wfn.D[0]};
+    std::size_t no = 0;
+    for (const Orbitals& o : orbs) occ_xc.Co.push_back(o.Co), no += o.no;
+    // the trials' factors and products in the memory that a J/K batch takes (n x nocc instead of n x n matrices)
+    occ_xc.batch = std::max<std::size_t>(1, cphf_batch * 10 * ns * n / (2 * std::max<std::size_t>(no, 1)));
+    occ_xc.buffer_bytes = std::min(ctx.opt.memory_mb / 16, 1024.0) * mb;
+    // root of (S^-1)_gg = sum_p C_gp^2
+    occ_xc.scale.assign(n, 0.0);
+    for (std::size_t g = 0; g < n; ++g) {
+      for (std::size_t p = 0; p < n; ++p) occ_xc.scale[g] += orbs[0].C(g, p) * orbs[0].C(g, p);
+      occ_xc.scale[g] = std::sqrt(occ_xc.scale[g]);
     }
-    return x;
-  });
+  }
+  TimerTable timers;  // of the response products
+  std::optional<TimerScope> timed(std::in_place, timers);
+  // eps of XC::response_occ for trials with largest MO element `size`: not looser than for the default tolerance, and limited, since
+  // the operator must stay positive definite however small the trials become; a tighter level after a failed check, the last one
+  // leaves nothing out
+  int level = 0, restarts = 0;
+  bool screened = false;  // since the last check
+  const auto xc_eps = [&](double size) {
+    if (level == 2 || !(size > 0)) return 0.0;
+    return ho.cphf_xc_screening * std::min(1e-3, std::min(ho.cphf_tolerance, 1e-9) / size) * (level ? 1e-2 : 1.0);
+  };
+  double size = 0;
+  for (std::size_t s = 0; s < ns; ++s)
+    for (std::size_t k = 0; k < n3; ++k)
+      for (std::size_t q = 0; q < orbs[s].no * orbs[s].no; ++q) size = std::max(size, 0.5 * std::abs(Smo[s][k].a[q]));
+  std::vector<std::vector<Matrix>> R0;
   // U[s][k], RU[s][k] = R_s[dP(U)] (all MOs x occupied), res, dir: per spin and right-hand side
   std::vector<std::vector<Matrix>> U(ns), RU(ns), res(ns), dir(ns);
   std::vector<Matrix> z(ns), Ap(ns);
@@ -780,86 +864,191 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     const Orbitals& o = orbs[s];
     const std::size_t no = o.no, nv = o.nv;
     nvo += no * nv;
-    U[s].assign(n3, Matrix(nv, no)), RU[s].assign(n3, Matrix(n, no)), res[s].assign(n3, Matrix(nv, no)), dir[s].assign(n3, Matrix(nv, no));
     z[s] = Matrix(nv, no), Ap[s] = Matrix(nv, no);
     for (std::size_t a = 0; a < nv; ++a)
       for (std::size_t i = 0; i < no; ++i)
         if (!(o.eps[no + a] - o.eps[i] > 0)) refuse("the orbital energies are not in aufbau order (occupied above virtual)");
   }
-  std::vector<double> rz(n3, 0.0);
-  std::vector<std::size_t> active;
-  for (std::size_t k = 0; k < n3; ++k) {
-    double rmax = 0;
-    for (std::size_t s = 0; s < ns; ++s) {
-      const Orbitals& o = orbs[s];
-      const std::size_t no = o.no, nv = o.nv;
-      for (std::size_t a = 0; a < nv; ++a)
-        for (std::size_t i = 0; i < no; ++i) res[s][k](a, i) = -(Fmo[s][k](no + a, i) - o.eps[i] * Smo[s][k](no + a, i) + R0[k][s](no + a, i));
-      for (std::size_t a = 0; a < nv; ++a)
-        for (std::size_t i = 0; i < no; ++i) dir[s][k](a, i) = res[s][k](a, i) / (o.eps[no + a] - o.eps[i]);
-      rz[k] += la::dot(res[s][k], dir[s][k]);
-      rmax = std::max(rmax, la::maxabs(res[s][k]));
-    }
-    if (rmax >= ho.cphf_tolerance) active.push_back(k);
-  }
+  std::vector<double> rz(n3);
+  std::vector<std::size_t> active, solved(n3);  // right-hand sides not converged; all of this round
   int iterations = 0;
-  while (!active.empty() && nvo > 0) {
-    if (iterations == ho.cphf_max_iterations)
-      throw std::runtime_error("hessian_analytic: the coupled-perturbed equations did not converge in " +
-                               std::to_string(iterations) + " iterations (" + std::to_string(active.size()) +
-                               " right-hand sides left; an unstable or nearly unstable reference?)");
-    ++iterations;
-    const std::vector<std::vector<Matrix>> Rp = mo_response(scf, r, orbs, active.size(), cphf_batch, kernel.get(), [&](std::size_t q) {
+  const auto start = [&](double eps) {  // the response of the fixed part and U = 0
+    R0 = mo_response(scf, r, orbs, n3, cphf_batch, kernel.get(), xc_occ ? &occ_xc : nullptr, eps, RX, screened, [&](std::size_t k, bool factors) {
       std::vector<Matrix> x(ns);
-      for (std::size_t s = 0; s < ns; ++s) x[s] = vo_trial(orbs[s], dir[s][active[q]]);
+      for (std::size_t s = 0; s < ns; ++s) {
+        const std::size_t no = orbs[s].no;
+        Matrix Soo(no, no);
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t j = 0; j < no; ++j) Soo(i, j) = -Smo[s][k](i, j);
+        x[s] = la::gemm(orbs[s].Co, false, Soo, false);
+        if (!factors) x[s] = la::gemm(x[s], false, orbs[s].Co, true);
+        else
+          for (double& v : x[s].a) v *= 0.5;  // Soo is symmetric: X = Co y^T + y Co^T with y = Co Soo / 2
+      }
       return x;
     });
-    std::vector<std::size_t> still;
-    double worst = 0;
-    for (std::size_t q = 0; q < active.size(); ++q) {
-      const std::size_t k = active[q];
-      double pAp = 0;
+    for (std::size_t s = 0; s < ns; ++s) {
+      const std::size_t no = orbs[s].no, nv = orbs[s].nv;
+      U[s].assign(n3, Matrix(nv, no)), RU[s].assign(n3, Matrix(n, no)), res[s].assign(n3, Matrix(nv, no)), dir[s].assign(n3, Matrix(nv, no));
+    }
+    rz.assign(n3, 0.0), active.clear(), iterations = 0;
+    for (std::size_t k = 0; k < n3; ++k) {
+      double rmax = 0;
       for (std::size_t s = 0; s < ns; ++s) {
         const Orbitals& o = orbs[s];
         const std::size_t no = o.no, nv = o.nv;
         for (std::size_t a = 0; a < nv; ++a)
-          for (std::size_t i = 0; i < no; ++i) Ap[s](a, i) = (o.eps[no + a] - o.eps[i]) * dir[s][k](a, i) + Rp[q][s](no + a, i);
-        pAp += la::dot(dir[s][k], Ap[s]);
+          for (std::size_t i = 0; i < no; ++i) res[s][k](a, i) = -(Fmo[s][k](no + a, i) - o.eps[i] * Smo[s][k](no + a, i) + R0[k][s](no + a, i));
+        for (std::size_t a = 0; a < nv; ++a)
+          for (std::size_t i = 0; i < no; ++i) dir[s][k](a, i) = res[s][k](a, i) / (o.eps[no + a] - o.eps[i]);
+        rz[k] += la::dot(res[s][k], dir[s][k]);
+        rmax = std::max(rmax, la::maxabs(res[s][k]));
       }
-      if (!(pAp > 0))
-        throw std::runtime_error("hessian_analytic: the orbital Hessian is not positive definite (an unstable reference); "
-                                 "the coupled-perturbed equations cannot be solved");
-      const double alpha = rz[k] / pAp;
+      if (rmax >= ho.cphf_tolerance) active.push_back(k);
+    }
+    for (std::size_t k = 0; k < n3; ++k) solved[k] = k;
+  };
+  start(xc_eps(size));
+  // The CG broke down. Where something was left out so far, everything is solved again from the start with nothing left out, which is
+  // what the route with the full density changes does (true); otherwise the failure is real (false).
+  bool any_screened = false;
+  const auto start_unscreened = [&](const char* what) {
+    if (!any_screened && !screened) return false;
+    any_screened = screened = false, level = 2, ++restarts;
+    if (ho.verbosity > 0)
+      std::printf("hessian_analytic: the CPHF with screened XC response %s; solved again from the start with no screening\n", what),
+          std::fflush(stdout);
+    start(0.0);
+    return true;
+  };
+  do {
+    while (!active.empty() && nvo > 0) {
+      if (iterations == ho.cphf_max_iterations) {
+        if (start_unscreened("did not converge")) continue;
+        throw std::runtime_error("hessian_analytic: the coupled-perturbed equations did not converge in " +
+                                 std::to_string(iterations) + " iterations (" + std::to_string(active.size()) +
+                                 " right-hand sides left; an unstable or nearly unstable reference?)");
+      }
+      ++iterations;
+      size = 0;
+      for (std::size_t s = 0; s < ns; ++s)
+        for (const std::size_t k : active) size = std::max(size, la::maxabs(dir[s][k]));
+      std::vector<std::vector<Matrix>> Rx;
+      const std::vector<std::vector<Matrix>> Rp = mo_response(scf, r, orbs, active.size(), cphf_batch, kernel.get(), xc_occ ? &occ_xc : nullptr,
+                                                              xc_eps(size), Rx, screened, [&](std::size_t q, bool factors) {
+        std::vector<Matrix> x(ns);
+        for (std::size_t s = 0; s < ns; ++s)
+          x[s] = factors ? la::gemm(orbs[s].Cv, false, dir[s][active[q]], false) : vo_trial(orbs[s], dir[s][active[q]]);
+        return x;
+      });
+      std::vector<std::size_t> still;
+      double worst = 0;
+      bool restarted = false;
+      for (std::size_t q = 0; q < active.size(); ++q) {
+        const std::size_t k = active[q];
+        double pAp = 0;
+        for (std::size_t s = 0; s < ns; ++s) {
+          const Orbitals& o = orbs[s];
+          const std::size_t no = o.no, nv = o.nv;
+          for (std::size_t a = 0; a < nv; ++a)
+            for (std::size_t i = 0; i < no; ++i) Ap[s](a, i) = (o.eps[no + a] - o.eps[i]) * dir[s][k](a, i) + Rp[q][s](no + a, i);
+          pAp += la::dot(dir[s][k], Ap[s]);
+        }
+        if (!(pAp > 0)) {
+          if ((restarted = start_unscreened("is not positive definite"))) break;
+          throw std::runtime_error("hessian_analytic: the orbital Hessian is not positive definite (an unstable reference); "
+                                   "the coupled-perturbed equations cannot be solved");
+        }
+        const double alpha = rz[k] / pAp;
+        double rmax = 0;
+        for (std::size_t s = 0; s < ns; ++s) {
+          la::axpy(U[s][k], alpha, dir[s][k]);
+          la::axpy(RU[s][k], alpha, Rp[q][s]);
+          if (xc_occ) la::axpy(RX[k][s], alpha, Rx[q][s]);
+          la::axpy(res[s][k], -alpha, Ap[s]);
+          rmax = std::max(rmax, la::maxabs(res[s][k]));
+        }
+        worst = std::max(worst, rmax);
+        if (rmax < ho.cphf_tolerance) continue;
+        double rz_new = 0;
+        for (std::size_t s = 0; s < ns; ++s) {
+          const Orbitals& o = orbs[s];
+          const std::size_t no = o.no, nv = o.nv;
+          for (std::size_t a = 0; a < nv; ++a)
+            for (std::size_t i = 0; i < no; ++i) z[s](a, i) = res[s][k](a, i) / (o.eps[no + a] - o.eps[i]);
+          rz_new += la::dot(res[s][k], z[s]);
+        }
+        const double beta = rz_new / rz[k];
+        rz[k] = rz_new;
+        for (std::size_t s = 0; s < ns; ++s)
+          for (std::size_t i = 0; i < z[s].a.size(); ++i) dir[s][k].a[i] = z[s].a[i] + beta * dir[s][k].a[i];
+        still.push_back(k);
+      }
+      if (restarted) continue;
+      if (ho.verbosity > 0)
+        std::printf("hessian_analytic: CPHF iteration %2d, %3zu right-hand sides, max residual %.2e\n", iterations, active.size(), worst),
+            std::fflush(stdout);
+      active = std::move(still);
+    }
+    // The recursive residual does not see what the screening left out. So the XC part of the whole response is formed once more
+    // with nothing left out, in one pass for all; the difference to the sum so far corrects the residual and the response. Where the
+    // residual then exceeds the tolerance the iterations go on from it, first with eps / 100, then with nothing left out
+    // (which needs no further check).
+    if (!screened || level == 2) break;
+    screened = false, any_screened = true;
+    std::vector<std::vector<Matrix>> full = xc_response_mo(occ_xc, orbs, solved.size(), 0.0, screened, [&](std::size_t q, bool) {
+      std::vector<Matrix> y(ns);
+      for (std::size_t s = 0; s < ns; ++s) {
+        const std::size_t no = orbs[s].no;
+        Matrix Soo(no, no);
+        for (std::size_t i = 0; i < no; ++i)
+          for (std::size_t j = 0; j < no; ++j) Soo(i, j) = -0.5 * Smo[s][solved[q]](i, j);
+        y[s] = la::gemm(orbs[s].Co, false, Soo, false);
+        la::axpy(y[s], 1.0, la::gemm(orbs[s].Cv, false, U[s][solved[q]], false));
+      }
+      return y;
+    });
+    double worst = 0;
+    for (std::size_t q = 0; q < solved.size(); ++q) {
+      const std::size_t k = solved[q];
       double rmax = 0;
       for (std::size_t s = 0; s < ns; ++s) {
-        la::axpy(U[s][k], alpha, dir[s][k]);
-        la::axpy(RU[s][k], alpha, Rp[q][s]);
-        la::axpy(res[s][k], -alpha, Ap[s]);
+        const Orbitals& o = orbs[s];
+        la::axpy(full[q][s], -1.0, RX[k][s]);
+        la::axpy(RU[s][k], 1.0, full[q][s]), la::axpy(RX[k][s], 1.0, full[q][s]);
+        for (std::size_t a = 0; a < o.nv; ++a)
+          for (std::size_t i = 0; i < o.no; ++i) res[s][k](a, i) -= full[q][s](o.no + a, i);
         rmax = std::max(rmax, la::maxabs(res[s][k]));
       }
       worst = std::max(worst, rmax);
       if (rmax < ho.cphf_tolerance) continue;
-      double rz_new = 0;
+      rz[k] = 0;
       for (std::size_t s = 0; s < ns; ++s) {
         const Orbitals& o = orbs[s];
-        const std::size_t no = o.no, nv = o.nv;
-        for (std::size_t a = 0; a < nv; ++a)
-          for (std::size_t i = 0; i < no; ++i) z[s](a, i) = res[s][k](a, i) / (o.eps[no + a] - o.eps[i]);
-        rz_new += la::dot(res[s][k], z[s]);
+        for (std::size_t a = 0; a < o.nv; ++a)
+          for (std::size_t i = 0; i < o.no; ++i) dir[s][k](a, i) = res[s][k](a, i) / (o.eps[o.no + a] - o.eps[i]);
+        rz[k] += la::dot(res[s][k], dir[s][k]);
       }
-      const double beta = rz_new / rz[k];
-      rz[k] = rz_new;
-      for (std::size_t s = 0; s < ns; ++s)
-        for (std::size_t i = 0; i < z[s].a.size(); ++i) dir[s][k].a[i] = z[s].a[i] + beta * dir[s][k].a[i];
-      still.push_back(k);
+      active.push_back(k);
     }
-    if (ho.verbosity > 0)
-      std::printf("hessian_analytic: CPHF iteration %2d, %3zu right-hand sides, max residual %.2e\n", iterations, active.size(), worst),
-          std::fflush(stdout);
-    active = std::move(still);
-  }
+    ++level;
+    if (!active.empty()) ++restarts;
+    if (ho.verbosity > 0) {
+      std::printf("hessian_analytic: CPHF residual with the full XC response %.2e", worst);
+      if (active.empty()) std::printf(" (tolerance %.0e)\n", ho.cphf_tolerance);
+      else
+        std::printf(", above the tolerance %.0e: %zu right-hand sides go on with %s\n", ho.cphf_tolerance, active.size(),
+                    level == 1 ? "a tighter screening" : "no screening");
+      std::fflush(stdout);
+    }
+    solved = active;
+  } while (!active.empty());
   model.release_response();
+  timed.reset();
   lap("coupled-perturbed equations");
+  if (ho.verbosity > 0)
+    std::printf("hessian_analytic: of these the response's J/K %.2f s, XC %.2f s\n", timers.incl("response_jk"), timers.incl("response_xc")),
+        std::fflush(stdout);
 
   // ---- (2) response part: occ sum_s [2 F^x_pi U^y_pi - 2 S^x_pi U^y_pi eps_i - S^x_ij eps^y_ij] ----
   Matrix Hm(n3, n3);
@@ -897,7 +1086,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   out.gradient = scf.gradient(r, false);
   out.hessian = std::move(Hm);
   out.evaluations = 1;
-  out.cphf_iterations = iterations;
+  out.cphf_iterations = iterations, out.cphf_restarts = restarts;
   out.scf = r;
   if (ho.verbosity > 0)
     std::printf("hessian_analytic: total %.2f s, %d CPHF iterations, asymmetry %.2e\n", seconds_since(t_start), iterations, out.asymmetry),

@@ -61,6 +61,7 @@ struct HessianResult {
   double asymmetry = 0;
   int evaluations = 0;         ///< 6N + 1 (hessian_analytic: 1)
   int cphf_iterations = 0;     ///< hessian_analytic: iterations of the coupled-perturbed equations (0 for hessian_fd)
+  int cphf_restarts = 0;       ///< hessian_analytic: how often the XC screening was tightened or dropped
   std::optional<Result> scf;   ///< SCF overloads: the SCF result at `molecule`
 };
 
@@ -97,6 +98,14 @@ struct HessianAnalyticOptions {
   /// 0: as many as fit 1/4 of Options::memory_mb (10 nbf^2 doubles each). The batches change only the screening
   /// maxima of the J/K builders: the Hessian agrees to rounding (water: < 1e-12 hartree/bohr^2).
   int cphf_batch = 0;
+  /// XC response of the coupled-perturbed equations from the occupied-orbital factors of the trials, with a screening; the residual
+  /// is checked at the end with nothing left out, and the iterations go on where it exceeds cphf_tolerance; a breakdown of the
+  /// iterations starts them again without the screening. Small molecules take the other route
+  /// (docs/hessian-analytic.md, "XC response of the CPHF"). false: from the nbf x nbf density changes, without that check.
+  bool cphf_xc_occupied = true;
+  /// Factor on the threshold of that screening (>= 0; 0: nothing is left out). Speed only: the check does not depend on it,
+  /// and a value so large that the iterations break down costs a second solution.
+  double cphf_xc_screening = 1;
 };
 
 /// Analytic Hessian of the SCF energy of `r` (restricted or unrestricted), the Result of scf's last run(): the second derivative at

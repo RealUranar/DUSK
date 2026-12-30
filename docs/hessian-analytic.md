@@ -196,6 +196,53 @@ constraint terms: refused. RHF / UHF / RKS / UKS, exact and RI alike (the terms 
 with the one-electron second derivatives (hx empty) and hx only where the derivative Fock matrices are built (H empty),
 so no 3N nbf^2 array is held through the two-electron stage; `point_charges` forms dV/dR in at most 8 batches of atoms.
 
+## XC response of the CPHF
+
+A trial is dD = Co Y^T + Y Co^T (Y = C_v U; for the fixed part Y = -1/2 C_o S^y_oo), and only V Co is needed of its XC
+response V. `dft::XC::response_occ` therefore works with nbf x nocc matrices and takes all trials through each grid block
+together (`HessianAnalyticOptions::cphf_xc_occupied`, default true; false: one `XC::response` with the nbf x nbf matrix per trial, as
+before). Per block, with psi_c = phi_c Co (value and gradient, once per block for all trials) and eta_c = phi_c Y:
+
+    drho = 2 fac psi_0 . eta_0,   d grad rho = 2 fac (psi_c . eta_0 + (psi_0 Y^T) . phi_c),   dtau = fac sum_c psi_c . eta_c
+    V Co = phi_0^T w (dv_rho psi_0 + sum_c dg_c psi_c) + sum_c phi_c^T w (dg_c psi_0 + dv_tau / 2 psi_c)
+
+Products per block and trial (np points, nb functions): 2, 4, 8 x np nb nocc for LDA, GGA, meta-GGA against 2, 2, 8 x np nb^2.
+
+**Screening.** A function g is left out of the grid blocks that together hold less than eps / c_g of its norm on the grid (root of
+sum_p w_p (phi^2 + |grad phi|^2); LDA without the gradient). c_g = sqrt((S^-1)_gg) is the largest coefficient of g in a
+normalised orbital. The norm is summed over the points and blocks, so a finer grid or a more diffuse function does not loosen
+the criterion; a limit on each point's value does (benzene def2-SVPD PBE: error 1.9e-9 on grid 3, 2.6e-8 on grid 5; with
+the norm 8e-12 on both). eps = min(1e-3, min(`cphf_tolerance`, 1e-9) / (largest MO element of the trials)): a loose
+`cphf_tolerance` does not loosen it, and the small directions of the later iterations take less work. Without the limit of 1e-3 the last
+directions can lose so much of the operator that it is no longer positive definite (W(CO)6 PBE/def2-TZVP: eps 0.84).
+
+**Check.** None of this is a strict bound (the kernel grows without limit where the density vanishes), and the residual of the CG
+recursion does not see the error. So at the end the XC response to the whole first-order density is formed once more with
+nothing left out, in one pass for all right-hand sides. The difference to the sum of the iterations corrects the residual and the
+response that enters the Hessian. Right-hand sides whose residual then exceeds `cphf_tolerance` go on from it with eps / 100,
+are checked again, and if need be go on with nothing left out. `verbosity=1` prints the checked residual and each restart;
+`HessianResult::cphf_restarts` counts them. J and K are the same as without all this. `HessianAnalyticOptions::cphf_xc_screening` (a factor
+on eps, default 1) changes the speed only
+(tests with 1e3 and 1e4: the check restarts the iterations, the Hessian within 1e-9).
+
+**Breakdown.** Where the CG meets a direction of negative curvature or reaches `cphf_max_iterations` and anything was left out, all
+right-hand sides are solved again from the start with nothing left out, with the full number of iterations, and one line says so. A
+failure of that solution is one that `cphf_xc_occupied = false` has too (tests with a factor of 1e5 and 1e9 on eps).
+
+**Small molecules.** Up to 3e9 for 3N x nspin x (sum over the blocks of np nb^2), about ozone in def2-TZVP on grid 3, `XC::response` with the
+full density changes is used throughout: setting the blocks up and the check would cost more than the factors and the screening save.
+
+**Coarser kernel.** With `cphf_grid_level` the factors, the screening and the check at the end all use that grid.
+
+**When it is used.** A pass over the grid sets every block up, about the work of 1.5 trials. Where the estimated operations (functions
+kept, occupied orbitals, trials) do not favour it, `XC::response` does the call: fewer than 8 right-hand sides, or many occupied
+orbitals for a small basis. The factors are smaller than the J/K trials, so the XC part has larger batches of its own in the same memory
+(10 nbf nspin / (2 nocc) times as many): a small `memory_mb` or `cphf_batch` does not slow it down.
+
+Memory: 3N nbf x nocc matrices per spin (the XC part of the response) and one number per function and block are kept during the CPHF. The
+buffers of one pass over the grid hold at most 1/16 of `memory_mb`, 1 GB at most (at least one group of up to 16 trials with one
+block per thread). The XC part is bit-identical for every thread count, buffer size and AO cache setting.
+
 ## Refused (std::invalid_argument, before any work)
 
 Everything `SCF::gradient` refuses (ROHF, COSX with the overlap fit, host J/K, nmo < nbf, unconverged, wrong Result, double hybrids)
@@ -242,6 +289,10 @@ stage listed as missing in the status line below would need.
 * "hessian: analytic UKS Hessian against pyscf (PBE: CH2 triplet, NH2; B3LYP: CH2 triplet)", 1e-6 (U9; pyscf on
   DUSK's grid of level 3 with its points of weight < 1e-15 removed, as DUSK drops them).
 * "hessian: analytic and finite-difference UHF Hessians agree (CH2 triplet; exact and RI)", 2e-6 (U9).
+* "hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (diffuse basis, fine grid,
+  small batches, fallback)", 1e-10 (measured <= 1.5e-11), 1e-9 after a screening 1e3 and 1e4 times too loose, 1e-12 after a breakdown; "dft: XC response of many
+  trials in occupied-orbital form equals the response of their density changes" (suite `dft`; eps 0 to 1e-12 relative,
+  bit-identical between 1 and 4 threads and for any buffer size).
 * "hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian", 1e-12 (U11).
 * "hessian: analytic RI-JK Hessian of range-separated hybrids against pyscf (wB97X, CAM-B3LYP; restricted,
   unrestricted)", 1e-7 (V8; pyscf `df.hessian` with DUSK's short-range fit, grid level 3 without pyscf's points of
@@ -463,8 +514,8 @@ stage listed as missing in the status line below would need.
   (frequencies within 0.17 cm^-1, G within 1.2e-6 Eh; the geometry is not a TPSS minimum, 3 imaginary modes), of
   which XC second derivatives 22 s and the CPHF 424 s (14 iterations x 39 trials, one meta-GGA kernel pass over the
   grid per trial; keeping the AO cache, `memory_mb` 24000, does not shorten it: the per-trial density and potential
-  products dominate, not the AO values). UKS cation 1147 s (21 iterations) against 2916 s, frequencies within 0.36 cm^-1. Faster CPHF would need the trials'
-  orbital factors in the kernel pass (`XC::response` Co / Y, so far used by the SCF's second-order steps only).
+  products dominate, not the AO values). UKS cation 1147 s (21 iterations) against 2916 s, frequencies within 0.36 cm^-1. The CPHF since takes
+  the trials' orbital factors ("XC response of the CPHF"; these times are from before).
 
   **Why grid 4 is no better than grid 3 (stage 8's open question).** `make_grid` prunes the angular grid at levels
   1-4 by radial region (src/dft/grid.cpp): inside 0.17 / 0.5 Bragg radii (Li-Ne; 0.25 / 0.5 for H) every level uses

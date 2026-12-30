@@ -143,10 +143,13 @@ struct HessianAnalyticOptions {
 /// default Convergence, 2e-9 with Convergence::tight() (finite differences need tight() and more for 4e-7).
 /// Throws std::invalid_argument for everything SCF::gradient refuses (same conditions, messages start with
 /// "hessian_analytic:"; ROHF among them), VV10 functionals, a perturbation other than point_charges (Perturbation::nuclear_hessian false: electric_field, one-electron, callback) or Options::solvent with a non-zero strength, a linearly dependent auxiliary basis (also in the short-range erfc metric), options out of range, and derivative Fock matrices (3N nbf^2
-/// doubles per thread, at least one thread) beyond 3/4 of Options::memory_mb or the density-fitting tensors beyond 3/4 of what
-/// memory_mb leaves beside the SCF object's own memory; std::logic_error / std::runtime_error as SCF::gradient, and
+/// doubles per thread, at least one thread) beyond 3/4 of Options::memory_mb or density-fitted derivative integrals whose
+/// smallest batches exceed 3/4 of what memory_mb leaves beside the SCF object's own memory; std::logic_error / std::runtime_error as SCF::gradient, and
 /// std::runtime_error when the coupled-perturbed equations do not converge or the orbital Hessian is not positive
 /// definite (an unstable reference).
+/// The dense tensors named above under density fitting are used only when they fit; otherwise the same sums run in batches
+/// of auxiliary functions and occupied pairs, equal to rounding, so memory no longer limits this path to small and medium
+/// molecules (docs/hessian-analytic.md, "Density fitting in batches").
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& ho = {});
 /// SCF(m, load_basis(m, basis), o) with load_ecp(m, basis), run(), then hessian_analytic(scf, r, ho).
 HessianResult hessian_analytic(const Molecule& m, const std::string& basis, const Options& o,

@@ -1943,8 +1943,8 @@ and unrestricted Kohn-Sham (LDA, GGA, meta-GGAs of tau such as TPSS, r2SCAN, M06
 range-separated hybrids) with exact
 four-index integrals (`jk` = Direct, Stored, or Auto without an auxiliary basis) or with density fitting (`SCF::set_aux_basis`:
 J and K fitted, the exact second derivative of the fitted energy as for the gradient - for a range-separated hybrid
-also of its short-range exchange, fitted in the erfc metric as in the SCF (2026-12-19, V8); dense derivative tensors,
-so small and medium molecules), with or without ECPs, in point charges (2026-12-19, Y8; see below); everything else (ROHF, laplacian meta-GGAs such as SCAN-L, VV10, solvent,
+also of its short-range exchange, fitted in the erfc metric as in the SCF (2026-12-19, V8); in batches
+when the derivative tensors do not fit `memory_mb`), with or without ECPs, in point charges (2026-12-19, Y8; see below); everything else (ROHF, laplacian meta-GGAs such as SCAN-L, VV10, solvent,
 other perturbations such as `electric_field`, and what the gradient refuses) throws `std::invalid_argument` - use `hessian_fd` there. **Kohn-Sham:
 the grid is held fixed** (as pyscf's Hessian; the matching gradient is `SCF::gradient(r, false)`), so the result has
 the grid's error of the second derivative and is not translationally invariant: water PBE0/def2-SVP differs from the

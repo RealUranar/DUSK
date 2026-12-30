@@ -228,7 +228,10 @@ class RIBuilder final : public JKBuilder {
   /// b[(i r + j) naux + Q] = sum_{mu nu} W(mu, i) W(nu, j) B[mu nu][Q] for the r columns of W (nbf x r), from the tensor
   /// the energy was built with; r^2 naux doubles. B not in core: from its batches (read from disk or recomputed, as for K),
   /// with n r naux doubles more for the half-transformed Z.
-  void fitted_pairs(const Matrix& W, std::vector<double>& b);
+  void fitted_pairs(const Matrix& W, std::vector<double>& b) { fitted_pairs(W, W, b); }
+  /// The same for two sets: b[(i r + j) naux + Q] = sum_{mu nu} V(mu, i) W(nu, j) B[mu nu][Q], r = W.cols; V.cols r naux
+  /// doubles (B not in core: n r naux more, as above).
+  void fitted_pairs(const Matrix& V, const Matrix& W, std::vector<double>& b);
 
   /// For every target function mu, the B rows (mu nu) of a batch of shell pairs and their nu (both triangles).
   struct Rows {

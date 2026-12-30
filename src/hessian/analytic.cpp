@@ -2,6 +2,7 @@
 // docs/hessian-analytic.md). Layout of pyscf's hessian.rhf: the second derivative at fixed density, the skeleton
 // derivative Fock matrices of the 3N coordinates, and the coupled-perturbed equations for the orbital response.
 #include "dusk/hessian.hpp"
+#include "hessian/ri_batched.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -251,6 +252,23 @@ std::vector<int> function_atoms(const bite::Basis& b) {
   return a;
 }
 
+void trim_heap();  // below
+// MKL keeps the packing buffers of every thread between calls (0.5 GB on 16 threads after the XC part of triglycine)
+void free_blas_buffers() {
+#if defined(DUSK_BLAS_MKL)
+  mkl_free_buffers();
+#endif
+  trim_heap();
+}
+
+// Bytes of add_ri_parts with the dense tensors: d(mn|P)/dA and its transform, c^pi, the half transforms and b^pi,x, and
+// (P|Q)^x; with_k also r^ij,x of all coordinates.
+double dense_ri_bytes(std::size_t n, std::size_t na, const std::vector<Orbitals>& orbs, std::size_t n3, bool with_k) {
+  std::size_t no_all = 0, no_max = 0;
+  for (const Orbitals& o : orbs) no_all += o.no, no_max = std::max(no_max, o.no);
+  return 8.0 * (2.0 * 3 * n * n * na + 6.0 * n * no_all * na + static_cast<double>((with_k ? n3 : 0) + 3) * no_max * no_max * na + 3.0 * na * na);
+}
+
 /// The two-electron parts of the density-fitted energy (docs/hessian-analytic.md, "Density fitting"):
 //   E_J = 1/2 gamma M^-1 gamma, gamma_P = sum P_mn (mn|P);   E_K = -ax occ/2 sum_s sum_ij b^ij M^-1 b^ij, b^ij_P = (ij|P),
 // (occ = 2 restricted: one set of orbitals; 1 unrestricted: the orbitals of each spin, i, j of that spin), differentiated
@@ -262,10 +280,11 @@ std::vector<int> function_atoms(const bite::Basis& b) {
 //   second derivative of q(b) = b M^-1 b:   2 c b^xy - c M^xy c + 2 r^y M^-1 r^x
 //   J^x_pj = b^pj,x c + c^pj r^x_J,   K^x[P_s]_pj = sum_i (b^pi,x c^ij + c^pi r^ij,x)
 // Memory: the dense ip1 tensors d(mn|P)/dA (3 nbf^2 naux doubles, two alive at a time), c^pi (nbf nocc naux per spin)
-// and r^ij,x M^-1/2 for all coordinates (3N nocc^2 naux, one spin at a time); std::invalid_argument when they exceed
-// budget_bytes.
+// and, with_k, r^ij,x M^-1/2 for all coordinates (3N nocc^2 naux, one spin at a time). When they exceed budget_bytes the
+// same terms come from blocks of auxiliary functions and of occupied pairs (ri_batched.hpp); std::invalid_argument when
+// the smallest blocks do not fit either.
 void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orbitals>& orbs, const Matrix& P, double ax, bool with_j,
-                  bool with_k, int threads, double budget_bytes, std::vector<double>& H, std::vector<std::vector<Matrix>>& Fmo) {
+                  bool with_k, int threads, double budget_bytes, int verbosity, std::vector<double>& H, std::vector<std::vector<Matrix>>& Fmo) {
   const bite::DensityFitter& fit = ri.fitter();
   const bite::Basis& aux = fit.aux();
   const bite::ExecOptions ef = fit.options().exec;
@@ -277,15 +296,31 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
                                 std::string(ef.omega != 0 ? " (use jk = Direct or Stored, or hessian_fd)" : ""));
   const std::size_t ns = orbs.size(), n = orbs[0].n, na = fit.naux(), n3 = Fmo[0].size(), nat = n3 / 3;
   const double occ = ns == 1 ? 2.0 : 1.0;
-  std::size_t no_all = 0, no_max = 0;
-  for (const Orbitals& o : orbs) no_all += o.no, no_max = std::max(no_max, o.no);
   const int natom = static_cast<int>(nat);
-  const double need =
-      8.0 * (2.0 * 3 * n * n * na + 6.0 * n * no_all * na + static_cast<double>(n3 + 3) * no_max * no_max * na + 3.0 * na * na);
-  if (need > budget_bytes)
-    throw std::invalid_argument("hessian_analytic: the density-fitted derivative tensors (" +
-                                std::to_string(static_cast<long long>(need / 1048576.0)) +
-                                " MB, dense in this version) do not fit 3/4 of what Options::memory_mb leaves beside the SCF");
+  const double need = dense_ri_bytes(n, na, orbs, n3, with_k);
+  const bool batched = need > budget_bytes;
+  RIBatchPlan plan;
+  if (batched) {
+    free_blas_buffers();
+    std::vector<std::size_t> nocc;
+    for (const Orbitals& o : orbs) nocc.push_back(o.no);
+    plan = plan_ri_batches(n, na, static_cast<std::size_t>(aux.max_nfunc()), n3, nocc, with_k, budget_bytes,
+                           20.0 * 1048576.0 * (threads > 0 ? threads : omp_get_max_threads()));  // measured: about 20 MB per thread
+    const auto mb = [](double bytes) {
+      char buf[32];
+      std::snprintf(buf, sizeof buf, bytes < 100 * 1048576.0 ? "%.1f" : "%.0f", bytes / 1048576.0);
+      return std::string(buf);
+    };
+    if (plan.smallest_bytes > budget_bytes)
+      throw std::invalid_argument("hessian_analytic: the density-fitted derivative integrals need " + mb(plan.smallest_bytes) +
+                                  " MB even in the smallest batches, more than the " + mb(budget_bytes) +
+                                  " MB (3/4 of what Options::memory_mb leaves beside the SCF); raise memory_mb");
+    if (verbosity > 0)
+      std::printf("hessian_analytic: density-fitted derivative integrals in batches: %.0f of %.0f MB (dense tensors: %.0f MB), blocks of %zu "
+                  "of %zu auxiliary functions, %zu pass%s\n",
+                  plan.bytes / 1048576.0, budget_bytes / 1048576.0, need / 1048576.0, plan.block, na, plan.passes, plan.passes == 1 ? "" : "es"),
+          std::fflush(stdout);
+  }
   const int nt = threads > 0 ? threads : omp_get_max_threads();
   const blas::ThreadScope blas_threads(threads);  // threads > 0: BLAS as the SCF
   const std::span<const double> X = fit.inverse_root();  // X X^T = M^-1
@@ -295,8 +330,18 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
   std::vector<std::vector<double>> cpi(ns);
   for (std::size_t s = 0; s < ns; ++s) {
     const std::size_t no = orbs[s].no;
-    cpi[s].assign(n * no * na, 0.0);
+    if (!batched) cpi[s].assign(n * no * na, 0.0);
     if (no == 0) continue;
+    if (batched) {  // the occupied q only, M^-1/2 applied in place
+      ri.fitted_pairs(orbs[s].C, orbs[s].Co, cpi[s]);  // [(p no + i) naux + Q] = (pi|.) X
+      std::vector<double> row(no * na);
+      for (std::size_t p = 0; p < n; ++p) {
+        double* b = cpi[s].data() + p * no * na;
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, static_cast<int>(no), ina, ina, 1.0, b, ina, X.data(), ina, 0.0, row.data(), ina);
+        std::copy(row.begin(), row.end(), b);
+      }
+      continue;
+    }
     std::vector<double> bt;
     ri.fitted_pairs(orbs[s].C, bt);  // [(p n + q) naux + Q] = (pq|.) X
     for (std::size_t p = 0; p < n; ++p)
@@ -325,7 +370,13 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
   const std::vector<double> dM = bite::coulomb_2c_deriv(aux, ef);  // [3][P][Q], d/dA_P
   const std::vector<int> ao_atom = function_atoms(basis), aux_atom = function_atoms(aux);
   std::vector<double> rJall(n3 * na, 0.0), gram(n3 * n3);
-  for (std::size_t s = 0; s < ns; ++s) {
+  if (batched) {
+    free_blas_buffers();
+    std::vector<RIBatchOrbitals> bo;
+    for (const Orbitals& o : orbs) bo.push_back({&o.C, &o.Co});
+    add_ri_first_derivatives_batched(basis, fit, bo, cpi, c, dM, ax, with_j, with_k, threads, plan, H, Fmo, rJall);
+  }
+  for (std::size_t s = 0; s < ns && !batched; ++s) {  // the dense tensors
     const Orbitals& orb = orbs[s];
     const std::size_t no = orb.no, noo = no * no;
     if (no == 0) continue;
@@ -867,7 +918,10 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     lap("one-electron first deriv.");
     if (dft::XC* xc = model.xc()) {  // E_xc^xy and V_xc^x at fixed density, the grid held fixed
       const double per_thread = 8.0 * (static_cast<double>(ns * n3 + 3 * ns) * static_cast<double>(nn) + static_cast<double>(n3 * n3));
-      const double b = per_thread <= limit ? std::max(budget, per_thread) : budget;
+      double b = per_thread <= limit ? std::max(budget, per_thread) : budget;
+      // where the density-fitted part needs batches: the block scratch of a thread, up to the size of its matrices, counts too
+      const auto batches = [&](const RIBuilder* f, bool k) { return f && dense_ri_bytes(n, f->fitter().naux(), orbs, n3, k) > budget; };
+      if (per_thread <= limit && (batches(ri, k_fitted) || batches(ri_sr, true))) b = std::max(b / 2, per_thread), free_blas_buffers();
       if (unr) xc->hessian_unrestricted(mol, r.wfn.D[0], r.wfn.D[1], b, H, Fx[0], Fx[1]);
       else xc->hessian(mol, r.wfn.D[0], b, H, Fx[0]);
       lap("XC second derivatives");
@@ -886,11 +940,11 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
       for (std::size_t k = 0; k < n3; ++k) Fmo[s][k] = mo_block(orbs[s], Fx[s][k]);
   }
   if (ri) {
-    add_ri_parts(basis, *ri, orbs, P, ax, true, k_fitted, ctx.opt.threads, budget, H, Fmo);
+    add_ri_parts(basis, *ri, orbs, P, ax, true, k_fitted, ctx.opt.threads, budget, ho.verbosity, H, Fmo);
     lap("density-fitted J/K parts");
   }
   if (ri_sr) {  // - bx K(erfc), fitted in the erfc metric
-    add_ri_parts(basis, *ri_sr, orbs, P, bx, false, true, ctx.opt.threads, budget, H, Fmo);
+    add_ri_parts(basis, *ri_sr, orbs, P, bx, false, true, ctx.opt.threads, budget, ho.verbosity, H, Fmo);
     lap("density-fitted K(erfc) parts");
   }
 

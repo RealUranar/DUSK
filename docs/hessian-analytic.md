@@ -184,6 +184,23 @@ larger ip1 tensors exist); below that, one call per occupied pair i >= j with D^
 ip1 tensors, half-transformed once. Both limit this path to small and medium molecules; the BITE requests below
 remove the limits.
 
+**Density fitting in batches.** The memory for the dense tensors no longer limits this path to small and medium
+molecules, as the paragraph above says of the time before D8. The dense tensors need 8 (6 n^2 naux + 6 n nocc naux + 3 nocc^2 naux + 3 naux^2) bytes, and with
+exact exchange 8 x 3N nocc^2 naux more for r^ij,x of all coordinates (counted only then). When that exceeds the budget
+("Memory" in the status of stage 5), the same sums run in batches (src/hessian/ri_batched.cpp), else nothing changes:
+
+* every term except the cross terms `r^y M^-1 r^x` is a sum over the auxiliary index P of the integrals, so the integrals
+  are computed for blocks of auxiliary shells (`coulomb_3c_deriv_orb` / `_aux` with a basis of these shells, all atoms at once) and
+  their arrays shrink by block / naux;
+* the cross terms couple all P but are a sum over occupied pairs: r^ij,x is kept for i >= j only (r^ij = r^ji) and for as many pairs
+  as fit; each further batch of pairs is one more pass over the integrals, transformed to occupied orbitals only;
+* c^pi comes from B half-transformed with the occupied orbitals (`RIBuilder::fitted_pairs(C, Co)`), not from all n^2 pairs.
+
+What stays is c^pi (n nocc naux doubles per spin, twice for one spin while it is made); the message of the refusal gives the
+smallest size that works. The sizes leave about 20 MB per thread for the work buffers of the BLAS. `verbosity` 1 prints the sizes
+and the number of passes. Sucrose def2-SVP (45 atoms, 16 threads), density-fitted part: HF 70 s at `memory_mb` 30000 (one pass,
+peak 23.1 GB) and 130 s at 8000 (four passes, 6.6 GB) of about 1000 s in all; Hessians 1.1e-14 hartree/bohr^2 apart.
+
 **Range-separated hybrids with RI-K (V8).** The SCF fits ax K(1/r) with the Coulomb fitter of its RI builder and
 bx K(erfc(omega r)/r) with a second builder whose fitter uses erfc(omega r)/r in the three-index integrals AND in the
 metric (`bite::FitOptions::exec.omega = -omega`; FockModel's `jk_short`). The fitted short-range energy is the same
@@ -361,6 +378,9 @@ stage listed as missing in the status line below would need.
 * "hessian: analytic Hessian with a conjugate gradient iteration per right-hand side (cphf_block = false) against pyscf", 1e-7 (HF), 1e-6 (B3LYP).
 * "slow-hessian: a radical with a nearly singular orbital Hessian and the screened XC response of the CPHF" (C5H5 TPSS), 1e-9.
 * "hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian", 1e-12 (U11).
+* tests/test_ri_hessian_batches.cpp: "hessian: density-fitted derivative terms in batches equal the plain sums (1/r and erfc; one and
+  two spins)", 1e-11; "hessian: sizes of the density-fitting batches keep the budget"; "hessian: RI Hessians at a small memory_mb
+  (batches) equal those with the dense tensors; too small is refused", 1e-8.
 * "hessian: analytic RI-JK Hessian of range-separated hybrids against pyscf (wB97X, CAM-B3LYP; restricted,
   unrestricted)", 1e-7 (V8; pyscf `df.hessian` with DUSK's short-range fit, grid level 3 without pyscf's points of
   weight < 1e-15).
@@ -604,4 +624,4 @@ Not done (what remains): ROHF / ROKS; VV10 functionals; closed formulas for the 
 analytic first derivatives, which need no fourth AO derivatives from BITE); grid response of the
 Kohn-Sham Hessian (weight derivatives); COSX; solvent and uniform-field terms (BITE request 4); derivatives with respect
 to the point-charge positions;
-an RI path that scales to large molecules (now dense in the three-index derivatives); analytic D3 second derivatives.
+an RI path that scales to large molecules (batches, but no use of sparsity); analytic D3 second derivatives.

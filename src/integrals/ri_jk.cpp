@@ -687,17 +687,17 @@ std::vector<bite::ShellPair> RIBuilder::pairs() const {
   return out;
 }
 
-void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
+void RIBuilder::fitted_pairs(const Matrix& V, const Matrix& W, std::vector<double>& b) {
   const MklThreads guard(threads_);
-  const std::size_t n = basis_.nbf(), na = fitter_.naux(), r = W.cols;
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), l = V.cols, r = W.cols;
   const int nt = team(threads_);
   if (!sym_) fit_tensor();
-  b.assign(r * r * na, 0.0);
-  if (r == 0) return;
+  b.assign(l * r * na, 0.0);
+  if (l == 0 || r == 0) return;
   // B batch by batch (read from disk or recomputed, as for K), all Q at once: Z is n r naux doubles. A reduced builder
   // holds other columns than the gradient differentiates: the whole B is recomputed here as well
   if (!in_core() || sym_) {
-    std::vector<double> z(n * r * na, 0.0), t(r * r * na);
+    std::vector<double> z(n * r * na, 0.0);
     std::vector<std::vector<double>> work;
     double read_seconds = 0;
     std::size_t read_batches = 0;
@@ -714,22 +714,21 @@ void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
       half_transform(buf_.data(), na, list[i].rows, 0, na, W.data(), r, r, z.data(), nt, work);
     }
     if (sym_) buf_ = {}, std::vector<double>().swap(xroot_);
-    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * na), (int)n, 1.0, W.data(), (int)r, z.data(),
-                (int)(r * na), 0.0, t.data(), (int)(r * na));
-    b = std::move(t);  // [i][j][Q], the layout of b
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)l, (int)(r * na), (int)n, 1.0, V.data(), (int)l, z.data(),
+                (int)(r * na), 0.0, b.data(), (int)(r * na));  // [i][j][Q], the layout of b
     return;
   }
-  // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu W(mu, i) Z[mu][j][q]
+  // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu V(mu, i) Z[mu][j][q]
   const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * r), 1, na);
-  std::vector<double> z(n * r * nq), t(r * r * nq);
+  std::vector<double> z(n * r * nq), t(l * r * nq);
   std::vector<std::vector<double>> work;
   for (std::size_t qb = 0; qb < na; qb += nq) {
     const std::size_t q = std::min(nq, na - qb);
     if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
     else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
-    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * q), (int)n, 1.0, W.data(), (int)r, z.data(),
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)l, (int)(r * q), (int)n, 1.0, V.data(), (int)l, z.data(),
                 (int)(r * q), 0.0, t.data(), (int)(r * q));
-    for (std::size_t ij = 0; ij < r * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
+    for (std::size_t ij = 0; ij < l * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
   }
 }
 

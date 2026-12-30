@@ -181,11 +181,9 @@ are summed into Gamma[m][n][P] = -ax occ sum_ij C(m, i) C(n, j) c^ij[P] and G[P]
 call each of `coulomb_3c_hessian_general` and `coulomb_2c_hessian_general` (Gamma, nbf^2 naux doubles, is freed before the
 larger ip1 tensors exist); below that, one call per occupied pair i >= j with D^ij = C_i C_j^T and c^ij
 (src/hessian/ri_exchange.hpp). The first-derivative three-index integrals come from the dense
-ip1 tensors, half-transformed once. Both limit this path to small and medium molecules; the BITE requests below
-remove the limits.
+ip1 tensors, half-transformed once. When the dense tensors do not fit `memory_mb`, the same sums run in batches (next paragraph).
 
-**Density fitting in batches.** The memory for the dense tensors no longer limits this path to small and medium
-molecules, as the paragraph above says of the time before D8. The dense tensors need 8 (6 n^2 naux + 6 n nocc naux + 3 nocc^2 naux + 3 naux^2) bytes, and with
+**Density fitting in batches.** The dense tensors need 8 (6 n^2 naux + 6 n nocc naux + 3 nocc^2 naux + 3 naux^2) bytes, and with
 exact exchange 8 x 3N nocc^2 naux more for r^ij,x of all coordinates (counted only then). When that exceeds the budget
 ("Memory" in the status of stage 5), the same sums run in batches (src/hessian/ri_batched.cpp), else nothing changes:
 

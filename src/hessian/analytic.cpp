@@ -363,8 +363,11 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
   }
   if (with_k) {  // the dense route's Gamma (nbf^2 naux) is gone before the ip1 tensors of `need` (6 nbf^2 naux) exist
     std::vector<RIExchangeOrbitals> ko;
+    double held = 0;  // c^pi
+    for (const std::vector<double>& x : cpi) held += 8.0 * static_cast<double>(x.size());
     for (std::size_t s = 0; s < ns; ++s) ko.push_back({&orbs[s].Co, cpi[s].data()});
-    add_ri_exchange_second_derivatives(basis, aux, ko, ax * occ, natom, ef, RIExchangeRoute::Auto, H);
+    add_ri_exchange_second_derivatives(basis, aux, ko, ax * occ, natom, ef, RIExchangeRoute::Auto, H,
+                                       batched ? std::max(1.0, budget_bytes - held) : 0.0);
   }
 
   const std::vector<double> dM = bite::coulomb_2c_deriv(aux, ef);  // [3][P][Q], d/dA_P
@@ -643,7 +646,7 @@ Matrix vo_trial(const Orbitals& orb, const Matrix& U) {
 
 void add_ri_exchange_second_derivatives(const bite::Basis& basis, const bite::Basis& aux, const std::vector<RIExchangeOrbitals>& orbs,
                                         double fac, int natom, const bite::ExecOptions& exec, RIExchangeRoute route,
-                                        std::vector<double>& H) {
+                                        std::vector<double>& H, double budget_bytes) {
   const std::size_t n = basis.nbf(), na = aux.nbf();
   const int in = static_cast<int>(n), ina = static_cast<int>(na);
   std::vector<double> t(9 * static_cast<std::size_t>(natom) * static_cast<std::size_t>(natom));
@@ -673,6 +676,37 @@ void add_ri_exchange_second_derivatives(const bite::Basis& basis, const bite::Ba
     return;
   }
   // Gamma[m][n][P] = -fac sum_s sum_ij Co(m, i) Co(n, j) c^ij[P],  G[P][Q] = fac/2 sum_s sum_ij c^ij[P] c^ij[Q]
+  std::size_t no_max = 0;
+  for (const RIExchangeOrbitals& o : orbs) no_max = std::max(no_max, o.Co->cols);
+  const double per_q = 8.0 * static_cast<double>(n * n + n * no_max + no_max * no_max), whole = per_q * na + 8.0 * na * na;
+  if (budget_bytes > 0 && whole > budget_bytes) {  // the sums below, block by block of the auxiliary functions
+    std::vector<double> G(na * na, 0.0), gamma, half, cb;
+    const double block = std::clamp((budget_bytes - 8.0 * na * na) / per_q, 1.0, static_cast<double>(na));
+    for (const RIAuxBlock& b : ri_aux_blocks(aux, static_cast<std::size_t>(block))) {
+      const int inq = static_cast<int>(b.nq);
+      gamma.assign(n * n * b.nq, 0.0);
+      for (const RIExchangeOrbitals& o : orbs) {
+        const std::size_t no = o.Co->cols;
+        if (no == 0) continue;
+        const int ino = static_cast<int>(no), inoq = static_cast<int>(no * b.nq);
+        cb.resize(no * no * b.nq), half.resize(n * no * b.nq);
+        for (std::size_t ij = 0; ij < no * no; ++ij) std::copy_n(o.cij + ij * na + b.q0, b.nq, cb.data() + ij * b.nq);
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, in, inoq, ino, 1.0, o.Co->a.data(), ino, cb.data(), inoq, 0.0, half.data(), inoq);
+        for (std::size_t m = 0; m < n; ++m)
+          cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, in, inq, ino, -fac, o.Co->a.data(), ino, half.data() + m * no * b.nq, inq,
+                      1.0, gamma.data() + m * n * b.nq, inq);
+      }
+      bite::coulomb_3c_hessian_general(basis, b.aux, gamma.data(), natom, t.data(), exec);
+      add_scaled(H, 1.0, t);
+    }
+    for (const RIExchangeOrbitals& o : orbs) {
+      const int ij = static_cast<int>(o.Co->cols * o.Co->cols);
+      if (ij > 0) cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, ina, ina, ij, 0.5 * fac, o.cij, ina, o.cij, ina, 1.0, G.data(), ina);
+    }
+    bite::coulomb_2c_hessian_general(aux, G.data(), natom, t.data(), exec);
+    add_scaled(H, 1.0, t);
+    return;
+  }
   std::vector<double> gamma(n * n * na, 0.0), G(na * na, 0.0), half;
   for (const RIExchangeOrbitals& o : orbs) {
     const std::size_t no = o.Co->cols;

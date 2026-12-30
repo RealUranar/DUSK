@@ -135,7 +135,8 @@ struct HessianAnalyticOptions {
 /// fitted energy with the auxiliary functions moving, as SCF::gradient; the short-range exchange of a range-separated hybrid
 /// fitted in the erfc metric as in the SCF), with or without ECPs, in point charges (`point_charges`, held fixed: no derivatives
 /// with respect to their positions). Density fitting uses
-/// dense derivative tensors (6 nbf^2 naux doubles and 3N nocc^2 naux more): small and medium molecules. Kohn-Sham: the grid is held fixed (weights and points
+/// dense derivative tensors (6 nbf^2 naux doubles and, with exact exchange, 3N nocc^2 naux more) when they fit
+/// memory_mb, else batches (below). Kohn-Sham: the grid is held fixed (weights and points
 /// do not move with the atoms, as pyscf's Hessian and SCF::gradient(r, false)), so the Hessian carries the grid's
 /// error of the second derivative and is not translationally invariant: water PBE0/def2-SVP against the finite
 /// differences of gradients with grid response 2.9e-4 hartree/bohr^2 and 0.09 cm^-1 at grid_level 3, 5e-7 and
@@ -147,9 +148,8 @@ struct HessianAnalyticOptions {
 /// smallest batches exceed 3/4 of what memory_mb leaves beside the SCF object's own memory; std::logic_error / std::runtime_error as SCF::gradient, and
 /// std::runtime_error when the coupled-perturbed equations do not converge or the orbital Hessian is not positive
 /// definite (an unstable reference).
-/// The dense tensors named above under density fitting are used only when they fit; otherwise the same sums run in batches
-/// of auxiliary functions and occupied pairs, equal to rounding, so memory no longer limits this path to small and medium
-/// molecules (docs/hessian-analytic.md, "Density fitting in batches").
+/// Density fitting whose dense tensors do not fit runs the same sums in batches of auxiliary functions and occupied
+/// pairs, equal to rounding (docs/hessian-analytic.md, "Density fitting in batches").
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& ho = {});
 /// SCF(m, load_basis(m, basis), o) with load_ecp(m, basis), run(), then hessian_analytic(scf, r, ho).
 HessianResult hessian_analytic(const Molecule& m, const std::string& basis, const Options& o,

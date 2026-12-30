@@ -135,8 +135,7 @@ struct HessianAnalyticOptions {
 /// fitted energy with the auxiliary functions moving, as SCF::gradient; the short-range exchange of a range-separated hybrid
 /// fitted in the erfc metric as in the SCF), with or without ECPs, in point charges (`point_charges`, held fixed: no derivatives
 /// with respect to their positions). Density fitting uses
-/// dense derivative tensors (6 nbf^2 naux doubles and 3N nocc^2 naux more) and nocc (nocc + 1) / 2 passes over the
-/// three-index second derivatives: small and medium molecules. Kohn-Sham: the grid is held fixed (weights and points
+/// dense derivative tensors (6 nbf^2 naux doubles and 3N nocc^2 naux more): small and medium molecules. Kohn-Sham: the grid is held fixed (weights and points
 /// do not move with the atoms, as pyscf's Hessian and SCF::gradient(r, false)), so the Hessian carries the grid's
 /// error of the second derivative and is not translationally invariant: water PBE0/def2-SVP against the finite
 /// differences of gradients with grid response 2.9e-4 hartree/bohr^2 and 0.09 cm^-1 at grid_level 3, 5e-7 and

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "dusk/ecp.hpp"
 #include "dusk/hessian.hpp"
 #include "dusk/perturbation.hpp"
+#include "hessian/ri_exchange.hpp"
 
 namespace {
 
@@ -559,6 +561,47 @@ TEST_CASE("hessian: unrestricted analytic Hessian of a closed shell equals the r
     MESSAGE(name << ": max |H_UHF/UKS - H_RHF/RKS| = " << d
                                   << ", CPHF iterations " << h[0].cphf_iterations << " / " << h[1].cphf_iterations);
     CHECK(d < 1e-8);
+  }
+}
+
+TEST_CASE("hessian: RI exchange second derivatives, one dense weight equals the loop over occupied pairs (1/r and erfc; one and two spins)") {
+  // both routes sum the same terms; random orbitals and random c^ij = c^ji, so no symmetry of a real wavefunction hides an
+  // index error. Molecule without symmetry, d functions, 1 to 9 occupied orbitals per spin
+  const dusk::Molecule m = testing_dusk::make_mol({{8, {0.1, -0.2, 0.3}}, {1, {0.9, 0.3, -0.1}}, {6, {-0.8, 0.7, -0.6}}});
+  const bite::Basis basis = dusk::load_basis(m, "def2-svp"), aux = dusk::load_basis(m, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf(), n3 = 3 * m.atoms.size();
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  for (const std::vector<std::size_t>& nocc : {std::vector<std::size_t>{9}, {5, 3}, {4, 0}, {1}}) {
+    std::vector<dusk::Matrix> Co;
+    std::vector<std::vector<double>> c;
+    for (const std::size_t no : nocc) {
+      Co.emplace_back(n, no);
+      for (double& x : Co.back().a) x = 0.3 * u(rng);
+      c.emplace_back(no * no * na);
+      for (std::size_t i = 0; i < no; ++i)
+        for (std::size_t j = 0; j <= i; ++j)
+          for (std::size_t p = 0; p < na; ++p) c.back()[(i * no + j) * na + p] = c.back()[(j * no + i) * na + p] = 0.1 * u(rng);
+    }
+    std::vector<dusk::RIExchangeOrbitals> orbs;
+    for (std::size_t s = 0; s < nocc.size(); ++s) orbs.push_back({&Co[s], c[s].data()});
+    for (const double omega : {0.0, -0.3}) {
+      bite::ExecOptions e;
+      e.omega = omega;
+      e.screening.threshold = 0;  // the routes skip different triples: compare the sums themselves
+      dusk::Matrix H[3] = {dusk::Matrix(n3, n3), dusk::Matrix(n3, n3), dusk::Matrix(n3, n3)};
+      const dusk::RIExchangeRoute routes[3] = {dusk::RIExchangeRoute::PerPair, dusk::RIExchangeRoute::Dense, dusk::RIExchangeRoute::Auto};
+      for (int k = 0; k < 3; ++k)
+        dusk::add_ri_exchange_second_derivatives(basis, aux, orbs, 0.4, static_cast<int>(m.atoms.size()), e, routes[k], H[k].a);
+      double big = 0;
+      for (const double x : H[0].a) big = std::max(big, std::abs(x));
+      const double d = max_diff(H[0], H[1]);
+      MESSAGE("nocc " << nocc[0] << " + " << (nocc.size() > 1 ? nocc[1] : 0) << ", omega " << omega << ": max |H_dense - H_pairs| = " << d
+                      << ", max |H| = " << big);
+      CHECK(big > 0.01);
+      CHECK(d < 1e-11 * std::max(1.0, big));
+      CHECK(max_diff(H[2], H[nocc[0] >= 4 ? 1 : 0]) < 1e-13 * std::max(1.0, big));
+    }
   }
 }
 

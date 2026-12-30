@@ -176,8 +176,11 @@ b^ij_P = (ij|P), c^ij = M^-1 b^ij, r^ij,x = b^ij,x - M^x c^ij and the quadratic 
     J^x_pj = b^pj,x c + b^pj M^-1 r^x_J,   K^x_pj = 2 sum_i (b^pi,x c^ij + c^pi r^ij,x)   (skeleton Fock, MO basis)
 
 The second-derivative terms `2 c b^xy - c M^xy c` come from `coulomb_3c_hessian(D, c)` and `coulomb_2c_hessian(c, c)`;
-for exchange the weight is not a product D x c, so they are called once per occupied pair i >= j with
-D^ij = C_i C_j^T and c^ij (nocc (nocc + 1) / 2 calls). The first-derivative three-index integrals come from the dense
+for exchange the weight is not a product D x c. From four occupied orbitals on, the weights of all pairs (and both spins)
+are summed into Gamma[m][n][P] = -ax occ sum_ij C(m, i) C(n, j) c^ij[P] and G[P][Q] = ax occ/2 sum_ij c^ij[P] c^ij[Q] for one
+call each of `coulomb_3c_hessian_general` and `coulomb_2c_hessian_general` (Gamma, nbf^2 naux doubles, is freed before the
+larger ip1 tensors exist); below that, one call per occupied pair i >= j with D^ij = C_i C_j^T and c^ij
+(src/hessian/ri_exchange.hpp). The first-derivative three-index integrals come from the dense
 ip1 tensors, half-transformed once. Both limit this path to small and medium molecules; the BITE requests below
 remove the limits.
 
@@ -311,7 +314,8 @@ stage listed as missing in the status line below would need.
    (out[k][x][mu][nu] = sum_ls P_ls d(mu nu|la si)/dR_{atoms[k],x} and the K analogue), with the screening and the
    pair views of `coulomb_4c_gradient`. Today DUSK loops over `DerivEngine::coulomb(a, b, c, d)` blocks itself.
 2. `coulomb_3c_hessian` / `coulomb_2c_hessian` with general weights (Gamma[mu][nu][P] as a callback or tensor per shell
-   triple; G[P][Q] as a matrix): the RI-K second-derivative term needs nocc (nocc + 1) / 2 calls today.
+   triple; G[P][Q] as a matrix). Done: `coulomb_3c_hessian_general` / `coulomb_2c_hessian_general`, used for the RI-K
+   second-derivative term.
 3. Per-atom contracted three-index first derivatives (d(mn|P)/dR_A contracted with a density over mn, or with
    coefficient vectors over P), the 3c analogue of `nuclear_deriv_atoms`, instead of the dense 3 n^2 naux tensors.
 4. `multipole_hessian` (sum_mn D_mn d^2<mu|r - O|nu>/dR dR, 3N x 3N per component) and a per-atom

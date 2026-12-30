@@ -34,6 +34,7 @@
 #include "dusk/ecp.hpp"
 #include "dusk/response.hpp"
 #include "hessian/analytic_context.hpp"
+#include "hessian/ri_exchange.hpp"
 #include "integrals/jk_builders.hpp"
 
 namespace dusk {
@@ -315,24 +316,10 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
     bite::coulomb_2c_hessian(aux, c.data(), c.data(), natom, t.data(), ef);
     add_scaled(H, -0.5, t);
   }
-  if (with_k) {
-    // the weight of (mn|P)^xy is not a product D x c: one call per occupied pair i >= j of each spin, D^ij = C_i C_j^T
-    Matrix Dij(n, n);
-    for (std::size_t s = 0; s < ns; ++s) {
-      const Orbitals& orb = orbs[s];
-      const std::size_t no = orb.no;
-      for (std::size_t i = 0; i < no; ++i)
-        for (std::size_t j = 0; j <= i; ++j) {
-          for (std::size_t m = 0; m < n; ++m)
-            for (std::size_t l = 0; l < n; ++l) Dij(m, l) = orb.Co(m, i) * orb.Co(l, j);
-          const double w = (i == j ? 1.0 : 2.0) * occ / 2;
-          const double* cij = cpi[s].data() + (i * no + j) * na;
-          bite::coulomb_3c_hessian(basis, aux, Dij.a.data(), cij, natom, t.data(), ef);
-          add_scaled(H, -2 * ax * w, t);
-          bite::coulomb_2c_hessian(aux, cij, cij, natom, t.data(), ef);
-          add_scaled(H, ax * w, t);
-        }
-    }
+  if (with_k) {  // the dense route's Gamma (nbf^2 naux) is gone before the ip1 tensors of `need` (6 nbf^2 naux) exist
+    std::vector<RIExchangeOrbitals> ko;
+    for (std::size_t s = 0; s < ns; ++s) ko.push_back({&orbs[s].Co, cpi[s].data()});
+    add_ri_exchange_second_derivatives(basis, aux, ko, ax * occ, natom, ef, RIExchangeRoute::Auto, H);
   }
 
   const std::vector<double> dM = bite::coulomb_2c_deriv(aux, ef);  // [3][P][Q], d/dA_P
@@ -602,6 +589,56 @@ Matrix vo_trial(const Orbitals& orb, const Matrix& U) {
 }
 
 }  // namespace
+
+void add_ri_exchange_second_derivatives(const bite::Basis& basis, const bite::Basis& aux, const std::vector<RIExchangeOrbitals>& orbs,
+                                        double fac, int natom, const bite::ExecOptions& exec, RIExchangeRoute route,
+                                        std::vector<double>& H) {
+  const std::size_t n = basis.nbf(), na = aux.nbf();
+  const int in = static_cast<int>(n), ina = static_cast<int>(na);
+  std::vector<double> t(9 * static_cast<std::size_t>(natom) * static_cast<std::size_t>(natom));
+  if (route == RIExchangeRoute::Auto) {
+    std::size_t no_all = 0;
+    for (const RIExchangeOrbitals& o : orbs) no_all += o.Co->cols;
+    route = no_all >= 4 ? RIExchangeRoute::Dense : RIExchangeRoute::PerPair;
+  }
+  if (route == RIExchangeRoute::PerPair) {
+    // the weight of (mn|P)^xy is not a product D x c: one call per occupied pair i >= j of each spin, D^ij = C_i C_j^T
+    Matrix Dij(n, n);
+    for (const RIExchangeOrbitals& o : orbs) {
+      const Matrix& Co = *o.Co;
+      const std::size_t no = Co.cols;
+      for (std::size_t i = 0; i < no; ++i)
+        for (std::size_t j = 0; j <= i; ++j) {
+          for (std::size_t m = 0; m < n; ++m)
+            for (std::size_t l = 0; l < n; ++l) Dij(m, l) = Co(m, i) * Co(l, j);
+          const double w = (i == j ? 1.0 : 2.0) * fac / 2;
+          const double* cij = o.cij + (i * no + j) * na;
+          bite::coulomb_3c_hessian(basis, aux, Dij.a.data(), cij, natom, t.data(), exec);
+          add_scaled(H, -2 * w, t);
+          bite::coulomb_2c_hessian(aux, cij, cij, natom, t.data(), exec);
+          add_scaled(H, w, t);
+        }
+    }
+    return;
+  }
+  // Gamma[m][n][P] = -fac sum_s sum_ij Co(m, i) Co(n, j) c^ij[P],  G[P][Q] = fac/2 sum_s sum_ij c^ij[P] c^ij[Q]
+  std::vector<double> gamma(n * n * na, 0.0), G(na * na, 0.0), half;
+  for (const RIExchangeOrbitals& o : orbs) {
+    const std::size_t no = o.Co->cols;
+    if (no == 0) continue;
+    const int ino = static_cast<int>(no), inoa = static_cast<int>(no * na);
+    half.assign(n * no * na, 0.0);  // [m][j][P] = sum_i Co(m, i) c^ij[P]
+    cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, in, inoa, ino, 1.0, o.Co->a.data(), ino, o.cij, inoa, 0.0, half.data(), inoa);
+    for (std::size_t m = 0; m < n; ++m)
+      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, in, ina, ino, -fac, o.Co->a.data(), ino, half.data() + m * no * na, ina,
+                  1.0, gamma.data() + m * n * na, ina);
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, ina, ina, ino * ino, 0.5 * fac, o.cij, ina, o.cij, ina, 1.0, G.data(), ina);
+  }
+  bite::coulomb_3c_hessian_general(basis, aux, gamma.data(), natom, t.data(), exec);
+  add_scaled(H, 1.0, t);
+  bite::coulomb_2c_hessian_general(aux, G.data(), natom, t.data(), exec);
+  add_scaled(H, 1.0, t);
+}
 
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& ho) {
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("hessian_analytic: " + what); };

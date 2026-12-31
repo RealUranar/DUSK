@@ -1743,6 +1743,7 @@ void XC::hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std:
     blas::set_num_threads_local(saved);
   }
   ex.rethrow();
+  while (nt > 1 && accH[nt - 1].empty()) --nt;  // a smaller team than nt (nested call, OMP_THREAD_LIMIT, OMP_DYNAMIC)
   for (int t = 0; t < nt; ++t) {
     for (std::size_t i = 0; i < n3 * n3; ++i) H[i] += accH[t][i];
     for (std::size_t k = 0; k < n3; ++k)
@@ -2246,6 +2247,7 @@ void XC::hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matri
   }
   ex.rethrow();
   std::vector<Matrix>* const Vx[2] = {&Vxa, &Vxb};
+  while (nt > 1 && accH[nt - 1].empty()) --nt;  // a smaller team than nt, as in hessian()
   for (int t = 0; t < nt; ++t) {
     for (std::size_t i = 0; i < n3 * n3; ++i) H[i] += accH[t][i];
     for (int s = 0; s < 2; ++s)

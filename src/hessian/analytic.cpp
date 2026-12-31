@@ -234,6 +234,7 @@ void add_jk_deriv_exact(const bite::Basis& basis, const Matrix& Pj, double cj, c
   for (std::size_t id = 0; id < ndens; ++id)
     for (std::size_t k = 0; k < n3; ++k)
       for (int t = 0; t < nt; ++t) {
+        if (acc[t].empty()) continue;  // a smaller team than nt (nested call, OMP_THREAD_LIMIT, OMP_DYNAMIC)
         const double* F = acc[t].data() + (id * n3 + k) * n * n;
         double* g = (*G[id])[k].a.data();
         for (std::size_t m = 0; m < n; ++m)

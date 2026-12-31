@@ -1,6 +1,8 @@
 // Finite-difference and analytic Hessians, harmonic frequencies and RRHO thermochemistry (dusk/hessian.hpp) against pyscf's analytic
 // Hessian and pyscf.hessian.thermo (tests/ref/hessian_pyscf.inc, tools/gen_hessian_refs.py); rotational symmetry
 // numbers and quasi-RRHO against pyscf (tests/ref/thermo_pyscf.inc, tools/gen_thermo_refs.py).
+#include <omp.h>
+
 #include "doctest.h"
 
 #include <algorithm>
@@ -995,6 +997,34 @@ TEST_CASE("hessian: analytic CPHF converges with integral-direct J/K at a loose 
   const dusk::Result r = scf.run();
   const dusk::HessianResult a = dusk::hessian_analytic(scf, r), b = dusk::hessian_analytic(scf, r);
   CHECK(a.hessian.a == b.hessian.a);
+}
+
+TEST_CASE("hessian: analytic Hessian called inside a parallel region (team of one thread, four requested)") {
+  // the per-thread sums are sized for Options::threads; the threads that the inner region does not get leave theirs empty
+  // (it was a segmentation fault). Restricted and unrestricted XC, exact J and K. Tolerance fixed before the run
+  for (const bool open : {false, true}) {
+    const dusk::Molecule m = open ? molecule(ref("nh2_svp_uhf")) : testing_dusk::water();
+    dusk::Options o = testing_dusk::tight(open);
+    o.method = open ? "b3lyp" : "pbe", o.grid_level = 1, o.threads = 4;
+    dusk::SCF scf(m, dusk::load_basis(m, "def2-svp"), o);
+    const dusk::Result r = scf.run();
+    const dusk::HessianResult a = dusk::hessian_analytic(scf, r);
+    dusk::HessianResult b;
+    std::string error;
+    const int levels = omp_get_max_active_levels();
+    omp_set_max_active_levels(1);
+#pragma omp parallel num_threads(2)
+#pragma omp master
+    try {
+      b = dusk::hessian_analytic(scf, r);
+    } catch (const std::exception& e) {
+      error = e.what();
+    }
+    omp_set_max_active_levels(levels);
+    REQUIRE(error == "");
+    MESSAGE(o.method << ": max |dH| inside a parallel region = " << max_diff(a.hessian, b.hessian));
+    CHECK(max_diff(a.hessian, b.hessian) < 1e-10);
+  }
 }
 
 TEST_CASE("hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian") {

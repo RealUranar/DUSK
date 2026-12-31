@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <omp.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -302,6 +303,30 @@ TEST_CASE("mpn: oo and vv density blocks of UHF OH are the derivative of the orb
     std::printf("mpn PRINT UHF  triples part of the derivative %.3e\n", fd[2] - fd[1]);
     CHECK(std::abs(fd[2] - fd[1]) > 100 * kFdTol);
   }
+}
+
+TEST_CASE("mpn: MP4 density called inside a parallel region (team of one thread, four requested)") {
+  // the threads that the triples loop does not get leave their derivative sums empty (it was a segmentation fault)
+  System sys(water_mol(), false);
+  const MPnResult a = mpn(sys.scf, sys.hf, {.method = MPnMethod::MP4});
+  MPnResult b;
+  std::string error;
+  const int levels = omp_get_max_active_levels();
+  omp_set_max_active_levels(1);
+#pragma omp parallel num_threads(2)
+#pragma omp master
+  try {
+    omp_set_num_threads(4);  // of this task only
+    b = mpn(sys.scf, sys.hf, {.method = MPnMethod::MP4});
+  } catch (const std::exception& e) {
+    error = e.what();
+  }
+  omp_set_max_active_levels(levels);
+  REQUIRE(error == "");
+  CHECK(std::abs(a.e_total - b.e_total) < 1e-11);
+  double d = 0;
+  for (std::size_t i = 0; i < a.D[0].a.size(); ++i) d = std::max(d, std::abs(a.D[0].a[i] - b.D[0].a[i]));
+  CHECK(d < 1e-11);
 }
 
 TEST_CASE("mpn: energy without density equals the energy with it; bad arguments are refused") {

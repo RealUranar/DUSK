@@ -7,6 +7,7 @@
 namespace dusk {
 
 /// Internal: response_products without its XC part (fxc stays empty), for a caller that forms that part itself.
+/// K[t] is empty (0 x 0) where the model has no exact exchange.
 ResponseProducts response_products_jk(SCF& scf, const Result& r, std::span<const Matrix> trial, ResponseSpin spin);
 
 /// Internal: response_products (with_xc) or response_products_jk for trials whose factors are known: trial[t] = Co[s] Y[t]^T +

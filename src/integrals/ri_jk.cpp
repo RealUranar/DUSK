@@ -728,7 +728,8 @@ void RIBuilder::fitted_pairs(const Matrix& V, const Matrix& W, std::vector<doubl
     else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
     cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)l, (int)(r * q), (int)n, 1.0, V.data(), (int)l, z.data(),
                 (int)(r * q), 0.0, t.data(), (int)(r * q));
-    for (std::size_t ij = 0; ij < l * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
+#pragma omp parallel for schedule(static) num_threads(nt)
+    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)(l * r); ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
   }
 }
 

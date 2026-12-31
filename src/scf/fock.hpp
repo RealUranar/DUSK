@@ -103,6 +103,11 @@ class FockModel {
   /// The response of the Options::solvent term alone to the total density change dDt (Dt: the total density), added
   /// to F1 (sized): the equilibrium reaction field, the same for both spins. False without a solvent.
   bool solvent_response(const Matrix& Dt, const Matrix& dDt, Matrix& F1) const;
+  bool has_solvent() const {
+    for (const Term& t : terms_)
+      if (t.solvent) return true;
+    return false;
+  }
   /// JKBuilder::release_response of every builder: called when a run's response products are done
   void release_response();
   /// The first step's line search: J/K of the density Dn = Co Co^T (full, from orbitals), dF = the change of F from the density

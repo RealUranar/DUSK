@@ -142,6 +142,13 @@ builder; open shells take the columns of both spins together. Builders without t
 get the densities, as before. B C_o (nbf nocc naux doubles) is counted in the memory plan of the Hessian; where it would leave less than half
 of `memory_mb`, the densities are used. The result differs from that route by rounding.
 
+## Serial work around the products
+
+Matrices of nbf^2 or more elements are not copied or filled with zeros on one thread where that can be avoided (`mo_response`, `add_ri_parts`,
+`src/scf/response.cpp`): the products move their J and K matrices, the tensors that are written in full are not cleared first (`Buffer`),
+and the loops over the elements of a trial run on all threads (`Options::threads`). The results are the same bit for bit for auxiliary bases ordered atom by atom
+(all of DUSK's own ways to a basis); with another shell order they are equal to rounding.
+
 ## Integral derivatives and the BITE functions used
 
 | term | BITE function | remark |

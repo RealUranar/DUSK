@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -100,6 +101,19 @@ std::string rss_text() {
 
 // C^T A Co: the (all MOs) x (occupied) block of an AO matrix
 Matrix mo_block(const Orbitals& o, const Matrix& A) { return la::gemm(la::gemm(o.C, true, A, false), false, o.Co, false); }
+
+// Scratch memory for a tensor that is written in full before it is read: not filled with zeros first (on one thread; the pages
+// then come with the parallel loop or product that writes them).
+class Buffer {
+ public:
+  explicit Buffer(std::size_t n) : p_(new double[n]) {}
+  double* data() { return p_.get(); }
+  const double* data() const { return p_.get(); }
+  double& operator[](std::size_t i) { return p_[i]; }
+
+ private:
+  std::unique_ptr<double[]> p_;
+};
 
 void add_scaled(std::vector<double>& H, double f, const std::vector<double>& t) {
   for (std::size_t i = 0; i < H.size(); ++i) H[i] += f * t[i];
@@ -387,7 +401,7 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
     const double* coo = cpi[s].data();
     // ---- first-derivative integrals (dense ip1 tensors), half-transformed ----
     // O[x][mu][q][P] = sum_nu d(mu nu|P)/dA_mu C(nu, q);  Aa[x][p][i][P] = sum C(mu, p) Co(nu, i) d(mu nu|P)/dA_P
-    std::vector<double> O(3 * n * n * na), Aa(3 * n * no * na);
+    Buffer O(3 * n * n * na), Aa(3 * n * no * na);
     {
       const std::vector<double> d3 = bite::coulomb_3c_deriv_orb(basis, aux, ef);  // [3][mu][nu][P]
       for (std::size_t xm = 0; xm < 3 * n; ++xm)
@@ -396,7 +410,7 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
     }
     {
       const std::vector<double> d3 = bite::coulomb_3c_deriv_aux(basis, aux, ef);  // [3][mu][nu][P]
-      std::vector<double> half(n * no * na);
+      Buffer half(n * no * na);
       for (int x = 0; x < 3; ++x) {
         for (std::size_t m = 0; m < n; ++m)
           cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, ino, ina, in, 1.0, orb.Co.a.data(), ino, d3.data() + (x * n + m) * n * na,
@@ -406,12 +420,13 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
       }
     }
     // T1[x][ij][P] = sum_Q c^ij_Q dM[x][P][Q]
-    std::vector<double> T1(3 * noo * na);
+    Buffer T1(3 * noo * na);
     for (int x = 0; x < 3; ++x)
       cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, static_cast<int>(noo), ina, ina, 1.0, coo, ina, dM.data() + x * na * na, ina,
                   0.0, T1.data() + x * noo * na, ina);
 
-    std::vector<double> bx(n * no * na), rx(noo * na), Rt(with_k ? n3 * noo * na : 0), J(n * no), K(n * no);
+    Buffer bx(n * no * na), rx(noo * na), Rt(with_k ? n3 * noo * na : 0);
+    std::vector<double> J(n * no), K(n * no);
     for (std::size_t a = 0; a < nat; ++a) {
       const auto ao_runs = atom_runs(ao_atom, static_cast<int>(a)), aux_runs = atom_runs(aux_atom, static_cast<int>(a));
       for (int x = 0; x < 3; ++x) {
@@ -437,10 +452,13 @@ void add_ri_parts(const bite::Basis& basis, RIBuilder& ri, const std::vector<Orb
           }
         }
         // r^ij,x = b^ij,x - M^x c^ij,  (M^x c)_P = [P on the atom] sum_Q dM[P][Q] c_Q + sum_{Q on the atom} dM[Q][P] c_Q
-        std::copy(bx.begin(), bx.begin() + noo * na, rx.begin());
-        for (const auto& [q0, q1] : aux_runs) {
-          for (std::size_t ij = 0; ij < noo; ++ij)
+#pragma omp parallel for schedule(static) num_threads(nt)
+        for (std::ptrdiff_t ij = 0; ij < static_cast<std::ptrdiff_t>(noo); ++ij) {
+          std::copy_n(bx.data() + ij * na, na, rx.data() + ij * na);
+          for (const auto& [q0, q1] : aux_runs)
             for (std::size_t q = q0; q < q1; ++q) rx[ij * na + q] -= T1[(x * noo + ij) * na + q];
+        }
+        for (const auto& [q0, q1] : aux_runs) {
           cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(noo), ina, static_cast<int>(q1 - q0), -1.0, coo + q0, ina,
                       dM.data() + (x * na + q0) * na, ina, 1.0, rx.data(), ina);
         }
@@ -508,6 +526,18 @@ void trim_heap() {
 #endif
 }
 
+// threads of a parallel loop for Options::threads (0: all)
+int team(int threads) { return threads > 0 ? threads : omp_get_max_threads(); }
+
+// la::maxabs on nt threads
+double largest(const Matrix& A, int nt) {
+  double m = 0;
+  const double* const a = A.data();
+#pragma omp parallel for schedule(static) reduction(max : m) num_threads(nt)
+  for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(A.a.size()); ++i) m = std::max(m, std::abs(a[i]));
+  return m;
+}
+
 // What the callback of mo_response makes for a trial: the matrices X_s = Co_s y_s^T + y_s Co_s^T, their factors y_s, or the factors for the
 // XC part, to which a caller may add the fixed part of the first-order density.
 enum class Trial { Density, Factors, XCFactors };
@@ -565,6 +595,7 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
                                              std::size_t batch, bool exchange, dft::XC* kernel, const XcOcc* xc, double xc_eps,
                                              std::vector<std::vector<Matrix>>& xc_part, bool& screened, MakeTrial&& trial) {
   const std::size_t ns = orbs.size();
+  const int nt = team(scf.options().threads);
   if (xc) {
     xc_part = xc_response_mo(*xc, orbs, count, xc_eps, screened, trial);
     trim_heap();
@@ -582,10 +613,12 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
     for (std::size_t t = 0; t < nb; ++t) {
       std::vector<Matrix> x = trial(b0 + t, Trial::Density);
       double m = 0;
-      for (const Matrix& xs : x) m = std::max(m, la::maxabs(xs));
+      for (const Matrix& xs : x) m = std::max(m, largest(xs, nt));
       for (Matrix& xs : x) {
         if (m > 0) {
-          for (double& v : xs.a) v /= m;
+          double* const v = xs.data();
+#pragma omp parallel for schedule(static) num_threads(nt)
+          for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(xs.a.size()); ++i) v[i] /= m;
         }
         X.push_back(std::move(xs));
       }
@@ -607,10 +640,16 @@ std::vector<std::vector<Matrix>> mo_response(SCF& scf, const Result& r, const st
         for (std::size_t s = 0; s < ns; ++s) {
           const std::size_t q = t * ns + s;
           Matrix R = std::move(rp.J[q]);
-          if (!rp.K[q].a.empty()) la::axpy(R, -1.0, rp.K[q]);
-          if (!xc) la::axpy(R, 1.0, rp.fxc[q]), rp.fxc[q] = Matrix();
+          const double *const k = rp.K[q].a.empty() ? nullptr : rp.K[q].data(), *const f = xc ? nullptr : rp.fxc[q].data();
+          double* const v = R.data();
+#pragma omp parallel for schedule(static) num_threads(nt)
+          for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(R.a.size()); ++i) {
+            if (k) v[i] -= k[i];
+            if (f) v[i] += f[i];
+            v[i] *= scale[t];
+          }
+          if (!xc) rp.fxc[q] = Matrix();
           rp.K[q] = Matrix();
-          for (double& v : R.a) v *= scale[t];
           out[b0 + t][s] = mo_block(orbs[s], R);
           if (!KCo.empty()) la::axpy(out[b0 + t][s], -scale[t], la::gemm(orbs[s].C, true, KCo[q], false)), KCo[q] = Matrix();
           if (xc) la::axpy(out[b0 + t][s], 1.0, xc_part[b0 + t][s]);
@@ -634,11 +673,11 @@ void to_flat(const std::vector<Orbitals>& orbs, const std::vector<Matrix>& R, do
 }
 
 // X = Cv U Co^T + Co U^T Cv^T (the spin density change of the virtual-occupied rotation U, nv x no)
-Matrix vo_trial(const Orbitals& orb, const Matrix& U) {
-  const Matrix h = la::gemm(la::gemm(orb.Cv, false, U, false), false, orb.Co, true);
-  Matrix X(orb.n, orb.n);
-  for (std::size_t m = 0; m < orb.n; ++m)
-    for (std::size_t l = 0; l < orb.n; ++l) X(m, l) = h(m, l) + h(l, m);
+Matrix vo_trial(const Orbitals& orb, const Matrix& U, int nt) {
+  Matrix X = la::gemm(la::gemm(orb.Cv, false, U, false), false, orb.Co, true);
+#pragma omp parallel for schedule(static, 8) num_threads(nt) if (orb.n >= 256)
+  for (std::ptrdiff_t m = 0; m < static_cast<std::ptrdiff_t>(orb.n); ++m)
+    for (std::size_t l = 0; l <= static_cast<std::size_t>(m); ++l) X(m, l) = X(l, m) = X(m, l) + X(l, m);
   return X;
 }
 
@@ -1124,7 +1163,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
         std::vector<Matrix> x(ns);
         for (std::size_t s = 0; s < ns; ++s) {
           const Matrix Us = from_flat(orbs, u + q * nvo, s);
-          x[s] = what == Trial::Density ? vo_trial(orbs[s], Us) : la::gemm(orbs[s].Cv, false, Us, false);
+          x[s] = what == Trial::Density ? vo_trial(orbs[s], Us, team(ctx.opt.threads)) : la::gemm(orbs[s].Cv, false, Us, false);
         }
         return x;
       });
@@ -1146,7 +1185,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
         std::vector<Matrix> y(ns);
         for (std::size_t s = 0; s < ns; ++s) {
           const Matrix Us = from_flat(orbs, x + q * nvo, s);
-          y[s] = what == Trial::Density ? vo_trial(orbs[s], Us) : la::gemm(orbs[s].Cv, false, Us, false);
+          y[s] = what == Trial::Density ? vo_trial(orbs[s], Us, team(ctx.opt.threads)) : la::gemm(orbs[s].Cv, false, Us, false);
           if (what == Trial::XCFactors) la::axpy(y[s], 1.0, fixed_factor(columns[q], s));
         }
         return y;
@@ -1222,7 +1261,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
                                                               xc_eps(size), Rx, screened, [&](std::size_t q, Trial what) {
         std::vector<Matrix> x(ns);
         for (std::size_t s = 0; s < ns; ++s)
-          x[s] = what == Trial::Density ? vo_trial(orbs[s], dir[s][active[q]]) : la::gemm(orbs[s].Cv, false, dir[s][active[q]], false);
+          x[s] = what == Trial::Density ? vo_trial(orbs[s], dir[s][active[q]], team(ctx.opt.threads)) : la::gemm(orbs[s].Cv, false, dir[s][active[q]], false);
         return x;
       });
       std::vector<std::size_t> still;
@@ -1357,7 +1396,8 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
                        (o.eps[no + a] - o.eps[i]) * U[s][y](a, i);
         }
       residual = std::max(residual, la::maxabs(rest));
-      for (std::size_t x = 0; x < n3; ++x) {
+#pragma omp parallel for schedule(static) num_threads(team(ctx.opt.threads))
+      for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(n3); ++x) {
         double v = 0;
         for (std::size_t p = 0; p < n; ++p)
           for (std::size_t i = 0; i < no; ++i) v += 2 * occ * (Fmo[s][x](p, i) - o.eps[i] * Smo[s][x](p, i)) * Uf(p, i);

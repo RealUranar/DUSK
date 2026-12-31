@@ -1,8 +1,11 @@
 #include "dusk/response.hpp"
 
+#include <omp.h>
+
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "core/linalg.hpp"
 #include "core/timer.hpp"
@@ -12,9 +15,10 @@
 namespace dusk {
 namespace {
 
-Matrix symmetric_part(const Matrix& X) {
+Matrix symmetric_part(const Matrix& X, int nt) {
   Matrix s(X.rows, X.cols);
-  for (std::size_t i = 0; i < X.rows; ++i)
+#pragma omp parallel for schedule(static) num_threads(nt) if (X.rows >= 256)
+  for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)X.rows; ++i)
     for (std::size_t j = 0; j < X.cols; ++j) s(i, j) = 0.5 * (X(i, j) + X(j, i));
   return s;
 }
@@ -35,6 +39,13 @@ void jk_all(JKBuilder& b, bool host, bool nonsym, std::span<const Matrix> d, std
     if (K) K->insert(K->end(), k.begin(), k.end());
   }
 }
+// the same for symmetric densities that are at hand as a vector: no copies for DUSK's own builders
+void jk_all(JKBuilder& b, bool host, const std::vector<Matrix>& d, std::vector<Matrix>* J, std::vector<Matrix>* K) {
+  if (host) return jk_all(b, host, false, d, J, K);
+  if (J) J->clear();
+  if (K) K->clear();
+  if (!d.empty()) b.build(d, J, K);
+}
 
 struct Factors {  // response_products_occ
   const std::vector<Matrix>&Co, &Y;
@@ -54,14 +65,18 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
   for (const Matrix& m : trial)
     if (m.rows != n || m.cols != n || m.a.size() != n * n) refuse("a trial matrix is not nbf x nbf");
   ResponseProducts out;
-  out.J.assign(nt, Matrix(n, n));
-  out.K = out.J;
-  if (with_xc) out.fxc = out.J;
+  const bool want_j = spin != ResponseSpin::Triplet;
+  const int team = scf.options().threads > 0 ? scf.options().threads : omp_get_max_threads();
+  if (want_j) out.J.resize(nt);  // made below
+  else out.J.assign(nt, Matrix(n, n));
+  if (!with_xc && fm.exchange_full() == 0 && !fm.jk_short()) out.K.resize(nt);  // no exchange: empty matrices
+  else if (!f) out.K.assign(nt, Matrix(n, n));
+  if (with_xc) out.fxc.assign(nt, Matrix(n, n));
   if (nt == 0) return out;
   std::vector<Matrix> sym(nt);
   bool nonsym = false;
   for (std::size_t t = 0; t < nt; ++t) {
-    sym[t] = symmetric_part(trial[t]);
+    sym[t] = symmetric_part(trial[t], team);
     nonsym = nonsym || !la::nearly_symmetric(trial[t]);
   }
   // the model's own convention for the perturbation check: restricted = one alpha density
@@ -73,7 +88,7 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
   }
 
   const double ax = fm.exchange_full(), bx = fm.exchange_short();
-  const bool want_j = spin != ResponseSpin::Triplet, want_k = ax != 0, host = fm.host_jk();
+  const bool want_k = ax != 0, host = fm.host_jk();
   {
     Timer tm("response_jk");
     std::vector<Matrix> J, K, KS;
@@ -91,15 +106,18 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
       }
       if (!full_k && (occ_s || !fm.jk_short())) out.K.assign(nt, Matrix());
     }
+    if (out.K.empty()) out.K.assign(nt, Matrix(n, n));
     if (want_j || full_k) {
       // a host builder gets the symmetric parts when K is not needed (J depends on nothing else)
       const bool ns = nonsym && full_k;
-      jk_all(*fm.jk(), host, ns, ns ? trial : std::span<const Matrix>(sym), want_j ? &J : nullptr, full_k ? &K : nullptr);
+      if (ns) jk_all(*fm.jk(), host, ns, trial, want_j ? &J : nullptr, full_k ? &K : nullptr);
+      else jk_all(*fm.jk(), host, sym, want_j ? &J : nullptr, full_k ? &K : nullptr);
     }
     if (fm.jk_short() && !occ_s) jk_all(*fm.jk_short(), host, nonsym, nonsym ? trial : std::span<const Matrix>(sym), nullptr, &KS);
     // Options::solvent: the equilibrium reaction field of the total density change, a Coulomb-like kernel like J (zero
     // for Triplet and for antisymmetric trials, as pyscf's equilibrium_solvation response)
-    const Matrix Dt = wf.total_density();
+    const bool solvent = fm.has_solvent();
+    const Matrix Dt = solvent ? wf.total_density() : Matrix();
     Matrix solv;
     for (std::size_t t = 0; t < nt; ++t) {
       if (want_j) {
@@ -107,15 +125,19 @@ ResponseProducts products(SCF& scf, const Result& r, std::span<const Matrix> tri
           const std::size_t a = t - t % 2;
           out.J[t] = J[a];
           la::axpy(out.J[t], 1.0, J[a + 1]);
-          if (t % 2 == 0) {
+          if (solvent && t % 2 == 0) {
             Matrix dDt = sym[a];
             la::axpy(dDt, 1.0, sym[a + 1]);
             solv = Matrix(n, n);
             if (!fm.solvent_response(Dt, dDt, solv)) solv = Matrix();
           }
         } else {
-          out.J[t] = J[t];
-          for (double& v : out.J[t].a) v *= 2;  // dD_alpha + dD_beta = 2 X
+          out.J[t] = std::move(J[t]);
+          double* const j = out.J[t].data();
+#pragma omp parallel for schedule(static) num_threads(team) if (n >= 256)
+          for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)(n * n); ++i) j[i] *= 2;  // dD_alpha + dD_beta = 2 X
+        }
+        if (!unr && solvent) {
           Matrix dDt = sym[t];
           for (double& v : dDt.a) v *= 2;
           solv = Matrix(n, n);

@@ -232,6 +232,12 @@ struct Options {
   /// Files are named dusk-<pid>-<n>.tmp and deleted when no longer needed. On a cluster, point it at node-local disk.
   std::string scratch_dir;
   Spill spill = Spill::Auto;
+  /// Spill::Auto: longest time in seconds to spend writing the file of the stored four-centre integrals. As soon as the
+  /// measured write rate shows that it would take longer, the file is removed and J/K are integral-direct. 0 (default):
+  /// no limit; negative or NaN: std::invalid_argument. The limit holds per file, so every geometry and every range-separated
+  /// operator tries again, and not for an eri_file of integrals that fit memory_mb. The two J/K differ within
+  /// integral_threshold, so with a limit the last digits can depend on the disk.
+  double spill_write_seconds = 0;
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.

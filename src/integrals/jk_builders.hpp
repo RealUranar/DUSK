@@ -47,7 +47,8 @@ class StoredJK final : public JKBuilder {
   StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
   /// Streaming: the values stay in `file` and every build reads them back, at most buffer_bytes of them in memory at once
   /// (bite::StoredJK::create_streaming when `create`, which writes the file, else open_streaming). Same results, bit for
-  /// bit, as the in-memory form. Throws std::runtime_error with bite's reason (buffer below one block, bad file, I/O).
+  /// bit, as the in-memory form. Throws std::runtime_error with bite's reason (buffer below one block, bad file, I/O,
+  /// Options::spill_write_seconds exceeded).
   StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, std::size_t buffer_bytes,
            bool create, double omega);
   ~StoredJK() override;
@@ -88,7 +89,7 @@ std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double
 /// build is checked against that direct one,
 /// so a file that drops out of the page cache goes back to `direct` after one slow build (the check is lenient for
 /// incremental builds, whose direct cost would be lower). A drop is for good. Creating, opening or reading the file fails
-/// (no room, no directory, I/O): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
+/// (no room, no directory, I/O, longer than Options::spill_write_seconds): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
 class SpilledJK final : public JKBuilder {
  public:
   SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::size_t bytes, std::unique_ptr<JKBuilder> direct);

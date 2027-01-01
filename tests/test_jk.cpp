@@ -7,9 +7,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <random>
 #include <sstream>
+#include <string>
 #if defined(__unix__) || defined(__APPLE__)
 #include <fcntl.h>
 #include <unistd.h>
@@ -1981,6 +1983,49 @@ TEST_CASE("jk: stored integrals on disk: bit-identical to memory, eri_file kept 
     CHECK(max_diff(b1.K, direct.K) < 1e-10);
     CHECK(max_diff(b2.J, direct.J) < 1e-10);
   }
+
+  // a write limit no disk can keep: integral-direct from the start, the same bits as DirectJK, no file left; Always ignores it
+  for (const bool named : {false, true}) {
+    const ScratchName dir_name(testing_dusk::temp_dir().string(), 0);
+    const std::filesystem::path dir = dir_name.path().string() + ".d";
+    std::filesystem::create_directory(dir);
+    Options a = small;
+    a.spill_write_seconds = 1e-12;
+    a.scratch_dir = dir.string();
+    if (named) a.eri_file = (dir / "eri").string();
+    {
+      SpilledJK s(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
+      CHECK_FALSE(s.on_disk());
+      CHECK(std::filesystem::is_empty(dir));
+      const Built b = build(s, D);
+      CHECK(identical(b.J, direct.J));
+      CHECK(identical(b.K, direct.K));
+      a.spill_write_seconds = 1e5;
+      SpilledJK kept(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
+      CHECK(kept.on_disk());
+      CHECK(identical(build(kept, D).K, ref.K));
+      a.spill = Spill::Always;
+      a.eri_file.clear();
+      a.spill_write_seconds = 1e-12;
+      SpilledJK always(basis, a, 0.0, stored_jk_bytes(basis, a), direct_jk());
+      CHECK(always.on_disk());
+    }
+    std::filesystem::remove_all(dir);
+  }
+
+  // an invalid limit is refused by name, whether or not the integrals fit in memory
+  for (const double bad : {-1.0, std::numeric_limits<double>::quiet_NaN()})
+    for (Options a : {big, small}) {
+      a.spill_write_seconds = bad;
+      std::string what;
+      try {
+        SCF scf(mol, basis, a);
+        (void)scf.run();
+      } catch (const std::invalid_argument& e) {
+        what = e.what();
+      }
+      CHECK(what.find("spill_write_seconds") != std::string::npos);
+    }
 
   // no such directory: integral-direct from the start, the same J and K
   {

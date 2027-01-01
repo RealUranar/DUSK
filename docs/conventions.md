@@ -68,7 +68,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   orbitals whatever `guess` says. `set_guess` refuses orbitals of another dimension at once. `SCF::set_guess_basis` gives
   the SmallBasis guess a basis object instead of the name.
 - Scans on one SCF object: `run()` keeps the J/K builder, the DFT grid and S/H; they are rebuilt only after `set_aux_basis`,
-  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, nl_grid_level, threads, scratch_dir or spill.
+  `set_ecp` or a change of method, reference, jk, integral_threshold, memory_mb, eri_file, ri_single_precision, grid_level, nl_grid_level, threads, scratch_dir, spill or spill_write_seconds.
   `Perturbation::strength_changed` tells a term its strength; `response()` always gets the density of the last `evaluate()`.
   `SCF::set_jk_builder(JKCallback)` replaces all J/K builds by a host function (contract at `JKCallback`, `include/dusk/scf.hpp`:
   symmetric spin densities, difference densities with `incremental_fock`, K == nullptr when not needed); refused for `jk = RI` and
@@ -256,7 +256,8 @@ while a read pass costs at most 0.8 of the computation (`keep_on_disk`, `SpillMe
 every read); the first time it does not, the data is recomputed for the rest of the builder's life. The choice never changes
 the result: RI-K stays RI-K however many passes, with or without a usable disk. `Never` always recomputes, `Always` keeps the file however slow the disk (tests,
 benchmarks). Less than size + 10 % free, a directory that does not exist, or a failed write or read: recomputed, one line at
-verbosity 1, never an error. A read served from the OS page cache counts as fast, which is what it costs.
+verbosity 1, never an error. `spill_write_seconds` (`Auto` only; default 0 = no limit) limits the time spent writing the stored
+four-centre integrals: bite measures the write rate, gives up once the file would take longer, and J/K are integral-direct. A read served from the OS page cache counts as fast, which is what it costs.
 Users: RI-K's B (written by the first build, timed against its own computation) and the stored four-centre integrals
 (`SpilledJK`: bite's `create_streaming` writes them; the second build is done both from disk and integral-direct on the same
 densities and the two times decide (the first, of a guess density, is not representative); with `eri_file` set, that file is opened or written and kept, otherwise a scratch file is

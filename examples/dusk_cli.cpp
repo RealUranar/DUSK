@@ -335,6 +335,7 @@ int run(Keys& K) {
   o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core : dusk::GridPruning::On;
   o.memory_mb = K.d("memory_mb", o.memory_mb);
   o.scratch_dir = K.s("scratch_dir");
+  o.spill_write_seconds = K.d("spill_write_seconds", o.spill_write_seconds);
   o.threads = K.i("threads", o.threads);
   o.ri_single_precision = K.b("ri_single_precision", o.ri_single_precision);
   o.ri_mixed_precision = K.b("ri_mixed_precision", o.ri_mixed_precision);

@@ -852,6 +852,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   // The exchange of the CPHF from the factors of the trials: the bytes the builders need for it (one after the other) exist during the
   // CPHF only, so they do not reduce the budget of the derivative integrals. Not taken where less than half of memory_mb would be left.
   bool k_occ = model.exchange_full() != 0 || model.exchange_short() != 0;
+  const double kept = held;  // by the SCF, for the line below
   if (k_occ) {
     std::size_t occupied = 0;
     for (const Orbitals& o : orbs) occupied += o.no;
@@ -863,8 +864,8 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
   e.buffer_bytes = static_cast<std::size_t>(std::max(budget, 64.0 * mb));
   if (ho.verbosity > 0)
     std::printf("hessian_analytic: memory_mb %.0f, kept by the SCF %.0f MB (XC AO cache of %.0f MB freed), "
-                "work arrays %.0f MB, CPHF batches of %zu of %zu\n",
-                ctx.opt.memory_mb, held / mb, freed / mb, budget / mb, cphf_batch, n3), std::fflush(stdout);
+                "%.0f MB more for the exchange of the CPHF, work arrays %.0f MB, CPHF batches of %zu of %zu\n",
+                ctx.opt.memory_mb, kept / mb, freed / mb, (held - kept) / mb, budget / mb, cphf_batch, n3), std::fflush(stdout);
 
   // P the total density, Ps the spin densities (unrestricted), W = sum_s occ C_os eps_os C_os^T
   const Matrix P = r.wfn.total_density();

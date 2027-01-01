@@ -243,6 +243,11 @@ BlockCphfResult solve_cphf_block(const BlockCphfProblem& p, std::vector<double> 
       }
       if (B.k == 0) return fail("no new direction although right-hand sides are open");
       const std::size_t k = B.k;
+      if (k < na) {  // V keeps the k rows it is counted for, not the room of all open right-hand sides
+        auto v = std::make_unique<Aligned>(k * n);
+        std::copy_n(T, k * n, v->p);
+        B.v = std::move(v), T = B.v->p;
+      }
 
       B.w = std::make_unique<Aligned>(k * n);
       double* W = B.w->p;

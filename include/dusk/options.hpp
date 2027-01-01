@@ -23,7 +23,8 @@ enum class Guess { Core, SAD, SmallBasis, Read };
 enum class GridPruning {
   On,   ///< grid levels 1-4: smaller Lebedev rules near the nucleus and far out (the default; level 5 is never pruned)
   Off,  ///< every radial shell of an atom has the level's largest Lebedev rule
-  Core  ///< as On, with the rule of the third region (not 50 / 110 points) in the two regions nearest the nucleus
+  Core,  ///< as On, with the rule of the third region (not 50 / 110 points) in the two regions nearest the nucleus
+  Light  ///< levels 1-3, XC and COSX: about half the points for about the same error (of COSX: less)
 };
 /// What a builder does with data that does not fit Options::memory_mb but could be kept on disk (in scratch_dir).
 enum class Spill {
@@ -218,6 +219,8 @@ struct Options {
   /// (grid-response) frequencies of an open-shell meta-GGA (CH2 triplet TPSS 10-14 -> 2-3 cm^-1 at levels 2-4), not that
   /// of closed-shell molecules (alanine PBE / TPSS: the same gap with all three); docs/user-guide.md "Angular pruning and
   /// frequencies". Not applied to the VV10 or COSX grids.
+  /// Light is, to COSX's: another grid, energies differ from On's by about the error of either; docs/performance-xc.md "Light
+  /// grids". C++ and CLI only.
   GridPruning grid_pruning = GridPruning::On;
   /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
   /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.

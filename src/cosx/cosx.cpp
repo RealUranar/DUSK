@@ -503,14 +503,15 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
                                      std::shared_ptr<const bite::PointPotentialPlan> plan) {
   const std::vector<double> mult = group ? group->atom_weights() : std::vector<double>{};
   const int level = opt.cosx_grid_level;
+  const GridPruning prune = opt.grid_pruning == GridPruning::Light ? GridPruning::Light : GridPruning::On;
   if (level < 1 || level > 5) throw std::invalid_argument("cosx_grid_level must be 1..5, got " + std::to_string(level));
   std::size_t dropped = 0, full = 0;
   std::vector<std::size_t> kept;
   auto grid = [&](int lev, int radial) {
     Timer tm("cosx_grid");
-    dft::Grid g = dft::make_grid(mol, lev, opt.threads, radial, GridPruning::On, mult);
+    dft::Grid g = dft::make_grid(mol, lev, opt.threads, radial, prune, mult);
     full = g.size();
-    kept = prune_points(basis, g, kPrune * opt.integral_threshold / dft::kLevelPoints[lev - 1], opt, mult);
+    kept = prune_points(basis, g, kPrune * opt.integral_threshold / dft::kLevelPoints[std::max(1, lev) - 1], opt, mult);
     dropped += full - kept.size();
     order_points(g, kept);
     return g;
@@ -543,11 +544,11 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
   // the final grid: pairs below 1e6 times the screening threshold in single precision (100 atoms def2-TZVP: max |dK| 3e-10
   // against 4.5e-8 of the screening)
   cx->set_single_below(1e6 * kKScreen * opt.integral_threshold / dft::kLevelPoints[level - 1]);
-  cx->set_grid_origin(level, 0, gfull, std::move(gkept), std::move(g.atom), mult);
+  cx->set_grid_origin(level, 0, gfull, std::move(gkept), std::move(g.atom), mult, prune);
   std::size_t ncoarse = 0;
   // the coarse grid of the schedule: one level down, below level 1 level 1 with fewer radial points
   if (opt.cosx_grid_schedule && omega == 0) {
-    dft::Grid c = grid(std::max(1, level - 1), level == 1 ? kCoarseRadial : 0);
+    dft::Grid c = prune == GridPruning::Light ? grid(level - 1, 0) : grid(std::max(1, level - 1), level == 1 ? kCoarseRadial : 0);
     ncoarse = c.w.size();
     try {
       auto cc = std::make_unique<CosxBuilder>(basis, std::move(c.xyz), std::move(c.w), fo, omega, nullptr,
@@ -577,11 +578,11 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
 namespace dusk {
 
 void CosxBuilder::set_grid_origin(int level, int radial, std::size_t full, std::vector<std::size_t> kept,
-                                  std::vector<int> atom, std::vector<double> multiplicity) {
+                                  std::vector<int> atom, std::vector<double> multiplicity, GridPruning pruning) {
   origin_mult_ = std::move(multiplicity);
   if (kept.size() != w_.size() || atom.size() != w_.size())
     throw std::invalid_argument("CosxBuilder::set_grid_origin: one index and one atom per point expected");
-  origin_level_ = level, origin_radial_ = radial, origin_full_ = full;
+  origin_level_ = level, origin_radial_ = radial, origin_full_ = full, origin_pruning_ = pruning;
   kept_ = std::move(kept), atom_ = std::move(atom);
 }
 
@@ -684,7 +685,7 @@ void CosxBuilder::gradient(const Molecule& mol, const std::vector<Matrix>& D, do
     for (std::size_t i = 0; i < 3 * nat; ++i) acc[i] += at[i];
   if (grid_response) {
     Timer tw("gradient_cosx_weights");
-    const dft::Grid G = dft::make_grid(mol, origin_level_, exec_.nthreads, origin_radial_, GridPruning::On,
+    const dft::Grid G = dft::make_grid(mol, origin_level_, exec_.nthreads, origin_radial_, origin_pruning_,
         origin_mult_);
     if (G.size() != origin_full_)
       throw std::logic_error("CosxBuilder::gradient: the molecule's grid differs from the one of the builder (" +

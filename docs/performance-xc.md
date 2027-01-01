@@ -317,6 +317,101 @@ sucrose 0.919 [0.914, 0.925], gly15 0.758 [0.752, 0.763]. Energies bit-identical
 (alanine), 2.4e-16 (sucrose), 4.4e-16 (gly15) Eh/bohr. Raw data: `bench/20261219-020304-s2-abgrad`,
 `bench/20261219-021{037,229}-prof-*-p-sucrose-grad-pbe` on AKL007.
 
+## Light grids (2027-01-01, `GridPruning::Light`)
+
+Opt-in (`Options::grid_pruning`, `dusk_cli grid_pruning=light`, `dusk_bench` `pruning=light`); the default grids and energies are
+unchanged. For XC levels 1 to 3 and the COSX grids; levels 4 and 5 are as with `On`.
+
+Why: the rules near the nucleus and the radial counts of `On` are larger than the angular error of the region around the bond
+needs, and level 1's largest rule (110) is too small there for COSX, whose error then depends on the orientation of the molecule.
+
+| | radial points H-He / Li-Ne / Na-Ar / K-Kr / Rb-Xe / Cs-Rn / Fr-Og | Lebedev rules from the nucleus outwards: H-He; Li-Ar; K on |
+|---|---|---|
+| level 3 | 40 / 50 / 60 / 80 / 110 / 130 / 150 | 14, 50, 110, 194, 110; 14, 50, 194, 302, 194; 50, 110, 194, 302, 194 |
+| level 2 | 35 / 45 / 55 / 70 / 90 / 110 / 130 | 14, 50, 110, 146, 86; 14, 50, 110, 194, 110; 50, 110, 110, 194, 110 |
+| level 1 | 22 / 30 / 40 / 50 / 70 / 90 / 110 | 14, 26, 50, 86, 50; 14, 26, 50, 146, 50; 26, 50, 110, 194, 50 |
+| coarse COSX grid of level 1 | 15 / 20 / 30 / 35 / 50 / 65 / 80 | as level 1 |
+
+Regions as for `On`; at level 1 and below the last one begins 1.3 times further out. Meta-GGAs other than TPSS keep the radial counts of
+`On`: r2SCAN is 0.6e-5 to 3.7e-5 Eh per atom off with the smaller ones.
+
+Error at a fixed density (PBE, def2-SVP), from 6 to 12 orientations of the grid: root mean square in 1e-6 Eh per molecule,
+in brackets the mean. E_x of COSX against exact exchange, seconds for one K (4 threads):
+
+| molecule (atoms) | level 1 On | level 1 Light | K: On / Light | level 2 On | level 2 Light | K: On / Light |
+|---|---|---|---|---|---|---|
+| alanine (13) | 87 (23) | 65 (-10) | 0.17 / 0.12 | 15 | 20 | 0.41 / 0.26 |
+| alanine def2-TZVP | 46 (-10) | 11 (5) | 0.53 / 0.38 | 5 | 6 | 1.32 / 0.88 |
+| benzene (12) | 110 (-53) | 53 (-45) | 0.16 / 0.11 | 17 | 20 | 0.40 / 0.25 |
+| chlorothiophenol (13) | 114 (-67) | 64 (-47) | 0.27 / 0.18 | 25 | 25 | 0.58 / 0.38 |
+| decane (32) | 465 (195) | 367 (207) | 0.79 / 0.59 | 79 | 109 | 1.95 / 1.25 |
+| ferrocene (21) | 304 (115) | 67 (-20) | 0.86 / 0.77 | 29 | 32 | 2.07 / 1.39 |
+| Fe(H2O)6 2+ (19) | 353 (-85) | 75 (-31) | 0.41 / 0.31 | 44 | 45 | 0.96 / 0.64 |
+| gly5 (38) | 267 (80) | 105 (-71) | 1.35 / 1.07 | 49 | 66 | 3.24 / 2.13 |
+| sucrose (45) | 191 (80) | 62 (9) | 2.66 / 2.12 | 58 | 63 | 6.47 / 4.35 |
+| C40H56O4 (100) | 547 (318) | 240 (-8) | 11.98 / 9.27 | 177 | 172 | 27.6 / 18.4 |
+| gly15 (108) | 391 (136) | 251 (-160) | 6.64 / 5.42 | 52 | 94 | 16.3 / 11.2 |
+
+E_xc, level 3, against 200 radial points with 974 angular ones, points per atom:
+
+| molecule | points On / Light | PBE On / Light | TPSS On / Light | BLYP On / Light |
+|---|---|---|---|---|
+| alanine | 10428 / 5033 | 5.6 / 6.5 | 7.0 / 8.9 | 6.7 / 8.0 |
+| chlorothiophenol | 11029 / 5595 | 5.6 / 4.6 | 16.6 / 16.9 | 12.8 / 10.2 |
+| ferrocene | 10407 / 5264 | 28.6 / 29.9 | 36.7 / 38.1 | 18.8 / 20.8 |
+| gly5 | 10434 / 5217 | 18.0 / 20.2 | 22.7 / 30.8 | 19.0 / 20.2 |
+| sucrose | 10083 / 4925 | 34.4 / 50.1 | 54.0 / 65.6 | 25.5 / 37.0 |
+| C40H56O4 | 9786 / 4607 | 106 / 97 | | |
+
+The density fit of J is off by about 1e-5 Eh per atom, ten times more than either grid. At level 2 the error of COSX is up to 1.8 times that of `On` (gly15).
+Small molecules lying along the axes are a lucky case of `On`: water PBE 1.4e-7 Eh from level 5, Light 2.8e-6.
+
+Whole SCF energies of HF with COSX, difference from COSX level 3 (45, 100, 108 atoms) or 2 (198, 199) in 1e-6 Eh, On / Light:
+sucrose 107 / 58, C40H56O4 327 / 190, gly15 377 / -207, C76H98N16O8 -309 / 27, gly28 -168 / -105.
+
+SCF, def2-SVP, same machine, options and `memory_mb` as in docs/performance.md ("Large molecules"), whole process in s, mean of
+6 alternating rounds, ratio of the pairs with 95 % interval. On is the code of that section.
+
+| case (atoms) | method | On | Light | Light / On [95 %] | iterations | E(Light) - E(On) / Eh | peak / GB |
+|---|---|---|---|---|---|---|---|
+| sucrose (45) | PBE | 4.4 | 3.3 | 0.75 [0.73, 0.77] | 10 / 10 | -3.1e-05 | 4.9 / 3.5 |
+| sucrose (45) | B3LYP | 15.9 | 12.7 | 0.79 [0.75, 0.84] | 10 / 10 | -3.3e-05 | 8.5 / 8.2 |
+| sucrose (45) | HF | 12.8 | 9.9 | 0.78 [0.74, 0.81] | 9 / 9 | -4.9e-05 | 9.7 / 8.1 |
+| sucrose (45) | r2SCAN | 7.1 | 5.5 | 0.78 [0.74, 0.81] | 10 / 9 | -3.3e-05 | 4.9 / 4.1 |
+| sucrose (45) | wB97X | 153.9 | 109.7 | 0.71 [0.62, 0.81] | 10 / 10 | -2.9e-05 | 8.5 / 8.0 |
+| C40H56O4 (100) | PBE | 18.9 | 14.9 | 0.79 [0.76, 0.83] | 11 / 11 | -8.7e-06 | 9.8 / 9.7 |
+| C40H56O4 (100) | B3LYP | 60.6 | 47.3 | 0.78 [0.77, 0.80] | 10 / 10 | -3.9e-05 | 7.7 / 6.6 |
+| C40H56O4 (100) | HF | 49.1 | 40.2 | 0.82 [0.76, 0.89] | 9 / 9 | -1.4e-04 | 8.8 / 8.8 |
+| C76H98N16O8 (198) | PBE | 61.0 | 54.0 | 0.89 [0.80, 0.98] | 13 / 13 | +1.3e-05 | 5.5 / 5.5 |
+| C76H98N16O8 (198) | B3LYP | 170.6 | 142.2 | 0.83 [0.79, 0.88] | 11 / 11 | +8.8e-05 | 8.5 / 8.5 |
+| C76H98N16O8 (198) | HF | 177.9 | 133.5 | 0.75 [0.71, 0.79] | 12 / 10 | +3.4e-04 | 5.7 / 5.7 |
+| gly5 (38) | PBE | 2.8 | 2.0 | 0.73 [0.69, 0.77] | 13 / 12 | -6.4e-06 | 2.9 / 2.1 |
+| gly5 (38) | B3LYP | 9.0 | 7.2 | 0.80 [0.76, 0.84] | 10 / 11 | -3.7e-05 | 6.5 / 5.4 |
+| gly5 (38) | HF | 6.9 | 5.5 | 0.80 [0.75, 0.85] | 10 / 10 | -1.0e-04 | 4.9 / 4.0 |
+| gly15 (108) | PBE | 16.5 | 14.3 | 0.87 [0.83, 0.92] | 13 / 13 | +3.2e-05 | 5.8 / 4.7 |
+| gly15 (108) | B3LYP | 40.7 | 34.2 | 0.84 [0.81, 0.88] | 10 / 10 | -1.4e-04 | 5.7 / 5.7 |
+| gly15 (108) | HF | 40.4 | 33.7 | 0.83 [0.79, 0.87] | 11 / 10 | -5.8e-04 | 5.8 / 5.8 |
+| gly28 (199) | PBE | 52.8 | 48.3 | 0.91 [0.83, 1.01] | 13 / 13 | +7.4e-05 | 5.7 / 5.7 |
+| gly28 (199) | B3LYP | 119.9 | 88.0 | 0.74 [0.67, 0.81] | 11 / 10 | -2.5e-05 | 6.6 / 6.4 |
+| gly28 (199) | HF | 103.8 | 90.0 | 0.86 [0.78, 0.95] | 11 / 11 | +6.3e-05 | 5.8 / 5.7 |
+
+The gain of PBE falls with the size, as the grid's share does (direct RI-J and setup take the rest). Part of 198 atoms HF and gly28
+B3LYP is iterations, which differ by chance. With 1, 2 and 4 threads gly5 HF and PBE agree within 1e-12 Eh.
+
+Energies over orientations also compared for NaCl and KBr dimers, TiCl4, Zn(CH3)2 and CH3Br (PBE levels 1 to 3, HF with COSX levels 1
+and 2; 12 and 24 orientations): Light scatters as On or less, except PBE level 3 of CH3Br (0.7 against 0.3e-6 Eh per atom). Level 1 for XC, only meant
+as `xc_coarse`, is 1e-5 (Zn) to 2e-5 (Br) Eh per atom off in the mean, On 1.5e-6 and 7e-6. With
+ECPs CH3I, trans-Pd(NH3)2Cl2, cisplatin and H3PAuCl (8 orientations, 1e-6 Eh per atom): PBE level 3 0.3 to 2.8 with both, COSX level 1 scatters by
+6 to 61 with On and 4 to 7 with Light. Not measured: all-electron basis sets below the fourth row.
+
+Tried without gain:
+- Level 1 with 20 / 25 radial points for H / Li-Ne: another tenth of the time and a smaller scatter than On, but a mean error that grows with the
+  molecule (C40H56O4 7e-4, 198 atoms 1.1e-3 Eh).
+- Treutler-Ahlrichs M4 radial points: not better than Mura-Knowles at equal number. No size adjustment of the Becke cells: worse.
+- Stratmann-Scuseria-Frisch cells: 5 to 10 % fewer points at equal error, but the gradient of the weights would have to be written again.
+- Rules of 74, 230 and 266 points (negative weights) and 38 points (error 4 times larger). 14 and 26 points near the nucleus of Fe: 8e-4 Eh.
+- Fewer points between half and one Bragg radius: wB97X and B97M-V 4 times worse.
+
 ## Needed from bite
 
 - (2026-12-04: not needed any more for incremental XC, see (C): the a posteriori maxima over the block's own points

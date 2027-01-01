@@ -331,8 +331,9 @@ int run(Keys& K) {
   o.grid_level = K.i("grid", o.grid_level);
   o.grid_radial_points = K.i("radial_points", o.grid_radial_points);
   o.nl_grid_level = K.i("nl_grid", o.nl_grid_level);
-  const std::string pruning = K.choice("grid_pruning", "on", {"on", "off", "core"});
-  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core : dusk::GridPruning::On;
+  const std::string pruning = K.choice("grid_pruning", "on", {"on", "off", "core", "light"});
+  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core
+                   : pruning == "light" ? dusk::GridPruning::Light : dusk::GridPruning::On;
   o.memory_mb = K.d("memory_mb", o.memory_mb);
   o.scratch_dir = K.s("scratch_dir");
   o.threads = K.i("threads", o.threads);

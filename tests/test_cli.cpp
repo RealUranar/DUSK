@@ -421,6 +421,12 @@ TEST_CASE("cli: grid_pruning=on|off|core reaches the grid (on, the default, is t
   for (int k = 0; k < 3; ++k) d = std::max(d, std::abs(nu[1][k] - nu[3][k]));
   MESSAGE("water PBE/STO-3G grid 3: analytic frequencies on the pruned and the core-refined grid differ by " << d << " cm^-1");
   CHECK(d > 1e-6);  // measured 1.3e-5: the key reached the grid
+  auto light = base("pbe", "sto-3g");
+  light.push_back("grid_pruning=light");
+  Options o = tight();
+  o.method = "pbe", o.threads = 1, o.grid_pruning = GridPruning::Light;
+  const Molecule w = read_xyz(geom_water());
+  CHECK(std::abs(SCF(w, load_basis(w, "sto-3g"), o).run().energy - energy(cli(light, "prunelight"))) < 1e-10);
   auto bad = base("pbe", "sto-3g");
   bad.push_back("grid_pruning=maybe");
   CHECK(cli(bad, "prunebad").exit == 2);

@@ -82,6 +82,8 @@ Tried without gain:
 - `add_xt_g` in blocks of 128 columns: 10 % of `cosx_dgemm` at 198 atoms, too few tasks for many threads.
 - Another exponent in the model Hessian's exchange: gly10 HF 13 instead of 10 iterations.
 
+Smaller grids, opt-in: another 13 to 29 % (PBE of 200 atoms 9 to 11 %), docs/performance-xc.md "Light grids".
+
 Left: `cosx_potential`, `grid_build` (4 s of 58 at 198 atoms PBE: all atoms for each point), `guess` and `jk_setup` (8 s each, B3LYP).
 Not measured: ORCA, more than 4 cores, AVX2 or ARM processors, the 476 atoms.
 

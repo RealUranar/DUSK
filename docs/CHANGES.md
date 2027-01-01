@@ -15,6 +15,10 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-01
 
+- `GridPruning::Light` (`dusk_cli grid_pruning=light`, opt-in, default grids unchanged): about half the points at XC levels 1-3 and 10-31 % less time for K
+  of COSX. Error of the XC energy about as before, of COSX at level 1 1.3 to 4.7 times smaller (11 cases, 6-12 orientations). Whole SCF 13-29 % less
+  time, PBE of 200 atoms 9-11 % (docs/performance-xc.md, "Light grids"). Tests: test_dft "dft: grid_pruning Light ...",
+  test_cosx_gradient "cosx: gradient against finite differences ...", test_cli "cli: grid_pruning=...". [light-grids]
 - Exchange in the model Hessian of the quasi-Newton steps from zero differential overlap instead of a fitted tensor of
   4 nbf^2 bytes per auxiliary function: no memory, and time as nbf^3 instead of nbf^4 (105 atoms HF/def2-SVP: 6.7 -> 1.1 s a run). Small `memory_mb` no longer
   changes the state reached (ferrocene+ B3LYP/def2-SVP at 1000 MB ended 20 mEh too high). Energies of COSX runs move by up to

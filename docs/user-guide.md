@@ -101,7 +101,7 @@ Frequently used fields:
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 300 to 400 where level 5 has 150 |
-| `grid_pruning` | `On` | angular pruning of levels 1-4 (level 5 is never pruned): `On` the pruned grid, `Core` finer rules in the two regions nearest each nucleus, `Off` the level's largest rule on every shell ("Angular pruning and frequencies" below) |
+| `grid_pruning` | `On` | angular pruning of levels 1-4 (level 5 is never pruned): `On` the pruned grid, `Core` finer rules in the two regions nearest each nucleus, `Off` the level's largest rule on every shell ("Angular pruning and frequencies" below); `Light` about half the points at levels 1-3, COSX grids included ("Light grids" below; C++ and `dusk_cli` only) |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
 | `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-4 the density-change criteria are judged in the orthonormal basis; below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1 as well (subsection below) |
 | `memory_mb` | 8000 | one budget for the SCF stage: J/K builders (stored integrals, RI tensor), XC grid cache, SCF matrices ("Memory of the SCF" below); post-HF methods have their own rules (section 8) |
@@ -181,6 +181,14 @@ dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3          
 dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3 grid_pruning=core  # scf.energy -76.27203419340
 dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3 grid_pruning=off   # scf.energy -76.27203420341
 ```
+
+#### Light grids (2027-01-01)
+
+`grid_pruning = Light` (`dusk_cli grid_pruning=light`) is another grid of about the same quality at levels 1 to 3 with about half the points, for
+XC and for COSX. At the default levels the error of the XC energy is about that of `On` (1e-6 Eh per atom), the error of COSX
+1.3 to 4.7 times smaller, and a whole SCF takes 13 to 29 % less time (PBE of 200 atoms 9 to 11 %). Energies differ from those of `On` by about the error of
+either (HF with COSX: 5e-5 to 6e-4 Eh for 40 to 200 atoms, PBE 6e-6 to 7e-5), so do not mix the two in an energy difference. Not
+measured with all-electron basis sets below the fourth row, and not meant for `grid_level` 1. Tables: docs/performance-xc.md, "Light grids".
 
 #### Grid levels and heavy elements (2026-12-04)
 
@@ -2042,7 +2050,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `integral_threshold` (1e-12), `linear_dependence` (1e-7) | |
 | `relativity` | `none` \| `x2c` (`none`): sfX2C-1e for all-electron bases (section 6); `light_speed` (137.03599967994) |
 | `grid` (3), `radial_points` (0 = from the level), `nl_grid` (0 = two below `grid`) | DFT grids |
-| `grid_pruning` | `on` \| `off` \| `core` (`on`): `Options::grid_pruning` (section 3, "Angular pruning and frequencies") |
+| `grid_pruning` | `on` \| `off` \| `core` \| `light` (`on`): `Options::grid_pruning` (section 3, "Angular pruning and frequencies", "Light grids") |
 | `memory_mb` (8000), `scratch_dir` (cwd), `threads` (0 = OpenMP default), `ri_single_precision` (false), `ri_mixed_precision` (false) | |
 | `solvent_name`, `solvent_eps` | name of `dusk::solvent_names()` (none), dielectric constant (0 = from the name) | implicit solvent (docs/pcm.md); either switches it on |
 | `solvent_model`, `solvent_points`, `solvent_radii_scale`, `solvent_probe_radius` | `cpcm` \| `iefpcm` \| `cosmo` (`cpcm`), 50 \| 110 \| 194 \| 302 \| 434 \| 1454 (302), factor on the Bondi radii (1.2), angstrom (0) | need `solvent_name` or `solvent_eps` |

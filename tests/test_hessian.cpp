@@ -157,7 +157,9 @@ dusk::HessianResult check_analytic(const char* id, double tol, const dusk::Optio
   const HessRef& r = ref(id);
   dusk::SCF scf = make_scf_of(r, molecule(r), o);
   const dusk::Result res = scf.run();
-  const dusk::HessianResult h = dusk::hessian_analytic(scf, res);
+  dusk::HessianAnalyticOptions ho;
+  ho.grid_response = false;  // pyscf's is the Hessian of the fixed grid as it is
+  const dusk::HessianResult h = dusk::hessian_analytic(scf, res, ho);
   compare_analytic(r, h, tol);
   return h;
 }
@@ -661,7 +663,9 @@ TEST_CASE("hessian: analytic Hessian with a point charge 0.5 Angstrom from an at
     const dusk::Result res = scf.run(), res0 = scf0.run();
     REQUIRE(res.converged);
     REQUIRE(res0.converged);
-    const dusk::HessianResult a = dusk::hessian_analytic(scf, res), a0 = dusk::hessian_analytic(scf0, res0);
+    dusk::HessianAnalyticOptions raw;
+    raw.grid_response = false;  // faster; the error of the fixed grid cancels in H(q) - H(0)
+    const dusk::HessianResult a = dusk::hessian_analytic(scf, res, raw), a0 = dusk::hessian_analytic(scf0, res0, raw);
     const double steps[] = {5e-4, 1e-3, 2e-3};
     dusk::Matrix f[3];
     for (int k = 0; k < 3; ++k) {
@@ -804,6 +808,27 @@ TEST_CASE("slow-hessian: analytic (fixed grid) and finite-difference (grid respo
 // analytic Hessian leaves out; for this open-shell meta-GGA finer rules there (Core) or none pruned (Off) bring the
 // analytic and finite-difference frequencies closer (docs/user-guide.md "Angular pruning and frequencies"; alanine's
 // gaps do not depend on the pruning).
+TEST_CASE("hessian: analytic DFT Hessian where tight functions move against a fixed grid (Br2 PBE/def2-TZVP)") {
+  // on a fixed grid the stretching mode is 794i cm^-1; experiment 325
+  dusk::Molecule m;
+  m.atoms = {{35, {0, 0, 0}}, {35, {0, 0, 2.2813 / 0.529177210903}}};
+  dusk::Options o;
+  o.method = "pbe";
+  o.verbosity = 0;
+  o.convergence = dusk::Convergence::tight();
+  const dusk::HessianResult a = dusk::hessian_analytic(m, "def2-tzvp", o), f = dusk::hessian_fd(m, "def2-tzvp", o);
+  dusk::HessianAnalyticOptions raw;
+  raw.grid_response = false;
+  const dusk::HessianResult b = dusk::hessian_analytic(m, "def2-tzvp", o, raw);
+  const double wa = dusk::frequencies(m, a.hessian).frequencies.back(), wf = dusk::frequencies(m, f.hessian).frequencies.back(),
+               wb = dusk::frequencies(m, b.hessian).frequencies.front();
+  MESSAGE("Br2: analytic " << wa << ", differences " << wf << ", fixed grid as it is " << wb << " cm^-1");
+  CHECK(std::abs(wa - wf) < 0.1);
+  CHECK(wb < -500);
+  for (int x = 0; x < 3; ++x)
+    for (int y = 0; y < 3; ++y) CHECK(std::abs(a.hessian(x, y) + a.hessian(x, 3 + y)) < 3e-7);  // rounding of the gradient over the step of the grid difference (1e-5)
+}
+
 TEST_CASE("hessian: grid_pruning Core and Off shrink the analytic / finite-difference frequency gap of the pruned grid (CH2 triplet TPSS, grid 3)") {
   const HessRef& r = ref("ch2_g3_svp_utpss");
   const dusk::Molecule m = molecule(r);
@@ -815,16 +840,19 @@ TEST_CASE("hessian: grid_pruning Core and Off shrink the analytic / finite-diffe
     return dn;
   };
   REQUIRE(o.grid_pruning == dusk::GridPruning::On);
+  dusk::HessianAnalyticOptions fixed;
+  fixed.grid_response = false;
   o.grid_pruning = dusk::GridPruning::Core;
-  const dusk::HessianResult a_core = dusk::hessian_analytic(m, "def2-svp", o), f_core = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_core = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_core = dusk::hessian_fd(m, "def2-svp", o);
   CHECK(f_core.energy == a_core.energy);
   o.grid_pruning = dusk::GridPruning::On;
-  const dusk::HessianResult a_on = dusk::hessian_analytic(m, "def2-svp", o), f_on = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_on = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_on = dusk::hessian_fd(m, "def2-svp", o);
   o.grid_pruning = dusk::GridPruning::Off;
-  const dusk::HessianResult a_off = dusk::hessian_analytic(m, "def2-svp", o), f_off = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_off = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_off = dusk::hessian_fd(m, "def2-svp", o);
   const double g_on = gap(a_on, f_on), g_core = gap(a_core, f_core), g_off = gap(a_off, f_off);
   MESSAGE("CH2 triplet TPSS/def2-SVP grid 3: analytic - finite-difference frequencies, pruned " << g_on << " cm^-1, core "
           << g_core << ", unpruned " << g_off << "; E(core) - E(pruned) " << a_core.energy - a_on.energy << " Eh");
+  CHECK(gap(dusk::hessian_analytic(m, "def2-svp", o), f_off) < 0.01);  // with the grid response
   CHECK(g_on > 5);     // measured 6.57 cm^-1 (CLI runs at another geometry: 14.5 at grid 3, docs/user-guide.md)
   CHECK(g_core < 4.5);  // measured 3.91
   CHECK(g_off < 3.5);   // measured 2.92

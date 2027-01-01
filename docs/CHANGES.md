@@ -3,6 +3,14 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2027-01-01
+
+- Analytic DFT Hessians include the response of the integration grid (`HessianAnalyticOptions::grid_response`, on). With the grid held
+  fixed they were wrong for K to Kr and for soft modes at heavier atoms: Br2 had 673i instead of 334 cm^-1 (PBE0/def2-TZVP). This
+  reaches `task=freq`, `ts`, `saddle`, `path` and `explore`, and the C API. HF unchanged. An analytic DFT Hessian takes longer now
+  (alanine PBE/def2-SVP 39 s instead of 24 s; by differences 62 s). docs/hessian-analytic.md, "Grid response". Test: test_hessian
+  "hessian: analytic DFT Hessian where tight functions move ...". [dft-hessian-grid]
+
 ## 2026-12-31
 
 - UFF force field as an energy for the geometry optimiser, new header `dusk/uff.hpp`: `uff`, `optimize_uff`, `parse_bonds`, `guess_bonds`;

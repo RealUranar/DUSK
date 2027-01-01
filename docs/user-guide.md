@@ -1937,10 +1937,9 @@ J and K fitted, the exact second derivative of the fitted energy as for the grad
 also of its short-range exchange, fitted in the erfc metric as in the SCF (2026-12-19, V8); dense derivative tensors,
 so small and medium molecules), with or without ECPs, in point charges (2026-12-19, Y8; see below); everything else (ROHF, laplacian meta-GGAs such as SCAN-L, VV10, solvent,
 other perturbations such as `electric_field`, and what the gradient refuses) throws `std::invalid_argument` - use `hessian_fd` there. **Kohn-Sham:
-the grid is held fixed** (as pyscf's Hessian; the matching gradient is `SCF::gradient(r, false)`), so the result has
-the grid's error of the second derivative and is not translationally invariant: water PBE0/def2-SVP differs from the
-finite-difference Hessian with grid response by 2.9e-4 hartree/bohr^2 (0.09 cm^-1 after the projection) at
-`grid_level` 3 and by 5e-7 (0.003 cm^-1) at level 5. It needs no step and no extra-tight SCF: water HF/def2-SVP is 3e-7
+the grid points and weights move with the atoms**, as in differences of SCF gradients, from which the frequencies differ by less than
+0.01 cm^-1 (docs/hessian-analytic.md, "Grid response"). `HessianAnalyticOptions::grid_response = false` holds the grid fixed as pyscf's
+Hessian does: faster, but Br2 PBE0/def2-TZVP then has 673i instead of 334 cm^-1. It needs no step and no extra-tight SCF: water HF/def2-SVP is 3e-7
 hartree/bohr^2 from pyscf with the default convergence and 2e-9 with `Convergence::tight()` (water, NH3, CO2: <= 1.4e-9
 with the convergence of the finite-difference tests, which themselves reach 4e-7; with RI-JK against pyscf
 `df.hessian` 1.1e-9, 5.8e-10, 1.3e-8; Kohn-Sham against pyscf `hessian.rks` on the same grid: water LDA, PBE, B3LYP

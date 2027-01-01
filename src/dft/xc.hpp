@@ -144,12 +144,12 @@ class XC {
   /// budget_bytes, so the sums are not bit-identical between thread counts (rounding only). Throws
   /// std::invalid_argument for VV10, a functional without fxc in libxc, shells without atom indices, sizes
   /// that do not match, and when one thread's matrices exceed budget_bytes.
-  void hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx);
+  void hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx, bool grid_response = false);
   /// hessian() for an unrestricted (spin-polarised) density: Da, Db the spin densities, Vxa / Vxb the derivatives of the
   /// alpha / beta Vxc (as evaluate returns them for two densities). libxc's polarised second derivatives; per thread
   /// 2 x 3 natom + 6 matrices of nbf^2 doubles. Throws as hessian().
   void hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matrix& Db, double budget_bytes, std::vector<double>& H,
-                            std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb);
+                            std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb, bool grid_response = false);
   /// The quantities of hessian() (one alpha density in D) or hessian_unrestricted() (D = alpha, beta; Vxb then given),
   /// same convention, as five-point central differences of analytic first derivatives with the shells of one atom moved
   /// by +-step and +-2 step bohr along one axis (12 natom passes of gradient and evaluate). grid_response false: the grid

@@ -164,6 +164,24 @@ the kernel, and with S_x = (d_xx phi, d_xy phi, d_xz phi)
 The AO derivatives are those GGA already needs (third order); per block 3 + 9 more products with 3 np rows (the
 gradient part of V^x and the pair part of tau^xy). VV10 stays refused.
 
+**Grid response.** A tight function of atom A moves against A's own grid points when these are held fixed, and the quadrature error of its
+second derivative is large. 64 molecules from H to Bi (PBE0/def2-TZVP, grid level 3) against differences of gradients: the largest error
+of a frequency per molecule was 86 cm^-1 on average; 1007 in Br2 (673i instead of 334), 727 in As4, 271 in ZnCl2, 100 in TlCl3, 22 in
+PtCl4 2-, up to 4 in organic molecules. So the points and weights move with the atoms now (`HessianAnalyticOptions::grid_response`, on):
+E_xc^xy and V_xc^x come from `XC::hessian_displaced` as for the meta-GGAs of the laplacian, here with two points at +-1e-5 bohr (the
+five-point formula at 1e-4 gives the same to 1e-4 cm^-1 and takes twice as long), every coordinate a task of its own.
+
+| cm^-1, largest difference to differences of gradients | grid fixed | grid response |
+| --- | --- | --- |
+| Br2 PBE/def2-TZVP | 1128 | 0.004 |
+| CH2 triplet TPSS/def2-SVP | 6.6 | 0.001 |
+| alanine PBE / B3LYP, def2-SVP | 2.65 / 2.94 | 0.002 / 0.008 |
+| benzene PBE0/def2-SVP | 0.34 | 0.002 |
+
+Cost, alanine PBE/def2-SVP, 8 threads, one run each: XC part 17 s instead of 1 s, the whole Hessian 39 s, by differences 62 s.
+Tried and dropped: H_AA = -sum_{B != A} H_AB on the fixed grid. It costs nothing and repairs Br2 (333.7), but CH2 got worse (6.6 to 23).
+`grid_response = false` gives pyscf's Hessian.
+
 Laplacian meta-GGAs (AG1, SCAN-L, r2SCAN-L, BR89, RKS and UKS), semi-numerical (not analytic): E_xc^xy and V_xc^x at fixed density need d^2/dR dR'
 of lap phi, i.e. fourth AO derivatives, which BITE does not evaluate (it stops at the third, which the analytic
 gradient uses). `dft::XC::hessian()` / `hessian_unrestricted()` hand them to `XC::hessian_displaced(..., grid_response

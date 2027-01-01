@@ -1375,12 +1375,12 @@ std::vector<double> XC::gradient(const Molecule& mol, const std::vector<Matrix>&
 //   E^xy += sum_p w [ f_rt (rho^x tau^y + tau^x rho^y) + f_st (sigma^x tau^y + tau^x sigma^y) + f_tt tau^x tau^y + f_t tau^xy ],
 //   V^x_mn += sum_p w [ (f_rt rho^x + f_st sigma^x + f_tt tau^x) 1/2 grad phi_m . grad phi_n + f_t 1/2 (grad phi_m . grad phi_n)^x ]
 //             + (f_rt tau^x phi_m phi_n + 2 f_st tau^x grad rho . grad(phi_m phi_n)).
-void XC::hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx) {
+void XC::hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx, bool grid_response) {
   Impl& I = *impl_;
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("XC::hessian: " + what); };
   if (I.f.vv10_b != 0) refuse("VV10 has no analytic second derivatives here");
-  if (I.f.laplacian) {  // no fourth AO derivatives in bite: differences of the analytic first derivatives (AG1)
-    hessian_displaced(mol, {D}, H, Vx, nullptr, 1e-4, true);
+  if (grid_response || I.f.laplacian) {  // laplacian: no fourth AO derivatives in bite: differences of the analytic first derivatives (AG1)
+    hessian_displaced(mol, {D}, H, Vx, nullptr, I.f.laplacian ? 1e-4 : 1e-5, true);
     return;
   }
   // AO values to the third derivative: GGA (grad rho^xy on one function) and meta-GGA (tau^xy) need the same
@@ -1734,6 +1734,53 @@ void XC::hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, st
   const bool cache_off = I.cache_off;
   const double nelec = I.nelec, e_nl = I.e_nl;
   std::vector<double> Hd(n3 * n3, 0.0);
+  // the passes are independent: one thread each, 12 natom of them, scale better than threads inside passes of 10 ms. Every
+  // element is written by one task, so the result does not depend on the schedule
+  const int nt = I.threads > 0 ? I.threads : omp_get_max_threads(), tasks = static_cast<int>(n3);
+  const bool outer = grid_response && tasks >= nt;
+  const int npt = step < 5e-5 ? 2 : 4;  // the O(step^2) error of two points is 100 times smaller at 1e-5 than at 1e-4
+  const auto moved = [&](std::size_t ky, int inner) {
+    static constexpr double kOff[4] = {1, -1, 2, -2};
+    std::vector<double> g[4];
+    std::vector<Matrix> V[4];
+    for (int k = 0; k < npt; ++k) {
+      std::vector<bite::Shell> sh = in;
+      for (bite::Shell& s : sh)
+        if (s.atom == static_cast<int>(ky / 3)) s.center[ky % 3] += kOff[k] * step;
+      const bite::Basis bd(std::move(sh), base.angular(), base.normalization());
+      Molecule md = mol;
+      md.atoms[ky / 3].position[ky % 3] += kOff[k] * step;
+      XC t(md, bd, I.method, I.level, inner, 0, I.radial_points, I.nl_level, false, ns == 2, I.prune);
+      g[k] = t.gradient(md, D, true);
+      t.evaluate(D, V[k]);
+    }
+    const auto d5 = [&](double p1, double m1, double p2, double m2) { return (8 * (p1 - m1) - (p2 - m2)) / (12 * step); };
+    for (std::size_t kx = 0; kx < n3; ++kx)
+      Hd[kx * n3 + ky] = npt == 2 ? (g[0][kx] - g[1][kx]) / (2 * step) : d5(g[0][kx], g[1][kx], g[2][kx], g[3][kx]);
+    for (std::size_t s = 0; s < ns; ++s) {
+      Matrix& out = s ? (*Vxb)[ky] : Vxa[ky];
+      if (npt == 2)
+        for (std::size_t i = 0; i < out.a.size(); ++i) out.a[i] += (V[0][s].a[i] - V[1][s].a[i]) / (2 * step);
+      else
+        for (std::size_t i = 0; i < out.a.size(); ++i) out.a[i] += d5(V[0][s].a[i], V[1][s].a[i], V[2][s].a[i], V[3][s].a[i]);
+    }
+  };
+  if (grid_response) {
+    std::exception_ptr error;
+#pragma omp parallel for schedule(dynamic) num_threads(outer ? nt : 1)
+    for (int ky = 0; ky < tasks; ++ky) {
+      try {
+        moved(static_cast<std::size_t>(ky), outer ? 1 : nt);
+      } catch (...) {
+#pragma omp critical(dusk_hessian_displaced)
+        if (!error) error = std::current_exception();
+      }
+    }
+    if (error) std::rethrow_exception(error);
+    for (std::size_t i = 0; i < n3; ++i)
+      for (std::size_t j = 0; j < n3; ++j) H[i * n3 + j] += 0.5 * (Hd[i * n3 + j] + Hd[j * n3 + i]);
+    return;
+  }
   const auto restore = [&] {
     I.basis = base, I.cache_off = cache_off;
     I.nelec = nelec, I.e_nl = e_nl;
@@ -1743,7 +1790,7 @@ void XC::hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, st
     for (std::size_t a = 0; a < na; ++a) {
       bool has = false;
       for (const bite::Shell& sh : in) has = has || sh.atom == static_cast<int>(a);
-      if (!has && !grid_response) continue;  // no functions on the atom and a fixed grid: no explicit term
+      if (!has) continue;  // no functions on the atom and a fixed grid: no explicit term
       for (int y = 0; y < 3; ++y) {
         // five-point stencil: f' = [8 (f(h) - f(-h)) - (f(2h) - f(-2h))] / 12h + O(h^4); the tight core functions make the
         // O(h^2) error of the three-point one large (water def2-SVP SCAN-L: 8e-4 at h = 1e-4, TPSS 9e-4 on the oxygen)
@@ -1755,17 +1802,9 @@ void XC::hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, st
           for (bite::Shell& s : sh)
             if (s.atom == static_cast<int>(a)) s.center[y] += kOff[k] * step;
           bite::Basis bd(std::move(sh), base.angular(), base.normalization());
-          if (grid_response) {  // the XC of the displaced molecule: its own grid, no cache, no incremental state
-            Molecule md = mol;
-            md.atoms[a].position[y] += kOff[k] * step;
-            XC t(md, bd, I.method, I.level, I.threads, 0, I.radial_points, I.nl_level, false, ns == 2, I.prune);
-            g[k] = t.gradient(md, D, true);
-            t.evaluate(D, V[k]);
-          } else {
-            I.basis = std::move(bd);
-            g[k] = gradient(mol, D, false);
-            evaluate(D, V[k]);
-          }
+          I.basis = std::move(bd);
+          g[k] = gradient(mol, D, false);
+          evaluate(D, V[k]);
         }
         const std::size_t ky = 3 * a + y;
         const auto d5 = [&](double p1, double m1, double p2, double m2) { return (8 * (p1 - m1) - (p2 - m2)) / (12 * step); };
@@ -1781,17 +1820,15 @@ void XC::hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, st
     throw;
   }
   restore();
-  if (!grid_response) {
-    std::vector<Matrix> V0;
-    evaluate(D, V0);  // a full pass at the undisplaced shells: the incremental state (Vref) is that of D again
-    I.nelec = nelec, I.e_nl = e_nl;
-  }
+  std::vector<Matrix> V0;
+  evaluate(D, V0);  // a full pass at the undisplaced shells: the incremental state (Vref) is that of D again
+  I.nelec = nelec, I.e_nl = e_nl;
   for (std::size_t i = 0; i < n3; ++i)
     for (std::size_t j = 0; j < n3; ++j) H[i * n3 + j] += 0.5 * (Hd[i * n3 + j] + Hd[j * n3 + i]);
 }
 
 void XC::hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matrix& Db, double budget_bytes, std::vector<double>& H,
-                              std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb) {
+                              std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb, bool grid_response) {
   // The spin-polarised form of hessian() (docs/hessian-analytic.md, "XC"): u in {rho_a, rho_b, s_aa, s_ab, s_bb},
   //   E^xy = sum_p w [ sum_uv f_uv u^x v^y + 2 f_saa gr_a^x . gr_a^y + f_sab (gr_a^x . gr_b^y + gr_b^x . gr_a^y)
   //                    + 2 f_sbb gr_b^x . gr_b^y + sum_s (f_rs rho_s^xy + g_s . grad rho_s^xy) ],
@@ -1802,8 +1839,8 @@ void XC::hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matri
   Impl& I = *impl_;
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("XC::hessian_unrestricted: " + what); };
   if (I.f.vv10_b != 0) refuse("VV10 has no analytic second derivatives here");
-  if (I.f.laplacian) {  // as in hessian()
-    hessian_displaced(mol, {Da, Db}, H, Vxa, &Vxb, 1e-4, true);
+  if (grid_response || I.f.laplacian) {  // as in hessian()
+    hessian_displaced(mol, {Da, Db}, H, Vxa, &Vxb, I.f.laplacian ? 1e-4 : 1e-5, true);
     return;
   }
   const int fam = I.f.family, order = std::min(fam + 2, 3), nc = bite::ao_ncomp(order);

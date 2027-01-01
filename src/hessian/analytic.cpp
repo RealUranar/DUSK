@@ -730,8 +730,8 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     if (dft::XC* xc = model.xc()) {  // E_xc^xy and V_xc^x at fixed density, the grid held fixed
       const double per_thread = 8.0 * (static_cast<double>(ns * n3 + 3 * ns) * static_cast<double>(nn) + static_cast<double>(n3 * n3));
       const double b = per_thread <= limit ? std::max(budget, per_thread) : budget;
-      if (unr) xc->hessian_unrestricted(mol, r.wfn.D[0], r.wfn.D[1], b, H, Fx[0], Fx[1]);
-      else xc->hessian(mol, r.wfn.D[0], b, H, Fx[0]);
+      if (unr) xc->hessian_unrestricted(mol, r.wfn.D[0], r.wfn.D[1], b, H, Fx[0], Fx[1], ho.grid_response);
+      else xc->hessian(mol, r.wfn.D[0], b, H, Fx[0], ho.grid_response);
       lap("XC second derivatives");
     }
     // restricted: J^x[P] - ax/2 K^x[P] (= - ax K^x[P_a]); unrestricted: J^x[P] - ax K^x[P_s] for each spin

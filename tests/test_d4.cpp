@@ -287,6 +287,35 @@ TEST_CASE("d4: permuting the atoms leaves the energy and permutes C6, charges, C
   }
 }
 
+TEST_CASE("d4: gradient against central finite differences") {
+  // every reference molecule (ions and heavy elements among them), two-body and with the three-body term
+  const double h = 1e-4;
+  double worst = 0;
+  for (const Json& c : refs()["cases"].arr)
+    for (const bool two : {true, false}) {
+      const D4Parameters p = params_for("pbe", two);
+      Molecule m = molecule_of(c);
+      const D4Result res = d4_dispersion(m, p, m.charge, true);
+      CHECK(res.energy == d4_dispersion(m, p).energy);
+      REQUIRE(res.gradient.rows == m.atoms.size());
+      double dev = 0, sum[3] = {};
+      for (std::size_t a = 0; a < m.atoms.size(); ++a)
+        for (int k = 0; k < 3; ++k) {
+          const double x0 = m.atoms[a].position[k];
+          const auto at = [&](double x) { return m.atoms[a].position[k] = x, d4_dispersion(m, p).energy; };
+          const double fd = (8 * (at(x0 + h) - at(x0 - h)) - (at(x0 + 2 * h) - at(x0 - 2 * h))) / (12 * h);
+          m.atoms[a].position[k] = x0;
+          dev = std::max(dev, std::abs(fd - res.gradient(a, k)));
+          sum[k] += res.gradient(a, k);
+        }
+      INFO(c["name"].str << (two ? " (two-body)" : "") << ": max |g - fd| = " << dev);
+      CHECK(dev < 1e-9);
+      for (const double s : sum) CHECK(std::abs(s) < 1e-12);
+      worst = std::max(worst, dev);
+    }
+  MESSAGE("d4: largest deviation of a gradient from differences " << worst << " Eh/bohr");
+}
+
 TEST_CASE("d4: two atoms far apart reach the -C6/R^6 limit") {
   D4Parameters p = d4_parameters("pbe");
   p.s8 = 0.0;  // only the dipole-dipole term

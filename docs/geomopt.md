@@ -212,7 +212,7 @@ that need a wavefunction are refused. Without `bonds` they are guessed from the 
 geometry. Keys: `opt_coordinates` (`redundant` | `cartesian`), `opt_convergence` (`normal` | `tight` | `loose`),
 `opt_energy`, `opt_grms`, `opt_gmax`, `opt_drms`, `opt_dmax` (atomic units: hartree, hartree/bohr, bohr), `opt_max_steps`,
 `opt_trust`, `opt_xyz` (final geometry, XYZ in angstrom), `opt_trajectory` (every evaluation, multi-frame XYZ). With
-`dispersion=d3bj|d3zero` the D3 energy and gradient are part of the optimised energy; `dispersion=d4` (no gradient) and
+`dispersion=d3bj|d3zero|d4` the D3 or D4 energy and gradient are part of the optimised energy;
 double hybrids are refused with `task=opt`. JSON: `"optimization": {"converged", "message", "evaluations",
 "rejected_steps", "cartesian", "energy", "energies", "grms", "gmax", "final_geometry" (angstrom)}`. Exit code 1 when the
 optimisation did not converge. The occ input reader still refuses `driver = "opt"` (its message names

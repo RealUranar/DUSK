@@ -589,7 +589,6 @@ int run(Keys& K) {
     if (k.rfind("freq_", 0) == 0 && !want_freq) fail("'" + k + "' needs task=freq, task=opt+freq or task=path+freq");
   if (want_freq && (!field.empty() || !pc_inline.empty() || !pc_file.empty()))
     fail("task=freq: no field or point charges (the frequencies project out translations and rotations of a free molecule)");
-  if (want_freq && dispersion == "d4") fail("task=freq: D4 has no gradient here (dispersion=d3bj or d3zero)");
   for (const auto& [k, v] : K.kv)
     if (k.rfind("solvent_", 0) == 0 && k != "solvent_name" && k != "solvent_eps" && !o.solvent.active())
       fail("'" + k + "' needs solvent_name= or solvent_eps=");
@@ -626,7 +625,6 @@ int run(Keys& K) {
     if (dispersion == "d4" && bare == "dsdpbep86" && !K.has("d4_functional"))
       fail(o.method + ": give d4_functional= (dftd4's dsdpbep86 set may belong to another DSD-PBEP86 parametrisation)");
   }
-  if (moves && dispersion == "d4") fail("task=" + task + ": D4 has no gradient here (dispersion=d3bj or d3zero)");
   // COSX (docs/cosx.md "Gradient", "Frequencies"): a gradient, and frequencies by its differences, without the overlap
   // fit only; no analytic Hessian. Refused here, before the SCF, so that no SCF runs and no output file (molden,
   // density_file, opt_trajectory) is written for a run that cannot finish
@@ -697,10 +695,15 @@ int run(Keys& K) {
   };
 
   // ---- geometry optimisation: everything below runs at the final geometry ----
-  dusk::EnergyGradientFunction add;  // D3 is added to the energy and gradient that the optimiser and the Hessian see
+  dusk::EnergyGradientFunction add;  // D3 or D4 is added to the energy and gradient that the optimiser and the Hessian see
   if (dispersion == "d3bj" || dispersion == "d3zero")
     add = [&](const dusk::Molecule& at) {
       const dusk::D3Result d = dusk::d3_dispersion(at, d3_params, true);
+      return dusk::EnergyGradient{d.energy, d.gradient};
+    };
+  if (dispersion == "d4")
+    add = [&](const dusk::Molecule& at) {
+      const dusk::D4Result d = dusk::d4_dispersion(at, d4_params, at.charge, true);
       return dusk::EnergyGradient{d.energy, d.gradient};
     };
   Obj opt_out;
@@ -1103,24 +1106,26 @@ int run(Keys& K) {
     }
     res.push_back({"double_hybrid", obj(dh)});
   }
-  if (dispersion == "d4") {
-    const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge);
-    res.push_back({"dispersion", obj({{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)},
-                                      {"e2", num(d4.e2)}, {"e3", num(d4.e3)}})});
-    res.push_back({"energy_with_dispersion", num(e_method + d4.energy)});
-  }
   res.push_back({"energy", num(e_method)});
   auto rows_of = [&](const dusk::Matrix& g) {
     std::string rows = "[";
     for (std::size_t a = 0; a < g.rows; ++a) rows += (a ? ", " : "") + arr3({g(a, 0), g(a, 1), g(a, 2)});
     return rows + "]";
   };
+  dusk::Matrix g_disp;
+  if (dispersion == "d4") {
+    const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge, want_gradient);
+    Obj d4_out = {{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)}, {"e2", num(d4.e2)}, {"e3", num(d4.e3)}};
+    if (want_gradient) g_disp = d4.gradient, d4_out.push_back({"gradient", rows_of(g_disp)});
+    res.push_back({"dispersion", obj(d4_out)});
+    res.push_back({"energy_with_dispersion", num(e_method + d4.energy)});
+  }
   dusk::D3Result d3;
   if (dispersion == "d3bj" || dispersion == "d3zero") {
     d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
     Obj d3_out = {{"model", str(dispersion)}, {"parameters", str(d3_name)}, {"atm", d3_atm ? "true" : "false"},
                   {"energy", num(d3.energy)}, {"e2", num(d3.e2)}, {"e3", num(d3.e3)}};
-    if (want_gradient) d3_out.push_back({"gradient", rows_of(d3.gradient)});
+    if (want_gradient) g_disp = d3.gradient, d3_out.push_back({"gradient", rows_of(g_disp)});
     res.push_back({"dispersion", obj(d3_out)});
     res.push_back({"energy_with_dispersion", num(e_method + d3.energy)});
   }
@@ -1128,8 +1133,8 @@ int run(Keys& K) {
   if (want_gradient) {
     dusk::Matrix g = scf.gradient(r, grid_response);
     res.push_back({"gradient", rows_of(g)});
-    if (!d3.gradient.a.empty()) {
-      for (std::size_t k = 0; k < g.a.size(); ++k) g.a[k] += d3.gradient.a[k];
+    if (!g_disp.a.empty()) {
+      for (std::size_t k = 0; k < g.a.size(); ++k) g.a[k] += g_disp.a[k];
       res.push_back({"gradient_with_dispersion", rows_of(g)});
     }
     if (!pcs.empty())  // dE/dC of the point charges (bohr); the force on a charge is minus its row

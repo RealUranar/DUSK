@@ -3,6 +3,13 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2027-01-01
+
+- D4 has a nuclear gradient: `d4_dispersion(mol, params, charge, true).gradient`, two- and three-body terms with the response of the coordination
+  numbers and of the EEQ charges (`eeq_add_gradient`, one linear solve). `dusk_cli dispersion=d4` now works with `gradient`, `task=opt`, `freq`
+  (by differences of this gradient, as D3), `scan` and the searches for paths and transition states. Energies unchanged. Test: test_d4
+  "d4: gradient against central finite differences" (2e-13 Eh/bohr). [d4-gradient]
+
 ## 2026-12-31
 
 - UFF force field as an energy for the geometry optimiser, new header `dusk/uff.hpp`: `uff`, `optimize_uff`, `parse_bonds`, `guess_bonds`;

@@ -2160,7 +2160,7 @@ coordinates rounded as in a CIF) and `dusk_set_symmetry` (`dusk.h`, "POINT-GROUP
 | `field` | `x,y,z` (none) | homogeneous electric field, atomic units, `electric_field` about the origin |
 | `point_charges` | `q,x,y,z;q,x,y,z;...` (none) | positions in `units` |
 | `point_charges_file` | path (none) | lines `q x y z` (positions in `units`); added to `point_charges` |
-| `dispersion` | `none` \| `d4` \| `d3bj` \| `d3zero` (`none`) | D4 energy (`d4_dispersion`) or D3(BJ) / D3(0) (`d3_dispersion`), added in `energy_with_dispersion`; with `gradient=true` the D3 gradient is also added in `gradient_with_dispersion` |
+| `dispersion` | `none` \| `d4` \| `d3bj` \| `d3zero` (`none`) | D4 energy (`d4_dispersion`) or D3(BJ) / D3(0) (`d3_dispersion`), added in `energy_with_dispersion`; with `gradient=true` its gradient is also added in `gradient_with_dispersion` |
 | `d4_functional` | name (`method`) | parameter set of `d4_parameters` (needed when `method` is a libxc string) |
 | `d3_functional`, `d3_atm` | name (`method`), true/false (false) | parameter set of `d3_parameters`; `d3_atm=true` sets `s9 = 1` |
 | `gradient`, `grid_response` | true/false (false, true) | `SCF::gradient` |

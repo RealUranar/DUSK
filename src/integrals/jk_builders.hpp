@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <bite/density_fitting.hpp>
+#include <bite/ri_exchange.hpp>
 #include <bite/fock.hpp>
 
 #include "core/scratch.hpp"
@@ -131,7 +132,7 @@ struct RISymmetry {
 /// Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q] (one small dgemm per mu on its gathered rows, OpenMP over mu, sequential
 /// MKL), then K += +-Z Z^T (sequential dsyrk per column slice into per-thread K); cost 2 rank naux (B rows, both
 /// triangles) + rank naux nbf^2 flops; temporaries: Z of at most min(memory_mb / 4, 256 MB) in core, nthreads x nbf^2
-/// doubles per density. K is exactly symmetric, J and K are linear in D.
+/// doubles per density. K is exactly symmetric, J and K are linear in D (K only without set_screened_exchange()).
 /// build_nonsymmetric: the antisymmetric part of K from the whole fitted tensor (2 nbf^2 naux doubles, refused above
 /// the budget).
 /// omega != 0 selects the range-separated operator (one fitter per omega), the same for metric and integrals.
@@ -177,7 +178,14 @@ class RIBuilder final : public JKBuilder {
   /// sgemm, and Zo kept as float) per column slice added to the double K.
   bool set_low_precision(bool on) override { return low_ = on && in_core(); }
   // not for a reduced builder: K = V M^-1 V^T needs the averaged K W
-  bool set_occupied_only(bool on) override { return occ_only_ = on && in_core() && !sym_; }
+  // nor where the screened K is expected to be cheaper, which is also a whole one
+  bool set_occupied_only(bool on) override { return occ_only_ = on && in_core() && !sym_ && !prefers_screened(); }
+  /// K of the Fock builds may go through BITE's screened RI exchange, see rik_.
+  void set_screened_exchange(bool on) override { screen_ = on; }
+  /// The last K with set_screened_exchange() went through BITE's screened RI exchange; for tests.
+  bool screens_k() const { return rik_ && rik_->stats().screened && rik_refused_ == 0; }
+  /// false: K from the loops of exchange() instead of BITE's RiExchange; for tests.
+  void set_bite_k(bool on) { rik_allowed_ = rik_allowed_ && on; }
   bool reduced() const { return sym_ != nullptr; }
   /// The group acting on the orbital and auxiliary bases, for set_invariant_density(); only a whole builder that is not
   /// in core takes them.
@@ -267,6 +275,8 @@ class RIBuilder final : public JKBuilder {
   /// Wo (in core only): K = Zo Z^T + Z Zo^T per segment, Zo = B Wo from zo_ (computed when Wo or the Q blocking changed)
   void exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
                 const Matrix* Wo = nullptr);
+  bool screened_exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K);
+  bool prefers_screened() const;  ///< to exchange_occ(), by the operations counted in the last screened build
   std::size_t direct_columns(std::size_t rank) const;  ///< columns of W per pass of direct K
   std::vector<double> symmetric_root(Matrix& L, std::vector<std::size_t>& order) const;
   void reduced_tensor(const bite::Basis& aux, const std::vector<bite::ShellPair>& pairs, bool exchange);
@@ -327,7 +337,15 @@ class RIBuilder final : public JKBuilder {
   SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
+  bool screen_ = false, rik_allowed_;
+  double rik_threshold_;                 ///< every element of K within this times the number of columns of W
   int verbosity_;
+  /// Fock builds (set_screened_exchange) with B in core as double: BITE's screened RI exchange, made at the first such
+  /// build and used while screening pays. Everything else (response, ROHF, float B or K, B not in core, BITE without a
+  /// BLAS) takes the loops of exchange().
+  std::unique_ptr<bite::RiExchange> rik_;
+  int rik_refused_ = 0;  ///< builds in a row in which screening did not pay
+  double rik_occ_ratio_ = 0;  ///< operations of the last screened build by those of exchange_occ()
   std::size_t last_passes_ = 0;
   bool passes_noted_ = false;  ///< the note on many recomputations of B was printed (once per builder)
 

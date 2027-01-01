@@ -140,7 +140,8 @@ With RI-K and B in core the half-transformed integrals B C_o are made once per c
 columns). Through the density X a trial needs a diagonalisation and 2 nocc columns. Range-separated hybrids do the same with the short-range
 builder; open shells take the columns of both spins together. Builders without this route (exact integrals, B not in core)
 get the densities, as before. B C_o (nbf nocc naux doubles) is counted in the memory plan of the Hessian; where it would leave less than half
-of `memory_mb`, the densities are used. The result differs from that route by rounding.
+of `memory_mb`, the densities are used. The result differs from that route by rounding. The buffers that the
+screened RI-K of the last Fock build (long molecules) keeps are freed first.
 
 ## Serial work around the products
 

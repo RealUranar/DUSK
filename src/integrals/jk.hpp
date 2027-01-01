@@ -88,6 +88,10 @@ class JKBuilder {
     (void)on;
     return false;
   }
+  /// For the Fock builds of the SCF only: K of the following build() / build_occ() calls may leave out contributions below
+  /// an absolute threshold (RI-K in core; see RIBuilder). Not for response densities, whose scale is arbitrary. The
+  /// caller switches it off again after the build. Default: nothing changes.
+  virtual void set_screened_exchange(bool on) { (void)on; }
   /// As build() for any square densities: J of the symmetric part (all J depends on), K of D as passed (bite's
   /// ExecOptions::nonsymmetric_k: K[D] = K[(D + D^T)/2] + K[(D - D^T)/2], the second part antisymmetric). Builders
   /// that cannot (the host callback of SCF::set_jk_builder) throw std::invalid_argument.

@@ -1206,6 +1206,82 @@ TEST_CASE("jk: RI B tensor equals bite's b_tensor_pairs, screened rows zero, 1 a
   for (std::size_t q = 0; q < na; ++q) CHECK(r4.b(0, n - 1, q) == 0.0);  // a screened cross pair
 }
 
+// K of the SCF's Fock builds (set_screened_exchange) through BITE's screened RI exchange (bite::RiExchange) where screening
+// pays: within its bound 10 x integral_threshold x columns of the unscreened loops, same bits for every thread count.
+// Without the switch, for ROHF and for compact molecules: the loops, bit for bit.
+TEST_CASE("jk: RI K is screened in extended molecules only, and only in Fock builds") {
+  std::vector<std::pair<int, std::array<double, 3>>> at;
+  for (int k = 0; k < 8; ++k)
+    for (const auto& a : {std::pair<int, std::array<double, 3>>{8, {0, 0, 0.117790}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}}})
+      at.push_back({a.first, {a.second[0] + 25.0 * k, a.second[1], a.second[2]}});
+  const Molecule far = make_mol(at), one = make_mol({at[0], at[1], at[2]});
+  for (const Molecule* mol : {&far, &one}) {
+    const bite::Basis basis = load_basis(*mol, "def2-svp"), aux = load_basis(*mol, "def2-universal-jkfit");
+    const std::size_t n = basis.nbf(), nw = mol->atoms.size() / 3, per = n / nw;
+    Options o1 = with(JKMethod::RI), o4 = o1, oro = o1;
+    o1.threads = 1, o4.threads = 4, oro.threads = 4, oro.reference = Reference::RestrictedOpen;
+    RIBuilder r1(basis, aux, o1, 0.0), r4(basis, aux, o4, 0.0), loops(basis, aux, o4, 0.0), ro(basis, aux, oro, 0.0);
+    loops.set_bite_k(false);
+    std::vector<Matrix> C = {Matrix(n, 5 * nw), Matrix(n, 4 * nw)}, D(2, Matrix(n, n));  // orbitals of one water each
+    for (std::size_t s = 0; s < 2; ++s) {
+      const std::size_t no = C[s].cols / nw;
+      for (std::size_t m = 0; m < n; ++m)
+        for (std::size_t i = 0; i < no; ++i) C[s](m, m / per * no + i) = 0.3 * std::cos(1.7 * m * (i + 1) + 0.9 * i * i + s);
+      for (std::size_t m = 0; m < n; ++m)
+        for (std::size_t v = 0; v < n; ++v)
+          for (std::size_t i = 0; i < C[s].cols; ++i) D[s](m, v) += C[s](m, i) * C[s](v, i);
+    }
+    {  // Options::ri_occ_k_from: a screened K that is cheaper than the one of the occupied orbitals alone takes its place
+      RIBuilder r(basis, aux, o4, 0.0);
+      const std::vector<Matrix> X = {C[0]};
+      const auto k = [&](bool screen, bool whole) {
+        std::vector<Matrix> K;
+        r.set_screened_exchange(screen);
+        CHECK(r.set_occupied_only(true) == !whole);
+        r.build_occ(X, {}, nullptr, &K);
+        r.set_occupied_only(false), r.set_screened_exchange(false);
+        return K[0];
+      };
+      k(true, true);  // nothing is known before the first build
+      const Matrix K = k(true, mol == &far), L = k(false, false);
+      CHECK(r.screens_k() == (mol == &far));
+      for (std::size_t s = 0; s < n; ++s)  // both are exact on the orbitals
+        for (std::size_t i = 0; i < X[0].cols; ++i) {
+          double d = 0;
+          for (std::size_t m = 0; m < n; ++m) d += (K(s, m) - L(s, m)) * X[0](m, i);
+          REQUIRE(std::abs(d) < 1e-8);
+        }
+    }
+    D[1](0, 0) -= 0.5;  // eigenvalues of both signs
+    const auto same = [&](const Matrix& a, const Matrix& b) { return std::memcmp(a.a.data(), b.a.data(), n * n * sizeof(double)) == 0; };
+    for (std::size_t nd = 1; nd <= 2; ++nd)
+      for (bool occ : {true, false}) {
+        const std::vector<Matrix> X(C.begin(), C.begin() + nd), Dn(D.begin(), D.begin() + nd);
+        const auto k = [&](RIBuilder& r, bool screen) {
+          std::vector<Matrix> K;
+          r.set_screened_exchange(screen);
+          if (occ) r.build_occ(X, {}, nullptr, &K);
+          else r.build(Dn, nullptr, &K);
+          r.set_screened_exchange(false);
+          return K;
+        };
+        const auto K1 = k(r1, true), K4 = k(r4, true);
+        CHECK(r4.screens_k() == (mol == &far));
+        const auto L = k(loops, true), R = k(ro, true), U = k(r4, false);
+        CHECK_FALSE(ro.screens_k());
+        for (std::size_t s = 0; s < nd; ++s) {
+          double diff = 0;
+          for (std::size_t q = 0; q < n * n; ++q)
+            diff = std::max({diff, std::abs(K1[s].a[q] - L[s].a[q]), std::abs(K4[s].a[q] - L[s].a[q])});
+          CHECK(diff <= 10 * o1.integral_threshold * n + 1e-11);
+          if (occ) CHECK(same(K4[s], mol == &far ? K1[s] : L[s]));  // build(): its eigenvectors are not bit-reproducible
+          if (occ) CHECK((same(R[s], L[s]) && same(U[s], L[s])));
+          else for (std::size_t q = 0; q < n * n; ++q) REQUIRE(std::max(std::abs(R[s].a[q] - L[s].a[q]), std::abs(U[s].a[q] - L[s].a[q])) < 1e-11);
+        }
+      }
+  }
+}
+
 // Near-linearly-dependent auxiliary basis (two H atoms 0.00005 A apart): BITE's Auto solver decides Cholesky or the
 // eigen pseudo-inverse from its own factor and condition estimate; config B's own product (ri_jk.cpp) follows that
 // decision, so B is bite's tensor to rounding times the condition on either path.

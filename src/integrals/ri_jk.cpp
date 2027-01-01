@@ -827,6 +827,7 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
   last_passes_ = 0;
   if (rtot == 0) return;
   fit_tensor();
+  drop_large_blocks();
   // per thread and density a private upper triangle of K, summed at the end (measured against one threaded dsyrk
   // per segment, sucrose def2-SVP: no difference at 8 threads, 1.2x faster at 24; docs\performance-rijk.md)
   kpriv_.resize((std::size_t)nt * nd * n * n);  // cleared by the threads in the first contract, not serially here
@@ -998,6 +999,12 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
   for (auto& k : K)
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < i; ++j) k(i, j) = k(j, i);
+}
+
+void RIBuilder::drop_large_blocks() {
+  if (!in_core()) return;  // there Z has half the budget
+  if (sizeof(double) * z_.capacity() > temp_bytes_) z_ = std::vector<double>();
+  if (sizeof(float) * zf_.capacity() > temp_bytes_) zf_ = std::vector<float>();
 }
 
 template <class R>
@@ -1340,6 +1347,7 @@ bool RIBuilder::exchange_occupied(const std::vector<Matrix>& Co, const std::vect
   if (r == 0 || (!in_core() && 2 * zb > 0.75 * budget_)) return false;
   const MklThreads guard(threads_);
   // one block Z, that of the other builds in this precision
+  drop_large_blocks();
   if (low) z_ = std::vector<double>();
   else zf_ = std::vector<float>();
   fit_tensor();
@@ -1371,6 +1379,7 @@ bool RIBuilder::response_exchange_occ(const std::vector<Matrix>& Co, const std::
   Timer tm("ri_k_response");
   const MklThreads guard(threads_);
   release_response();  // B Co of other products: its place is taken here
+  drop_large_blocks();
   zf_ = std::vector<float>();
   fit_tensor();
   std::vector<double> zo;
@@ -1399,7 +1408,7 @@ void RIBuilder::build_response(const std::vector<Matrix>& Co, const std::vector<
     return build(dD, J, K);
   }
   const MklThreads guard(threads_);
-  if (8 * z_.capacity() > temp_bytes_) z_ = std::vector<double>();  // exchange_occ's larger block
+  drop_large_blocks();
   zf_ = std::vector<float>();
   fit_tensor();
   if (J) coulomb(dD, *J);

@@ -261,6 +261,7 @@ class RIBuilder final : public JKBuilder {
   template <class R>
   void exchange_columns(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, std::vector<Matrix>& V,
                         std::vector<R>* keep, std::vector<R>& z);
+  void drop_large_blocks();  ///< in core: frees Z of exchange_occ(), up to 1 GB, which the plan does not count for other builds
   bool occ_only_ = false;
   bool raw_ = false;
   /// Wo (in core only): K = Zo Z^T + Z Zo^T per segment, Zo = B Wo from zo_ (computed when Wo or the Q blocking changed)

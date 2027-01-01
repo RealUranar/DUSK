@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -163,8 +164,10 @@ class RIBuilder final : public JKBuilder {
   /// skeleton in some columns only, which no average completes).
   bool exchange_occupied(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, bool low,
                          std::vector<Matrix>& V) override;
-  /// By the loops of exchange_occupied() in double precision, B Co made once for all perturbations and freed at the end; false when
-  /// B is not in core or B Co does not fit the budget next to it, and for a reduced builder.
+  /// By bite::RiExchange::exchange_response when B is in core as double: its buffers take the place of those of exchange() (Z and the
+  /// thread buffers, within temp_bytes_ + thread_bytes()) and are freed at the end. Else by the loops of exchange_occupied() in double
+  /// precision, B Co made once for all perturbations and freed at the end; false when B is not in core or B Co does not fit the budget
+  /// next to it, and for a reduced builder.
   bool response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) override;
   std::size_t response_exchange_bytes(std::size_t columns) const override;
   // a new vector, not `= {}` (operator=(initializer_list) keeps the capacity)
@@ -185,7 +188,7 @@ class RIBuilder final : public JKBuilder {
   /// The last K with set_screened_exchange() went through BITE's screened RI exchange; for tests.
   bool screens_k() const { return rik_ && rik_->stats().screened && rik_refused_ == 0; }
   /// false: K from the loops of exchange() instead of BITE's RiExchange; for tests.
-  void set_bite_k(bool on) { rik_allowed_ = rik_allowed_ && on; }
+  void set_bite_k(bool on) { rik_allowed_ = rik_allowed_ && on, response_bite_ = on; }
   bool reduced() const { return sym_ != nullptr; }
   /// The group acting on the orbital and auxiliary bases, for set_invariant_density(); only a whole builder that is not
   /// in core takes them.
@@ -269,6 +272,7 @@ class RIBuilder final : public JKBuilder {
   template <class R>
   void exchange_columns(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, std::vector<Matrix>& V,
                         std::vector<R>* keep, std::vector<R>& z);
+  void release_scratch();    ///< all buffers that exchange() keeps between builds
   void drop_large_blocks();  ///< in core: frees Z of exchange_occ(), up to 1 GB, which the plan does not count for other builds
   bool occ_only_ = false;
   bool raw_ = false;
@@ -276,6 +280,8 @@ class RIBuilder final : public JKBuilder {
   void exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
                 const Matrix* Wo = nullptr);
   bool screened_exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K);
+  /// Options of BITE's response exchange for r columns; empty: not available, or its smallest buffers do not fit.
+  std::optional<bite::RiExchangeOptions> response_options(std::size_t r) const;
   bool prefers_screened() const;  ///< to exchange_occ(), by the operations counted in the last screened build
   std::size_t direct_columns(std::size_t rank) const;  ///< columns of W per pass of direct K
   std::vector<double> symmetric_root(Matrix& L, std::vector<std::size_t>& order) const;
@@ -337,7 +343,7 @@ class RIBuilder final : public JKBuilder {
   SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
-  bool screen_ = false, rik_allowed_;
+  bool screen_ = false, rik_allowed_, response_bite_ = true;
   double rik_threshold_;                 ///< every element of K within this times the number of columns of W
   int verbosity_;
   /// Fock builds (set_screened_exchange) with B in core as double: BITE's screened RI exchange, made at the first such

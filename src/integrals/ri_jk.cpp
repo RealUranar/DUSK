@@ -849,8 +849,7 @@ bool RIBuilder::screened_exchange(const Matrix& W, const std::vector<Seg>& seg, 
       return false;
     }
   }
-  z_ = std::vector<double>(), kpriv_ = std::vector<double>(), work_ = std::vector<std::vector<double>>();
-  zf_ = std::vector<float>(), kf_ = std::vector<float>(), workf_ = std::vector<std::vector<float>>();
+  release_scratch();
   std::vector<std::size_t> ncol(nd, 0);
   std::vector<double> sign(W.cols);
   for (const Seg& g : seg) {  // in the order of the spins
@@ -1062,6 +1061,11 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
   for (auto& k : K)
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < i; ++j) k(i, j) = k(j, i);
+}
+
+void RIBuilder::release_scratch() {
+  z_ = std::vector<double>(), kpriv_ = std::vector<double>(), work_ = std::vector<std::vector<double>>();
+  zf_ = std::vector<float>(), kf_ = std::vector<float>(), workf_ = std::vector<std::vector<float>>();
 }
 
 void RIBuilder::drop_large_blocks() {
@@ -1425,7 +1429,22 @@ bool RIBuilder::exchange_occupied(const std::vector<Matrix>& Co, const std::vect
 }
 
 std::size_t RIBuilder::response_exchange_bytes(std::size_t columns) const {
+  if (response_options(columns)) return 0;        // in the place of the buffers of exchange()
   return memory_bytes(columns) - memory_bytes();  // B Co, 0 where it does not fit
+}
+
+std::optional<bite::RiExchangeOptions> RIBuilder::response_options(std::size_t r) const {
+  if (!kBiteK || !response_bite_ || B_.empty()) return std::nullopt;
+  bite::RiExchangeOptions ro;
+  ro.nthreads = threads_;
+  ro.threshold = 0;
+  // its thread buffers are larger than those of exchange(): the half-transformed integrals get what they leave
+  const bite::RiExchange probe(basis_, fitter_, batches_[0].pairs, B_.data(), ro);
+  const std::size_t have = temp_bytes_ + thread_bytes_, take = (std::size_t)team(threads_) * probe.response_thread_bytes(r) + probe.bytes();
+  ro.buffer_bytes = have - std::min(have, take);
+  // the least it takes, whatever buffer_bytes says
+  if (16.0 * 8.0 * (double)(basis_.nbf() + r) * (double)r > (double)ro.buffer_bytes) return std::nullopt;
+  return ro;
 }
 
 bool RIBuilder::response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) {
@@ -1438,6 +1457,35 @@ bool RIBuilder::response_exchange_occ(const std::vector<Matrix>& Co, const std::
   std::size_t r = 0;
   for (const Matrix& c : Co) r += c.cols;
   if (r == 0) return false;
+  if (const auto ro = response_options(r)) {
+    Timer tm("ri_k_response");
+    const MklThreads guard(threads_);
+    release_response();
+    release_scratch();  // the buffers of exchange() and of the screened K go first
+    if (rik_) rik_->release_buffers();
+    fit_tensor();
+    const std::size_t np = Y.size() / ns;
+    const auto join = [&](const Matrix* c) {  // the spins side by side
+      Matrix w(n, r);
+      for (std::size_t s = 0, c0 = 0; s < ns; c0 += c[s++].cols)
+        for (std::size_t m = 0; m < n; ++m) std::copy_n(c[s].data() + m * c[s].cols, c[s].cols, w.data() + m * r + c0);
+      return w;
+    };
+    std::vector<Matrix> joined;
+    if (ns > 1)
+      for (std::size_t p = 0; p <= np; ++p) joined.push_back(join(p == 0 ? Co.data() : &Y[(p - 1) * ns]));
+    std::vector<std::size_t> ncol;
+    for (const Matrix& c : Co) ncol.push_back(c.cols);
+    std::vector<const double*> y;
+    for (std::size_t p = 0; p < np; ++p) y.push_back(ns > 1 ? joined[p + 1].data() : Y[p].data());
+    V.clear();
+    std::vector<double*> v;
+    for (std::size_t t = 0; t < Y.size(); ++t) V.emplace_back(n, ncol[t % ns]);
+    for (Matrix& m : V) v.push_back(m.data());
+    bite::RiExchange rik(basis_, fitter_, batches_[0].pairs, B_.data(), *ro);
+    rik.exchange_response(ns, ncol.data(), ns > 1 ? joined[0].data() : Co[0].data(), np, y.data(), v.data());
+    return true;
+  }
   // the limit of build_response()
   const double held = 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_;
   if (held + 8.0 * (double)n * (double)r * (double)(ncol_ - q0_) > budget_) return false;

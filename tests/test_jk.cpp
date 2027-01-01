@@ -749,7 +749,7 @@ TEST_CASE("jk: RI-K of many response densities times Co = K of the densities: CH
     for (const double omega : {0.0, -0.3}) {
       RIBuilder ri(basis, aux, o, omega), direct_ri(basis, aux, osmall, omega);
       REQUIRE(ri.in_core());
-      std::vector<Matrix> K, V, V1;
+      std::vector<Matrix> K, V, V1, Vl;
       ri.build(dD, nullptr, &K);
       const std::size_t before = ri.estimated_bytes();
       REQUIRE(ri.response_exchange_occ(Co, Y, V));
@@ -767,6 +767,15 @@ TEST_CASE("jk: RI-K of many response densities times Co = K of the densities: CH
       RIBuilder ri1(basis, aux, one, omega);
       REQUIRE(ri1.response_exchange_occ(Co, Y, V1));
       for (std::size_t t = 0; t < V.size(); ++t) CHECK(max_diff(V1[t], V[t]) < 1e-12 * kmax);
+      RIBuilder loops(basis, aux, o, omega);  // DUSK's own loops
+      loops.set_bite_k(false);
+      REQUIRE(loops.response_exchange_occ(Co, Y, Vl));
+      for (std::size_t t = 0; t < V.size(); ++t) CHECK(max_diff(Vl[t], V[t]) < 1e-12 * kmax);
+#if !defined(DUSK_BITE_NO_BLAS)
+      CHECK(ri.response_exchange_bytes(uhf ? 9 : 12) == 0);
+      for (std::size_t t = 0; t < V.size(); ++t) CHECK(max_diff(V1[t], V[t]) == 0.0);  // BITE: the same bits for every thread count
+#endif
+      CHECK(loops.response_exchange_bytes(uhf ? 9 : 12) == 8 * n * (uhf ? 9 : 12) * (aux.nbf() - loops.fit_info().ndropped));
       V.clear();
       CHECK_FALSE(direct_ri.response_exchange_occ(Co, Y, V));  // B not in core: the caller builds K
       CHECK(V.empty());

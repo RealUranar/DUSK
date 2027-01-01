@@ -143,6 +143,11 @@ get the densities, as before. B C_o (nbf nocc naux doubles) is counted in the me
 of `memory_mb`, the densities are used. The result differs from that route by rounding. The buffers that the
 screened RI-K of the last Fock build (long molecules) keeps are freed first.
 
+With B in core in double precision the loops are those of `bite::RiExchange::exchange_response`: each row of B is gathered once for several
+trials, and K[X] C_o is formed without K (6 nbf nocc instead of 2 nbf^2 operations per occupied orbital and auxiliary function). With more than about
+nbf / 3 occupied orbitals (minimal basis sets) BITE forms K, which is then cheaper. It works in the
+memory of the builder's own K buffers, so nothing is reserved for it.
+
 ## Serial work around the products
 
 Matrices of nbf^2 or more elements are not copied or filled with zeros on one thread where that can be avoided (`mo_response`, `add_ri_parts`,

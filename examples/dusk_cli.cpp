@@ -790,6 +790,20 @@ int run(Keys& K) {
       }
     }
   }
+  const auto vibrations = [&](const dusk::Frequencies& f, const dusk::Thermo& t) -> Obj {
+    const Obj th = {{"temperature", num(t.temperature)}, {"pressure", num(t.pressure)},
+                    {"symmetry_number", num(t.symmetry_number)}, {"symmetry_detected", boolean(t.symmetry_detected)},
+                    {"qrrho_entropy", boolean(t.qrrho_entropy)}, {"qrrho_enthalpy", boolean(t.qrrho_enthalpy)},
+                    {"qrrho_freq0", num(t.qrrho_freq0)}, {"qrrho_bav", num(t.qrrho_bav)},
+                    {"rotational_constants", arr3(t.rotational_constants)},
+                    {"energy", num(t.energy)}, {"zpe", num(t.zpe)}, {"e_trans", num(t.e_trans)}, {"e_rot", num(t.e_rot)},
+                    {"e_vib", num(t.e_vib)}, {"s_elec", num(t.s_elec)}, {"s_trans", num(t.s_trans)},
+                    {"s_rot", num(t.s_rot)}, {"s_vib", num(t.s_vib)}, {"cv", num(t.cv)}, {"u", num(t.u)},
+                    {"h", num(t.h)}, {"s", num(t.s)}, {"g", num(t.g)}};
+    return {{"linear", boolean(f.linear)}, {"imaginary", num(f.imaginary)},
+            {"frequencies", arr(f.frequencies)}, {"reduced_masses", arr(f.reduced_masses)},
+            {"masses", arr(f.masses)}, {"thermo", obj(th)}};
+  };
   Obj path_out;
   if (search_now) {  // the rest runs at the highest transition state of the route, or the lowest one found
     const dusk::Options all = o;
@@ -943,9 +957,13 @@ int run(Keys& K) {
     std::vector<std::string> open;
     for (int k : r.unconnected) open.push_back(num(k));
     std::string frames, tops;
-    for (const auto& m : r.minima) minima.push_back(obj({{"energy", num(m.energy)}, {"converged", boolean(m.converged)}, {"geometry", geometry(m.molecule)}}));
+    const auto with_vibrations = [&](Obj one, const std::optional<dusk::Vibrations>& v) {
+      if (v) one.push_back({"frequencies", obj(vibrations(v->frequencies, v->thermo))});
+      return obj(one);
+    };
+    for (const auto& m : r.minima) minima.push_back(with_vibrations({{"energy", num(m.energy)}, {"converged", boolean(m.converged)}, {"geometry", geometry(m.molecule)}}, m.vibrations));
     for (const auto& t : r.saddles) {
-      saddles.push_back(obj({{"energy", num(t.energy)}, {"curvature", num(t.curvature)}, {"from", num(t.from)}, {"to", num(t.to)}, {"formed", pairs(t.formed, false)}, {"broken", pairs(t.broken, false)}, {"geometry", geometry(t.molecule)}}));
+      saddles.push_back(with_vibrations({{"energy", num(t.energy)}, {"curvature", num(t.curvature)}, {"from", num(t.from)}, {"to", num(t.to)}, {"formed", pairs(t.formed, false)}, {"broken", pairs(t.broken, false)}, {"geometry", geometry(t.molecule)}}, t.vibrations));
       if (!want_ts) tops += xyz_text(t.molecule, "transition state between minima " + std::to_string(t.from) + " and " + std::to_string(t.to) + ", E = " + num(t.energy));
     }
     for (int k : r.selection)
@@ -1066,20 +1084,10 @@ int run(Keys& K) {
       std::fprintf(stderr, "dusk_cli: warning: %d imaginary frequenc%s (not a minimum), left out of the thermochemistry\n",
                    f.imaginary, f.imaginary == 1 ? "y" : "ies");
     const dusk::Thermo t = dusk::thermo(h.molecule, f, h.energy, to);
-    const Obj th = {{"temperature", num(t.temperature)}, {"pressure", num(t.pressure)},
-                    {"symmetry_number", num(t.symmetry_number)}, {"symmetry_detected", boolean(t.symmetry_detected)},
-                    {"qrrho_entropy", boolean(t.qrrho_entropy)}, {"qrrho_enthalpy", boolean(t.qrrho_enthalpy)},
-                    {"qrrho_freq0", num(t.qrrho_freq0)}, {"qrrho_bav", num(t.qrrho_bav)},
-                    {"rotational_constants", arr3(t.rotational_constants)},
-                    {"energy", num(t.energy)}, {"zpe", num(t.zpe)}, {"e_trans", num(t.e_trans)}, {"e_rot", num(t.e_rot)},
-                    {"e_vib", num(t.e_vib)}, {"s_elec", num(t.s_elec)}, {"s_trans", num(t.s_trans)},
-                    {"s_rot", num(t.s_rot)}, {"s_vib", num(t.s_vib)}, {"cv", num(t.cv)}, {"u", num(t.u)},
-                    {"h", num(t.h)}, {"s", num(t.s)}, {"g", num(t.g)}};
     Obj fo = {{"method", str(freq_analytic ? "analytic" : "fd")}, {"step", num(ho.step)}, {"evaluations", num(h.evaluations)},
               {"cphf_iterations", num(h.cphf_iterations)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
-              {"energy", num(h.energy)}, {"linear", boolean(f.linear)}, {"imaginary", num(f.imaginary)},
-              {"frequencies", arr(f.frequencies)}, {"reduced_masses", arr(f.reduced_masses)},
-              {"masses", arr(f.masses)}, {"thermo", obj(th)}};
+              {"energy", num(h.energy)}};
+    for (auto& entry : vibrations(f, t)) fo.push_back(std::move(entry));
     if (freq_hessian) {
       std::string rows = "[";
       for (std::size_t i = 0; i < h.hessian.rows; ++i)

@@ -314,6 +314,22 @@ TEST_CASE("cli: task=freq and task=opt+freq give dusk::hessian_fd's frequencies 
   }
 }
 
+TEST_CASE("cli: task=saddle+freq writes the vibrations of the transition state and of its minima into the JSON (NH3 inversion)") {
+  const std::string flat = (temp_dir() / "flat.xyz").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0.05\nH 1 0 0\nH -0.5 0.866 0\nH -0.5 -0.866 0\n";
+  const Run c = cli({"xyz=" + flat, "basis=sto-3g", "task=saddle+freq"}, "saddle");
+  REQUIRE(c.exit == 0);
+  for (const char* part : {"\"minima\"", "\"transition_states\""}) {
+    const int imaginary = numbers(c.json, part, "imaginary", 1)[0];
+    CHECK(imaginary == (std::string(part) == "\"minima\"" ? 0 : 1));
+    const std::vector<double> nu = numbers(c.json.substr(c.json.find("\"imaginary\"", c.json.find(part))), "", "frequencies", 6);
+    CHECK((nu[0] < 0) == (imaginary == 1));
+    const double e = numbers(c.json, part, "energy", 1)[0], g = numbers(c.json, part, "g", 1)[0];
+    CHECK(g > e);
+    CHECK(g < e + 0.1);
+  }
+}
+
 TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3, D4)") {
   const Molecule w = read_xyz(geom_water());
   Options o = tight();

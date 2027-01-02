@@ -2077,7 +2077,8 @@ With `task=opt`, `dispersion` puts the D3 or D4 energy and gradient into the opt
 | `path_optimize_ends` | `true` \| `false` (`true`) | minimise the two structures first |
 | `path_xyz`, `path_saddles`, `path_points` | paths (none) | the images; the transition states (XYZ, angstrom); every computed point with its gradient (atomic units) |
 
-`opt_convergence` holds for the minima and transition states. JSON: `"reaction_path"`. Exit code 1 when the ends were not connected.
+`opt_convergence` holds for the minima and transition states. JSON: `"reaction_path"`; with `+freq`, here and in the searches below, every minimum and transition state with
+vibrations has them as `frequencies` (`imaginary`, `frequencies`, `thermo`, ..., as in the `frequencies` of `task=freq`). Exit code 1 when the ends were not connected.
 
 **Transition states from one structure** (docs/reaction-path.md): `task=saddle`, `task=saddle+freq`
 

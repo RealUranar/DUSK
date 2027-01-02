@@ -29,9 +29,11 @@ class CosxBuilder final : public JKBuilder {
   /// plan of another builder of the same basis (null: a new one).
   /// sym (points of the unique atoms only, weights times the orbit sizes; docs/symmetry.md): the grid overlap is
   /// averaged over the group, and K is then a skeleton. Used in the constructor only.
+  /// op: another operator of K than omega's (omega 0, for J).
   CosxBuilder(const bite::Basis& basis, std::vector<double> points, std::vector<double> weights, const Options& opt,
               double omega, std::shared_ptr<JKBuilder> j,
-              std::shared_ptr<const bite::PointPotentialPlan> plan = nullptr, const BasisSymmetry* sym = nullptr);
+              std::shared_ptr<const bite::PointPotentialPlan> plan = nullptr, const BasisSymmetry* sym = nullptr,
+              const KOperator& op = {});
   ~CosxBuilder() override;
 
   void build(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) override;
@@ -78,13 +80,12 @@ class CosxBuilder final : public JKBuilder {
   std::size_t memory_bytes(std::size_t = 0) const override { return base_bytes(); }  // the stored potentials get what this and the rest leave
   std::size_t base_bytes() const { return plan_bytes() + (j_ ? j_->coulomb_bytes() : 0) + 24 * batch_ * basis_.nbf(); }
   std::shared_ptr<const bite::PointPotentialPlan> plan() const { return plan_; }
-  /// The J builder (null for a short-range builder) and the operator of K (bite::ExecOptions::omega).
+  /// The J builder (null for a short-range builder).
   JKBuilder* j_builder() const { return j_.get(); }
   /// The same, to be shared with another builder of the basis
   std::shared_ptr<JKBuilder> shared_j() const { return j_; }
   const std::vector<double>& points() const { return xyz_; }  ///< 3 per point
   const std::vector<double>& weights() const { return w_; }
-  double omega() const { return exec_.omega; }
 
   /// The DFT grid the points came from (make_cosx): dft::make_grid(mol, level, threads, radial) gave `full` points,
   /// `kept` are the indices of this builder's points in it (after pruning, ascending) and `atom` the atom of each point.
@@ -147,10 +148,10 @@ class CosxBuilder final : public JKBuilder {
 /// For omega != 0 no J builder (FockModel asks only for the short-range K). With Options::cosx_grid_schedule (omega == 0
 /// only) also the coarse builder (CosxBuilder::set_coarse; docs/cosx.md, "Grid schedule").
 /// group and sym (both or neither): both grids of the unique atoms only (the builder's K is then a skeleton). j, plan:
-/// those of another builder of this basis and omega, instead of new ones.
+/// those of another builder of this basis and omega, instead of new ones. op: CosxBuilder's.
 std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux,
                                      const Options& opt, double omega, const SymmetryGroup* group = nullptr,
                                      const BasisSymmetry* sym = nullptr, std::shared_ptr<JKBuilder> j = nullptr,
-                                     std::shared_ptr<const bite::PointPotentialPlan> plan = nullptr);
+                                     std::shared_ptr<const bite::PointPotentialPlan> plan = nullptr, const KOperator& op = {});
 
 }  // namespace dusk

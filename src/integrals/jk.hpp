@@ -23,6 +23,11 @@ struct OneElectron {
 /// With Options::relativity == X2C, T is the sfX2C-1e Hamiltonian minus V (T + V = h_X2C; src/x2c/x2c.hpp).
 OneElectron one_electron(const bite::Basis& basis, std::span<const bite::PointCharge> nuclei, const Options& opt);
 
+/// The operator of K: full / r + sr erfc(omega r) / r
+struct KOperator {
+  double full = 1, sr = 0, omega = 0;
+};
+
 class JKBuilder {
  public:
   virtual ~JKBuilder() = default;

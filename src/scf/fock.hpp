@@ -130,7 +130,7 @@ class FockModel {
   bool has_xc() const { return ks_; }
   const dft::Functional& functional() const { return fun_; }  ///< only with has_xc()
   double exchange_full() const { return ax_; }
-  /// 0 with Options::ri_rsh_one_tensor, where the K of jk() has both ranges (RIBuilder::short_range)
+  /// 0 with Options::ri_rsh_one_tensor and with COSX, where the K of jk() has both ranges (RIBuilder::short_range, KOperator)
   double exchange_short() const { return short_range() ? bx_ : 0; }
   double exchange_omega() const { return ks_ ? fun_.omega : 0.0; }
   /// The builders of J and K(1/r), and of K(erfc(omega r)/r) (null without short-range exchange, and with
@@ -267,6 +267,7 @@ class FockModel {
   Options opt_;
   double omega_ = 0;
   bool loose_ = false;  ///< Options::hessian_threshold applies (integral-direct builders)
+  KOperator cx_op_;          ///< COSX with a range-separated hybrid: both ranges in jk_, ax_ K of this operator, no bx_
   bool one_tensor_ = false;  ///< Options::ri_rsh_one_tensor acts: jk_ and hjk_ have the short-range part, no jk_sr_
   bool short_range() const { return bx_ != 0 && !one_tensor_; }  ///< K(erfc) has a builder of its own
   std::unique_ptr<JKBuilder> make_full(const bite::Basis* aux, const Options& opt, const Molecule* mol = nullptr, bool save = false) const;

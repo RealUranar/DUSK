@@ -772,7 +772,7 @@ o.cosx_grid_schedule = true;  // default: early SCF iterations on a coarse grid,
 scf.set_aux_basis(dusk::load_basis(mol, "def2-universal-jkfit"));   // optional: RI-J
 ```
 
-For HF, global and range-separated hybrids (the short-range K too), RHF and UHF; the SCF, second-order steps, stability
+For HF, global and range-separated hybrids (both ranges in one pass over the grid), RHF and UHF; the SCF, second-order steps, stability
 analysis and the response / TDDFT products all use the COSX K (response products without the overlap fit, which is
 not self-adjoint: docs/cosx.md). Gradients and geometry optimisation with `cosx_overlap_fit = false` (since
 2026-12-19; with the default fit `SCF::gradient` throws: the fitted K is not self-adjoint, its gradient would need a
@@ -786,7 +786,7 @@ the exact-K FD time; a warning at level 1). The gradient carries the COSX error 
 
 Grid schedule (default on, as ORCA): from a cold start the SCF takes K from a coarse grid until its commutator is below
 1e-4, then from the `cosx_grid_level` grid to convergence; the converged energy is that of the final grid alone (to the
-SCF convergence), at about one iteration more. Warm starts and the short-range K of range-separated hybrids use the
+SCF convergence), at about one iteration more. Warm starts use the
 final grid throughout. Details: docs/cosx.md "Grid schedule".
 
 Accuracy (E(COSX) - E(exact K), def2-SVP, four-index J): water HF 1.3e-6 / 2.5e-7 Eh at levels 1 / 2, B3LYP 4.7e-7 /

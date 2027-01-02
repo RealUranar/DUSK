@@ -212,16 +212,26 @@ TEST_CASE("cosx: range-separated exchange (wB97X) and RI-J with COSX, water def2
   const Molecule mol = water();
   const bite::Basis basis = load_basis(mol, "def2-svp");
   Options o = tight();
-  o.method = "wb97x";
-  const double e0 = SCF(mol, basis, o).run().energy;
-  o.jk = JKMethod::COSX;
-  o.cosx_grid_level = 2;
-  SCF scf(mol, basis, o);
-  const Result r = scf.run();
-  MESSAGE("wB97X level 2: E(COSX) - E(exact) ", r.energy - e0);
-  CHECK(r.converged);
-  CHECK(std::abs(r.energy - e0) <= 1e-4);
-  CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+  for (const char* m : {"wb97x", "hyb_gga_xc_hse06"}) {  // both ranges, the short one alone
+    o.method = m;
+    o.jk = JKMethod::Auto;
+    const double e0 = SCF(mol, basis, o).run().energy;
+    o.jk = JKMethod::COSX;
+    o.cosx_grid_level = 2;
+    SCF scf(mol, basis, o);
+    const Result r = scf.run();
+    MESSAGE(m, " level 2: E(COSX) - E(exact) ", r.energy - e0);
+    CHECK(r.converged);
+    CHECK(std::abs(r.energy - e0) <= 1e-4);
+    CHECK_THROWS_AS(scf.gradient(r), std::invalid_argument);
+    std::vector<Matrix> full, sr, both;  // one pass over the grid against two
+    const std::vector<Matrix> D{r.wfn.D[0]};
+    make_cosx(mol, basis, nullptr, o, 0.0)->build(D, nullptr, &full);
+    make_cosx(mol, basis, nullptr, o, -0.3)->build(D, nullptr, &sr);
+    make_cosx(mol, basis, nullptr, o, 0.0, nullptr, nullptr, nullptr, nullptr, {0.2, 0.8, 0.3})->build(D, nullptr, &both);
+    la::axpy(both[0], -0.2, full[0]), la::axpy(both[0], -0.8, sr[0]);
+    CHECK(la::maxabs(both[0]) <= 1e-9);
+  }
 
   // RI-J + COSX K against RI-J + exact K is the COSX error alone: equal to the four-index-J case within the RI error
   Options h = tight();

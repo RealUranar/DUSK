@@ -246,7 +246,7 @@ void add_xt_w_x(const std::vector<AoWindow>& win, const double* w, std::size_t n
 
 CosxBuilder::CosxBuilder(const bite::Basis& basis, std::vector<double> points, std::vector<double> weights,
                          const Options& opt, double omega, std::shared_ptr<JKBuilder> j,
-                         std::shared_ptr<const bite::PointPotentialPlan> plan, const BasisSymmetry* sym)
+                         std::shared_ptr<const bite::PointPotentialPlan> plan, const BasisSymmetry* sym, const KOperator& op)
     : basis_(basis),
       xyz_(std::move(points)),
       w_(std::move(weights)),
@@ -258,6 +258,7 @@ CosxBuilder::CosxBuilder(const bite::Basis& basis, std::vector<double> points, s
                  : std::make_shared<const bite::PointPotentialPlan>(basis, false, cosx_exec(opt, 0.0), plan_budget(opt))),
       j_(std::move(j)),
       plan_budget_(plan_budget(opt)) {
+  if (op.sr != 0) exec_.omega = -std::abs(op.omega), exec_.full_part = op.full, exec_.omega_part = op.sr;
   if (xyz_.size() != 3 * w_.size()) throw std::invalid_argument("CosxBuilder: 3 coordinates per weight expected");
   if (!fit_) return;
   Timer tm("cosx_overlap_fit");
@@ -500,7 +501,7 @@ void order_points(dft::Grid& g, std::vector<std::size_t>& kept) {
 std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& basis, const bite::Basis* aux,
                                      const Options& opt, double omega, const SymmetryGroup* group,
                                      const BasisSymmetry* sym, std::shared_ptr<JKBuilder> shared_j,
-                                     std::shared_ptr<const bite::PointPotentialPlan> plan) {
+                                     std::shared_ptr<const bite::PointPotentialPlan> plan, const KOperator& op) {
   const std::vector<double> mult = group ? group->atom_weights() : std::vector<double>{};
   const int level = opt.cosx_grid_level;
   if (level < 1 || level > 5) throw std::invalid_argument("cosx_grid_level must be 1..5, got " + std::to_string(level));
@@ -527,7 +528,7 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
       o.jk = aux ? JKMethod::RI : JKMethod::Auto;
       j = make_jk(basis, aux, o, 0.0);
     }
-    return std::make_unique<CosxBuilder>(basis, g.xyz, g.w, fo, omega, std::move(j), plan, sym);
+    return std::make_unique<CosxBuilder>(basis, g.xyz, g.w, fo, omega, std::move(j), plan, sym, op);
   };
   std::unique_ptr<CosxBuilder> cx;
   try {
@@ -551,7 +552,7 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
     ncoarse = c.w.size();
     try {
       auto cc = std::make_unique<CosxBuilder>(basis, std::move(c.xyz), std::move(c.w), fo, omega, nullptr,
-          cx->plan(), sym);
+          cx->plan(), sym, op);
       cc->set_k_threshold(kCoarseScreen * opt.integral_threshold);
       cx->set_coarse(std::move(cc));
     } catch (const std::runtime_error& e) {  // the fit of the coarse grid failed: no schedule
@@ -563,7 +564,7 @@ std::unique_ptr<JKBuilder> make_cosx(const Molecule& mol, const bite::Basis& bas
     std::printf("     COSX exchange%s%s: %zu grid points (level %d), coarse grid %zu points, "
                 "%zu dropped, overlap fit %s (grid overlap eigenvalues %.3f .. %.3f, coarse %.3f .. %.3f), "
                 "J %s; plan %zu MB, %zu of %zu pairs kept\n",
-                omega != 0 ? " (range-separated)" : "", group ? " on the unique atoms of the symmetry" : "",
+                omega != 0 || op.sr != 0 ? " (range-separated)" : "", group ? " on the unique atoms of the symmetry" : "",
                 npts, level, ncoarse, dropped, cx->fitted() ? "on" : "off",
                 cx->fit_eigen()[0], cx->fit_eigen()[1], cx->coarse() ? cx->coarse()->fit_eigen()[0] : 0.0,
                 cx->coarse() ? cx->coarse()->fit_eigen()[1] : 0.0,
@@ -669,15 +670,21 @@ void CosxBuilder::gradient(const Molecule& mol, const std::vector<Matrix>& D, do
       }
       {
         Timer tq("gradient_cosx_potential_deriv");
-        bite::contract_point_potential_gradient(*gplan, std::span<const double>(pts, 3 * nb),
-                                                std::span<const double>(WL.data(), nb * n),
-                                                std::span<const double>(L.data(), nb * n), bgrad,
-                                                std::span<double>(pgrad.data(), 3 * nb), exec_);
+        for (const bool full : {true, false}) {  // 1/r, then the operator of omega
+          const double part = full ? exec_.full_part : exec_.omega_part;
+          if (part == 0) continue;
+          bite::ExecOptions ex = exec_;
+          if (full) ex.omega = 0;
+          bite::contract_point_potential_gradient(*gplan, std::span<const double>(pts, 3 * nb),
+                                                  std::span<const double>(WL.data(), nb * n),
+                                                  std::span<const double>(L.data(), nb * n), bgrad,
+                                                  std::span<double>(pgrad.data(), 3 * nb), ex);
+          for (std::size_t i = 0; i < 3 * nat; ++i) acc[i] += part * bgrad[i];
+          if (grid_response)
+            for (std::size_t gg = 0; gg < nb; ++gg)
+              for (int x = 0; x < 3; ++x) acc[3 * atom_[p0 + gg] + x] += part * pgrad[3 * gg + x];
+        }
       }
-      for (std::size_t i = 0; i < 3 * nat; ++i) acc[i] += bgrad[i];
-      if (grid_response)
-        for (std::size_t gg = 0; gg < nb; ++gg)
-          for (int x = 0; x < 3; ++x) acc[3 * atom_[p0 + gg] + x] += pgrad[3 * gg + x];
     }
   }
   for (const std::vector<double>& at : acct)

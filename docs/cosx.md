@@ -29,8 +29,12 @@ assumes symmetric A and A +- B, did not converge in 100 iterations (water def2-S
 it takes as many iterations as with exact K. Fock builds and the exact step change of the line search keep the fit.
 
 J is not semi-numerical: RI-J when an auxiliary basis was set (`SCF::set_aux_basis`), else the four-index J that
-`JKMethod::Auto` would pick without one (Stored if it fits `memory_mb`, else Direct; spill as there). The builder of the
-short-range K of a range-separated hybrid (omega != 0) has no J builder (FockModel asks it for K only).
+`JKMethod::Auto` would pick without one (Stored if it fits `memory_mb`, else Direct; spill as there). 
+A range-separated hybrid has one builder for both ranges, of the operator `full / r + sr erfc(omega r)/r` (`KOperator`: wB97X
+0.158 and 0.842, HSE06 0 and 0.25), and with it everything a global hybrid has: coarse grid, stored potentials, single precision, the one
+K on the final grid. It works because erf(omega r)/r with a Gaussian charge of exponent p is 1/r with one of exponent p omega^2 / (p + omega^2)
+(`bite::ExecOptions::full_part`, `omega_part`). Only with `hessian_threshold` above `integral_threshold` or an auxiliary basis of the
+response are there two builders, 1/r and erfc (omega != 0), the second without J and without a coarse grid.
 Shortcut: RI-J is DUSK's RIBuilder asked for J only, so it still sets up the three-index tensor B that RI-K would use
 (memory and set-up time of RI-JK; a J-only fit would need only (mn|P) contractions).
 
@@ -132,8 +136,7 @@ Why 1e-4: the first final-grid iteration starts at a commutator of 4e-5 (sucrose
 aug-cc-pVTZ) whatever came before; the coarse iterations below that buy nothing. The final grid then needs 4-5
 iterations, so the schedule costs about one iteration more than a run on the final grid alone (sucrose 11 instead of
 10, alanine 12 instead of 11, water aug-cc-pVTZ 11 instead of 8). Not covered: warm starts (`SCF::set_guess`,
-geometry steps) start on the final grid; the short-range K of a range-separated hybrid (omega != 0) stays on the final
-grid (only the full-range builder has a coarse one).
+geometry steps) start on the final grid; a separate short-range builder (omega != 0) stays on the final grid.
 
 Point pruning and K screening (`make_cosx`): grid points with |w_g| max_u chi_u(r_g)^2 below 100 x
 `integral_threshold` are dropped (sucrose level 1: 8 %, energy 6e-10 Eh), and the contraction screens at 10 x
@@ -167,8 +170,8 @@ usual gradient (Hellmann-Feynman, Pulay via the energy-weighted density) holds w
 4. grid response, weights: sum_g dw_g/dR L_g^T A_g L_g by `dft::becke_weight_gradient` on the grid of make_cosx,
    rebuilt at gradient time (pruned points enter with 0; `set_grid_origin` keeps the kept indices).
 
-`SCF::gradient(r, grid_response)` adds f = -ax/4 (restricted, total density) or -ax/2 per spin, and the same with bx for the
-short-range builder of a range-separated hybrid (its own grid, operator erfc). J is differentiated as the COSX builder
+`SCF::gradient(r, grid_response)` adds f = -ax/4 (restricted, total density) or -ax/2 per spin, and for a range-separated hybrid
+contracts once with 1/r and once with erfc. J is differentiated as the COSX builder
 computed it: RI-J (with an auxiliary basis) or four-index. `grid_response = false` gives parts 1 and 2 only: the
 derivative of the energy with the COSX points and weights frozen in space (and the XC grid's likewise). A builder of
 given points (no `set_grid_origin`) has no grid response (std::logic_error).

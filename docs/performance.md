@@ -85,6 +85,27 @@ Tried without gain:
 Left: `cosx_potential`, `grid_build` (4 s of 58 at 198 atoms PBE: all atoms for each point), `guess` and `jk_setup` (8 s each, B3LYP).
 Not measured: ORCA, more than 4 cores, AVX2 or ARM processors, the 476 atoms.
 
+## Range-separated hybrids with COSX (2027-01-02, branch `rsh`)
+
+Machine and settings of the section above, def2-SVP, RI-J + COSX, whole process in s, mean +- standard deviation (runs).
+Base: that section's "now".
+
+| case (atoms) | functional | base | now | iterations | E - base / Eh |
+|---|---|---|---|---|---|
+| gly5 (38) | wB97X | 77.6 +- 7.0 (3) | 9.8 +- 0.5 (3) | 11 / 11 | +1.3e-08 |
+| gly5 (38) | HSE06 | 69.8 +- 0.6 (3) | 10.1 +- 0.1 (3) | 10 / 11 | -8.5e-09 |
+| sucrose (45) | wB97X | 141.5 +- 3.4 (3) | 18.3 +- 0.3 (3) | 10 / 10 | -9.1e-08 |
+| sucrose (45) | wB97M-V | 157.6 +- 3.1 (3) | 23.8 +- 1.6 (3) | 11 / 11 | -5.8e-08 |
+| C40H56O4 (100) | wB97X | 2543 (1) | 69.5 +- 1.2 (3) | 10 / 10 | -3.1e-08 |
+| C76H98N16O8 (198) | wB97X | not run | 186.9 (1) | - / 11 | - |
+
+The short-range K had a builder of its own: double precision, final grid, nothing stored, every iteration. Now one pass over the
+grid has both ranges (docs/cosx.md), and a range-separated hybrid costs about what B3LYP costs (sucrose 15.0, 198 atoms 158.6).
+At `conv=tight` old and new agree within 1e-9 to 4e-9 Eh (gly5, NO2, ferrocene; wB97X, CAM-B3LYP, HSE06, LC-wPBE, wB97M-V), at 1, 2 and 4
+threads alike. HF, B3LYP and PBE are bit-identical. Peak memory as before, HSE06 of gly5 3.3 -> 6.4 GB: it now stores potentials too, within `memory_mb`.
+
+Not done: HSE06 screens K as if it reached as far as 1/r. erfc would leave out more in large molecules.
+
 ## HF and hybrids with RI-JK: quasi-Newton steps from a model Hessian (2026-12-29, branch `area-hf`)
 
 i7-13700, 8 threads on the P cores, `mixed=1 occ_k=1000 xc_coarse=1 xc_final=1e-5`, whole process in s, mean of 3 alternating rounds (+- 95 %).

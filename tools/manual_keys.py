@@ -93,6 +93,7 @@ grids | 2 | the integration grids: `DuskGrid1`, `DuskGrid2` (good choice), `Dusk
 guess | 4 | the first orbitals: from atoms (`sad`), from bare nuclei (`core`), from a calculation in a small basis (`smallbasis`)
 guess_basis | options | the small basis of `guess = smallbasis`
 guess_rank_cut | fitting | density fitting: how much of the first density is used. No effect on the result
+hessian_aux_basis | 4 | auxiliary basis for the stability check and the second-order steps with `jk = cosx` or without `aux_basis`: much faster, the energy does not change
 integral_threshold | options | integrals below this are left out
 jk | 2 | how Coulomb and exchange are computed. `auto` takes density fitting (`ri`) with `aux_basis`, else the exact integrals. `cosx`: exchange on a grid, for large molecules with hybrids
 level_shift | 4 | moves the empty orbitals up by this many hartree, against an SCF that swings

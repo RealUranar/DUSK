@@ -659,6 +659,21 @@ TEST_CASE("cli: density=relaxed with a double hybrid gives double_hybrid's relax
   CHECK(cu.json.find("a double hybrid takes no post methods") != std::string::npos);
 }
 
+TEST_CASE("cli: hessian_aux_basis fits the products of the stability check and leaves the energy") {
+  const std::string n2 = (temp_dir() / "n2_stretched.xyz").string();  // the restricted solution is a saddle point
+  std::ofstream(n2) << "2\n\nN 0 0 0\nN 0 0 1.5\n";
+  const auto run = [&](const std::vector<std::string>& more) {
+    std::vector<std::string> args = {"xyz=" + n2, "method=hf", "basis=def2-svp", "reference=uhf", "jk=cosx", "aux_basis=def2-universal-jkfit"};
+    args.insert(args.end(), more.begin(), more.end());
+    const Run c = cli(args, "haux");
+    REQUIRE(c.exit == 0);
+    return numbers(c.json, "", "total_energy", 1)[0];
+  };
+  const double plain = run({}), exact = run({"stability_check=true"}), fitted = run({"stability_check=true", "hessian_aux_basis=def2-universal-jkfit"});
+  CHECK(exact < plain - 0.01);
+  CHECK(std::abs(fitted - exact) < 1e-6);
+}
+
 TEST_CASE("cli: frozen_core = auto freezes the chemical core and is the default of the post methods") {
   const auto mp2 = [](const std::vector<std::string>& more) {
     auto args = base("hf", "sto-3g");

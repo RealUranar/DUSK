@@ -329,6 +329,7 @@ int run(Keys& K) {
   o.second_order = so == "off" ? dusk::SecondOrder::Off : so == "on" ? dusk::SecondOrder::On : dusk::SecondOrder::Auto;
   o.soscf = K.b("soscf", o.soscf);
   o.stability_check = K.b("stability_check", o.stability_check);
+  const std::string hessian_aux = K.s("hessian_aux_basis", "none");  // the stability check and second-order steps with fitted integrals
   o.broken_symmetry = K.d("broken_symmetry", o.broken_symmetry);
   o.rescues = K.i("rescues", o.rescues);
   o.integral_threshold = K.d("integral_threshold", o.integral_threshold);
@@ -703,6 +704,7 @@ int run(Keys& K) {
     dusk::SCF s(at, b, o);
     if (lower(ecp_name) != "none") s.set_ecp(dusk::load_ecp(at, lower(ecp_name) == "auto" ? basis_name : ecp_name));
     if (lower(aux_name) != "none") s.set_aux_basis(aux_by_name(at, b, aux_name));
+    if (lower(hessian_aux) != "none") s.set_hessian_aux_basis(aux_by_name(at, b, hessian_aux)), s.options().hessian_df = true;
     if (!field.empty()) s.add_perturbation(dusk::electric_field(s, {field[0], field[1], field[2]}), 1.0);
     if (!pcs.empty()) pc_term = s.add_perturbation(dusk::point_charges(s, pcs), 1.0);
     s.set_symmetry(symmetry_ops);

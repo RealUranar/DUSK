@@ -87,7 +87,7 @@ dusk_cli xyz=water.xyz method=b3lyp5 dispersion=d4 basis=def2-tzvp aux_basis=def
 | `UKS`, `UHF` | `reference = uhf`, also for functionals. ORCA does it by itself above multiplicity 1, DUSK wants to be told |
 | `DefGrid1`, `DefGrid2`, `DefGrid3` | `grids = DuskGrid1`, `DuskGrid2`, `DuskGrid3`: the same purpose, other points. Without the key it is `DuskGridClassic` |
 | `SlowConv`, `%scf MaxIter 300 end` | `damping = 0.5` with `level_shift = 0.3`, `max_iterations = 300` |
-| `%scf STABPerform true end` | `stability_check = true` |
+| `%scf STABPerform true end` | `stability_check = true`, faster with `hessian_aux_basis = def2-universal-jkfit` |
 | `LargePrint` | `verbosity = 1` or `2` |
 
 **Files**

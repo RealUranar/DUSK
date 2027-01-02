@@ -34,7 +34,7 @@ Leave everything else alone until a page of this manual tells you otherwise. The
 
 A key of a task that you did not ask for is an error: `scan_points` needs `task = scan`, `td_roots` needs `td`.
 
-## All 156 keys
+## All 157 keys
 
 Write `true` or `false` for yes or no. *Reference* in the last column: a key for experts, described in the technical documentation.
 
@@ -100,6 +100,7 @@ Write `true` or `false` for yes or no. *Reference* in the last column: a key for
 | `guess` | `sad` `core` `smallbasis` | `sad` | the first orbitals: from atoms (`sad`), from bare nuclei (`core`), from a calculation in a small basis (`smallbasis`) | [4](04-radicals-and-metals.md) |
 | `guess_basis` | text | `sto-3g` | the small basis of `guess = smallbasis` | [reference](../user-guide.md#3-options) |
 | `guess_rank_cut` | number | 1e-4 | density fitting: how much of the first density is used. No effect on the result | [reference](../user-guide.md#5-density-fitting) |
+| `hessian_aux_basis` | text | `none` | auxiliary basis for the stability check and the second-order steps with `jk = cosx` or without `aux_basis`: much faster, the energy does not change | [4](04-radicals-and-metals.md) |
 | `integral_threshold` | number | 1e-12 | integrals below this are left out | [reference](../user-guide.md#3-options) |
 | `jk` | `auto` `direct` `stored` `ri` `cosx` | `auto` | how Coulomb and exchange are computed. `auto` takes density fitting (`ri`) with `aux_basis`, else the exact integrals. `cosx`: exchange on a grid, for large molecules with hybrids | [2](02-choosing-a-method.md) |
 | `level_shift` | number | 0 | moves the empty orbitals up by this many hartree, against an SCF that swings | [4](04-radicals-and-metals.md) |

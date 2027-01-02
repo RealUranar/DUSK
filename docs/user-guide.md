@@ -2076,6 +2076,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `conv_energy`, `conv_commutator`, `conv_gradient`, `conv_density_rms`, `conv_density_max` | override one threshold of the preset |
 | `max_iterations` (100), `diis_size` (8), `damping` (0), `level_shift` (0), `rescues` (0), `broken_symmetry` (0, degrees) | |
 | `second_order` | `off` \| `auto` \| `on` (`auto`) |
+| `hessian_aux_basis` | name, file, `autoaux` or `none` (`none`) | `Options::hessian_df`: the products of the stability check and of second-order steps density-fitted in this basis; for exact J/K and `jk=cosx` (with `jk=ri` they are fitted anyway). Energies stay those of the main settings |
 | `soscf`, `stability_check` | true/false (false); also accepted: 1/0, yes/no, on/off |
 | `integral_threshold` (1e-12), `linear_dependence` (1e-7) | |
 | `relativity` | `none` \| `x2c` (`none`): sfX2C-1e for all-electron bases (section 6); `light_speed` (137.03599967994) |

@@ -111,6 +111,16 @@ energy          30.86 kcal/mol
 
 `reference = uhf` alone is not enough: the start is symmetric and stays so. `stability_check = true` tests the result and goes on to the lower state if there is one.
 
+## Is it the right state?
+
+**Use `stability_check = true` for radicals, metal complexes and stretched bonds.** A calculation can converge and still sit on a saddle point, above a lower state. Among 372 test calculations with four methods this happened in 4, by up to
+23 kcal/mol; the check found the lower state in all of them. For ordinary closed-shell molecules it is not worth its time, and as in most programs it is off by default.
+
+The check can take several times as long as the calculation itself. With `jk = cosx`, or without `aux_basis`, add a fitting basis for it, `hessian_aux_basis = def2-universal-jkfit`. It is used only for the check and for second-order steps, so the energy does not change.
+
+For open-shell molecules with up to 21 atoms the whole run then took about twice as long with Hartree-Fock and a quarter longer with B3LYP; without the fitting basis six times and two and a half times. It needs memory: if
+`memory_mb` is too small, DUSK does the check without the fitting basis. With `jk = ri` the check is fitted anyway.
+
 ## When it does not converge
 
 The last line then reads "NOT CONVERGED". Go through this list from the top:
@@ -128,6 +138,7 @@ The last line then reads "NOT CONVERGED". Go through this list from the top:
 | `guess = smallbasis` | other orbitals to start from, for light elements |
 | `max_iterations = 300`, `rescues = 2` | more steps, if the energy still falls steadily (see `verbosity = 1`); new starts after a failure |
 | `stability_check = true` | once it converges: was the right state found? |
+| `hessian_aux_basis = def2-universal-jkfit` | makes this check and second-order steps much faster with `jk = cosx` |
 | `reference = rohf` | no spin contamination; experimental, no forces |
 
 ## Where it misleads

@@ -8204,11 +8204,16 @@ double rvdw(int Zi, int Zj) {
 }
 
 bool find_functional(const std::string& lowercase_name, D3Damping damping, D3Parameters& out) {
-  std::string key = lowercase_name;
+  // '-' and '_' are ignored, as for D4 (d4::find_functional); no two names of the table differ only in them
+  auto bare = [](std::string s) {
+    std::erase_if(s, [](char c) { return c == '-' || c == '_'; });
+    return s;
+  };
+  std::string key = bare(lowercase_name);
   for (const Alias& a : kAliases)
-    if (key == a.alias) key = a.name;
+    if (key == bare(a.alias)) key = bare(a.name);
   for (const Entry& e : kFunctionals) {
-    if (key != e.name) continue;
+    if (key != bare(e.name)) continue;
     out = D3Parameters{};
     out.damping = damping;
     if (damping == D3Damping::bj) {

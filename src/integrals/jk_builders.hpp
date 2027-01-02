@@ -200,6 +200,8 @@ class RIBuilder final : public JKBuilder {
   /// estimated_bytes(), plus B Co of build_response() for response_columns occupied orbitals when B is in core and
   /// it fits the budget next to B (as build_response decides).
   std::size_t memory_bytes(std::size_t response_columns = 0) const override;
+  /// Direct: the metric and its factor
+  std::size_t coulomb_bytes() const override { return in_core() ? estimated_bytes() : 16 * fitter_.naux() * fitter_.naux(); }
   /// Estimate of estimated_bytes() of a builder for these arguments with B in core, before any integral is computed:
   /// B of the significant shell pairs (aux.nbf() columns, no metric functions dropped), the temporary block and the
   /// thread buffers. For FockModel's split of memory_mb between the two builders of a range-separated hybrid.

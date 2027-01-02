@@ -264,10 +264,8 @@ MB instead of 43.5 GB; peak within max(estimate, `memory_mb`) + 0.38 GB, section
 2. RI-K's B C_occ of the second-order products (section 5) only when it fits the 3/4 next to both builders.
 3. The SCF's own matrices (DIIS pairs, accumulated J/K/Vxc, orbitals; an estimate, 8 nbf^2 (nd (2 diis_size + 5) + 10) bytes).
 4. The model Hessian of the quasi-Newton steps (`second_order` Auto, no perturbations), at most a quarter of `memory_mb`:
-   J and K tensors of 4 and 1 functions per atom (100 atoms def2-TZVP: 2 GB). Closed shells do without its K when that
-   does not fit; otherwise the run stays with DIIS.
-   So a difficult open shell can end in another state under a small `memory_mb`: ferrocene+ B3LYP/def2-SVP stops at a saddle
-   point 20 mEh too high with 1000 MB, not with 1500 MB. `stability_check` finds it.
+   a J tensor of 4 functions per atom (100 atoms def2-TZVP: 1.6 GB). Without room for it J comes, as K always does, from
+   zero differential overlap, which needs no memory (about one iteration more).
 5. The XC object everything that is left: first its work scratch (`work` in that line: the block scratch of the XC
    passes, which every thread keeps, and the response kernel at every grid point; alanine def2-TZVP PBE, 16 threads:
    78 MB), then the Vxc accumulation buffers, the incremental state and the AO cache (section 4,
@@ -524,9 +522,20 @@ correlation on an ECP reference (MP2 only is tested); double hybrid with COSX in
 
 ## 4. Density functionals
 
-`method` takes an alias (`lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `b3lyp`, `b3lyp5`, `pbe0`, `tpss`, `scan`,
-`r2scan`, `wb97x`, `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`) or libxc names,
-comma-separated for exchange and correlation:
+`method` takes a usual name or libxc names, comma-separated for exchange and correlation. Case, `-` and `_` in a usual name do not
+matter (`M06-2X`, `m062x`):
+
+| | |
+| --- | --- |
+| LDA, GGA | `lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `bp86`, `pw91`, `revpbe`, `rpbe`, `pbesol`, `olyp` |
+| meta-GGA | `tpss`, `revtpss`, `scan`, `rscan`, `r2scan`, `m06-l`, `m11-l`, `mn15-l`, `scan-l`, `r2scan-l` |
+| hybrids | `b3lyp`, `b3lyp5`, `pbe0`, `b3pw91`, `b3p86`, `x3lyp`, `o3lyp`, `bhandhlyp`, `b97-1`, `b97-2`, `b97-3`, `tpssh`, `tpss0`, `scan0`, `r2scanh`, `r2scan0`, `r2scan50`, `pw6b95`, `m05`, `m05-2x`, `m06`, `m06-2x`, `m06-hf`, `mn15` |
+| range-separated | `cam-b3lyp`, `hse03`, `hse06`, `wb97`, `wb97x`, `m11` |
+| with VV10 | `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v` |
+
+`b3lyp` has VWN3 as in Gaussian, `b3lyp5` has VWN5 as in ORCA. `bp86` has P86 on the local correlation of Perdew and Zunger as in Gaussian;
+ORCA's BP86 is `gga_x_b88,gga_c_p86vwn`. Functionals with an empirical dispersion term of their own (wB97X-D, B97-D) have no usual name here,
+because libxc leaves that term out.
 
 ```cpp
 opt.method = "pbe";
@@ -2159,7 +2168,7 @@ coordinates rounded as in a CIF) and `dusk_set_symmetry` (`dusk.h`, "POINT-GROUP
 | `field` | `x,y,z` (none) | homogeneous electric field, atomic units, `electric_field` about the origin |
 | `point_charges` | `q,x,y,z;q,x,y,z;...` (none) | positions in `units` |
 | `point_charges_file` | path (none) | lines `q x y z` (positions in `units`); added to `point_charges` |
-| `dispersion` | `none` \| `d4` \| `d3bj` \| `d3zero` (`none`) | D4 energy (`d4_dispersion`) or D3(BJ) / D3(0) (`d3_dispersion`), added in `energy_with_dispersion`; with `gradient=true` the D3 gradient is also added in `gradient_with_dispersion` |
+| `dispersion` | `none` \| `d4` \| `d3bj` \| `d3zero` (`none`) | D4 energy (`d4_dispersion`) or D3(BJ) / D3(0) (`d3_dispersion`), added in `energy_with_dispersion`; with `gradient=true` its gradient is also added in `gradient_with_dispersion` |
 | `d4_functional` | name (`method`) | parameter set of `d4_parameters` (needed when `method` is a libxc string) |
 | `d3_functional`, `d3_atm` | name (`method`), true/false (false) | parameter set of `d3_parameters`; `d3_atm=true` sets `s9 = 1` |
 | `gradient`, `grid_response` | true/false (false, true) | `SCF::gradient` |

@@ -45,6 +45,15 @@ Matrix gemm(const Matrix& A, bool tA, const Matrix& B, bool tB) {
   return C;
 }
 
+void add_transposed(Matrix& R, double a, const Matrix& A) {
+  constexpr std::size_t kBlock = 32;
+#pragma omp parallel for schedule(static) if (A.a.size() >= 1 << 18)
+  for (std::ptrdiff_t i0 = 0; i0 < (std::ptrdiff_t)R.rows; i0 += kBlock)
+    for (std::size_t j0 = 0; j0 < R.cols; j0 += kBlock)
+      for (std::size_t i = i0; i < std::min(i0 + kBlock, R.rows); ++i)
+        for (std::size_t j = j0; j < std::min(j0 + kBlock, R.cols); ++j) R(i, j) += a * A(j, i);
+}
+
 Matrix eigh(Matrix A, std::vector<double>& w) {
   const int n = (int)A.rows;
   w.assign(n, 0.0);

@@ -40,18 +40,14 @@ std::size_t batch_points(const Options& opt, std::size_t nbf) {
   return static_cast<std::size_t>(std::clamp(n, 128.0, 32768.0)) / 128 * 128;
 }
 
-// AO values of points [p0, p0 + np) into X (np x nbf, row-major), threads over chunks of 64 points
-void ao_rows(const bite::Basis& basis, const double* xyz, std::size_t np, double* X, int threads) {
-  constexpr std::size_t kChunk = 64;
-  const std::size_t n = basis.nbf(), nc = (np + kChunk - 1) / kChunk;
-  OmpExceptions ex;
-#pragma omp parallel for num_threads(threads) schedule(dynamic)
-  for (std::ptrdiff_t c = 0; c < (std::ptrdiff_t)nc; ++c)
-    ex.run([&] {
-      const std::size_t a = (std::size_t)c * kChunk, m = std::min(kChunk, np - a);
-      bite::ao_values(basis, m, xyz + 3 * a, 0, X + a * n);
-    });
-  ex.rethrow();
+// The functions that can reach np points with the radii of bite::ao_shell_radii, and their values there in X (np rows)
+std::vector<std::size_t> near_functions(const bite::Basis& basis, const std::vector<double>& radii, const double* xyz, std::size_t np, double* X) {
+  const std::vector<std::size_t> shells = bite::ao_shells_in_block(basis, radii, {xyz, 3 * np});
+  bite::ao_values(basis, shells, np, xyz, 0, X);
+  std::vector<std::size_t> f;
+  for (std::size_t s : shells)
+    for (int k = 0; k < (int)basis.shell(s).nfunc; ++k) f.push_back(basis.offset(s) + k);
+  return f;
 }
 
 // A window of 128 consecutive points with the functions that reach it: |chi| > kAoZero at one of its points at least.
@@ -60,7 +56,8 @@ struct AoWindow {
   std::size_t np = 0;            // points
   std::vector<std::size_t> col;  // the functions, ascending
   std::vector<double> x;         // np x col.size(), row-major
-  std::vector<float> xf;         // x for the products in single precision (else empty)
+  std::vector<float> xf;         // x for the products in single precision (else empty), each point divided by its largest |x|,
+  std::vector<double> s;         // whose square s goes to the weights: bite then screens with the bound of K's elements
   const float* data(float) const { return xf.data(); }
   const double* data(double) const { return x.data(); }
 };
@@ -73,33 +70,41 @@ inline void gemm(CBLAS_TRANSPOSE ta, std::size_t m, std::size_t n, std::size_t k
   cblas_sgemm(CblasRowMajor, ta, CblasNoTrans, (int)m, (int)n, (int)k, 1.0f, a, (int)lda, b, (int)ldb, 0.0f, c, (int)ldc);
 }
 constexpr std::size_t kWindow = 128;
-constexpr double kAoZero = 1e-12;
+constexpr double kAoZero = 1e-9;
 
 void ao_windows(const bite::Basis& basis, const double* xyz, std::size_t np, std::vector<AoWindow>& win, int threads,
                 bool single = false) {
-  const std::size_t n = basis.nbf();
   win.resize((np + kWindow - 1) / kWindow);
+  const std::vector<double> radii = bite::ao_shell_radii(basis, kAoZero);
   OmpExceptions ex;
 #pragma omp parallel num_threads(threads)
   {
-    std::vector<double> buf(kWindow * n), mx(n);
+    std::vector<double> buf(kWindow * basis.nbf()), mx;
+    std::vector<std::size_t> in;
 #pragma omp for schedule(dynamic)
     for (std::ptrdiff_t c = 0; c < (std::ptrdiff_t)win.size(); ++c)
       ex.run([&] {
         AoWindow& w = win[c];
         w.np = std::min(kWindow, np - (std::size_t)c * kWindow);
-        bite::ao_values(basis, w.np, xyz + 3 * (std::size_t)c * kWindow, 0, buf.data());
-        std::fill(mx.begin(), mx.end(), 0.0);
+        const std::vector<std::size_t> f = near_functions(basis, radii, xyz + 3 * (std::size_t)c * kWindow, w.np, buf.data());
+        const std::size_t n = f.size();
+        mx.assign(n, 0.0), in.clear(), w.col.clear();
         for (std::size_t g = 0; g < w.np; ++g)
           for (std::size_t u = 0; u < n; ++u) mx[u] = std::max(mx[u], std::abs(buf[g * n + u]));
-        w.col.clear();
         for (std::size_t u = 0; u < n; ++u)
-          if (mx[u] > kAoZero) w.col.push_back(u);
+          if (mx[u] > kAoZero) in.push_back(u), w.col.push_back(f[u]);
         const std::size_t m = w.col.size();
         w.x.resize(w.np * m);
         for (std::size_t g = 0; g < w.np; ++g)
-          for (std::size_t k = 0; k < m; ++k) w.x[g * m + k] = buf[g * n + w.col[k]];
-        w.xf.assign(w.x.begin(), single ? w.x.end() : w.x.begin());
+          for (std::size_t k = 0; k < m; ++k) w.x[g * m + k] = buf[g * n + in[k]];
+        w.s.assign(w.np, 1.0), w.xf.clear();
+        for (std::size_t g = 0; single && m && g < w.np; ++g) {
+          const double* x = &w.x[g * m];
+          double top = 1e-30;
+          for (std::size_t k = 0; k < m; ++k) top = std::max(top, std::abs(x[k]));
+          w.s[g] = top * top;
+          for (std::size_t k = 0; k < m; ++k) w.xf.push_back((float)(x[k] / top));
+        }
       });
   }
   ex.rethrow();
@@ -126,7 +131,7 @@ void ao_rows_d1(const bite::Basis& basis, const double* xyz, std::size_t np, dou
 }
 
 // F = W X Dl, rows of X in chunks of 64 (w null: W = 1): sequential dgemms in our own parallel region, as the XC code
-// does. A threaded BLAS call between the OpenMP regions of ao_rows and bite made the COSX tests 10x slower with
+// does. A threaded BLAS call between the OpenMP regions of ao_windows and bite made the COSX tests 10x slower with
 // OpenBLAS + libgomp (config B) in a 16-cpu job (threads contending); fixed block sizes also make the result
 // independent of the thread count.
 void weighted_rows(const double* X, const double* Dl, const double* w, std::size_t nb, std::size_t n, double* F,
@@ -167,7 +172,7 @@ void weighted_rows(const std::vector<AoWindow>& win, const R* Dl, const double* 
       for (std::size_t k = 0; k < m; ++k) std::copy_n(Dl + a.col[k] * n, n, d.data() + k * n);
       if (m) gemm(CblasNoTrans, a.np, n, m, a.data(R()), m, d.data(), n, f.data(), n);
       for (std::size_t g = 0; g < a.np; ++g)
-        for (std::size_t k = 0; k < n; ++k) F[(g0 + g) * n + k] = w[g0 + g] * f[g * n + k];
+        for (std::size_t k = 0; k < n; ++k) F[(g0 + g) * n + k] = w[g0 + g] * a.s[g] * f[g * n + k];
     }
     blas::set_num_threads_local(saved);
   }
@@ -306,7 +311,8 @@ void CosxBuilder::ktilde(const std::vector<Matrix>& Dl, std::vector<Matrix>& Kt)
   if (n == 0) return;
   blas::ThreadScope bt(exec_.nthreads);
   std::vector<AoWindow> win;
-  std::vector<double> F(batch_ * n), G(batch_ * n);
+  // not cleared: a gigabyte for 200 atoms, faulted in by the threads that fill it
+  const auto F = std::make_unique_for_overwrite<double[]>(batch_ * n), G = std::make_unique_for_overwrite<double[]>(batch_ * n);
   std::vector<std::vector<float>> Df;
   if (single_)
     for (const Matrix& d : Dl) Df.emplace_back(d.a.begin(), d.a.end());
@@ -321,8 +327,8 @@ void CosxBuilder::ktilde(const std::vector<Matrix>& Dl, std::vector<Matrix>& Kt)
       {
         Timer tm("cosx_dgemm");
         // F = W X (P D)
-        if (single_) weighted_rows(win, Df[s].data(), &w_[p0], n, F.data(), threads_);
-        else weighted_rows(win, Dl[s].data(), &w_[p0], n, F.data(), threads_);
+        if (single_) weighted_rows(win, Df[s].data(), &w_[p0], n, F.get(), threads_);
+        else weighted_rows(win, Dl[s].data(), &w_[p0], n, F.get(), threads_);
       }
       {
         Timer tm("cosx_potential");
@@ -336,12 +342,12 @@ void CosxBuilder::ktilde(const std::vector<Matrix>& Dl, std::vector<Matrix>& Kt)
           if (builds_ > 0) store_[k]->begin();
           ex.pp_store = store_[k].get();
         }
-        bite::contract_point_potential(*plan_, nb, pts, F.data(), G.data(), ex);
+        bite::contract_point_potential(*plan_, nb, pts, F.get(), G.get(), ex);
       }
       Timer tm("cosx_dgemm");
       // K~ += X^T G
-      if (single_) add_xt_g<float>(win, G.data(), n, Kt[s].data(), threads_);
-      else add_xt_g<double>(win, G.data(), n, Kt[s].data(), threads_);
+      if (single_) add_xt_g<float>(win, G.get(), n, Kt[s].data(), threads_);
+      else add_xt_g<double>(win, G.get(), n, Kt[s].data(), threads_);
     }
   }
   ++builds_;
@@ -372,9 +378,7 @@ void CosxBuilder::build(const std::vector<Matrix>& D, std::vector<Matrix>* J, st
   for (const Matrix& d : D) Dl.push_back(left(d, false));
   ktilde(Dl, Kt);
   K->assign(D.size(), Matrix(n, n));
-  for (std::size_t s = 0; s < D.size(); ++s)
-    for (std::size_t i = 0; i < n; ++i)
-      for (std::size_t j = 0; j < n; ++j) (*K)[s](i, j) = 0.5 * (Kt[s](i, j) + Kt[s](j, i));
+  for (std::size_t s = 0; s < D.size(); ++s) la::axpy((*K)[s], 0.5, Kt[s]), la::add_transposed((*K)[s], 0.5, Kt[s]);
 }
 
 void CosxBuilder::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<Matrix>* J, std::vector<Matrix>* K) {
@@ -389,9 +393,7 @@ void CosxBuilder::build_nonsymmetric(const std::vector<Matrix>& D, std::vector<M
   }
   ktilde(Dl, Kt);
   K->assign(D.size(), Matrix(n, n));
-  for (std::size_t s = 0; s < D.size(); ++s)
-    for (std::size_t i = 0; i < n; ++i)
-      for (std::size_t j = 0; j < n; ++j) (*K)[s](i, j) = 0.5 * (Kt[2 * s](i, j) + Kt[2 * s + 1](j, i));
+  for (std::size_t s = 0; s < D.size(); ++s) la::axpy((*K)[s], 0.5, Kt[2 * s]), la::add_transposed((*K)[s], 0.5, Kt[2 * s + 1]);
 }
 
 namespace {
@@ -400,10 +402,11 @@ namespace {
 // (docs/cosx.md "Cost"). kPrune: points with |w| max_u chi_u^2 below it are dropped (8 % of the points, energy
 // 6e-10 Eh). kKScreen: the |A| |F| screening of bite's contraction for K (energy 9e-9 Eh, 11 % less time; the COSX
 // error against exact K is 1.2e-4 Eh). kCoarseScreen: the same on the coarse grid of the schedule (the final grid
-// reconverges; coarse builds 0.6 instead of 0.9 of the time at 1e-12, final energy unchanged to 1e-8). kCoarseRadial:
+// reconverges; with 3000 HF/def2-TZVP stalls there: 100 atoms 17 instead of 8 iterations, ISOL24 i12e 14 instead of 8;
+// 1000 9 and 10, and no faster than 300). kCoarseRadial:
 // the coarse grid below level 2 has level 1's angular rules and pruning with that many radial points per atom
 // (level 1: 30 for H-He, 40 for Li-Ne)
-constexpr double kPrune = 100, kKScreen = 10, kCoarseScreen = 1000;
+constexpr double kPrune = 100, kKScreen = 10, kCoarseScreen = 300;
 constexpr int kCoarseRadial = 20;
 // kPrune and kKScreen are divided by the grid's size relative to level 1: their energy error is a sum over the points
 // (dropped points, screened point-pair terms), so it grows with the grid. With level 1's values on all levels, water
@@ -417,24 +420,29 @@ constexpr int kCoarseRadial = 20;
 std::vector<std::size_t> prune_points(const bite::Basis& basis, dft::Grid& grid, double eps, const Options& opt,
                                       const std::vector<double>& mult) {
   std::vector<double>&xyz = grid.xyz, &w = grid.w;
-  const std::size_t n = basis.nbf(), np = w.size(), batch = batch_points(opt, n);
+  const std::size_t n = basis.nbf(), np = w.size();
   std::vector<std::size_t> kept(np);
   for (std::size_t g = 0; g < np; ++g) kept[g] = g;
   if (eps <= 0 || n == 0) return kept;
   const int threads = opt.threads > 0 ? opt.threads : omp_get_max_threads();
-  std::vector<double> X(batch * n);
   std::vector<char> keep(np);
-  for (std::size_t p0 = 0; p0 < np; p0 += batch) {
-    const std::size_t nb = std::min(batch, np - p0);
-    ao_rows(basis, &xyz[3 * p0], nb, X.data(), threads);
-#pragma omp parallel for num_threads(threads) schedule(static)
-    for (std::ptrdiff_t g = 0; g < (std::ptrdiff_t)nb; ++g) {
-      double m = 0;
-      for (std::size_t u = 0; u < n; ++u) m = std::max(m, std::abs(X[g * n + u]));
-      const double f = mult.empty() ? 1.0 : mult[grid.atom[p0 + g]];
-      keep[p0 + g] = std::abs(w[p0 + g]) * m * m >= eps * f;
-    }
+  const std::vector<double> radii = bite::ao_shell_radii(basis, kAoZero);
+  OmpExceptions ex;
+#pragma omp parallel num_threads(threads)
+  {
+    std::vector<double> X(kWindow * n);
+#pragma omp for schedule(dynamic)
+    for (std::ptrdiff_t p0 = 0; p0 < (std::ptrdiff_t)np; p0 += kWindow)
+      ex.run([&] {
+        const std::size_t nb = std::min(kWindow, np - p0), nf = near_functions(basis, radii, &xyz[3 * p0], nb, X.data()).size();
+        for (std::size_t g = 0; g < nb; ++g) {
+          double m = 0;
+          for (std::size_t u = 0; u < nf; ++u) m = std::max(m, std::abs(X[g * nf + u]));
+          keep[p0 + g] = std::abs(w[p0 + g]) * m * m >= eps * (mult.empty() ? 1.0 : mult[grid.atom[p0 + g]]);
+        }
+      });
   }
+  ex.rethrow();
   const bool atoms = grid.atom.size() == np;
   std::size_t k = 0;
   for (std::size_t g = 0; g < np; ++g)

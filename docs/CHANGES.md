@@ -3,13 +3,43 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
-## 2027-01-01
+## 2027-01-02
 
+- Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
+  now 18: a rise of the energy up to 3e-7 Eh is the error of the fitted exchange and no longer a bad step. Test: test_cosx "the solver does not
+  take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the
+  periodic full build on the coarse grid moved the energy by 1.3e-4 Eh, and the step before it is no longer judged by that. (3) 198 atoms
+  HF/def2-SVP 15 -> 11 iterations: the final grid is taken from a commutator of 3e-4 on when it no longer falls fast. [exchange-gap]
+- K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
 - Analytic DFT Hessians include the response of the integration grid (`HessianAnalyticOptions::grid_response`, on). With the grid held
   fixed they were wrong for K to Kr and for soft modes at heavier atoms: Br2 had 673i instead of 334 cm^-1 (PBE0/def2-TZVP). This
   reaches `task=freq`, `ts`, `saddle`, `path` and `explore`, and the C API. HF unchanged. An analytic DFT Hessian takes longer now
   (alanine PBE/def2-SVP 39 s instead of 24 s; by differences 62 s). docs/hessian-analytic.md, "Grid response". Test: test_hessian
   "hessian: analytic DFT Hessian where tight functions move ...". [dft-hessian-grid]
+- `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
+
+## 2027-01-01
+
+- Exchange in the model Hessian of the quasi-Newton steps from zero differential overlap instead of a fitted tensor of
+  4 nbf^2 bytes per auxiliary function: no memory, and time as nbf^3 instead of nbf^4 (105 atoms HF/def2-SVP: 6.7 -> 1.1 s a run). Small `memory_mb` no longer
+  changes the state reached (ferrocene+ B3LYP/def2-SVP at 1000 MB ended 20 mEh too high). Energies of COSX runs move by up to
+  9e-8 Eh, their scatter at the default convergence; tightly converged they agree within 3e-9. Test: test_convergence "the model Hessian ...". [exchange-gap]
+- `memory_mb` counts the COSX builder with its RI-J tensor, and RI-J of a functional without exact exchange without the
+  buffers of K. 100 atoms B3LYP/def2-SVP with COSX at 10000 MB needed more than 16 GB, now 9.8 GB; large pure functionals get a larger AO
+  cache. [exchange-gap]
+- RI-J that is not in core takes the auxiliary functions far from a shell pair through multipoles (BITE's
+  `ExecOptions::far_field`): a third of the time for 198 atoms PBE/def2-SVP, energy within 4e-9 Eh. Recompile everything.
+  Test: BITE's test_far_field. [exchange-gap]
+- COSX and XC of large molecules: the coarse COSX grid is screened by the elements of K (300 x `integral_threshold`), AO values
+  below 1e-9 are left out (was 1e-12), and only functions within reach of a block of points are evaluated. 198 atoms
+  B3LYP/def2-SVP 200 -> 159 s (220 s before all of these changes), energies within 1e-8 Eh. [exchange-gap]
+- `method` knows the usual names of many more functionals (M06-2X, M06, M06-L, CAM-B3LYP, HSE06, BP86, TPSSh, r2SCAN0, PW6B95, ...); case, `-` and
+  `_` do not matter, also for the D3 parameters. The message for an unknown name lists them. Test: test_dft "functional names mean what
+  pyscf 2.11 means by them". [functional-names]
+- D4 has a nuclear gradient: `d4_dispersion(mol, params, charge, true).gradient`, two- and three-body terms with the response of the coordination
+  numbers and of the EEQ charges (`eeq_add_gradient`, one linear solve). `dusk_cli dispersion=d4` now works with `gradient`, `task=opt`, `freq`
+  (by differences of this gradient, as D3), `scan` and the searches for paths and transition states. Energies unchanged. Test: test_d4
+  "d4: gradient against central finite differences" (2e-13 Eh/bohr). [d4-gradient]
 
 ## 2026-12-31
 

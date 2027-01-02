@@ -8,7 +8,7 @@
 //        + 1/2 sum_{i != j} q_i q_j erf(r_ij / sqrt(rad_i^2 + rad_j^2)) / r_ij       with  sum_i q_i = Q
 // (Gaussian charges of width rad). CN is an error-function coordination number built from covalent radii. The four
 // parameters per element (chi, eta, kcn, rad) are the published ones for Z = 1..103 (data/eeq/README.md: source,
-// commit and licence). Non-periodic structures only. No tuning, no gradients (yet).
+// commit and licence). Non-periodic structures only. No tuning. eeq_add_gradient: the derivative of an energy through them.
 // Units: Molecule::atoms[i].position in bohr (as everywhere in dusk), charges in e.
 #pragma once
 
@@ -28,5 +28,10 @@ std::vector<double> eeq_coordination_numbers(const Molecule& mol);
 std::vector<double> eeq_charges(const Molecule& mol, double total_charge);
 /// Same with total charge Molecule::charge.
 std::vector<double> eeq_charges(const Molecule& mol);
+
+/// Adds sum_i dE/dq_i dq_i/dR to `gradient` (natom x 3, per bohr) for an energy with the derivatives `dEdq` with respect to
+/// the charges `q` = eeq_charges(mol, ...): one linear solve for all coordinates. Throws std::invalid_argument for sizes
+/// that do not match, else as eeq_charges.
+void eeq_add_gradient(const Molecule& mol, const std::vector<double>& q, const std::vector<double>& dEdq, Matrix& gradient);
 
 }  // namespace dusk

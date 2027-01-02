@@ -14,6 +14,7 @@
 #include "core/linalg.hpp"
 #include "dft/grid.hpp"
 #include "dft/xc.hpp"
+#include "dusk/d3.hpp"
 #include "dusk/ecp.hpp"
 #include "guess/sad.hpp"
 
@@ -756,6 +757,28 @@ TEST_CASE("dft: B3LYP/def2-SVP methyl radical UKS converges") {
   MESSAGE("methyl UB3LYP/def2-SVP E = ", r.energy, " in ", r.iterations, " iterations");
   CHECK(r.converged);
   CHECK(r.components.at("exchange") < 0);
+}
+
+TEST_CASE("dft: functional names mean what pyscf 2.11 means by them, with and without '-' and '_'") {
+  const std::vector<std::pair<std::string, std::vector<int>>> names = {
+      {"PBE", {101, 130}}, {"BLYP", {106, 131}}, {"BP86", {106, 132}}, {"revPBE", {102, 130}}, {"RPBE", {117, 130}}, {"PW91", {109, 134}},
+      {"PBEsol", {116, 133}}, {"OLYP", {110, 131}}, {"TPSS", {202, 231}}, {"revTPSS", {212, 241}}, {"SCAN", {263, 267}},
+      {"rSCAN", {493, 494}}, {"r2SCAN", {497, 498}}, {"M06-L", {203, 233}}, {"M11-L", {226, 75}}, {"MN15-L", {260, 261}},
+      {"PBE0", {406}}, {"B3PW91", {401}}, {"B3P86", {403}}, {"O3LYP", {404}}, {"X3LYP", {411}}, {"BHandHLYP", {436}}, {"B97-1", {408}},
+      {"B97-2", {410}}, {"B97-3", {414}}, {"TPSSh", {457}}, {"SCAN0", {264, 267}}, {"r2SCANh", {659}}, {"r2SCAN0", {660}},
+      {"r2SCAN50", {661}}, {"PW6B95", {451}}, {"M05", {438, 237}}, {"M05-2X", {439, 238}}, {"M06", {449, 235}}, {"M06-2X", {450, 236}},
+      {"m062x", {450, 236}}, {"m06_2x", {450, 236}}, {"M06-HF", {444, 234}}, {"MN15", {268, 269}}, {"CAM-B3LYP", {433}},
+      {"HSE03", {427}}, {"HSE06", {428}}, {"wB97", {463}}, {"wB97X", {464}}};
+  for (const auto& [name, ids] : names) {
+    CAPTURE(name);
+    CHECK(dft::parse_functional(name).ids == ids);
+  }
+  CHECK(dft::parse_functional("M06-2X").alpha == doctest::Approx(0.54));
+  CHECK(dft::parse_functional("M11").alpha == doctest::Approx(1.0));
+  CHECK(dft::parse_functional("TPSS0").alpha == doctest::Approx(0.25));
+  CHECK_THROWS_WITH_AS(dft::parse_functional("m06-3x"), doctest::Contains("m062x"), std::invalid_argument);
+  CHECK_THROWS_AS(dft::parse_functional("wb97x-d"), std::invalid_argument);  // its dispersion would be missing
+  for (const char* n : {"M06-2X", "m062x", "CAM-B3LYP", "TPSSh"}) CHECK_NOTHROW(d3_parameters(n, D3Damping::zero));
 }
 
 TEST_CASE("dft: functional definitions") {

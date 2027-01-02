@@ -1,6 +1,89 @@
 # DUSK performance report
 
-The first section is the newest measurement (NoSpherA2 `-occ` HAR SCF: XC block loop, AD1, 2026-12-20). Below it the cluster timing of 2026-12-01 and the older reports, kept as they were written, each with its date and commit.
+The first section is the newest measurement. Below it the older reports, kept as they were written, each with its date and commit.
+
+## Large molecules: why the lead over ORCA shrinks (2027-01-01, branch `exchange-gap`)
+
+Xeon 2.30 GHz (AVX-512), 4 cores, 16 GB, a shared virtual machine; 4 threads, `mixed=1 occ_k=1000 xc_coarse=1 xc_final=1e-5`,
+def2-SVP, RI-J + COSX or RI-J, whole process in s, mean of 3 alternating rounds (+- 95 %). Base: 8cd53fb. ORCA was not available.
+`memory_mb`: 10000 (45, 100 atoms HF and PBE, 45 B3LYP), 8000 (100 B3LYP, gly5, gly10), 9000 (198 HF and B3LYP), 6000 (the rest).
+
+| case (atoms) | method | base | now | now / base [95 %] | iterations | E - base / Eh | peak / GB |
+|---|---|---|---|---|---|---|---|
+| sucrose (45) | HF | 13.9 +- 0.6 | 12.2 +- 0.8 | 0.87 [0.86, 0.89] | 9 / 9 | -4.3e-09 | 9.7 / 9.7 |
+| sucrose (45) | B3LYP | 18.8 +- 3.0 | 15.0 +- 0.3 | 0.80 [0.69, 0.93] | 10 / 10 | +9.9e-10 | 8.1 / 8.5 |
+| sucrose (45) | PBE | 4.6 +- 0.2 | 4.1 +- 0.1 | 0.91 [0.84, 0.98] | 10 / 10 | -7.1e-10 | 5.5 / 4.9 |
+| C40H56O4 (100) | HF | 59.2 +- 1.4 | 47.1 +- 4.3 | 0.80 [0.74, 0.85] | 9 / 9 | -2.5e-08 | 9.4 / 8.8 |
+| C40H56O4 (100) | B3LYP | 77.5 +- 14.0 | 56.8 +- 3.2 | 0.73 [0.65, 0.83] | 10 / 10 | +1.4e-09 | 9.1 / 7.7 |
+| C40H56O4 (100) | PBE | 20.0 +- 0.9 | 17.3 +- 0.4 | 0.87 [0.81, 0.93] | 11 / 11 | -4.1e-11 | 9.7 / 9.8 |
+| C76H98N16O8 (198) | HF | 233.7 +- 17.3 | 164.7 +- 7.3 | 0.70 [0.67, 0.74] | 12 / 12 | +7.9e-08 | 5.7 / 5.7 |
+| C76H98N16O8 (198) | B3LYP | 220.4 +- 9.4 | 158.6 +- 16.8 | 0.72 [0.67, 0.77] | 10 / 11 | -6.2e-09 | 12.2 / 8.5 |
+| C76H98N16O8 (198) | PBE | 103.1 +- 5.9 | 58.3 +- 6.7 | 0.56 [0.51, 0.62] | 13 / 13 | +3.2e-09 | 4.4 / 5.5 |
+| gly5 (38) | HF | 7.8 +- 1.6 | 6.6 +- 1.0 | 0.85 [0.79, 0.90] | 10 / 10 | +5.9e-09 | 5.1 / 4.8 |
+| gly5 (38) | B3LYP | 10.4 +- 1.0 | 8.7 +- 0.9 | 0.83 [0.72, 0.97] | 10 / 10 | -2.7e-09 | 6.3 / 6.5 |
+| gly5 (38) | PBE | 2.9 +- 0.3 | 2.7 +- 0.2 | 0.93 [0.90, 0.96] | 13 / 13 | -5.3e-11 | 3.2 / 2.9 |
+| gly10 (73) | HF | 26.8 +- 2.1 | 20.5 +- 0.8 | 0.77 [0.69, 0.85] | 10 / 10 | +1.1e-09 | 8.0 / 7.9 |
+| gly10 (73) | B3LYP | 27.3 +- 2.2 | 20.5 +- 0.8 | 0.75 [0.72, 0.78] | 10 / 10 | +1.2e-09 | 8.9 / 7.7 |
+| gly10 (73) | PBE | 9.5 +- 2.8 | 9.0 +- 1.8 | 0.95 [0.79, 1.14] | 13 / 13 | +1.7e-09 | 7.7 / 7.3 |
+| gly15 (108) | HF | 52.3 +- 4.2 | 38.5 +- 7.1 | 0.73 [0.64, 0.84] | 10 / 11 | -6.1e-08 | 3.1 / 5.8 |
+| gly15 (108) | B3LYP | 57.0 +- 7.7 | 39.0 +- 6.6 | 0.68 [0.65, 0.71] | 10 / 10 | +1.4e-09 | 7.7 / 5.7 |
+| gly15 (108) | PBE | 25.2 +- 1.3 | 15.5 +- 0.5 | 0.61 [0.60, 0.63] | 13 / 13 | +1.5e-11 | 2.8 / 5.8 |
+| gly20 (143) | HF | 81.8 +- 7.5 | 59.1 +- 19.6 | 0.72 [0.57, 0.91] | 11 / 11 | +9.1e-08 | 3.5 / 3.5 |
+| gly20 (143) | B3LYP | 85.2 +- 14.2 | 57.9 +- 4.6 | 0.68 [0.61, 0.75] | 10 / 10 | -3.0e-08 | 8.2 / 5.6 |
+| gly20 (143) | PBE | 44.1 +- 3.7 | 25.4 +- 3.1 | 0.57 [0.55, 0.60] | 13 / 13 | +1.0e-09 | 3.2 / 5.8 |
+| gly28 (199) | HF | 156.0 +- 3.6 | 96.5 +- 4.0 | 0.62 [0.58, 0.66] | 11 / 11 | +7.6e-08 | 5.7 / 5.7 |
+| gly28 (199) | B3LYP | 162.1 +- 9.1 | 108.2 +- 3.3 | 0.67 [0.63, 0.71] | 11 / 11 | -3.8e-08 | 9.6 / 6.6 |
+| gly28 (199) | PBE | 97.9 +- 0.3 | 50.7 +- 2.4 | 0.52 [0.50, 0.54] | 13 / 13 | +1.4e-09 | 4.3 / 5.7 |
+
+Growth t ~ atoms^x, base / now (`memory_mb` differs between some of the sizes, and with it what is kept in memory):
+
+| | 45 -> 100 | 100 -> 198 | gly5 -> gly15 (38 -> 108) | gly15 -> gly28 (108 -> 199) |
+|---|---|---|---|---|
+| HF | 1.81 / 1.70 | 2.01 / 1.83 | 1.82 / 1.69 | 1.79 / 1.50 |
+| B3LYP | 1.78 / 1.66 | 1.53 / 1.50 | 1.63 / 1.44 | 1.71 / 1.67 |
+| PBE | 1.85 / 1.79 | 2.40 / 1.77 | 2.06 / 1.66 | 2.22 / 1.94 |
+
+Against strict ORCA values the errors are what they were: 198 atoms HF -2.180, B3LYP -1.769, PBE -0.592 mEh; 100 atoms -0.579, -0.754, -0.333.
+
+What grew, and what it is now (198 atoms, s, base -> now):
+- Direct RI-J, once the tensor does not fit: every shell pair with every auxiliary shell. Far ones through multipoles:
+  `ri_fit_coulomb` PBE 51.8 -> 17.5, B3LYP 39.2 -> 14.5.
+- The model Hessian's exchange: a fitted tensor and nbf^4. Zero differential overlap: no tensor, nbf^3. Chains above all: `soscf`
+  gly28 HF 19.7 -> 8.2.
+- `memory_mb` counted COSX as 0 MB and RI-J with the buffers of a K that is not built: 100 atoms B3LYP was killed at 10000 MB on 16 GB.
+- Second-order steps through matrices of all orbitals, and transposes that miss the TLB at each element above 1000 functions.
+- The pivoted Cholesky of D for the XC densities, nbf^2 rank although it gives up on large molecules; F and G of COSX (1 GB) cleared
+  by one thread; AO values of all functions on every COSX window.
+- `cosx_potential` 101 -> 81 (B3LYP), 123 -> 102 (HF): half of the run now. 55 % of the pairs are kept per block at 100 atoms
+  (gly15: 26 to 38 %), so the compact molecules are still far from linear growth there.
+
+Accuracy. HF and B3LYP with COSX end up to 9.1e-8 Eh from the base from 100 atoms on. That is the scatter of these energies: at
+`conv=tight` on the final grid the base's own energy goes up and down by 1e-7 Eh from one iteration to the next while the commutator
+stays at 5e-8, because the incremental builds collect what the screening drops. After the full builds of the second-order steps base and
+now agree: gly15 HF within 3e-9, gly20 HF 1e-10, gly28 HF 4e-10 Eh. `conv=tight` of the base did not converge within
+100 iterations for gly20 HF. With 1, 2 and 4 threads 45 atoms agree within 1e-9 Eh (HF), 3e-10 (B3LYP), 0 (PBE).
+
+Cache: cachegrind with the caches of an i7-4790K (32 KB, 8 MB), one thread, 3 iterations B3LYP. Last-level read misses in millions,
+base / now: gly5 290 / 213, gly10 1119 / 789. By place (gly5; gly10): `cosx_potential` 110 / 57; 476 / 271, RI-J tensor 81 / 81; 336 / 336,
+sgemm and dgemm 37 / 31; 125 / 92, XC densities 18 / 18; 36 / 1, `add_xt_g` 10 / 10; 37 / 36, prescreening of the points and of the pairs
+15 / 0; 54 / 0. The RI-J tensor is streamed twice a build; the other half of its misses would need single precision, which is off by 1e-6 Eh.
+
+Leaks: none in DUSK or BITE (valgrind: 0 bytes definitely or indirectly lost; 12 runs in one process: +50 MB, MKL's buffers per thread).
+
+Tried without gain:
+- COSX potentials kept in memory: no faster here than computing them (45 atoms HF 13.7 s at 9.7 GB, 14.0 s at 0.6 GB); nor is the AO
+  cache of XC (9.44 against 9.40 s). Other processors have another ratio of memory to arithmetic: measure there before removing either.
+- The RI-J tensor before the other users of memory: from about 10 GB (gly20) the direct J with its far field is as fast.
+  Its pairs are screened already (gly20: 187k of 1.04M rows).
+- Coarse COSX grid at 10000 x `integral_threshold`: one or two iterations more. Screening by the elements of K on the final grid:
+  5 to 10 % of its time, the energy of gly15 1e-7 Eh off.
+- The energy corrected by the asymmetry of the coarse K: that is ten times as large as the error.
+- AO cut-off 1e-8: a quarter of the XC loop, but 1e-9 Eh. Only the nonzero columns of D per block: no difference.
+- `add_xt_g` in blocks of 128 columns: 10 % of `cosx_dgemm` at 198 atoms, too few tasks for many threads.
+- Another exponent in the model Hessian's exchange: gly10 HF 13 instead of 10 iterations.
+
+Left: `cosx_potential`, `grid_build` (4 s of 58 at 198 atoms PBE: all atoms for each point), `guess` and `jk_setup` (8 s each, B3LYP).
+Not measured: ORCA, more than 4 cores, AVX2 or ARM processors, the 476 atoms.
 
 ## HF and hybrids with RI-JK: quasi-Newton steps from a model Hessian (2026-12-29, branch `area-hf`)
 

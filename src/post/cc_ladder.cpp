@@ -42,6 +42,7 @@ void half_packed(const MOSource& source, const Matrix& C2, const Matrix& C3, con
   std::vector<std::size_t> off(nq + 1, 0);  // of the pairs of q in a staged row
   for (std::size_t q = 0; q < nq; ++q) off[q + 1] = off[q] + tri(target[q].top);
   const std::size_t len = off[nq];
+  stage_bytes -= source.half_bytes(C2, C3);
   const std::size_t cap = std::clamp<std::size_t>(static_cast<std::size_t>(std::max(stage_bytes, 0.0) / (8.0 * double(len))), 8, 64);
   Vec stage(std::min(cap, C2.rows) * len);
   std::vector<std::pair<std::size_t, std::size_t>> tasks;  // (q, entry of to), the largest first

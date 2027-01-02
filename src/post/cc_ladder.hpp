@@ -37,7 +37,8 @@ struct HalfTarget {
   std::vector<To> to;
 };
 /// One half transform (MOSource::half with C2 and C3), target[q] for each column q of C2. Up to 64 functions mu are staged
-/// (within stage_bytes, at least 8), then contracted; besides the targets nothing as large as they is held.
+/// (within stage_bytes less MOSource::half_bytes, at least 8), then contracted; besides the targets nothing as large as
+/// they is held.
 void half_packed(const MOSource& source, const Matrix& C2, const Matrix& C3, const std::vector<HalfTarget>& target, double stage_bytes);
 
 /// (ac|bd) over v virtual orbitals of one spin, every value once (v^4/8 doubles and a little more): for each q the rows

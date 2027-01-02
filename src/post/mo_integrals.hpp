@@ -72,6 +72,8 @@ class MOSource {
   /// C2 and r, s of C3, a few mu at a time in order. From the AO tensor (up to 16 nbf^2 C2.cols doubles) or from one
   /// bite::mo_eri_half pass (its buffers: two blocks of a shell's functions). X is reused once sink returns.
   void half(const Matrix& C2, const Matrix& C3, const std::function<void(std::size_t, std::size_t, const double*)>& sink) const;
+  /// Bytes half() holds for its own buffers, beside the AO tensor.
+  double half_bytes(const Matrix& C2, const Matrix& C3) const;
   bool ao_route() const { return !ao_.empty(); }
 
  private:

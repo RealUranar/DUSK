@@ -418,6 +418,13 @@ std::vector<double> MOSource::operator()(const Matrix& C1, const Matrix& C2, con
   return direct_block(basis_, opt_, C1, C2, C3, C4);
 }
 
+double MOSource::half_bytes(const Matrix& C2, const Matrix& C3) const {
+  const double nbf = static_cast<double>(basis_.nbf()), nq = static_cast<double>(C2.cols);
+  const double nrr = static_cast<double>(C3.cols) * static_cast<double>(C3.cols);
+  if (!ao_.empty()) return 8 * std::min(16.0, nbf) * nq * (nbf * nbf + nrr);  // Y and X
+  return 8.0 * basis_.max_nfunc() * (nbf + nq) * nrr;  // bite::mo_eri_half (drivers.hpp), without the small parts per thread
+}
+
 void MOSource::half(const Matrix& C2, const Matrix& C3, const std::function<void(std::size_t, std::size_t, const double*)>& sink) const {
   Timer tm("post_mo_half");
   const std::size_t nbf = basis_.nbf(), nq = C2.cols, nr = C3.cols;

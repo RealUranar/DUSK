@@ -1,6 +1,8 @@
 // dusk - user options. Every field has a working default; a default-constructed Options runs RHF.
 #pragma once
 
+#include <cctype>
+#include <stdexcept>
 #include <string>
 
 namespace dusk {
@@ -23,7 +25,8 @@ enum class Guess { Core, SAD, SmallBasis, Read };
 enum class GridPruning {
   On,   ///< grid levels 1-4: smaller Lebedev rules near the nucleus and far out (the default; level 5 is never pruned)
   Off,  ///< every radial shell of an atom has the level's largest Lebedev rule
-  Core  ///< as On, with the rule of the third region (not 50 / 110 points) in the two regions nearest the nucleus
+  Core,  ///< as On, with the rule of the third region (not 50 / 110 points) in the two regions nearest the nucleus
+  Light  ///< levels 1-3, XC and COSX: about half the points for about the same error (of COSX: less)
 };
 /// What a builder does with data that does not fit Options::memory_mb but could be kept on disk (in scratch_dir).
 enum class Spill {
@@ -214,10 +217,12 @@ struct Options {
   /// Angular pruning of the DFT grid at levels 1-4 (level 5 is never pruned). On (default, the grid of before): the
   /// Lebedev rules of the two regions nearest the nucleus are 50 / 110 points at every level; Core: those regions get
   /// the rule of the third region (alanine 1.2-1.5x the points of On at levels 2-4); Off: the level's largest rule
-  /// everywhere (1.7-1.9x). Core or Off shrink the gap between analytic (fixed-grid) and finite-difference
+  /// everywhere (1.7-1.9x). Core or Off shrink the gap between analytic frequencies on a fixed grid (grid_response = false) and finite-difference
   /// (grid-response) frequencies of an open-shell meta-GGA (CH2 triplet TPSS 10-14 -> 2-3 cm^-1 at levels 2-4), not that
   /// of closed-shell molecules (alanine PBE / TPSS: the same gap with all three); docs/user-guide.md "Angular pruning and
   /// frequencies". Not applied to the VV10 or COSX grids.
+  /// Light is, to COSX's: another grid, energies differ from On's by about the error of either; docs/performance-xc.md "Light
+  /// grids". C++ and CLI only.
   GridPruning grid_pruning = GridPruning::On;
   /// Grid of the VV10 double integral (functionals with VV10 non-local correlation only): 1..5, or 0 = two levels
   /// below grid_level, at least 1. Its cost grows with the square of the number of grid points.
@@ -232,6 +237,12 @@ struct Options {
   /// Files are named dusk-<pid>-<n>.tmp and deleted when no longer needed. On a cluster, point it at node-local disk.
   std::string scratch_dir;
   Spill spill = Spill::Auto;
+  /// Spill::Auto: longest time in seconds to spend writing the file of the stored four-centre integrals. As soon as the
+  /// measured write rate shows that it would take longer, the file is removed and J/K are integral-direct. 0 (default):
+  /// no limit; negative or NaN: std::invalid_argument. The limit holds per file, so every geometry and every range-separated
+  /// operator tries again, and not for an eri_file of integrals that fit memory_mb. The two J/K differ within
+  /// integral_threshold, so with a limit the last digits can depend on the disk.
+  double spill_write_seconds = 0;
   /// JKMethod::Stored (also when Auto picks it): read the integrals from this file if it holds a valid tensor for this
   /// basis, geometry and integral_threshold (bite::StoredJK checks), else compute them and write the file. The format
   /// is bite's; files of other programs are not readable. Empty: compute, write nothing.
@@ -291,5 +302,18 @@ struct Options {
   int threads = 0;                 ///< 0 = OpenMP default
   int verbosity = 0;               ///< 0 silent, 1 one line per iteration, 2 timings
 };
+
+/// The DFT grid, its pruning and the COSX grid together by name (case does not matter): "DuskGrid1" (quick, for rough work), "DuskGrid2"
+/// (the one to use), "DuskGrid3" (final energies, HF and hybrids above all) or "DuskGridClassic" (the defaults above, to repeat older
+/// energies). Energies of different names do not compare. Times and errors: docs/user-guide.md "Named grids".
+inline void set_grids(Options& o, const std::string& name) {
+  std::string n;
+  for (char c : name) n += (char)std::tolower((unsigned char)c);
+  const int k = n == "duskgridclassic" ? 0 : n == "duskgrid1" ? 1 : n == "duskgrid2" ? 2 : n == "duskgrid3" ? 3 : -1;
+  if (k < 0) throw std::invalid_argument("unknown grids '" + name + "': DuskGrid1, DuskGrid2, DuskGrid3 or DuskGridClassic");
+  constexpr int dft[] = {3, 1, 3, 4}, cosx[] = {1, 1, 1, 3};
+  o.grid_level = dft[k], o.cosx_grid_level = cosx[k], o.grid_radial_points = 0;
+  o.grid_pruning = k ? GridPruning::Light : GridPruning::On;
+}
 
 }  // namespace dusk

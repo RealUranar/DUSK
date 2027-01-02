@@ -141,8 +141,8 @@ inline constexpr double kClosedShellTriplesOOVV = 2;
 /// they are not counted. Checked against measured peaks (Z2, docs/CHANGES.md). triples_density (relaxed CCSD(T), AA4):
 /// plus the (T) derivatives held through the Lambda iterations and the reverse pass (o v^3, kClosedShellTriplesOOVV
 /// o^2 v^2, 2 o^3 v); the kept triples and the further threads' sums of the (T) pass only take what memory_mb leaves.
-/// spill_never (Options::spill = Never, AB4): nothing goes to disk, so the CCSD part also keeps the packed (ac|bd) (v^4/2 and
-/// a little more, as cc_rhf.cpp vvvv_packed_bytes) and its (ia|bc) with the working copy (2 o v^3) through the pass.
+/// spill_never (Options::spill = Never, AB4): nothing goes to disk, so the CCSD part also keeps the unique (ac|bd) (v^4/8 and
+/// a little more, ccdetail::ccsd_vvvv_bytes) and its packed (ia|bc) (ccdetail::ccsd_ovvv_bytes) through the pass.
 double closed_shell_relaxed_bytes(std::size_t nmo, std::size_t o, std::size_t v, bool triples_density = false,
                                   bool spill_never = false);
 

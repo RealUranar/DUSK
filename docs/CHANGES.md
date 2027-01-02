@@ -16,6 +16,16 @@ covers it. Commits and branches in brackets.
   Test: test_capi "nothing is printed unless asked for". [cli-summary]
 - `verbosity=1` with D3 or D4 and `freq_method=analytic` no longer prints the finite-difference lines of the dispersion energy, which read like the energy of the molecule;
   `freq_step` is accepted there with D4 as with D3. Test: test_cli "freq_method=analytic ...". [cli-summary]
+- Analytic Hessians in about 0.2 to 0.4 of the time: all coupled-perturbed equations as one block (`cphf_block`), XC response and RI exchange from
+  occupied orbitals. RI Hessians that do not fit `memory_mb` run in batches, they were refused before. No crash when OpenMP gives fewer threads
+  than asked for. Tests: test_cphf_block, test_ri_hessian_batches, test_hessian. [hessian-rik-trah-cc]
+- RI exchange of long molecules with screening (SCF 0.6 to 0.8 of the time, compact ones unchanged); `spill_write_seconds` limits the time for
+  writing stored integrals. Test: test_jk. [hessian-rik-trah-cc]
+- `second_order=on`: 0.76 to 0.88 of the time; ROHF and ROKS with second-order steps can move by rounding (9e-11 Eh seen). Test: test_convergence. [hessian-rik-trah-cc]
+- CCSD and CCSD(T) keep `(ac|bd)` and `(ia|bc)` without permutational duplicates (#54): benzene def2-TZVP peak 22.8 -> 9.9 GB, larger molecules
+  stay off the disk. Tests: test_cc_closed_shell, test_cc_spin_blocked. [hessian-rik-trah-cc]
+- Named grids: `set_grids(opt, "DuskGrid1" | "DuskGrid2" | "DuskGrid3" | "DuskGridClassic")`, `dusk_cli grids=`. Nothing changes without a name.
+  Table of errors and times in docs/user-guide.md "Named grids". Test: test_cli "cli: grids= ...". [dusk-grid]
 - H, H2+ and every other system with a spin without electrons crashed in the quasi-Newton steps since DUSK 66: the exchange of their model Hessian
   kept an orbital matrix of the wrong size. Test: test_convergence "convergence: a spin without electrons ...". [no-electrons-of-a-spin]
 - Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
@@ -27,6 +37,11 @@ covers it. Commits and branches in brackets.
   HF of five molecules equal to pyscf 2.11 within 1e-9 Eh. Tests: test_ecp "ecp: HF/def2-qzvpp against pyscf ...", "ecp: every element ...".
   [def2-qzvpp]
 - K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
+- Analytic DFT Hessians include the response of the integration grid (`HessianAnalyticOptions::grid_response`, on). With the grid held
+  fixed they were wrong for K to Kr and for soft modes at heavier atoms: Br2 had 673i instead of 334 cm^-1 (PBE0/def2-TZVP). This
+  reaches `task=freq`, `ts`, `saddle`, `path` and `explore`, and the C API. HF unchanged. An analytic DFT Hessian takes longer now
+  (alanine PBE/def2-SVP 39 s instead of 24 s; by differences 62 s). docs/hessian-analytic.md, "Grid response". Test: test_hessian
+  "hessian: analytic DFT Hessian where tight functions move ...". [dft-hessian-grid]
 - `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
 - Range-separated hybrids with COSX: both ranges of K in one pass, with the coarse grid, stored potentials and single precision of
   the other hybrids (before: the short range in double precision on the final grid in every iteration). Sucrose wB97X/def2-SVP
@@ -35,6 +50,10 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-01
 
+- `GridPruning::Light` (`dusk_cli grid_pruning=light`, opt-in, default grids unchanged): about half the points at XC levels 1-3 and 10-31 % less time for K
+  of COSX. Error of the XC energy about as before, of COSX at level 1 1.3 to 4.7 times smaller (11 cases, 6-12 orientations). Whole SCF 13-29 % less
+  time, PBE of 200 atoms 9-11 % (docs/performance-xc.md, "Light grids"). Tests: test_dft "dft: grid_pruning Light ...",
+  test_cosx_gradient "cosx: gradient against finite differences ...", test_cli "cli: grid_pruning=...". [light-grids]
 - Exchange in the model Hessian of the quasi-Newton steps from zero differential overlap instead of a fitted tensor of
   4 nbf^2 bytes per auxiliary function: no memory, and time as nbf^3 instead of nbf^4 (105 atoms HF/def2-SVP: 6.7 -> 1.1 s a run). Small `memory_mb` no longer
   changes the state reached (ferrocene+ B3LYP/def2-SVP at 1000 MB ended 20 mEh too high). Energies of COSX runs move by up to

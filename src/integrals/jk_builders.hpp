@@ -4,10 +4,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include <bite/density_fitting.hpp>
+#include <bite/ri_exchange.hpp>
 #include <bite/fock.hpp>
 
 #include "core/scratch.hpp"
@@ -45,7 +47,8 @@ class StoredJK final : public JKBuilder {
   StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, double omega = 0.0);
   /// Streaming: the values stay in `file` and every build reads them back, at most buffer_bytes of them in memory at once
   /// (bite::StoredJK::create_streaming when `create`, which writes the file, else open_streaming). Same results, bit for
-  /// bit, as the in-memory form. Throws std::runtime_error with bite's reason (buffer below one block, bad file, I/O).
+  /// bit, as the in-memory form. Throws std::runtime_error with bite's reason (buffer below one block, bad file, I/O,
+  /// Options::spill_write_seconds exceeded).
   StoredJK(const bite::Basis& basis, const Options& opt, const std::filesystem::path& file, std::size_t buffer_bytes,
            bool create, double omega);
   ~StoredJK() override;
@@ -86,7 +89,7 @@ std::size_t stored_jk_bytes(const bite::Basis& basis, const Options& opt, double
 /// build is checked against that direct one,
 /// so a file that drops out of the page cache goes back to `direct` after one slow build (the check is lenient for
 /// incremental builds, whose direct cost would be lower). A drop is for good. Creating, opening or reading the file fails
-/// (no room, no directory, I/O): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
+/// (no room, no directory, I/O, longer than Options::spill_write_seconds): `direct` from then on, one line at verbosity 1. `bytes`: stored_jk_bytes of the tensor.
 class SpilledJK final : public JKBuilder {
  public:
   SpilledJK(const bite::Basis& basis, const Options& opt, double omega, std::size_t bytes, std::unique_ptr<JKBuilder> direct);
@@ -131,7 +134,7 @@ struct RISymmetry {
 /// Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q] (one small dgemm per mu on its gathered rows, OpenMP over mu, sequential
 /// MKL), then K += +-Z Z^T (sequential dsyrk per column slice into per-thread K); cost 2 rank naux (B rows, both
 /// triangles) + rank naux nbf^2 flops; temporaries: Z of at most min(memory_mb / 4, 256 MB) in core, nthreads x nbf^2
-/// doubles per density. K is exactly symmetric, J and K are linear in D.
+/// doubles per density. K is exactly symmetric, J and K are linear in D (K only without set_screened_exchange()).
 /// build_nonsymmetric: the antisymmetric part of K from the whole fitted tensor (2 nbf^2 naux doubles, refused above
 /// the budget).
 /// omega != 0 selects the range-separated operator (one fitter per omega), the same for metric and integrals.
@@ -162,6 +165,12 @@ class RIBuilder final : public JKBuilder {
   /// skeleton in some columns only, which no average completes).
   bool exchange_occupied(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, bool low,
                          std::vector<Matrix>& V) override;
+  /// By bite::RiExchange::exchange_response when B is in core as double: its buffers take the place of those of exchange() (Z and the
+  /// thread buffers, within temp_bytes_ + thread_bytes()) and are freed at the end. Else by the loops of exchange_occupied() in double
+  /// precision, B Co made once for all perturbations and freed at the end; false when B is not in core or B Co does not fit the budget
+  /// next to it, and for a reduced builder.
+  bool response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) override;
+  std::size_t response_exchange_bytes(std::size_t columns) const override;
   // a new vector, not `= {}` (operator=(initializer_list) keeps the capacity)
   void release_response() override {
     zo_ = std::vector<double>(), zof_ = zv_ = std::vector<float>(), zo_w_ = zv_w_ = Matrix();
@@ -173,7 +182,14 @@ class RIBuilder final : public JKBuilder {
   /// sgemm, and Zo kept as float) per column slice added to the double K.
   bool set_low_precision(bool on) override { return low_ = on && in_core(); }
   // not for a reduced builder: K = V M^-1 V^T needs the averaged K W
-  bool set_occupied_only(bool on) override { return occ_only_ = on && in_core() && !sym_; }
+  // nor where the screened K is expected to be cheaper, which is also a whole one
+  bool set_occupied_only(bool on) override { return occ_only_ = on && in_core() && !sym_ && !prefers_screened(); }
+  /// K of the Fock builds may go through BITE's screened RI exchange, see rik_.
+  void set_screened_exchange(bool on) override { screen_ = on; }
+  /// The last K with set_screened_exchange() went through BITE's screened RI exchange; for tests.
+  bool screens_k() const { return rik_ && rik_->stats().screened && rik_refused_ == 0; }
+  /// false: K from the loops of exchange() instead of BITE's RiExchange; for tests.
+  void set_bite_k(bool on) { rik_allowed_ = rik_allowed_ && on, response_bite_ = on; }
   bool reduced() const { return sym_ != nullptr; }
   /// The group acting on the orbital and auxiliary bases, for set_invariant_density(); only a whole builder that is not
   /// in core takes them.
@@ -224,7 +240,10 @@ class RIBuilder final : public JKBuilder {
   /// b[(i r + j) naux + Q] = sum_{mu nu} W(mu, i) W(nu, j) B[mu nu][Q] for the r columns of W (nbf x r), from the tensor
   /// the energy was built with; r^2 naux doubles. B not in core: from its batches (read from disk or recomputed, as for K),
   /// with n r naux doubles more for the half-transformed Z.
-  void fitted_pairs(const Matrix& W, std::vector<double>& b);
+  void fitted_pairs(const Matrix& W, std::vector<double>& b) { fitted_pairs(W, W, b); }
+  /// The same for two sets: b[(i r + j) naux + Q] = sum_{mu nu} V(mu, i) W(nu, j) B[mu nu][Q], r = W.cols; V.cols r naux
+  /// doubles (B not in core: n r naux more, as above).
+  void fitted_pairs(const Matrix& V, const Matrix& W, std::vector<double>& b);
 
   /// For every target function mu, the B rows (mu nu) of a batch of shell pairs and their nu (both triangles).
   struct Rows {
@@ -254,11 +273,17 @@ class RIBuilder final : public JKBuilder {
   template <class R>
   void exchange_columns(const std::vector<Matrix>& Co, const std::vector<Matrix>& D, const std::vector<Matrix>* Y, std::vector<Matrix>& V,
                         std::vector<R>* keep, std::vector<R>& z);
+  void release_scratch();    ///< all buffers that exchange() keeps between builds
+  void drop_large_blocks();  ///< in core: frees Z of exchange_occ(), up to 1 GB, which the plan does not count for other builds
   bool occ_only_ = false;
   bool raw_ = false;
   /// Wo (in core only): K = Zo Z^T + Z Zo^T per segment, Zo = B Wo from zo_ (computed when Wo or the Q blocking changed)
   void exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
                 const Matrix* Wo = nullptr);
+  bool screened_exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K);
+  /// Options of BITE's response exchange for r columns; empty: not available, or its smallest buffers do not fit.
+  std::optional<bite::RiExchangeOptions> response_options(std::size_t r) const;
+  bool prefers_screened() const;  ///< to exchange_occ(), by the operations counted in the last screened build
   std::size_t direct_columns(std::size_t rank) const;  ///< columns of W per pass of direct K
   std::vector<double> symmetric_root(Matrix& L, std::vector<std::size_t>& order) const;
   void reduced_tensor(const bite::Basis& aux, const std::vector<bite::ShellPair>& pairs, bool exchange);
@@ -319,7 +344,15 @@ class RIBuilder final : public JKBuilder {
   SpillMeter meter_;  ///< compute: one pass over all batches; read: the last build's reads, per pass
   std::unique_ptr<ScratchFile> disk_;
   std::vector<std::size_t> offset_;  ///< per batch written, in doubles
+  bool screen_ = false, rik_allowed_, response_bite_ = true;
+  double rik_threshold_;                 ///< every element of K within this times the number of columns of W
   int verbosity_;
+  /// Fock builds (set_screened_exchange) with B in core as double: BITE's screened RI exchange, made at the first such
+  /// build and used while screening pays. Everything else (response, ROHF, float B or K, B not in core, BITE without a
+  /// BLAS) takes the loops of exchange().
+  std::unique_ptr<bite::RiExchange> rik_;
+  int rik_refused_ = 0;  ///< builds in a row in which screening did not pay
+  double rik_occ_ratio_ = 0;  ///< operations of the last screened build by those of exchange_occ()
   std::size_t last_passes_ = 0;
   bool passes_noted_ = false;  ///< the note on many recomputations of B was printed (once per builder)
 

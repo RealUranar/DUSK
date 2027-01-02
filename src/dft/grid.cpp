@@ -25,11 +25,24 @@ namespace {
 //   1999, pages 477-481.
 // Orbit codes: 1 (0,0,1) 6 pts; 2 (0,A,A) A=1/sqrt2 12; 3 (A,A,A) A=1/sqrt3 8; 4 (A,A,B) 24; 5 (A,B,0) 24;
 // 6 (A,B,C) 48.
+constexpr double L0014[][4] = {
+    {1, 1.0, 0.0, 0.6666666666666667e-1},
+    {3, 1.0, 0.0, 0.7500000000000000e-1}};
+constexpr double L0026[][4] = {
+    {1, 1.0, 0.0, 0.4761904761904762e-1},
+    {2, 1.0, 0.0, 0.3809523809523810e-1},
+    {3, 1.0, 0.0, 0.3214285714285714e-1}};
 constexpr double L0050[][4] = {
     {1, 1.0, 0.0, 0.1269841269841270e-1},
     {2, 1.0, 0.0, 0.2257495590828924e-1},
     {3, 1.0, 0.0, 0.2109375000000000e-1},
     {4, 0.3015113445777636, 0.0, 0.2017333553791887e-1}};
+constexpr double L0086[][4] = {
+    {1, 1.0, 0.0, 0.1154401154401154e-1},
+    {3, 1.0, 0.0, 0.1194390908585628e-1},
+    {4, 0.3696028464541502, 0.0, 0.1111055571060340e-1},
+    {4, 0.6943540066026664, 0.0, 0.1187650129453714e-1},
+    {5, 0.3742430390903412, 0.0, 0.1181230374690448e-1}};
 constexpr double L0110[][4] = {
     {1, 1.0, 0.0, 0.3828270494937162e-2},
     {3, 1.0, 0.0, 0.9793737512487512e-2},
@@ -37,6 +50,14 @@ constexpr double L0110[][4] = {
     {4, 0.6904210483822922, 0.0, 0.9942814891178103e-2},
     {4, 0.3956894730559419, 0.0, 0.9595471336070963e-2},
     {5, 0.4783690288121502, 0.0, 0.9694996361663028e-2}};
+constexpr double L0146[][4] = {
+    {1, 1.0, 0.0, 0.5996313688621381e-3},
+    {2, 1.0, 0.0, 0.7372999718620756e-2},
+    {3, 1.0, 0.0, 0.7210515360144488e-2},
+    {4, 0.1574676672039082, 0.0, 0.7574394159054034e-2},
+    {4, 0.4174961227965453, 0.0, 0.6753829486314477e-2},
+    {4, 0.6764410400114264, 0.0, 0.7116355493117555e-2},
+    {6, 0.1403553811713183, 0.4493328323269557, 0.6991087353303262e-2}};
 constexpr double L0194[][4] = {
     {1, 1.0, 0.0, 0.1782340447244611e-2},
     {2, 1.0, 0.0, 0.5716905949977102e-2},
@@ -221,8 +242,12 @@ void bisect(std::vector<std::size_t>& idx, std::size_t lo, std::size_t hi, const
 
 std::vector<double> lebedev(int n) {
   switch (n) {
+    case 14: return expand(L0014);
+    case 26: return expand(L0026);
     case 50: return expand(L0050);
+    case 86: return expand(L0086);
     case 110: return expand(L0110);
+    case 146: return expand(L0146);
     case 194: return expand(L0194);
     case 302: return expand(L0302);
     case 434: return expand(L0434);
@@ -232,8 +257,9 @@ std::vector<double> lebedev(int n) {
 }
 
 Grid make_grid(const Molecule& mol, int level, int threads, int radial_points, GridPruning pruning,
-               const std::vector<double>& multiplicity) {
-  if (level < 1 || level > 5) throw std::invalid_argument("grid_level must be 1..5");
+               const std::vector<double>& multiplicity, bool all_radial) {
+  const bool light = pruning == GridPruning::Light && level < 4;
+  if (level < (light ? 0 : 1) || level > 5) throw std::invalid_argument("grid_level must be 1..5");
   if (radial_points < 0) throw std::invalid_argument("grid_radial_points must be >= 0");
   // radial points per level for H-He, Li-Ne, Na-Ar, K-Kr, Rb-Xe, Cs-Rn, Fr-Og. Rb-Xe and Cs-Rn have more than K-Kr:
   // with the K-Kr counts their atoms were off by up to 1.1e-3 Eh at level 1 (Hg) and 9.5e-6 at level 3 (Ba), with these
@@ -253,6 +279,16 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points, G
   // differences with grid response; docs/user-guide.md): GridPruning::Core gives them the third region's rule (k - 1)
   int region_rule[5] = {0, std::max(0, std::min(1, k - 1)), k - 1, k, k - 1};
   if (pruning == GridPruning::Core) region_rule[0] = region_rule[1] = k - 1;
+  // GridPruning::Light, by level from 0 (the coarse grid of COSX): radial points as above and the rules of the regions for
+  // H-He, Li-Ar and K onwards, where the d shells need more near the nucleus. Chosen by mean and scatter of the errors of
+  // E_xc and of COSX's E_x over orientations of the grid (docs/performance-xc.md, "Light grids")
+  static constexpr int light_nrad[4][7] = {{15, 20, 30, 35, 50, 65, 80}, {22, 30, 40, 50, 70, 90, 110},
+                                           {35, 45, 55, 70, 90, 110, 130}, {40, 50, 60, 80, 110, 130, 150}};
+  static constexpr int light_rule[4][3][5] = {{{14, 26, 50, 86, 50}, {14, 26, 50, 146, 50}, {26, 50, 110, 194, 50}},
+                                              {{14, 26, 50, 86, 50}, {14, 26, 50, 146, 50}, {26, 50, 110, 194, 50}},
+                                              {{14, 50, 110, 146, 86}, {14, 50, 110, 194, 110}, {50, 110, 110, 194, 110}},
+                                              {{14, 50, 110, 194, 110}, {14, 50, 194, 302, 194}, {50, 110, 194, 302, 194}}};
+  const double outer = light && level < 2 ? 1.3 : 1.0;  // the last region begins further out
 
   const std::size_t na = mol.atoms.size();
   if (!multiplicity.empty() && multiplicity.size() != na)
@@ -262,6 +298,10 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points, G
 
   std::map<int, std::vector<double>> rules;
   for (int n : kLadder) rules[n] = lebedev(n);
+  if (light)
+    for (const auto& row : light_rule[level])
+      for (int n : row)
+        if (!rules.count(n)) rules[n] = lebedev(n);
   // candidate points (centre atom, position, radial x angular weight) in a fixed order, Becke weights in parallel
   std::vector<double> cxyz, cw;
   std::vector<std::size_t> catom;
@@ -271,14 +311,14 @@ Grid make_grid(const Molecule& mol, int level, int threads, int radial_points, G
     const bool s_block = Z == 3 || Z == 4 || Z == 11 || Z == 12 || Z == 19 || Z == 20 || Z == 37 || Z == 38 ||
                          Z == 55 || Z == 56 || Z == 87 || Z == 88;
     const double alpha = s_block ? 7.0 : 5.0;  // Mura-Knowles scale
-    const int n = radial_points > 0 ? radial_points : nrad[level - 1][row];
+    const int n = radial_points > 0 ? radial_points : light && !all_radial ? light_nrad[level][row] : nrad[level - 1][row];
     const auto& c = mol.atoms[A].position;
     for (int i = 0; i < n; ++i) {
       const double x = (i + 0.5) / n, x3 = x * x * x, r = -alpha * std::log(1 - x3);
       const double wr = 4 * std::numbers::pi * r * r * 3 * alpha * x * x / ((1 - x3) * n);
       int reg = 0;
-      while (reg < 4 && r >= bounds[std::min(row, 2)][reg] * R[A]) ++reg;
-      const auto& L = rules[kLadder[prune ? region_rule[reg] : k]];
+      while (reg < 4 && r >= bounds[std::min(row, 2)][reg] * R[A] * (reg == 3 ? outer : 1.0)) ++reg;
+      const auto& L = rules[light ? light_rule[level][row == 0 ? 0 : row < 3 ? 1 : 2][reg] : kLadder[prune ? region_rule[reg] : k]];
       for (std::size_t g = 0; g < L.size(); g += 4) {
         cxyz.insert(cxyz.end(), {c[0] + r * L[g], c[1] + r * L[g + 1], c[2] + r * L[g + 2]});
         cw.push_back(wr * L[g + 3]);

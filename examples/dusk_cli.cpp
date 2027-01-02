@@ -333,13 +333,16 @@ int run(Keys& K) {
   o.rescues = K.i("rescues", o.rescues);
   o.integral_threshold = K.d("integral_threshold", o.integral_threshold);
   o.linear_dependence = K.d("linear_dependence", o.linear_dependence);
+  if (K.has("grids")) dusk::set_grids(o, K.s("grids"));  // grid, radial_points, grid_pruning and cosx_grid go on from there
   o.grid_level = K.i("grid", o.grid_level);
   o.grid_radial_points = K.i("radial_points", o.grid_radial_points);
   o.nl_grid_level = K.i("nl_grid", o.nl_grid_level);
-  const std::string pruning = K.choice("grid_pruning", "on", {"on", "off", "core"});
-  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core : dusk::GridPruning::On;
+  const std::string pruning = K.choice("grid_pruning", o.grid_pruning == dusk::GridPruning::Light ? "light" : "on", {"on", "off", "core", "light"});
+  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core
+                   : pruning == "light" ? dusk::GridPruning::Light : dusk::GridPruning::On;
   o.memory_mb = K.d("memory_mb", o.memory_mb);
   o.scratch_dir = K.s("scratch_dir");
+  o.spill_write_seconds = K.d("spill_write_seconds", o.spill_write_seconds);
   o.threads = K.i("threads", o.threads);
   o.ri_single_precision = K.b("ri_single_precision", o.ri_single_precision);
   o.ri_mixed_precision = K.b("ri_mixed_precision", o.ri_mixed_precision);
@@ -551,11 +554,13 @@ int run(Keys& K) {
   if (hao.cphf_grid_level < 0 || hao.cphf_grid_level > 5) fail("freq_cphf_grid must be 0 (that of the SCF) to 5");
   hao.cphf_max_iterations = K.i("freq_cphf_max_iterations", hao.cphf_max_iterations);
   hao.cphf_batch = K.i("freq_cphf_batch", hao.cphf_batch);
+  hao.cphf_block = K.b("freq_cphf_block", hao.cphf_block);
   if (hao.cphf_max_iterations < 1) fail("freq_cphf_max_iterations must be >= 1");
   if (hao.cphf_batch < 0) fail("freq_cphf_batch must be >= 0 (0: by the memory)");
-  for (const char* k : {"freq_cphf_max_iterations", "freq_cphf_batch", "freq_cphf_grid"})
+  for (const char* k : {"freq_cphf_max_iterations", "freq_cphf_batch", "freq_cphf_grid", "freq_cphf_block"})
     if (K.kv.count(k) && !freq_analytic) fail(std::string("'") + k + "' needs freq_method=analytic");
   hao.verbosity = o.verbosity;
+  hao.grid_response = grid_response;
   if (!(hao.cphf_tolerance > 0)) fail("freq_cphf_tolerance must be > 0");
   if (K.kv.count("freq_cphf_tolerance") && !freq_analytic) fail("'freq_cphf_tolerance' needs freq_method=analytic");
   if (K.kv.count("freq_step") && freq_analytic && dispersion == "none")
@@ -1161,7 +1166,7 @@ int run(Keys& K) {
                    f.imaginary, f.imaginary == 1 ? "y" : "ies");
     const dusk::Thermo t = dusk::thermo(h.molecule, f, h.energy, to);
     Obj fo = {{"method", str(freq_analytic ? "analytic" : "fd")}, {"step", num(ho.step)}, {"evaluations", num(h.evaluations)},
-              {"cphf_iterations", num(h.cphf_iterations)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
+              {"cphf_iterations", num(h.cphf_iterations)}, {"cphf_residual", num(h.cphf_residual)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
               {"energy", num(h.energy)}};
     for (auto& entry : vibrations(f, t)) fo.push_back(std::move(entry));
     if (freq_hessian) {

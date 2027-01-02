@@ -26,12 +26,14 @@ constexpr double kLevelPoints[5] = {1, 2.5, 5, 10, 100};
 /// pruning (Options::grid_pruning; levels 1-4, level 5 is never pruned): On the pruned rules, Off the level's
 /// largest Lebedev rule on every radial shell, Core the pruned rules with the two innermost regions (r below 0.5 Bragg
 /// radii, 0.4 from Na on) raised from 50 / 110 points to the rule of the third region.
+/// Light (levels 1-3, 4 and 5 as On): about half the points for the same error; level 0 is the coarse grid of COSX. all_radial:
+/// Light with the radial points of On.
 /// multiplicity (empty, or one per atom): atom A gets no points if 0, else its points
 /// carry its weights times that factor
 /// (the unique atoms of a symmetry with their orbit sizes). Points are dropped by the weight before the factor, and the
 /// Becke partition runs over all atoms either way.
 Grid make_grid(const Molecule& mol, int level, int threads = 0, int radial_points = 0,
-               GridPruning pruning = GridPruning::On, const std::vector<double>& multiplicity = {});
+               GridPruning pruning = GridPruning::On, const std::vector<double>& multiplicity = {}, bool all_radial = false);
 
 /// The points (3 per point), weights and atom of each, reordered into blocks: what make_grid returns for its points.
 Grid block_grid(const std::vector<double>& xyz, const std::vector<double>& w, const std::vector<int>& atom);
@@ -47,7 +49,7 @@ Grid block_grid(const std::vector<double>& xyz, const std::vector<double>& w, co
 void becke_weight_gradient(const Molecule& mol, const Grid& G, const std::vector<double>& f, int threads, double* out,
                            double screen = 1e-30);
 
-/// Lebedev rule with n points (50, 110, 194, 302, 434, 1454): 4 doubles per point (x y z w), sum w = 1.
+/// Lebedev rule with n points (14, 26, 50, 86, 110, 146, 194, 302, 434, 1454): 4 doubles per point (x y z w), sum w = 1.
 std::vector<double> lebedev(int n);
 
 }  // namespace dusk::dft

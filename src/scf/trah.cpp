@@ -189,26 +189,110 @@ void Trah::set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>
   Cq_ = C;
 }
 
+namespace {
+constexpr std::size_t kPanel = 512;
+
+// V_j <- sum_k V_(keep[k]) T(k, j), the other vectors dropped; in panels, so in place. Cut independently of the threads
+void combine(std::vector<Vec>& V, const std::vector<std::size_t>& keep, const Matrix& T, int threads) {
+  const std::size_t m = T.rows, c = T.cols, n = c ? V[0].size() : 0;
+  const blas::Aligned space(threads * (m + c) * kPanel);  // here, not in the region: an exception must not leave it
+#pragma omp parallel num_threads(threads) if (n * m > 50000)
+  {
+    blas::ThreadScope serial_blas(1);
+    double *in = space.p + omp_get_thread_num() * (m + c) * kPanel, *out = in + m * kPanel;
+#pragma omp for schedule(static)
+    for (std::size_t at = 0; at < n; at += kPanel) {
+      const std::size_t len = std::min(kPanel, n - at);
+      for (std::size_t k = 0; k < m; ++k) std::copy_n(V[keep[k]].data() + at, len, in + k * len);
+      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)c, (int)len, (int)m, 1.0, T.data(), (int)c, in, (int)len, 0.0, out, (int)len);
+      for (std::size_t j = 0; j < c; ++j) std::copy_n(out + j * len, len, V[keep[j]].data() + at);
+    }
+  }
+  for (std::size_t j = 0; j < c; ++j)
+    if (keep[j] != j) V[j] = std::move(V[keep[j]]);
+  V.resize(c);
+}
+
+// Upper triangle of V_i . V_j. Summed in a fixed number of parts: the same bits with any number of threads
+Matrix gram(const std::vector<Vec>& V, int threads) {
+  const std::size_t n = V[0].size(), m = V.size(), panels = (n + kPanel - 1) / kPanel, parts = std::min<std::size_t>(panels, 64);
+  std::vector<Matrix> G(parts, Matrix(m, m));
+  const blas::Aligned space(threads * m * kPanel);
+#pragma omp parallel num_threads(threads) if (n * m > 50000)
+  {
+    blas::ThreadScope serial_blas(1);
+    double* in = space.p + omp_get_thread_num() * m * kPanel;
+#pragma omp for schedule(static)
+    for (std::size_t q = 0; q < parts; ++q) {
+      for (std::size_t at = q * panels / parts * kPanel; at < std::min(n, (q + 1) * panels / parts * kPanel); at += kPanel) {
+        const std::size_t len = std::min(kPanel, n - at);
+        for (std::size_t k = 0; k < m; ++k) std::copy_n(V[k].data() + at, len, in + k * len);
+        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (int)m, (int)len, 1.0, in, (int)len, 1.0, G[q].data(), (int)m);
+      }
+    }
+  }
+  Matrix S(m, m);
+  for (const Matrix& g : G) la::axpy(S, 1.0, g);
+  return S;
+}
+
+}  // namespace
+
 // Gram-Schmidt of Q_ newest first, W_ following (W = (H - H0) Q is linear in Q). A vector that keeps less than half
 // its norm is dropped, not normalised: that would amplify the error of an older product by the inverse.
+// Done on the matrix G of the scalar products (Cholesky, G = R^T R with a dropped vector left out), then all vectors at once
+// with T = R^-1. Repeated until the vectors came in orthonormal to 1e-8, which leaves rounding: twice as a rule.
 void Trah::orthonormalise() {
   constexpr std::size_t kMemory = 40;
-  std::vector<Vec> Q, W;
-  for (std::size_t k = 0; k < Q_.size() && Q.size() < kMemory; ++k) {
-    Vec& b = Q_[k];
-    Vec& w = W_[k];
-    const double n0 = norm(b);
-    for (int pass = 0; pass < 2; ++pass)
-      for (std::size_t l = 0; l < Q.size(); ++l) {
-        const double c = dot(Q[l], b);
-        for (std::size_t i = 0; i < b.size(); ++i) b[i] -= c * Q[l][i], w[i] -= c * W[l][i];
+  if (Q_.empty()) return;
+  Timer tm("trah_orthonormalise");
+  const int threads = model_.threads();
+  std::vector<std::size_t> kept;  // Q_ = (the vectors kept of those that came in) Tw: W_ is transformed once, at the end
+  Matrix Tw;
+  for (int pass = 0; pass < 5 && !Q_.empty(); ++pass) {
+    const Matrix G = gram(Q_, threads);
+    const std::size_t m = Q_.size();
+    double off = 0;
+    for (std::size_t k = 0; k < m; ++k)
+      for (std::size_t l = 0; l <= k; ++l) off = std::max(off, std::abs(G(l, k) - (l == k ? 1.0 : 0.0)));
+    std::vector<std::size_t> keep;
+    Matrix R(m, m), T(m, m);  // R(l, k), T(l, k): l-th kept vector, k-th kept vector
+    for (std::size_t k = 0; k < m && keep.size() < kMemory; ++k) {
+      const std::size_t c = keep.size();
+      double d = G(k, k);
+      for (std::size_t l = 0; l < c; ++l) {
+        double r = G(keep[l], k);
+        for (std::size_t j = 0; j < l; ++j) r -= R(j, l) * R(j, c);
+        R(l, c) = r / R(l, l);
+        d -= R(l, c) * R(l, c);
       }
-    const double nb = norm(b);
-    if (!(nb > 0.5 * n0) || nb < 1e-12) continue;
-    scale(b, 1.0 / nb), scale(w, 1.0 / nb);
-    Q.push_back(std::move(b)), W.push_back(std::move(w));
+      const double nb = std::sqrt(std::max(d, 0.0));
+      if (!(d > 0.25 * G(k, k)) || nb < 1e-12 || !std::isfinite(nb)) continue;
+      R(c, c) = nb;
+      for (std::size_t j = 0; j < c; ++j) {
+        double t = 0;
+        for (std::size_t l = j; l < c; ++l) t -= T(j, l) * R(l, c);
+        T(j, c) = t / nb;
+      }
+      T(c, c) = 1.0 / nb;
+      keep.push_back(k);
+    }
+    const std::size_t c = keep.size();
+    Matrix Tc(c, c);
+    for (std::size_t j = 0; j < c; ++j)
+      for (std::size_t k = j; k < c; ++k) Tc(j, k) = T(j, k);
+    combine(Q_, keep, Tc, threads);
+    if (pass == 0) {
+      kept = keep, Tw = std::move(Tc);
+    } else {
+      Matrix B(Tw.rows, c);
+      for (std::size_t i = 0; i < Tw.rows; ++i)
+        for (std::size_t j = 0; j < c; ++j) B(i, j) = Tw(i, keep[j]);
+      Tw = la::gemm(B, false, Tc, false);
+    }
+    if (off < 1e-8) break;
   }
-  Q_ = std::move(Q), W_ = std::move(W);
+  combine(W_, kept, Tw, threads);
 }
 
 void Trah::remember(Vec b, Vec w) {

@@ -159,7 +159,9 @@ StoredJK::StoredJK(const bite::Basis& basis, const Options& opt, const std::file
   p_->verbosity = opt.verbosity;
   std::string reason;
   p_->stream_buffer = buffer_bytes;
-  p_->jk = create ? bite::StoredJK::create_streaming(file, basis, p_->exec, buffer_bytes, &reason)
+  bite::StreamWrite write;
+  if (opt.spill == Spill::Auto) write.max_seconds = opt.spill_write_seconds;
+  p_->jk = create ? bite::StoredJK::create_streaming(file, basis, p_->exec, buffer_bytes, write, &reason)
                   : bite::StoredJK::open_streaming(file, basis, p_->exec, buffer_bytes, &reason);
   if (!p_->jk) throw std::runtime_error("StoredJK: cannot stream " + file.string() + ": " + reason);
 }

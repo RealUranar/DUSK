@@ -12,6 +12,7 @@ struct HessianAnalyticOptions {
   int cphf_max_iterations = 60;
   int verbosity = 0;              // 1: one line per CPHF iteration, the timings and (Linux) resident memory of the parts
   int cphf_batch = 0;             // right-hand sides per response call; 0: as many as fit 1/4 of Options::memory_mb
+  bool cphf_block = true;         // all right-hand sides in one subspace; false: a conjugate gradient iteration for each
 };
 // r: the Result of scf's last run() (the checks of SCF::gradient). RHF / RKS and UHF / UKS (not ROHF).
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& o = {});
@@ -20,8 +21,9 @@ HessianResult hessian_analytic(const Molecule& m, const std::string& basis, cons
                                const HessianAnalyticOptions& ho = {});
 ```
 
-`HessianResult`: `hessian` symmetrised, `asymmetry` = largest |H_ij - H_ji| / 2 before that (here a measure of the
-CPHF and SCF convergence, not of a difference step), `gradient` = `SCF::gradient(r, false)` for DFT (fixed grid, as the
+`HessianResult`: `hessian` symmetrised, `asymmetry` = largest |H_ij - H_ji| / 2 before that (here only the
+errors of the response products show in it, not the convergence of the SCF or the CPHF), `cphf_residual` = the largest residual of the
+CPHF over all right-hand sides (block solver: the true one; conjugate gradients: from the sum of their products, whose errors it does not see), `gradient` = `SCF::gradient(r, grid_response)` for DFT (as the
 Hessian) and `SCF::gradient(r)` for HF, `evaluations` = 1, `scf` = r.
 
 ## Formulas (closed shell; P = 2 C_o C_o^T the total density, W = 2 C_o eps_o C_o^T; x, y = two of the 3N coordinates)
@@ -42,7 +44,13 @@ The layout of pyscf `hessian.rhf` (partial Hessian at fixed density + skeleton d
   - eps^y_ij = F^y_ij + R[dP^y]_ij - 1/2 (eps_i + eps_j) S^y_ij.
 * In the MO basis (p: all MOs, i, j: occupied), with F^x, S^x transformed to nmo x nocc blocks:
   (2) = 4 sum_pi F^x_pi U^y_pi - 4 sum_pi S^x_pi U^y_pi eps_i - 2 sum_ij S^x_ij eps^y_ij.
-* The sum (1) + (2) is symmetric in x, y only at convergence; it is symmetrised and the asymmetry reported.
+* Residual term: 2 occ sum_s sum_ai U^x_ai g^y_ai is added to (2), g^y = -(residual of U^y) from the U^y and R[dP_vo(U^y)] in use. (2) is
+  linear in the error of U^y, with just this term as the first order (R is symmetric), so the error left is 2 occ g^x A^-1 g^y, A the
+  orbital Hessian. This holds for both solvers, also with screened products or a full space, as long as R[dP_vo(U^y)] is the response
+  of the final U^y. It costs no product.
+* The sum (1) + (2) is symmetrised and the asymmetry before that reported. It shows only the errors of the response products (coarse
+  integral or XC screening). With the residual term what is left of the CPHF error is symmetric, and the error of an unconverged SCF does
+  not show in it either. For the CPHF look at `cphf_residual`.
 
 **Unrestricted (U9).** pyscf `hessian.uhf` / `uks`: per spin s the pseudo-canonical orbitals C_s (occupation 1),
 P_s = C_os C_os^T, P = P_a + P_b, W = sum_s C_os eps_os C_os^T. The fixed-density part has 1/2 Tr(P J^xy[P]) -
@@ -55,6 +63,44 @@ product over both spins (a stable reference). The response part is
 (2) = sum_s [2 sum_pi F^x_s,pi U^y_s,pi - 2 sum_pi S^x_s,pi U^y_s,pi eps_i - sum_ij S^x_s,ij eps^y_s,ij]
 (the closed-shell 4, 4, 2 are twice that). Density fitting: E_K = -ax/2 sum_s sum_ij q(b_s^ij), the K parts per spin
 with the formulas below, the J parts with r_J summed over both spins.
+
+## Block solver
+
+`src/hessian/cphf_block.cpp`, the default (`cphf_block`); the conjugate gradients of the next section are the fallback. The right-hand sides are similar, so conjugate gradients for each of them compute much the same
+products again and again. Here all trial vectors go into one subspace, and every right-hand side is solved in the whole space.
+
+With s = (eps_a - eps_i)^(1/2) the equations read (1 + s^-1 K s^-1)(s U) = s^-1 b, K U = C_v^T R[dP_vo(U)] C_o. Per round:
+
+1. The scaled residuals of the open right-hand sides (at first b) are projected against the space V and orthonormalised by a
+   Cholesky decomposition with pivoting. Directions that would change no residual by more than a tenth of `cphf_tolerance` are left
+   out, so dependent or zero right-hand sides cost no products.
+2. One response product per new direction, computed with the size that the direction has in the residuals.
+3. V^T A V y = V^T b for all right-hand sides, and the residuals b - A V y. The projected matrix is solved as it is. It is
+   symmetric only up to the errors of the products; if it is made symmetric, the residual can stall. A Cholesky
+   decomposition of its symmetric part shows whether the orbital Hessian is positive definite.
+
+A right-hand side is closed at half of `cphf_tolerance`. **At the end the response of all solutions is computed once more**, which gives
+the true residuals and the response matrices that the Hessian needs. Right-hand sides above `cphf_tolerance` go on from there with a
+new space, at most three times.
+
+The residual is orthogonal to the space only with exact products and while nothing has been set aside. The accuracy of the Hessian does
+not rest on it: the residual term of the response part makes the error quadratic in the residual in every case.
+
+**Fallback.** If the solver stops, the conjugate gradients solve everything from the start, and `verbosity = 1` prints one line with the
+reason: not positive definite, a value that is not finite, no convergence in `cphf_max_iterations` rounds, no progress in 12 rounds,
+a true residual that does not fall below the tolerance, or too little memory. `HessianResult::cphf_block` tells which solver gave the result,
+`cphf_iterations` counts its rounds or iterations.
+
+**With the XC response from occupied-orbital factors** (section "XC response of the CPHF"). The products leave out what that
+section describes; the check at the end leaves out nothing. Right-hand sides above the tolerance go on with eps / 100 and then with
+nothing left out; `HessianResult::cphf_restarts` counts these passes. After a fallback the conjugate gradients start with the
+usual eps and keep their own unscreened restart.
+
+**Memory.** A direction takes two vectors of nvo = sum_s nocc nvirt doubles. The solver may use what the conjugate gradients take in any case
+(U, residual, direction and two response matrices per right-hand side), plus what `memory_mb` leaves beside the SCF object and the trials,
+at least 1/8 of `memory_mb`; the batches of trials then get 1/8 instead of 1/4. When the space is full, the solution so far is
+set aside and only the last step of every open right-hand side stays in it. This costs more products but keeps at least the convergence of
+conjugate gradients. Below 3 vectors per right-hand side the solver is not used.
 
 ## CPHF solver
 
@@ -86,6 +132,28 @@ calculation (tolerance 1e-9, same grid):
 
 The zero-point energy moves by less than 0.001 kcal/mol at 1e-6. Reaction paths use grid 1 with 1e-6 for the frequencies they show and 1e-4 for their own steps. The default is
 the full calculation.
+
+## Exchange response of the CPHF
+
+A trial is X = C_o Y^T + Y C_o^T and only K[X] C_o is needed of its exchange (`response_products_occ`, `JKBuilder::response_exchange_occ`).
+With RI-K and B in core the half-transformed integrals B C_o are made once per call for all trials, and per trial only B Y (nocc
+columns). Through the density X a trial needs a diagonalisation and 2 nocc columns. Range-separated hybrids do the same with the short-range
+builder; open shells take the columns of both spins together. Builders without this route (exact integrals, B not in core)
+get the densities, as before. B C_o (nbf nocc naux doubles) is counted in the memory plan of the Hessian; where it would leave less than half
+of `memory_mb`, the densities are used. The result differs from that route by rounding. The buffers that the
+screened RI-K of the last Fock build (long molecules) keeps are freed first.
+
+With B in core in double precision the loops are those of `bite::RiExchange::exchange_response`: each row of B is gathered once for several
+trials, and K[X] C_o is formed without K (6 nbf nocc instead of 2 nbf^2 operations per occupied orbital and auxiliary function). With more than about
+nbf / 3 occupied orbitals (minimal basis sets) BITE forms K, which is then cheaper. It works in the
+memory of the builder's own K buffers, so nothing is reserved for it.
+
+## Serial work around the products
+
+Matrices of nbf^2 or more elements are not copied or filled with zeros on one thread where that can be avoided (`mo_response`, `add_ri_parts`,
+`src/scf/response.cpp`): the products move their J and K matrices, the tensors that are written in full are not cleared first (`Buffer`),
+and the loops over the elements of a trial run on all threads (`Options::threads`). The results are the same bit for bit for auxiliary bases ordered atom by atom
+(all of DUSK's own ways to a basis); with another shell order they are equal to rounding.
 
 ## Integral derivatives and the BITE functions used
 
@@ -121,10 +189,28 @@ b^ij_P = (ij|P), c^ij = M^-1 b^ij, r^ij,x = b^ij,x - M^x c^ij and the quadratic 
     J^x_pj = b^pj,x c + b^pj M^-1 r^x_J,   K^x_pj = 2 sum_i (b^pi,x c^ij + c^pi r^ij,x)   (skeleton Fock, MO basis)
 
 The second-derivative terms `2 c b^xy - c M^xy c` come from `coulomb_3c_hessian(D, c)` and `coulomb_2c_hessian(c, c)`;
-for exchange the weight is not a product D x c, so they are called once per occupied pair i >= j with
-D^ij = C_i C_j^T and c^ij (nocc (nocc + 1) / 2 calls). The first-derivative three-index integrals come from the dense
-ip1 tensors, half-transformed once. Both limit this path to small and medium molecules; the BITE requests below
-remove the limits.
+for exchange the weight is not a product D x c. From four occupied orbitals on, the weights of all pairs (and both spins)
+are summed into Gamma[m][n][P] = -ax occ sum_ij C(m, i) C(n, j) c^ij[P] and G[P][Q] = ax occ/2 sum_ij c^ij[P] c^ij[Q] for one
+call each of `coulomb_3c_hessian_general` and `coulomb_2c_hessian_general` (Gamma, nbf^2 naux doubles, is freed before the
+larger ip1 tensors exist); below that, one call per occupied pair i >= j with D^ij = C_i C_j^T and c^ij
+(src/hessian/ri_exchange.hpp). The first-derivative three-index integrals come from the dense
+ip1 tensors, half-transformed once. When the dense tensors do not fit `memory_mb`, the same sums run in batches (next paragraph).
+
+**Density fitting in batches.** The dense tensors need 8 (6 n^2 naux + 6 n nocc naux + 3 nocc^2 naux + 3 naux^2) bytes, and with
+exact exchange 8 x 3N nocc^2 naux more for r^ij,x of all coordinates (counted only then). When that exceeds the budget
+("Memory" in the status of stage 5), the same sums run in batches (src/hessian/ri_batched.cpp), else nothing changes:
+
+* every term except the cross terms `r^y M^-1 r^x` is a sum over the auxiliary index P of the integrals, so the integrals
+  are computed for blocks of auxiliary shells (`coulomb_3c_deriv_orb` / `_aux` with a basis of these shells, all atoms at once) and
+  their arrays shrink by block / naux;
+* the cross terms couple all P but are a sum over occupied pairs: r^ij,x is kept for i >= j only (r^ij = r^ji) and for as many pairs
+  as fit; each further batch of pairs is one more pass over the integrals, transformed to occupied orbitals only;
+* c^pi comes from B half-transformed with the occupied orbitals (`RIBuilder::fitted_pairs(C, Co)`), not from all n^2 pairs.
+
+What stays is c^pi (n nocc naux doubles per spin, twice for one spin while it is made); the message of the refusal gives the
+smallest size that works. The sizes leave about 20 MB per thread for the work buffers of the BLAS. `verbosity` 1 prints the sizes
+and the number of passes. Sucrose def2-SVP (45 atoms, 16 threads), density-fitted part: HF 70 s at `memory_mb` 30000 (one pass,
+peak 23.1 GB) and 130 s at 8000 (four passes, 6.6 GB) of about 1000 s in all; Hessians 1.1e-14 hartree/bohr^2 apart.
 
 **Range-separated hybrids with RI-K (V8).** The SCF fits ax K(1/r) with the Coulomb fitter of its RI builder and
 bx K(erfc(omega r)/r) with a second builder whose fitter uses erfc(omega r)/r in the three-index integrals AND in the
@@ -164,6 +250,24 @@ the kernel, and with S_x = (d_xx phi, d_xy phi, d_xz phi)
 The AO derivatives are those GGA already needs (third order); per block 3 + 9 more products with 3 np rows (the
 gradient part of V^x and the pair part of tau^xy). VV10 stays refused.
 
+**Grid response.** A tight function of atom A moves against A's own grid points when these are held fixed, and the quadrature error of its
+second derivative is large. 64 molecules from H to Bi (PBE0/def2-TZVP, grid level 3) against differences of gradients: the largest error
+of a frequency per molecule was 86 cm^-1 on average; 1007 in Br2 (673i instead of 334), 727 in As4, 271 in ZnCl2, 100 in TlCl3, 22 in
+PtCl4 2-, up to 4 in organic molecules. So the points and weights move with the atoms now (`HessianAnalyticOptions::grid_response`, on):
+E_xc^xy and V_xc^x come from `XC::hessian_displaced` as for the meta-GGAs of the laplacian, here with two points at +-4e-5 bohr (the
+five-point formula at 1e-4 gives the same to 1e-4 cm^-1 and takes twice as long), every coordinate a task of its own.
+
+| cm^-1, largest difference to differences of gradients | grid fixed | grid response |
+| --- | --- | --- |
+| Br2 PBE/def2-TZVP | 1128 | 0.004 |
+| CH2 triplet TPSS/def2-SVP | 6.6 | 0.001 |
+| alanine PBE / B3LYP, def2-SVP | 2.65 / 2.94 | 0.002 / 0.008 |
+| benzene PBE0/def2-SVP | 0.34 | 0.002 |
+
+Cost, alanine PBE/def2-SVP, 8 threads, one run each: XC part 17 s instead of 1 s, the whole Hessian 39 s, by differences 62 s.
+Tried and dropped: H_AA = -sum_{B != A} H_AB on the fixed grid. It costs nothing and repairs Br2 (333.7), but CH2 got worse (6.6 to 23).
+`grid_response = false` gives pyscf's Hessian.
+
 Laplacian meta-GGAs (AG1, SCAN-L, r2SCAN-L, BR89, RKS and UKS), semi-numerical (not analytic): E_xc^xy and V_xc^x at fixed density need d^2/dR dR'
 of lap phi, i.e. fourth AO derivatives, which BITE does not evaluate (it stops at the third, which the analytic
 gradient uses). `dft::XC::hessian()` / `hessian_unrestricted()` hand them to `XC::hessian_displaced(..., grid_response
@@ -196,6 +300,53 @@ constraint terms: refused. RHF / UHF / RKS / UKS, exact and RI alike (the terms 
 with the one-electron second derivatives (hx empty) and hx only where the derivative Fock matrices are built (H empty),
 so no 3N nbf^2 array is held through the two-electron stage; `point_charges` forms dV/dR in at most 8 batches of atoms.
 
+## XC response of the CPHF
+
+A trial is dD = Co Y^T + Y Co^T (Y = C_v U; for the fixed part Y = -1/2 C_o S^y_oo), and only V Co is needed of its XC
+response V. `dft::XC::response_occ` therefore works with nbf x nocc matrices and takes all trials through each grid block
+together (`HessianAnalyticOptions::cphf_xc_occupied`, default true; false: one `XC::response` with the nbf x nbf matrix per trial, as
+before). Per block, with psi_c = phi_c Co (value and gradient, once per block for all trials) and eta_c = phi_c Y:
+
+    drho = 2 fac psi_0 . eta_0,   d grad rho = 2 fac (psi_c . eta_0 + (psi_0 Y^T) . phi_c),   dtau = fac sum_c psi_c . eta_c
+    V Co = phi_0^T w (dv_rho psi_0 + sum_c dg_c psi_c) + sum_c phi_c^T w (dg_c psi_0 + dv_tau / 2 psi_c)
+
+Products per block and trial (np points, nb functions): 2, 4, 8 x np nb nocc for LDA, GGA, meta-GGA against 2, 2, 8 x np nb^2.
+
+**Screening.** A function g is left out of the grid blocks that together hold less than eps / c_g of its norm on the grid (root of
+sum_p w_p (phi^2 + |grad phi|^2); LDA without the gradient). c_g = sqrt((S^-1)_gg) is the largest coefficient of g in a
+normalised orbital. The norm is summed over the points and blocks, so a finer grid or a more diffuse function does not loosen
+the criterion; a limit on each point's value does (benzene def2-SVPD PBE: error 1.9e-9 on grid 3, 2.6e-8 on grid 5; with
+the norm 8e-12 on both). eps = min(1e-3, min(`cphf_tolerance`, 1e-9) / (largest MO element of the trials)): a loose
+`cphf_tolerance` does not loosen it, and the small directions of the later iterations take less work. Without the limit of 1e-3 the last
+directions can lose so much of the operator that it is no longer positive definite (W(CO)6 PBE/def2-TZVP: eps 0.84).
+
+**Check.** None of this is a strict bound (the kernel grows without limit where the density vanishes), and the residual of the CG
+recursion does not see the error. So at the end the XC response to the whole first-order density is formed once more with
+nothing left out, in one pass for all right-hand sides. The difference to the sum of the iterations corrects the residual and the
+response that enters the Hessian. Right-hand sides whose residual then exceeds `cphf_tolerance` go on from it with eps / 100,
+are checked again, and if need be go on with nothing left out. `verbosity=1` prints the checked residual and each restart;
+`HessianResult::cphf_restarts` counts them. J and K are the same as without all this. `HessianAnalyticOptions::cphf_xc_screening` (a factor
+on eps, default 1) changes the speed only
+(tests with 1e3 and 1e4: the check restarts the iterations, the Hessian within 1e-9).
+
+**Breakdown.** Where the CG meets a direction of negative curvature or reaches `cphf_max_iterations` and anything was left out, all
+right-hand sides are solved again from the start with nothing left out, with the full number of iterations, and one line says so. A
+failure of that solution is one that `cphf_xc_occupied = false` has too (tests with a factor of 1e5 and 1e9 on eps).
+
+**Small molecules.** Up to 3e9 for 3N x nspin x (sum over the blocks of np nb^2), about ozone in def2-TZVP on grid 3, `XC::response` with the
+full density changes is used throughout: setting the blocks up and the check would cost more than the factors and the screening save.
+
+**Coarser kernel.** With `cphf_grid_level` the factors, the screening and the check at the end all use that grid.
+
+**When it is used.** A pass over the grid sets every block up, about the work of 1.5 trials. Where the estimated operations (functions
+kept, occupied orbitals, trials) do not favour it, `XC::response` does the call: fewer than 8 right-hand sides, or many occupied
+orbitals for a small basis. The factors are smaller than the J/K trials, so the XC part has larger batches of its own in the same memory
+(10 nbf nspin / (2 nocc) times as many): a small `memory_mb` or `cphf_batch` does not slow it down.
+
+Memory: 3N nbf x nocc matrices per spin (the XC part of the response) and one number per function and block are kept during the CPHF. The
+buffers of one pass over the grid hold at most 1/16 of `memory_mb`, 1 GB at most (at least one group of up to 16 trials with one
+block per thread). The XC part is bit-identical for every thread count, buffer size and AO cache setting.
+
 ## Refused (std::invalid_argument, before any work)
 
 Everything `SCF::gradient` refuses (ROHF, COSX with the overlap fit, host J/K, nmo < nbf, unconverged, wrong Result, double hybrids)
@@ -209,7 +360,8 @@ stage listed as missing in the status line below would need.
    (out[k][x][mu][nu] = sum_ls P_ls d(mu nu|la si)/dR_{atoms[k],x} and the K analogue), with the screening and the
    pair views of `coulomb_4c_gradient`. Today DUSK loops over `DerivEngine::coulomb(a, b, c, d)` blocks itself.
 2. `coulomb_3c_hessian` / `coulomb_2c_hessian` with general weights (Gamma[mu][nu][P] as a callback or tensor per shell
-   triple; G[P][Q] as a matrix): the RI-K second-derivative term needs nocc (nocc + 1) / 2 calls today.
+   triple; G[P][Q] as a matrix). Done: `coulomb_3c_hessian_general` / `coulomb_2c_hessian_general`, used for the RI-K
+   second-derivative term.
 3. Per-atom contracted three-index first derivatives (d(mn|P)/dR_A contracted with a density over mn, or with
    coefficient vectors over P), the 3c analogue of `nuclear_deriv_atoms`, instead of the dense 3 n^2 naux tensors.
 4. `multipole_hessian` (sum_mn D_mn d^2<mu|r - O|nu>/dR dR, 3N x 3N per component) and a per-atom
@@ -242,7 +394,22 @@ stage listed as missing in the status line below would need.
 * "hessian: analytic UKS Hessian against pyscf (PBE: CH2 triplet, NH2; B3LYP: CH2 triplet)", 1e-6 (U9; pyscf on
   DUSK's grid of level 3 with its points of weight < 1e-15 removed, as DUSK drops them).
 * "hessian: analytic and finite-difference UHF Hessians agree (CH2 triplet; exact and RI)", 2e-6 (U9).
+* "hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (diffuse basis, fine grid,
+  small batches, fallback)", 1e-10 (measured <= 1.5e-11), 1e-9 after a screening 1e3 and 1e4 times too loose, 1e-12 after a breakdown; "dft: XC response of many
+  trials in occupied-orbital form equals the response of their density changes" (suite `dft`; eps 0 to 1e-12 relative,
+  bit-identical between 1 and 4 threads and for any buffer size).
+* "hessian: block solver of the CPHF on model matrices (...)": dependent and zero right-hand sides, a full space, products with errors,
+  and every kind of breakdown.
+* "hessian: the block solver of the CPHF and conjugate gradients per right-hand side give the same Hessian" (water B3LYP, CH2 triplet
+  UKS PBE, acetylene HF and TPSS), 2e-9 against a tolerance of 1e-12.
+* "hessian: the error of the analytic Hessian is of second order in the residual of the CPHF, with either solver" (CH2 triplet HF, PBE), 1e-6 at a
+  tolerance of 1e-4.
+* "hessian: analytic Hessian with a conjugate gradient iteration per right-hand side (cphf_block = false) against pyscf", 1e-7 (HF), 1e-6 (B3LYP).
+* "slow-hessian: a radical with a nearly singular orbital Hessian and the screened XC response of the CPHF" (C5H5 TPSS), 1e-9.
 * "hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian", 1e-12 (U11).
+* tests/test_ri_hessian_batches.cpp: "hessian: density-fitted derivative terms in batches equal the plain sums (1/r and erfc; one and
+  two spins)", 1e-11; "hessian: sizes of the density-fitting batches keep the budget"; "hessian: RI Hessians at a small memory_mb
+  (batches) equal those with the dense tensors; too small is refused", 1e-8.
 * "hessian: analytic RI-JK Hessian of range-separated hybrids against pyscf (wB97X, CAM-B3LYP; restricted,
   unrestricted)", 1e-7 (V8; pyscf `df.hessian` with DUSK's short-range fit, grid level 3 without pyscf's points of
   weight < 1e-15).
@@ -463,8 +630,8 @@ stage listed as missing in the status line below would need.
   (frequencies within 0.17 cm^-1, G within 1.2e-6 Eh; the geometry is not a TPSS minimum, 3 imaginary modes), of
   which XC second derivatives 22 s and the CPHF 424 s (14 iterations x 39 trials, one meta-GGA kernel pass over the
   grid per trial; keeping the AO cache, `memory_mb` 24000, does not shorten it: the per-trial density and potential
-  products dominate, not the AO values). UKS cation 1147 s (21 iterations) against 2916 s, frequencies within 0.36 cm^-1. Faster CPHF would need the trials'
-  orbital factors in the kernel pass (`XC::response` Co / Y, so far used by the SCF's second-order steps only).
+  products dominate, not the AO values). UKS cation 1147 s (21 iterations) against 2916 s, frequencies within 0.36 cm^-1. The CPHF since takes
+  the trials' orbital factors ("XC response of the CPHF"; these times are from before).
 
   **Why grid 4 is no better than grid 3 (stage 8's open question).** `make_grid` prunes the angular grid at levels
   1-4 by radial region (src/dft/grid.cpp): inside 0.17 / 0.5 Bragg radii (Li-Ne; 0.25 / 0.5 for H) every level uses
@@ -486,4 +653,4 @@ Not done (what remains): ROHF / ROKS; VV10 functionals; closed formulas for the 
 analytic first derivatives, which need no fourth AO derivatives from BITE); grid response of the
 Kohn-Sham Hessian (weight derivatives); COSX; solvent and uniform-field terms (BITE request 4); derivatives with respect
 to the point-charge positions;
-an RI path that scales to large molecules (now dense in the three-index derivatives); analytic D3 second derivatives.
+an RI path that scales to large molecules (batches, but no use of sparsity); analytic D3 second derivatives.

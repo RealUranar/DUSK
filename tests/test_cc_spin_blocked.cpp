@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <string>
 
@@ -14,7 +15,9 @@
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "dusk/cc.hpp"
+#include "core/timer.hpp"
 #include "post/cc_internal.hpp"
+#include "post/cc_ladder.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -149,10 +152,12 @@ TEST_CASE("cc: a UHF job with triples_density or frozen_orbital_perturbation is 
 }
 
 // UHF <ab||cd> streamed from disk (Tape::stream_leaf, the six nonzero spin blocks from (ac|bd) rows): the same CCSD,
-// (T) and density as with everything in memory. OH def2-SVP, memory_mb 7.5: the per-block route (main's needs about
-// 14 MB) and less than <ab||cd> needs, but room for ovvv, vovv and vvvo (asserted); memory_mb 2: those three streamed
-// too, (T) reads vovv from them. Tolerances of this file, fixed before the run.
-TEST_CASE("cc: UHF CCSD(T) and density with <ab||cd> streamed from disk equal the in-memory run") {
+// (T) and density as with everything in memory. OH def2-SVP: memory_mb 9, the per-block route (main's needs about 14 MB)
+// with (ac|bd) in memory, its ladder in one block and in several; then half of what (ac|bd) needs, but room for ovvv, vovv
+// and vvvo (asserted); memory_mb 5.5: those three streamed from (ia|bc) packed in memory, nothing on disk (asserted);
+// memory_mb 2: all from disk, (T) reads vovv from them. Tolerances of this file, fixed
+// before the run.
+TEST_CASE("cc: UHF CCSD(T) and density on the per-block route and with <ab||cd> streamed from disk equal the in-memory run") {
   const Molecule mol = make_mol({{8, {0, 0, 0}}, {1, {0, 0, 0.9697}}}, 0, 2);
   Options o = tight(true);
   o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
@@ -163,13 +168,26 @@ TEST_CASE("cc: UHF CCSD(T) and density with <ab||cd> streamed from disk equal th
   const CCResult a = cc(scf, hf, co);
   const std::size_t no[2] = {static_cast<std::size_t>(hf.wfn.nalpha), static_cast<std::size_t>(hf.wfn.nbeta)};
   const std::size_t nv[2] = {hf.wfn.nmo - no[0], hf.wfn.nmo - no[1]};
-  const double vvvv = 8.0 * (std::pow(nv[0], 4.0) + std::pow(nv[1], 4.0) + std::pow(nv[0] * nv[1], 2.0));
+  const double vvvv = ccdetail::ccsd_uhf_vvvv_bytes(nv);
   REQUIRE(vvvv <= ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options()));
-  for (const double mb : {7.5, 2.0}) {
+  Options none = scf.options();
+  none.memory_mb = 0;
+  const double half = (vvvv / 2 - ccdetail::ccsd_uhf_vvvv_budget(no, nv, none)) / 1048576.0;
+  for (const auto& [mb, pairs] : {std::pair<double, std::size_t>{9.0, 4096}, {9.0, 30}, {half, 4096}, {5.5, 4096}, {2.0, 4096}}) {
     scf.options().memory_mb = mb;
-    REQUIRE(vvvv > ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options()));
-    REQUIRE(ccdetail::ccsd_uhf_ovvv_on_disk(no, nv, scf.options()) == (mb == 2.0));
-    const CCResult b = cc(scf, hf, co);
+    ladder::block_pairs() = pairs;
+    REQUIRE((vvvv <= ccdetail::ccsd_uhf_vvvv_budget(no, nv, scf.options())) == (mb == 9.0));
+    REQUIRE(ccdetail::ccsd_uhf_ovvv_on_disk(no, nv, scf.options()) == (mb < 6));
+    TimerTable tab;
+    CCResult b;
+    {
+      TimerScope scope(tab);
+      b = cc(scf, hf, co);
+    }
+    bool disk = false;
+    for (const TimerEntry& e : tab.entries()) disk = disk || !std::strcmp(e.name, "post_mo_block_disk");
+    CHECK(disk == (mb == half || mb == 2.0));
+    ladder::block_pairs() = 4096;
     double dd = 0;
     for (int s = 0; s < 2; ++s)
       for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));

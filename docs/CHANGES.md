@@ -12,6 +12,9 @@ covers it. Commits and branches in brackets.
   take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the
   periodic full build on the coarse grid moved the energy by 1.3e-4 Eh, and the step before it is no longer judged by that. (3) 198 atoms
   HF/def2-SVP 15 -> 11 iterations: the final grid is taken from a commutator of 3e-4 on when it no longer falls fast. [exchange-gap]
+- New bundled basis set `def2-qzvpp`, H to Rn with the def2 ECPs from Rb on, from occ's Basis Set Exchange file by tools/convert_occ_basis.py.
+  HF of five molecules equal to pyscf 2.11 within 1e-9 Eh. Tests: test_ecp "ecp: HF/def2-qzvpp against pyscf ...", "ecp: every element ...".
+  [def2-qzvpp]
 - K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
 - `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
 

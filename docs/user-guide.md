@@ -35,7 +35,7 @@ A `Molecule` can also be filled directly: `atoms` (each `bite::Atom` has `Z` and
 `multiplicity`.
 
 Bundled basis sets (`data/basis/`, Gaussian94 format, spherical functions): `sto-3g`, `def2-svp`, `def2-svpd`,
-`def2-tzvp`, `cc-pvdz`, `cc-pvtz`, `cc-pvqz`, `cc-pv6z`; auxiliary sets `def2-universal-jkfit`, `def2-svp-rifit`,
+`def2-tzvp`, `def2-qzvpp`, `cc-pvdz`, `cc-pvtz`, `cc-pvqz`, `cc-pv6z`; auxiliary sets `def2-universal-jkfit`, `def2-svp-rifit`,
 `def2-tzvp-rifit`, `cc-pv6z-rifit`. The def2 files contain the def2 ECPs of Rb-Rn. Any other Gaussian94 file
 (from the Basis Set Exchange, for example) is loaded by its path. `dusk::set_basis_directory(dir)` or the
 environment variable `DUSK_BASIS_DIR` changes where names are looked up.

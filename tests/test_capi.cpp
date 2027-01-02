@@ -114,6 +114,12 @@ void check_against_cxx(const Molecule& mol, bool uhf) {
 TEST_CASE("capi: water RHF energy and matrices equal the C++ API") { check_against_cxx(water(), false); }
 TEST_CASE("capi: methyl UHF energy and matrices equal the C++ API") { check_against_cxx(methyl(), true); }
 
+TEST_CASE("capi: nothing is printed unless asked for") {
+  dusk_options o;
+  dusk_options_default(&o);
+  CHECK(o.verbosity == 0);
+}
+
 TEST_CASE("capi: callback perturbation equals callback_perturbation") {
   const auto mol = water();
   double c = 0.05;

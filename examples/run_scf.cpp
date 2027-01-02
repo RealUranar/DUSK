@@ -15,7 +15,8 @@ int main(int argc, char** argv) {
   int i = 3;
   dusk::Options opt;
   if (i < argc && std::string(argv[i]) == "uhf") opt.reference = dusk::Reference::Unrestricted, ++i;
-  if (const char* v = std::getenv("DUSK_VERBOSITY")) opt.verbosity = std::atoi(v);  // 2: section timers
+  const char* verbosity = std::getenv("DUSK_VERBOSITY");
+  opt.verbosity = verbosity ? std::atoi(verbosity) : 1;  // 2: section timers
   if (const char* v = std::getenv("DUSK_THREADS")) opt.threads = std::atoi(v);
   if (const char* v = std::getenv("DUSK_METHOD")) opt.method = v;
   if (const char* v = std::getenv("DUSK_GRID")) opt.grid_level = std::atoi(v);

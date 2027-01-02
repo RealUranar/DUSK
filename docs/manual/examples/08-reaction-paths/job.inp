@@ -1,0 +1,12 @@
+xyz          = start.xyz               # the starting material
+xyz_end      = end.xyz                 # the product, its atoms in the same order
+task         = path+freq               # find the path, then the vibrations of what was found
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-svp                # basis set of the search
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence  = tight                   # accurate energies, so that the forces are accurate
+freq_method  = analytic                # faster than finite differences
+path_workers = 4                       # so many structures at the same time
+path_files   = job                     # write job.path.json, job.path.xyz, job.ts.xyz, ...
+out          = job.json                # all results

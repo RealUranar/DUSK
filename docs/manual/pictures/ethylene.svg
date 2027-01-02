@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 190" width="460" height="190">
+<rect width="100%" height="100%" rx="8" fill="#fff"/>
+<line x1="162.1" y1="105.8" x2="140.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="162.1" cy="105.8" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="158.6" cy="102.4" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="89.7" y1="85.0" x2="140.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<line x1="162.1" y1="35.6" x2="140.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="140.3" cy="75.0" r="16.4" fill="#6b6b6b" stroke="#333" stroke-width="1"/><circle cx="135.4" cy="70.1" r="4.9" fill="#fff" opacity="0.45"/>
+<circle cx="162.1" cy="35.6" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="158.6" cy="32.1" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="67.9" y1="124.4" x2="89.7" y2="85.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="67.9" cy="124.4" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="64.4" cy="120.9" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="67.9" y1="54.2" x2="89.7" y2="85.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="89.7" cy="85.0" r="16.4" fill="#6b6b6b" stroke="#333" stroke-width="1"/><circle cx="84.8" cy="80.1" r="4.9" fill="#fff" opacity="0.45"/>
+<circle cx="67.9" cy="54.2" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="64.4" cy="50.7" r="3.5" fill="#fff" opacity="0.45"/><text x="115.0" y="178.0" font-size="14" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" fill="#222" >flat</text>
+<line x1="392.1" y1="105.8" x2="370.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="392.1" cy="105.8" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="388.6" cy="102.4" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="281.5" y1="74.4" x2="319.7" y2="85.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="281.5" cy="74.4" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="278.0" cy="70.9" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="319.7" y1="85.0" x2="370.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<line x1="392.1" y1="35.6" x2="370.3" y2="75.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="370.3" cy="75.0" r="16.4" fill="#6b6b6b" stroke="#333" stroke-width="1"/><circle cx="365.4" cy="70.1" r="4.9" fill="#fff" opacity="0.45"/>
+<circle cx="392.1" cy="35.6" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="388.6" cy="32.1" r="3.5" fill="#fff" opacity="0.45"/>
+<line x1="314.3" y1="104.1" x2="319.7" y2="85.0" stroke="#8c8c8c" stroke-width="5.9"/>
+<circle cx="319.7" cy="85.0" r="16.4" fill="#6b6b6b" stroke="#333" stroke-width="1"/><circle cx="314.8" cy="80.1" r="4.9" fill="#fff" opacity="0.45"/>
+<circle cx="314.3" cy="104.1" r="11.7" fill="#f4f4f4" stroke="#333" stroke-width="1"/><circle cx="310.8" cy="100.6" r="3.5" fill="#fff" opacity="0.45"/><text x="345.0" y="178.0" font-size="14" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" fill="#222" >twisted</text>
+</svg>

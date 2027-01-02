@@ -1,0 +1,6 @@
+  method                uff
+  molecule              12 atoms, charge 0, multiplicity 1
+  optimisation          converged after 31 steps
+  total energy          0.005430 hartree (force field)
+  files                 uff.json, clean.xyz
+finished normally: the structure is optimised

@@ -1,0 +1,6 @@
+xyz          = methane2.xyz            # two molecules side by side
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-tzvp               # larger, for the energy
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+out          = two.json                # all results

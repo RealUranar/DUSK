@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180" width="220" height="180">
+<rect width="100%" height="100%" rx="8" fill="#fff"/>
+<line x1="149.2" y1="61.3" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<circle cx="149.2" cy="61.3" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="144.8" cy="56.9" r="4.4" fill="#fff" opacity="0.45"/>
+<line x1="42.1" y1="73.4" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<circle cx="42.1" cy="73.4" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="37.7" cy="69.1" r="4.4" fill="#fff" opacity="0.45"/>
+<line x1="110.0" y1="161.1" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<circle cx="110.0" cy="161.1" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="105.6" cy="156.7" r="4.4" fill="#fff" opacity="0.45"/>
+<line x1="177.9" y1="106.6" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<line x1="70.8" y1="118.7" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<line x1="110.0" y1="18.9" x2="110.0" y2="90.0" stroke="#8c8c8c" stroke-width="4.5"/>
+<circle cx="110.0" cy="90.0" r="18.7" fill="#54b5b5" stroke="#333" stroke-width="1"/><circle cx="104.4" cy="84.4" r="5.6" fill="#fff" opacity="0.45"/>
+<circle cx="110.0" cy="18.9" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="105.6" cy="14.6" r="4.4" fill="#fff" opacity="0.45"/>
+<circle cx="177.9" cy="106.6" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="173.5" cy="102.2" r="4.4" fill="#fff" opacity="0.45"/>
+<circle cx="70.8" cy="118.7" r="14.6" fill="#4fbf4f" stroke="#333" stroke-width="1"/><circle cx="66.4" cy="114.3" r="4.4" fill="#fff" opacity="0.45"/>
+</svg>

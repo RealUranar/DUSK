@@ -1,0 +1,6 @@
+xyz          = water.xyz    # the structure, in angstrom
+charge       = 0            # total charge of the molecule
+multiplicity = 1            # number of unpaired electrons plus one
+method       = b3lyp        # a density functional; hf is Hartree-Fock
+basis        = def2-tzvp    # the basis set
+out          = job.json     # the results go into this file

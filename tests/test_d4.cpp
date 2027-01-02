@@ -210,6 +210,7 @@ TEST_CASE("d4: published parameters, case-insensitive names, errors") {
   CHECK(d4_parameters("wb97x-2008").s8 == -0.07519516);
   CHECK(d4_parameters("wb97x-2008").a1 == 0.45094893);
   CHECK(d4_parameters("wb97x-2008").a2 == 6.78425255);
+  CHECK(d4_parameters("b3lyp5").a2 == d4_parameters("b3lyp").a2);
   // the 2013 set is not in the permissive source: unavailable, must be passed explicitly
   CHECK_THROWS_AS(d4_parameters("wb97x-2013"), std::invalid_argument);
   CHECK_THROWS_AS(d4_parameters("wb97x-v"), std::invalid_argument);

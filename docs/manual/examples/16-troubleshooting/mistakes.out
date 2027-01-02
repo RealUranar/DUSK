@@ -1,0 +1,34 @@
+metod=b3lyp
+    unknown key 'metod' ...
+method=b3lyb
+    unknown functional 'b3lyb' in method 'b3lyb'; ...
+basis=def2-tvzp
+    cannot open basis file: ...
+charge=1
+    charge and multiplicity do not fit the number of electrons
+multiplicity=3
+    RHF needs a closed shell, use Reference::Unrestricted (dusk_cli: reference=uhf)
+solvent_name=wasser
+    unknown solvent 'wasser' (known: ...
+method=wb97x-v dispersion=d4
+    d4: no D4 parameters for functional 'wb97x-v'
+td_roots=10
+    'td_roots' needs td=tda or td=rpa
+post=mp2 aux_basis=def2-universal-jkfit
+    mp2: a reference with RI or COSX needs RI-MP2 (aux_basis); ...
+post=ccsd method=pbe
+    cc: the reference must be Hartree-Fock
+post=df-mp2
+    df-* methods need corr_aux= (an auxiliary basis name or autoaux)
+method=b2plyp task=opt
+    b2plyp: a double hybrid takes no post methods, ... gradient, task=opt, ...
+jk=cosx task=opt
+    task=opt with jk=cosx needs cosx_overlap_fit=false ...
+solvent_name=water task=freq freq_method=analytic
+    hessian_analytic: Options::solvent is not differentiated twice; use hessian_fd (dusk_cli: freq_method=fd) ...
+max_iterations=2
+    NOT CONVERGED: the SCF stopped after 2 iterations, do not use these numbers
+task=opt opt_max_steps=2
+    NOT CONVERGED: the optimisation stopped before the forces were gone (maximum number of steps reached)
+task=freq
+    finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)

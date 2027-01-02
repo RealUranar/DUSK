@@ -1,0 +1,5 @@
+xyz     = drawing.xyz    # drawn by hand, all atoms in one plane
+method  = uff            # a force field: no electrons, no basis set
+task    = opt            # let all bonds and angles relax
+opt_xyz = clean.xyz      # start here with a real method
+out     = uff.json

@@ -1,0 +1,10 @@
+  method                b3lyp with d4, basis def2-tzvp
+  molecule              6 atoms, charge 0, multiplicity 1
+  SCF                   converged after 9 iterations
+  total energy          -152.935783 hartree (dispersion -0.001617 included)
+  dipole moment         1.87 debye
+  HOMO and LUMO         -7.98 and -0.11 eV
+  files                 dimer.json
+finished normally
+...
+energy          -5.87 kcal/mol

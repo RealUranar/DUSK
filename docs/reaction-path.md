@@ -22,8 +22,8 @@ dusk_cli xyz=a.xyz basis=def2-svp method=pbe convergence=tight task=scan scan_at
   is reported in `message`.
 - `path_files=stem`: the files of "Files" below, for programs that show a result.
 - `scan_atoms`: 2, 3 or 4 atom numbers from 1; `scan_from`, `scan_to` in angstrom or degrees; `scan_back=true` goes back as well and keeps the lower
-  energy of each point. `scan_relax=false`: nothing is minimised, one energy per point. The part beyond the bond, angle or dihedral turns as a whole; in a
-  ring and for an inversion (ammonia: `scan_atoms` H,N,H,H, planar at 180 degrees) the bond lengths stay and the angles follow.
+  energy of each point. `scan_relax=false`: nothing is minimised, one energy per point. The part beyond the bond, angle or dihedral turns as a whole; between two
+  molecules the second one moves as a rigid body. In a ring and for an inversion (ammonia: `scan_atoms` H,N,H,H, planar at 180 degrees) the bond lengths stay and the angles follow.
 - `path_points=file`: every computed point with its energy and gradient.
 
 ## Two levels

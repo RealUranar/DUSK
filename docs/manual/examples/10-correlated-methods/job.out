@@ -1,0 +1,10 @@
+  method                hf + mp2 + ccsd + ccsd(t), basis def2-svpd
+...
+  total energy          -152.412766 hartree (ccsd(t))
+...
+finished normally
+...
+hf              -3.24 kcal/mol
+mp2             -5.30 kcal/mol
+ccsd            -4.99 kcal/mol
+ccsd(t)         -5.37 kcal/mol

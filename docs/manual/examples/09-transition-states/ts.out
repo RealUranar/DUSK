@@ -1,0 +1,6 @@
+Transition states out of this minimum below 90 kcal/mol: 2 (electronic energies; half-life at 298 K from the barrier alone)
+  no  barrier  reaction  half-life  what happens (kcal/mol)
+   1     84.5      10.5  3e+41 years forms H3-H4; breaks C1-H3, C1-H4
+   2     87.3      54.0  3e+43 years forms O2-H...; breaks C1-H...
+...
+finished normally: 2 transition states found

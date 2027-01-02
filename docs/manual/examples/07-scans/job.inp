@@ -1,0 +1,13 @@
+xyz          = h2o2.xyz                # where the scan starts
+task         = scan                    # one coordinate step by step, all others relax
+scan_atoms   = 3,1,2,4                 # the dihedral H-O-O-H: numbers of the atoms in the file, from 1
+scan_from    = 0                       # degrees
+scan_to      = 180
+scan_points  = 13                      # both ends included: a step of 15 degrees
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-svp                # enough for the shape of the curve
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence  = tight                   # accurate energies, so that the forces are accurate
+scan_xyz     = scan.xyz                # all structures, plays as a film
+out          = job.json                # all results

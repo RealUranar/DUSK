@@ -1,0 +1,6 @@
+xyz         = dimer.xyz            # an optimised structure
+method      = hf                   # the start, as above
+post        = df-mp2               # MP2 with density fitting: much faster, almost the same energy
+corr_aux    = autoaux              # its auxiliary basis, made to fit the basis set
+basis       = aug-cc-pvtz          # large, with diffuse functions
+out         = dimer.large.json     # all results

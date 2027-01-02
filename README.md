@@ -6,6 +6,8 @@ small-molecule correlated calculations with Gaussian basis sets. It is meant to 
 come from the integral library [BITE](https://github.com/RealUranar/BITE), functionals from
 [libxc](https://libxc.gitlab.io).
 
+New to DUSK, and here to compute molecules rather than to write programs? Start with the **[manual](docs/manual/README.md)**.
+
 ## Features
 
 - **SCF**: RHF, UHF, RKS, UKS; LDA, GGA, meta-GGA (with tau or the laplacian), global and range-separated

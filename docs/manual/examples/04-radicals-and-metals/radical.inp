@@ -1,0 +1,11 @@
+xyz          = methyl.xyz              # the methyl radical, CH3
+multiplicity = 2                       # one unpaired electron plus one
+reference    = uhf                     # separate orbitals for the electrons of either spin
+task         = opt+freq                # the minimum, then the vibrations there
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-svp                # enough for a structure
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence  = tight                   # accurate energies, so that the forces are accurate
+freq_method  = analytic                # faster than finite differences
+out          = methyl.json             # all results

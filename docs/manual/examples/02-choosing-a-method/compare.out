@@ -1,0 +1,10 @@
+b3lyp    d4    def2-svp       -9.0 kcal/mol
+b3lyp    d4    def2-tzvp      -5.9 kcal/mol
+b3lyp    d4    def2-qzvppd    -4.8 kcal/mol
+
+b3lyp    none  def2-tzvp      -5.3 kcal/mol
+pbe      d4    def2-tzvp      -6.4 kcal/mol
+r2scan   d4    def2-tzvp      -6.0 kcal/mol
+pbe0     d4    def2-tzvp      -6.0 kcal/mol
+wb97x-v  none  def2-tzvp      -5.7 kcal/mol
+hf       none  def2-tzvp      -3.4 kcal/mol

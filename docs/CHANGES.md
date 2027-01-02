@@ -13,11 +13,16 @@ covers it. Commits and branches in brackets.
   Tests: test_cli "frozen_core = auto ...", test_mp2 "core_first ...", test_dh "the automatic frozen core ...". [frozen-core-auto]
 - `dusk_cli`: with `out=` a run ends with a summary on the screen (method, convergence, total energy, dipole moment, HOMO and LUMO, vibrations, barrier, files written) whose last
   line says how it went, e.g. "finished normally: this is a minimum". Without `out=` the screen has the JSON alone, as before. New JSON entry `total_energy`: always the energy to use,
-  dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
+  dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO, and an optimisation with `post=` says that the structure is that of the SCF. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
 - `task=path+freq`, `saddle+freq`, `ts+freq` and `explore`: the JSON holds the vibrations and free energies of every minimum and transition state; before, only the files of `path_files` did.
   Test: test_cli "task=saddle+freq writes ...". [cli-summary]
 - A search for paths or transition states that finds nothing at all ended with "path_json: an empty result" and no JSON if `path_files` was set; now as without it: exit code 1,
   `connected` false and the reason in `message`. Test: test_cli "a search that finds nothing ...". [cli-summary]
+- Correction: `scan_relax = false` between two molecules. They move as rigid bodies now; before, a hydrogen bond counted as a bond to keep, and the scan was refused with "without
+  relaxation the bond lengths cannot be kept at every value". Scans within one molecule are unchanged. Test: test_path "scan: without relaxation two molecules move ...". [rigid-molecules]
+- New feature: key `hessian_aux_basis` of `dusk_cli` (`Options::hessian_df`): the stability check and second-order steps with fitted integrals, 100 atoms HF with the check 408 instead of 1174 s.
+  Test: test_cli "hessian_aux_basis ...". [manual-chemists]
+- New feature: `dispersion = d4` with `method = b3lyp5` (ORCA's B3LYP) takes the parameters of `b3lyp`, as D3 does; before it was refused. Test: test_d4 "d4: published parameters ...". [d4-b3lyp5]
 - New feature: key `freq_molden = file` for `task=freq` and `opt+freq`: the vibrations for viewers that show the motion, as `path_files` writes them for a search; checked before the run; C++: `dusk::write_molden(file, molecule, frequencies)`. With an
   imaginary frequency the summary points to it. Test: test_cli "freq_molden ...". [freq-molden]
 - `Options::verbosity` is 0 by default, in C and Python too: the library prints nothing unless asked for. **A program that relied on the lines of the SCF iterations sets it to 1.**
@@ -36,6 +41,9 @@ covers it. Commits and branches in brackets.
   Table of errors and times in docs/user-guide.md "Named grids". Test: test_cli "cli: grids= ...". [dusk-grid]
 - H, H2+ and every other system with a spin without electrons crashed in the quasi-Newton steps since DUSK 66: the exchange of their model Hessian
   kept an orbital matrix of the wrong size. Test: test_convergence "convergence: a spin without electrons ...". [no-electrons-of-a-spin]
+- A manual for chemists, `docs/manual`: sixteen pages from the first energy to excited states, each with an example to copy, a page that leads from a task to its keys, and a list of all keys, written by
+  `tools/manual_keys.py`. `tools/check_manual.py` runs the examples as they are printed and compares the numbers: ctest `manual-<page>`, label slow. [manual]
+- Messages of an open shell with RHF and of an analytic Hessian that is not available name the key of `dusk_cli` to set (`reference=uhf`, `freq_method=fd`). [manual]
 - Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
   now 18: a rise of the energy up to 3e-7 Eh is the error of the fitted exchange and no longer a bad step. Test: test_cosx "the solver does not
   take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the

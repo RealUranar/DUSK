@@ -1,0 +1,7 @@
+xyz          = dimer.xyz               # an optimised structure
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-tzvp               # larger than for the optimisation
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+grids        = DuskGrid3               # fine grids, for final energies
+out          = dimer.json              # all results

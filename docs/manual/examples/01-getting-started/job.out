@@ -1,0 +1,8 @@
+  method                b3lyp, basis def2-tzvp
+  molecule              3 atoms, charge 0, multiplicity 1
+  SCF                   converged after 8 iterations
+  total energy          -76.462910 hartree
+  dipole moment         2.08 debye
+  HOMO and LUMO         -8.63 and 0.39 eV
+  files                 job.json
+finished normally

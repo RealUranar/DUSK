@@ -145,6 +145,18 @@ Hamiltonians beyond ECPs and spin-free X2C-1e, solvent models beyond the electro
 and runs with a host J/K builder, analytic Hessians of meta-GGA, VV10, X2C, PCM, COSX and a uniform field, transition-state
 searches. Every refusal throws with its reason; the full list is at the end of [docs/conventions.md](docs/conventions.md).
 
+## Version numbers
+
+`major.minor.patch`, for example 0.1.2. From the first release, 0.1.0, on:
+
+- **Third digit (0.1.0 to 0.1.1): corrections only.** Errors, crashes, documentation. Inputs, results files and programs built on 0.1.0 go on working. A
+  correction that changes numbers says so, with the size of the change, in [docs/CHANGES.md](docs/CHANGES.md).
+- **Second digit (0.1.x to 0.2.0): new features**, new defaults, and every change of the interface or of an option. Recompile programs that use DUSK.
+- **First digit:** 1.0.0 is the first version whose interface is meant to last.
+
+Each release is a tag `v0.1.0` on a commit whose complete test suite has passed, with a fixed version of BITE. Work on the next features goes on in `main`; corrections
+of a release go to its branch (`release-0.1`) and to `main`. `find_package(dusk 0.1)` accepts every 0.1.x and no 0.2.
+
 ## Licence
 
 BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own, among them libxc (MPL 2.0) and the D3, D4 and EEQ

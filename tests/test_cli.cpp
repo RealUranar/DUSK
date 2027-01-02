@@ -586,6 +586,26 @@ TEST_CASE("cli: density=relaxed with a double hybrid gives double_hybrid's relax
   CHECK(cu.json.find("a double hybrid takes no post methods") != std::string::npos);
 }
 
+TEST_CASE("cli: total_energy is the energy of the last method asked for, dispersion included") {
+  const auto total = [](const std::string& method, const std::vector<std::string>& more, const std::string& part, const std::string& key) {
+    auto args = base(method, "sto-3g");
+    args.insert(args.end(), more.begin(), more.end());
+    const Run c = cli(args, "total");
+    REQUIRE(c.exit == 0);
+    CAPTURE(method);
+    CHECK(numbers(c.json, "", "total_energy", 1)[0] == numbers(c.json, part, key, 1)[0]);
+  };
+  total("hf", {}, "\"scf\"", "energy");
+  total("pbe", {"dispersion=d4"}, "", "energy_with_dispersion");
+  total("pbe", {"dispersion=d3bj"}, "", "energy_with_dispersion");
+  total("b2plyp", {}, "\"double_hybrid\"", "e_total");
+  total("hf", {"post=mp2,ccsd(t)"}, "\"ccsd(t)\"", "e_total");
+  total("hf", {"post=df-mp2", "corr_aux=autoaux"}, "\"df-mp2\"", "e_total");
+  total("hf", {"post=lmp2"}, "\"lmp2\"", "e_total");
+  const Run f = cli({"xyz=" + geom_water(), "method=uff", "task=opt"}, "total");
+  CHECK(numbers(f.json, "", "total_energy", 1)[0] == numbers(f.json, "\"optimization\"", "energy", 1)[0]);
+}
+
 TEST_CASE("cli: error paths give exit code 2 and an error message") {
   {  // unknown key (a typo never changes a calculation)
     auto args = base("hf", "sto-3g");

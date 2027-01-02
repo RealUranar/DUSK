@@ -2222,6 +2222,8 @@ A UHF reference sets `open_shell` of the DF and local methods.
   `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr; the SCF gradient with the field and point
   charges, without dispersion) and, with `dispersion`, `gradient_with_dispersion`; with point charges, `point_charge_gradient` (the
   same per charge, `SCF::source_gradient`; the force on a charge is minus it);
+- `total_energy`, the last entry: the number to use. `energy`, with the dispersion if `dispersion` is given; with `post` the `e_total` of the last
+  method listed there, without dispersion (at the structure the run ends with: after a search the transition state, after a scan its last point);
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_singles` (ROHF reference; else 0),
   `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,

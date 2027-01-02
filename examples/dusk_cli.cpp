@@ -708,6 +708,7 @@ int run(Keys& K) {
     };
   Obj opt_out;
   bool opt_converged = true;
+  double opt_energy = 0;
   std::optional<dusk::Wavefunction> opt_wfn;
   if (optimise) {
     std::ofstream traj;
@@ -724,7 +725,7 @@ int run(Keys& K) {
     };
     const dusk::OptResult opt = uff ? dusk::optimize_uff(mol, bond_text.empty() ? dusk::guess_bonds(mol) : dusk::parse_bonds(bond_text), oo)
                                     : dusk::optimize_scf(mol, build, oo, add);
-    opt_converged = opt.converged;
+    opt_converged = opt.converged, opt_energy = opt.energy;
     mol = opt.molecule;
     if (opt.scf) opt_wfn = opt.scf->wfn;
     std::vector<double> e, gr, gm;
@@ -752,7 +753,7 @@ int run(Keys& K) {
   if (uff) {
     std::vector<int> z;
     for (const auto& a : mol.atoms) z.push_back(a.Z);
-    write_json({{"program", program}, {"input", input()}, {"natoms", num(mol.atoms.size())}, {"atomic_numbers", arr(z)}, {"optimization", obj(opt_out)}});
+    write_json({{"program", program}, {"input", input()}, {"natoms", num(mol.atoms.size())}, {"atomic_numbers", arr(z)}, {"optimization", obj(opt_out)}, {"total_energy", num(opt_energy)}});
     return opt_converged ? 0 : 1;
   }
   Obj scan_out;
@@ -1122,16 +1123,18 @@ int run(Keys& K) {
     return rows + "]";
   };
   dusk::Matrix g_disp;
+  double e_disp = 0;
   if (dispersion == "d4") {
     const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge, want_gradient);
+    e_disp = d4.energy;
     Obj d4_out = {{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)}, {"e2", num(d4.e2)}, {"e3", num(d4.e3)}};
     if (want_gradient) g_disp = d4.gradient, d4_out.push_back({"gradient", rows_of(g_disp)});
     res.push_back({"dispersion", obj(d4_out)});
     res.push_back({"energy_with_dispersion", num(e_method + d4.energy)});
   }
-  dusk::D3Result d3;
   if (dispersion == "d3bj" || dispersion == "d3zero") {
-    d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
+    const dusk::D3Result d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
+    e_disp = d3.energy;
     Obj d3_out = {{"model", str(dispersion)}, {"parameters", str(d3_name)}, {"atm", d3_atm ? "true" : "false"},
                   {"energy", num(d3.energy)}, {"e2", num(d3.e2)}, {"e3", num(d3.e3)}};
     if (want_gradient) g_disp = d3.gradient, d3_out.push_back({"gradient", rows_of(g_disp)});
@@ -1139,6 +1142,7 @@ int run(Keys& K) {
     res.push_back({"energy_with_dispersion", num(e_method + d3.energy)});
   }
   if (want_eeq) res.push_back({"eeq_charges", arr(dusk::eeq_charges(m))});
+  double e_total = e_method + e_disp;  // or that of the last method of post=, without dispersion
   if (want_gradient) {
     dusk::Matrix g = scf.gradient(r, grid_response);
     res.push_back({"gradient", rows_of(g)});
@@ -1192,6 +1196,7 @@ int run(Keys& K) {
     };
     if (t == "mp2") {
       const auto x = dusk::mp2(scf, r, {.frozen_core = frozen_core, .relaxed = want_relaxed});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_corr", num(x.e_corr)}, {"e_same_spin", num(x.e_same_spin)},
            {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_singles", num(x.e_singles)}, {"e_total", num(x.e_total)}};
       if (want_unrelaxed) density("unrelaxed", x.D_unrelaxed);
@@ -1199,6 +1204,7 @@ int run(Keys& K) {
     } else if (t.rfind("mp", 0) == 0) {
       const auto method = t == "mp3" ? dusk::MPnMethod::MP3 : t == "mp4sdq" ? dusk::MPnMethod::MP4SDQ : dusk::MPnMethod::MP4;
       const auto x = dusk::mpn(scf, r, {.method = method, .frozen_core = frozen_core, .density = want_unrelaxed});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e2", num(x.e2)}, {"e3", num(x.e3)}, {"e4_sdq", num(x.e4_sdq)}, {"e4_t", num(x.e4_t)},
            {"e_corr", num(x.e_corr)}, {"e_total", num(x.e_total)}};
       if (want_unrelaxed) density("unrelaxed", x.D);
@@ -1209,6 +1215,7 @@ int run(Keys& K) {
       c.triples_density = c.triples && c.density;
       c.relaxed_density = want_relaxed;
       const auto x = dusk::cc(scf, r, c);
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_ccsd_corr", num(x.e_ccsd_corr)}, {"e_triples", num(x.e_triples)},
            {"e_ccsd", num(x.e_ccsd)}, {"e_total", num(x.e_total)}, {"iterations", num(x.iterations)},
            {"iterations_lambda", num(x.iterations_lambda)}};
@@ -1216,6 +1223,7 @@ int run(Keys& K) {
       if (want_relaxed) density("relaxed", x.D_relaxed);
     } else if (t == "df-mp2" && (want_unrelaxed || want_relaxed)) {  // RI-MP2 (MP2Options::aux_basis) with its densities
       const auto x = dusk::mp2(scf, r, {.frozen_core = frozen_core, .relaxed = want_relaxed, .aux_basis = caux.get()});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_corr", num(x.e_corr)}, {"e_same_spin", num(x.e_same_spin)},
            {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_singles", num(x.e_singles)}, {"e_total", num(x.e_total)},
            {"naux", num(caux->nbf())}};
@@ -1231,7 +1239,7 @@ int run(Keys& K) {
       if (df_density) density("unrelaxed", x.D);
       const double corr = t == "df-mp2" ? x.e_mp2 : x.e_ccsd + x.e_triples;
       p = {{"e_hf", num(x.e_hf)}, {"e_mp2", num(x.e_mp2)}, {"e_mp2_os", num(x.e_mp2_os)}, {"e_mp2_ss", num(x.e_mp2_ss)},
-           {"e_mp2_singles", num(x.e_mp2_singles)}, {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(x.e_hf + corr)},
+           {"e_mp2_singles", num(x.e_mp2_singles)}, {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(e_total = x.e_hf + corr)},
            {"naux", num(x.naux)}, {"iterations", num(x.iterations)}};
     } else {  // local
       dusk::LocalCorrelationOptions l = lo;
@@ -1246,13 +1254,14 @@ int run(Keys& K) {
       const double corr = t == "lmp2" ? x.e_mp2 : x.e_ccsd_corrected + x.e_triples;
       p = {{"e_hf", num(x.e_hf)}, {"e_mp2_full", num(x.e_mp2_full)}, {"e_mp2", num(x.e_mp2)}, {"e_ccsd", num(x.e_ccsd)},
            {"e_ccsd_corrected", num(x.e_ccsd_corrected)}, {"e_triples", num(x.e_triples)},
-           {"e_total", num(x.e_hf + corr)}, {"n_lno", arr(x.n_lno)}, {"nvir", num(x.nvir)}};
+           {"e_total", num(e_total = x.e_hf + corr)}, {"n_lno", arr(x.n_lno)}, {"nvir", num(x.nvir)}};
       if (want_unrelaxed) density("unrelaxed", t == "lmp2" ? x.D_mp2 : x.D_ccsd);
     }
     if (!dd.empty()) p.push_back({"densities", obj(dd)});
     post_out.push_back({t, obj(p)});
   }
   if (!post.empty()) res.push_back({"post", obj(post_out)});
+  res.push_back({"total_energy", num(e_total)});
 
   write_json(res);
   return r.converged && opt_converged ? 0 : 1;

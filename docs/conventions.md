@@ -93,7 +93,7 @@ point (lowest Hessian eigenvalue -0.026); `stability_check` follows it 2.6e-4 Eh
   when DIIS stalls) | On. Under `On`, `level_shift`, `damping`, `diis_size` and `adiis` are not used; a run that took
   only second-order or SOSCF steps lists the ones set away from their defaults in `Result::ignored_options`. `incremental_fock`,
   `full_rebuild_every` >= 1.
-- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT), `nl_grid_level` 0 (two levels below `grid_level`) or 1..5 (only VV10 functionals). `verbosity` 0 | 1 | 2.
+- `integral_threshold` (> 0): screening for all builders and the RI tensor. `grid_level` 1..5 (only DFT), `nl_grid_level` 0 (two levels below `grid_level`) or 1..5 (only VV10 functionals). `verbosity` 0 (default) | 1 | 2.
 - Invalid values (`full_rebuild_every = 0`, `damping >= 1`, `memory_mb <= 0`, ...) throw `std::invalid_argument` from `run()`; through
   the C interface a rejected enum leaves the live options unchanged.
 - NoSpherA2 solver features. On by default: `second_order = Auto`, `warm_start_second_order` and NoSpherA2's dynamic damping

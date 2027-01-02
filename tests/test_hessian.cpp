@@ -1102,29 +1102,20 @@ TEST_CASE("hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hes
   }
 }
 
-TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (diffuse basis, fine grid, small batches, fallback)") {
-  struct Case {
-    const char *method, *basis;
-    bool open;
-    int grid, batch;
-    double screening;  // HessianAnalyticOptions::cphf_xc_screening
-    int restarts;      // at least
-    int kernel = 0;    // HessianAnalyticOptions::cphf_grid_level
-  };
-  for (const Case c : {Case{"svwn", "def2-svpd", false, 5, 0, 1, 0}, Case{"b3lyp", "def2-tzvp", false, 5, 0, 1, 0},
-                       Case{"r2scan", "def2-svpd", true, 5, 0, 1, 0},
-                       // diffuse functions; the coarse grid is little work and takes the full density changes, the fine ones do not
-                       Case{"pbe", "def2-svpd", false, 2, 0, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 1, 0},
-                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0},
-                       // one trial per J/K batch; nothing left out
-                       Case{"pbe", "def2-svpd", false, 5, 1, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 0, 0},
-                       // a screening far too loose: the check finds it and the iterations go on
-                       Case{"pbe", "def2-svpd", false, 5, 0, 1e4, 1}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1e3, 1},
-                       // so loose that the CG itself breaks down: solved again without a screening
-                       Case{"b3lyp", "def2-svpd", true, 5, 0, 1e5, 1}, Case{"pbe", "def2-svpd", false, 5, 0, 1e9, 1},
-                       // the kernel from a coarser grid
-                       Case{"pbe", "def2-svpd", false, 5, 0, 1, 0, 4}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1, 0, 4},
-                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0, 4}}) {
+namespace {
+// The XC response of the CPHF from occupied-orbital factors, which the program takes only where the grid is much work, against the full
+// density changes; and the block solver against a tight reference
+struct XcResponse {
+  const char *method, *basis;
+  bool open;
+  int grid, batch;
+  double screening;  // HessianAnalyticOptions::cphf_xc_screening
+  int restarts;      // at least
+  int kernel = 0;    // HessianAnalyticOptions::cphf_grid_level
+};
+
+void check_xc_response(std::initializer_list<XcResponse> cases) {
+  for (const XcResponse c : cases) {
     const dusk::Molecule m = c.open ? molecule(ref("ch2_svp_uhf")) : testing_dusk::water();
     dusk::Options o = testing_dusk::tight();
     o.method = c.method, o.grid_level = c.grid;
@@ -1135,6 +1126,7 @@ TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors agains
     dusk::HessianAnalyticOptions ho;
     ho.cphf_tolerance = 1e-9, ho.cphf_batch = c.batch, ho.cphf_xc_screening = c.screening;
     ho.cphf_grid_level = c.kernel;
+    ho.grid_response = false;  // the same in all of them, and most of the time on grid 5
     ho.cphf_block = false;  // the conjugate gradients first
     const dusk::HessianResult occ = dusk::hessian_analytic(scf, r, ho);
     ho.cphf_block = true;  // the block solver tightens the screening itself, up to none
@@ -1163,6 +1155,26 @@ TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors agains
     CHECK(e < (c.screening <= 1 ? 1e-10 : 1e-9));
     CHECK(block.cphf_restarts >= c.restarts);
   }
+}
+}  // namespace
+
+TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (fine grid, fallback)") {
+  check_xc_response({// diffuse functions; the coarse grid is little work and takes the full density changes, the fine ones do not
+                     {"pbe", "def2-svpd", false, 2, 0, 1, 0}, {"pbe", "def2-svpd", false, 5, 0, 1, 0},
+                     // a screening far too loose: the check finds it and the iterations go on
+                     {"pbe", "def2-svpd", false, 5, 0, 1e4, 1}, {"b3lyp", "def2-svpd", true, 5, 0, 1e3, 1}});
+}
+
+TEST_CASE("slow-hessian: XC response of the CPHF from occupied-orbital factors: LDA, meta-GGA, open shells, small batches, coarser kernel, breakdown") {
+  check_xc_response({{"svwn", "def2-svpd", false, 5, 0, 1, 0}, {"b3lyp", "def2-tzvp", false, 5, 0, 1, 0},
+                     {"r2scan", "def2-svpd", true, 5, 0, 1, 0}, {"tpss", "def2-svpd", true, 5, 0, 1, 0},
+                     // one trial per J/K batch; nothing left out
+                     {"pbe", "def2-svpd", false, 5, 1, 1, 0}, {"pbe", "def2-svpd", false, 5, 0, 0, 0},
+                     // so loose that the CG itself breaks down: solved again without a screening
+                     {"b3lyp", "def2-svpd", true, 5, 0, 1e5, 1}, {"pbe", "def2-svpd", false, 5, 0, 1e9, 1},
+                     // the kernel from a coarser grid
+                     {"pbe", "def2-svpd", false, 5, 0, 1, 0, 4}, {"b3lyp", "def2-svpd", true, 5, 0, 1, 0, 4},
+                     {"tpss", "def2-svpd", true, 5, 0, 1, 0, 4}});
 }
 
 TEST_CASE("hessian: analytic Hessian, what is refused and the options") {

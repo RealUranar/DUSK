@@ -300,7 +300,7 @@ struct Options {
   /// looser (energy within 1e-8 Eh; closed shells), else in every iteration. 0: straight to grid_level.
   double xc_grid_final = 0;
   int threads = 0;                 ///< 0 = OpenMP default
-  int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
+  int verbosity = 0;               ///< 0 silent, 1 one line per iteration, 2 timings
 };
 
 /// The DFT grid, its pruning and the COSX grid together by name (case does not matter): "DuskGrid1" (quick, for rough work), "DuskGrid2"

@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -40,16 +41,17 @@ std::string geom_water() { return std::string(DUSK_TEST_DIR) + "/ref/geom/water.
 
 struct Run {
   int exit = -1;
-  std::string json;
+  std::string json, screen;
 };
 
-// runs dusk_cli with the given arguments (each quoted) and returns the exit code and the JSON it wrote
+// runs dusk_cli with the given arguments (each quoted) and returns the exit code, the JSON it wrote and the screen; without a tag no out=
 Run cli(const std::vector<std::string>& args, const std::string& tag) {
   static int counter = 0;
   const std::string out = (temp_dir() / (tag + std::to_string(counter++) + ".json")).string();
   std::string cmd = std::string("\"") + DUSK_CLI_EXE + "\"";
   for (const auto& a : args) cmd += " \"" + a + "\"";
-  cmd += " \"out=" + out + "\" threads=1 > " + (temp_dir() / "stdout.txt").string() + " 2>&1";
+  if (!tag.empty()) cmd += " \"out=" + out + "\"";
+  cmd += " threads=1 > " + (temp_dir() / "stdout.txt").string() + " 2>&1";
 #if defined(_WIN32)
   cmd = "\"" + cmd + "\"";
 #endif
@@ -59,10 +61,10 @@ Run cli(const std::vector<std::string>& args, const std::string& tag) {
 #endif
   Run r;
   r.exit = st;
-  std::ifstream f(out);
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  r.json = ss.str();
+  std::ostringstream json, screen;
+  json << std::ifstream(out).rdbuf();
+  screen << std::ifstream(temp_dir() / "stdout.txt").rdbuf();
+  r.json = json.str(), r.screen = screen.str();
   return r;
 }
 
@@ -314,7 +316,59 @@ TEST_CASE("cli: task=freq and task=opt+freq give dusk::hessian_fd's frequencies 
   }
 }
 
-TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3)") {
+TEST_CASE("cli: task=saddle+freq writes the vibrations of the transition state and of its minima into the JSON (NH3 inversion)") {
+  const std::string flat = (temp_dir() / "flat.xyz").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0.05\nH 1 0 0\nH -0.5 0.866 0\nH -0.5 -0.866 0\n";
+  const Run c = cli({"xyz=" + flat, "basis=sto-3g", "task=saddle+freq"}, "saddle");
+  REQUIRE(c.exit == 0);
+  for (const char* part : {"\"minima\"", "\"transition_states\""}) {
+    const int imaginary = numbers(c.json, part, "imaginary", 1)[0];
+    CHECK(imaginary == (std::string(part) == "\"minima\"" ? 0 : 1));
+    const std::vector<double> nu = numbers(c.json.substr(c.json.find("\"imaginary\"", c.json.find(part))), "", "frequencies", 6);
+    CHECK((nu[0] < 0) == (imaginary == 1));
+    const double e = numbers(c.json, part, "energy", 1)[0], g = numbers(c.json, part, "g", 1)[0];
+    CHECK(g > e);
+    CHECK(g < e + 0.1);
+  }
+}
+
+TEST_CASE("cli: freq_molden writes the vibrations, and with an imaginary one the summary points to it") {
+  const std::string flat = (temp_dir() / "flat4.xyz").string(), file = (temp_dir() / "flat4.molden").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0\nH 1 0 0\nH -0.5 0.866025 0\nH -0.5 -0.866025 0\n";
+  const std::vector<std::string> args = {"xyz=" + flat, "basis=sto-3g", "task=opt+freq", "freq_method=analytic"};
+  const Run c = cli(args, "modes"), m = cli({args[0], args[1], args[2], args[3], "freq_molden=" + file}, "modes");
+  CHECK(m.exit == 0);
+  CHECK(c.screen.find("imaginary frequencies 1, which atoms move: run again with freq_molden=") != std::string::npos);
+  CHECK(m.screen.find("imaginary frequencies 1, which atoms move: the first in " + file) != std::string::npos);
+  std::ifstream f(file);
+  std::string word, line;
+  double nu = 0, sum = 0, out_of_plane = 0;
+  while (std::getline(f, line) && line != "[FREQ]") {}
+  f >> nu;
+  CHECK(std::abs(nu - numbers(m.json, "\"imaginary\"", "frequencies", 1)[0]) < 1e-3);
+  while (std::getline(f, line) && line != "vibration 1") {}
+  for (int i = 0; i < 12; ++i) {  // the inversion: N up, H down
+    double d = 0;
+    f >> d;
+    sum += d * d, out_of_plane += i % 3 == 2 ? d * d : 0;
+  }
+  CHECK(std::abs(sum - 1) < 1e-6);
+  CHECK(out_of_plane > 0.999);
+  CHECK(cli({"xyz=" + flat, "basis=sto-3g", "task=saddle+freq", "freq_molden=" + file}, "modes").exit == 2);
+  const Run nowhere = cli({args[0], args[1], args[2], args[3], "freq_molden=" + (temp_dir() / "no_such_folder" / "x.molden").string()}, "modes");
+  CHECK(nowhere.exit == 2);  // before the calculation, not after it
+  CHECK(nowhere.json.find("cannot write freq_molden") != std::string::npos);
+}
+
+TEST_CASE("cli: a search that finds nothing says so in the JSON and on the screen, path_files or not") {
+  const Run c = cli({"xyz=" + geom_water(), "basis=sto-3g", "task=saddle", "path_max_evaluations=2", "path_files=" + (temp_dir() / "nothing").string()}, "nothing");
+  CHECK(c.exit == 1);
+  CHECK(c.json.find("\"message\": \"limit of evaluations or minima reached\"") != std::string::npos);
+  CHECK(c.screen.find("NOT FOUND: limit of evaluations") != std::string::npos);
+  CHECK(c.screen.find("nothing.*") == std::string::npos);
+}
+
+TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3, D4)") {
   const Molecule w = read_xyz(geom_water());
   Options o = tight();
   o.threads = 1;
@@ -342,24 +396,26 @@ TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies 
   CHECK(cf.json.find("\"method\": \"fd\"") != std::string::npos);
   const std::vector<double> nuf = numbers(cf.json, "\"imaginary\"", "frequencies", 3);
   for (int k = 0; k < 3; ++k) CHECK(std::abs(nu[k] - nuf[k]) < 0.1);
-  // PBE-D3(BJ): the D3 Hessian is added by differences of its gradient; the Kohn-Sham part holds the grid fixed
+  // PBE-D3(BJ), PBE-D4: that Hessian is added by differences of its gradient; the Kohn-Sham part holds the grid fixed
   double dmax = 0;
-  {
+  for (const char* dispersion : {"dispersion=d3bj", "dispersion=d4"}) {
     auto a = base("pbe", "sto-3g");
     a.push_back("task=freq");
-    a.push_back("dispersion=d3bj");
+    a.push_back(dispersion);
     a.push_back("grid=4");
     auto b = a;
     a.push_back("freq_method=analytic");
-    a.push_back("freq_step=0.002");  // allowed with D3
+    a.push_back("freq_step=0.002");  // allowed with a dispersion correction
+    a.push_back("verbosity=1");
     const Run ca = cli(a, "freqand3"), cb = cli(b, "freqfdd3");
     CHECK(ca.exit == 0);
     CHECK(cb.exit == 0);
+    CHECK(ca.screen.find("hessian: reference E") == std::string::npos);  // would be the dispersion energy alone
     const std::vector<double> na = numbers(ca.json, "\"imaginary\"", "frequencies", 3), nb = numbers(cb.json, "\"imaginary\"", "frequencies", 3);
     for (int k = 0; k < 3; ++k) dmax = std::max(dmax, std::abs(na[k] - nb[k]));
     CHECK(std::abs(numbers(ca.json, "\"frequencies\"", "energy", 1)[0] - numbers(cb.json, "\"frequencies\"", "energy", 1)[0]) < 1e-9);
   }
-  MESSAGE("PBE-D3(BJ)/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
+  MESSAGE("PBE-D3(BJ) and PBE-D4/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
   CHECK(dmax < 0.5);
   // refused: the keys of the other method, and what hessian_analytic refuses (an ROHF reference)
   for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_block=false", "freq_cphf_max_iterations=5"}) {
@@ -599,6 +655,73 @@ TEST_CASE("cli: density=relaxed with a double hybrid gives double_hybrid's relax
   const Run cu = cli(un, "dhunrelax");
   CHECK(cu.exit == 2);
   CHECK(cu.json.find("a double hybrid takes no post methods") != std::string::npos);
+}
+
+TEST_CASE("cli: total_energy is the energy of the last method asked for, dispersion included") {
+  const auto total = [](const std::string& method, const std::vector<std::string>& more, const std::string& part, const std::string& key) {
+    auto args = base(method, "sto-3g");
+    args.insert(args.end(), more.begin(), more.end());
+    const Run c = cli(args, "total");
+    REQUIRE(c.exit == 0);
+    CAPTURE(method);
+    CHECK(numbers(c.json, "", "total_energy", 1)[0] == numbers(c.json, part, key, 1)[0]);
+  };
+  total("hf", {}, "\"scf\"", "energy");
+  total("pbe", {"dispersion=d4"}, "", "energy_with_dispersion");
+  total("pbe", {"dispersion=d3bj"}, "", "energy_with_dispersion");
+  total("b2plyp", {}, "\"double_hybrid\"", "e_total");
+  total("hf", {"post=mp2,ccsd(t)"}, "\"ccsd(t)\"", "e_total");
+  total("hf", {"post=df-mp2", "corr_aux=autoaux"}, "\"df-mp2\"", "e_total");
+  total("hf", {"post=lmp2"}, "\"lmp2\"", "e_total");
+  const Run f = cli({"xyz=" + geom_water(), "method=uff", "task=opt"}, "total");
+  CHECK(numbers(f.json, "", "total_energy", 1)[0] == numbers(f.json, "\"optimization\"", "energy", 1)[0]);
+}
+
+TEST_CASE("cli: with out= the screen has a summary that ends with one clear line, without it the JSON alone") {
+  const auto screen = [](std::vector<std::string> args, int exit, const std::string& verdict) {
+    args.insert(args.end(), {"basis=sto-3g", "convergence=tight"});
+    const Run c = cli(args, "summary");
+    CAPTURE(c.screen);
+    CHECK(c.exit == exit);
+    CHECK(c.screen.size() > verdict.size());
+    CHECK(c.screen.substr(c.screen.size() - std::min(c.screen.size(), verdict.size() + 1)) == verdict + "\n");
+    return c;
+  };
+  const std::string water = "xyz=" + geom_water(), flat = (temp_dir() / "flat3.xyz").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0\nH 1 0 0\nH -0.5 0.866025 0\nH -0.5 -0.866025 0\n";
+  const Run c = screen({water, "method=pbe", "dispersion=d4", "task=opt+freq", "freq_method=analytic"}, 0, "finished normally: this is a minimum");
+  const auto shows = [&](const std::string& what, double value, double tolerance) {
+    const std::size_t at = c.screen.find("  " + what);
+    REQUIRE(at != std::string::npos);
+    CHECK(std::abs(std::atof(c.screen.c_str() + at + 24) - value) < tolerance);
+  };
+  shows("total energy", numbers(c.json, "", "total_energy", 1)[0], 1e-6);
+  shows("lowest frequencies", numbers(c.json, "\"imaginary\"", "frequencies", 1)[0], 0.1);
+  const std::vector<double> mu = numbers(c.json, "\"scf\"", "dipole", 3);
+  shows("dipole moment", 2.541746 * std::sqrt(mu[0] * mu[0] + mu[1] * mu[1] + mu[2] * mu[2]), 0.01);
+  shows("HOMO and LUMO", 27.211386 * numbers(c.json, "\"scf\"", "alpha", 5)[4], 0.01);
+  screen({water}, 0, "finished normally");
+  screen({water, "task=opt"}, 0, "finished normally: the structure is optimised");
+  screen({water, "task=freq"}, 0, "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)");
+  screen({"xyz=" + flat, "task=opt+freq"}, 0, "finished normally: this is not a minimum but a transition state (one imaginary frequency)");
+  screen({water, "max_iterations=2"}, 1, "NOT CONVERGED: the SCF stopped after 2 iterations, do not use these numbers");
+  screen({water, "task=opt", "opt_max_steps=1"}, 1, "NOT CONVERGED: the optimisation stopped before the forces were gone (maximum number of steps reached)");
+  {  // ROHF has one set of orbital energies: the LUMO is the first empty orbital, not the singly occupied one
+    const std::string radical = std::string("xyz=") + DUSK_TEST_DIR + "/ref/geom/ch3.xyz";
+    const Run o = screen({radical, "multiplicity=2", "reference=rohf"}, 0, "finished normally");
+    const std::vector<double> e = numbers(o.json, "\"scf\"", "alpha", 6);  // CH3: 5 alpha, 4 beta electrons
+    double homo = 0, lumo = 0;
+    REQUIRE(std::sscanf(o.screen.c_str() + o.screen.find("HOMO and LUMO") + 13, "%lf and %lf", &homo, &lumo) == 2);
+    CHECK(std::abs(homo - 27.211386 * e[4]) < 0.01);
+    CHECK(std::abs(lumo - 27.211386 * e[5]) < 0.01);
+  }
+  const std::string atom = (temp_dir() / "atom.xyz").string();
+  std::ofstream(atom) << "1\n\nH 0 0 0\n";
+  CHECK(screen({"xyz=" + atom, "charge=1"}, 0, "finished normally").screen.find("HOMO") == std::string::npos);  // no electrons
+  const Run plain = cli({water, "basis=sto-3g"}, "");
+  CHECK(plain.exit == 0);
+  CHECK(plain.screen.substr(0, 1) == "{");
+  CHECK(plain.screen.find("finished") == std::string::npos);
 }
 
 TEST_CASE("cli: error paths give exit code 2 and an error message") {

@@ -71,6 +71,11 @@ std::string str(const std::string& s) {
   }
   return r + "\"";
 }
+std::string text(const char* format, double x) {
+  char b[64];
+  std::snprintf(b, sizeof b, format, x);
+  return b;
+}
 std::string boolean(bool b) { return b ? "true" : "false"; }
 template <class T>
 std::string arr(const std::vector<T>& v) {
@@ -462,7 +467,8 @@ int run(Keys& K) {
   const bool scan_saddle = K.b("scan_saddle", false);  // on from the highest point of the scan to the transition state
   const bool want_ts = task == "ts" || task == "ts+freq" || want_explore, want_saddle = want_ts || task == "saddle" || task == "saddle+freq", searches = want_path || want_saddle || scan_saddle;
   const bool moves = optimise || want_path || want_scan || want_saddle;
-  const std::string xyz_end = K.s("xyz_end"), path_xyz = K.s("path_xyz"), path_saddles = K.s("path_saddles"), path_points = K.s("path_points"), path_start = K.s("path_start"), path_files = K.s("path_files");
+  const std::string xyz_end = K.s("xyz_end"), path_xyz = K.s("path_xyz"), path_saddles = K.s("path_saddles"), path_points = K.s("path_points"), path_start = K.s("path_start");
+  std::string path_files = K.s("path_files");  // empty again if nothing was found
   dusk::PathOptions po;
   po.images = K.i("path_images", po.images), po.workers = K.i("path_workers", po.workers), po.explore = K.i("path_explore", po.explore);
   po.detour = K.d("path_detour", po.detour), po.seed = (unsigned)K.i("path_seed", (int)po.seed);
@@ -539,6 +545,7 @@ int run(Keys& K) {
     if (!(to.qrrho_bav > 0)) fail("freq_qrrho_bav: molecule or a moment of inertia > 0 (kg m^2)");
   }
   const bool freq_hessian = K.b("freq_hessian", false);
+  const std::string freq_molden = K.s("freq_molden");
   // freq_method=analytic: dusk::hessian_analytic from the one SCF of the run (docs/hessian-analytic.md) instead of the
   // 6N displaced gradients; D3 is then added by differences of its own analytic gradient
   const bool freq_analytic = K.choice("freq_method", "fd", {"fd", "analytic"}) == "analytic";
@@ -557,8 +564,8 @@ int run(Keys& K) {
   hao.grid_response = grid_response;
   if (!(hao.cphf_tolerance > 0)) fail("freq_cphf_tolerance must be > 0");
   if (K.kv.count("freq_cphf_tolerance") && !freq_analytic) fail("'freq_cphf_tolerance' needs freq_method=analytic");
-  if (K.kv.count("freq_step") && freq_analytic && dispersion != "d3bj" && dispersion != "d3zero")
-    fail("'freq_step' is the finite-difference step: it needs freq_method=fd (or D3, whose Hessian is always by differences)");
+  if (K.kv.count("freq_step") && freq_analytic && dispersion == "none")
+    fail("'freq_step' is the finite-difference step: it needs freq_method=fd (or dispersion=, whose Hessian is always by differences)");
   // finite differences of gradients need tightly converged SCFs (docs/hessian.md, step study): unless the convergence
   // is given, tight with the commutator and the density converged 100x further; the analytic Hessian needs tight only
   if (want_freq && !searches && !K.kv.count("convergence") &&
@@ -592,6 +599,7 @@ int run(Keys& K) {
   if (searches && (!field.empty() || !pc_inline.empty() || !pc_file.empty())) fail("a search for transition states: no field or point charges");
   for (const auto& [k, v] : K.kv)
     if (k.rfind("freq_", 0) == 0 && !want_freq) fail("'" + k + "' needs task=freq, task=opt+freq or task=path+freq");
+  if (!freq_molden.empty() && searches) fail("freq_molden needs task=freq or opt+freq; a search writes the vibrations of every structure it finds with path_files=");
   if (want_freq && (!field.empty() || !pc_inline.empty() || !pc_file.empty()))
     fail("task=freq: no field or point charges (the frequencies project out translations and rotations of a free molecule)");
   for (const auto& [k, v] : K.kv)
@@ -652,6 +660,8 @@ int run(Keys& K) {
     if (want_relaxed && t[0] == 'l') fail(t + ": no relaxed density (density=unrelaxed)");
   }
 
+  if (!freq_molden.empty() && !std::ofstream(freq_molden, std::ios::app)) fail("cannot write freq_molden '" + freq_molden + "'");  // now, not after the Hessian
+
   // ---- geometry, basis ----
   if (!basis_dir.empty()) dusk::set_basis_directory(basis_dir);
   dusk::Molecule mol = dusk::read_xyz(xyz, charge, mult), mol_end;
@@ -699,6 +709,39 @@ int run(Keys& K) {
     return s;
   };
 
+  // ---- the summary on the screen, for a run whose JSON goes to a file ----
+  std::vector<std::pair<std::string, std::string>> summary;
+  const auto say = [&](const std::string& what, const char* format, auto... x) {
+    char c[256];
+    std::snprintf(c, sizeof c, format, x...);
+    summary.push_back({what, c});
+  };
+  const auto lowest = [](const std::vector<double>& v, const char* format = "%.1f") {
+    std::string s;
+    for (std::size_t k = 0; k < std::min<std::size_t>(3, v.size()); ++k) s += (k ? ", " : "") + text(format, v[k]);
+    return s;
+  };
+  const auto finish = [&](const std::string& verdict) {
+    if (out.empty()) return;
+    std::string files = out;
+    for (const char* k : {"opt_xyz", "opt_trajectory", "scan_xyz", "path_xyz", "path_saddles", "path_points", "molden", "freq_molden", "density_file"})
+      if (K.has(k)) files += ", " + K.kv[k];
+    if (!path_files.empty()) files += ", " + path_files + ".*";
+    summary.push_back({"files", files});
+    std::printf("\ndusk %s: task %s, %s\n", dusk::version_string(), task.c_str(), xyz.c_str());
+    for (const auto& [what, value] : summary) std::printf("  %-22s%s\n", what.c_str(), value.c_str());
+    std::printf("%s\n", verdict.c_str());
+  };
+  {
+    std::string how = K.s("method", "hf");
+    for (const std::string& p : post) how += " + " + p;
+    if (dispersion != "none") how += " with " + dispersion;
+    if (!uff) how += ", basis " + basis_name;
+    if (o.solvent.active()) how += ", solvent " + (o.solvent.name.empty() ? "eps " + text("%g", o.solvent.eps) : o.solvent.name);
+    summary.push_back({"method", how});
+    say("molecule", "%d atom%s, charge %d, multiplicity %d", (int)mol.atoms.size(), mol.atoms.size() > 1 ? "s" : "", charge, mult);
+  }
+
   // ---- geometry optimisation: everything below runs at the final geometry ----
   dusk::EnergyGradientFunction add;  // D3 or D4 is added to the energy and gradient that the optimiser and the Hessian see
   if (dispersion == "d3bj" || dispersion == "d3zero")
@@ -713,6 +756,8 @@ int run(Keys& K) {
     };
   Obj opt_out;
   bool opt_converged = true;
+  double opt_energy = 0;
+  std::string optimised = "finished normally";
   std::optional<dusk::Wavefunction> opt_wfn;
   if (optimise) {
     std::ofstream traj;
@@ -729,7 +774,9 @@ int run(Keys& K) {
     };
     const dusk::OptResult opt = uff ? dusk::optimize_uff(mol, bond_text.empty() ? dusk::guess_bonds(mol) : dusk::parse_bonds(bond_text), oo)
                                     : dusk::optimize_scf(mol, build, oo, add);
-    opt_converged = opt.converged;
+    opt_converged = opt.converged, opt_energy = opt.energy;
+    say("optimisation", "%s after %d steps", opt.converged ? "converged" : "NOT converged", opt.evaluations);
+    optimised = opt.converged ? "finished normally: the structure is optimised" : "NOT CONVERGED: the optimisation stopped before the forces were gone (" + opt.message + ")";
     mol = opt.molecule;
     if (opt.scf) opt_wfn = opt.scf->wfn;
     std::vector<double> e, gr, gm;
@@ -757,7 +804,9 @@ int run(Keys& K) {
   if (uff) {
     std::vector<int> z;
     for (const auto& a : mol.atoms) z.push_back(a.Z);
-    write_json({{"program", program}, {"input", input()}, {"natoms", num(mol.atoms.size())}, {"atomic_numbers", arr(z)}, {"optimization", obj(opt_out)}});
+    write_json({{"program", program}, {"input", input()}, {"natoms", num(mol.atoms.size())}, {"atomic_numbers", arr(z)}, {"optimization", obj(opt_out)}, {"total_energy", num(opt_energy)}});
+    say("total energy", "%.6f hartree (force field)", opt_energy);
+    finish(optimised);
     return opt_converged ? 0 : 1;
   }
   Obj scan_out;
@@ -783,6 +832,12 @@ int run(Keys& K) {
     }
     scan_out = {{"converged", boolean(r.converged)}, {"evaluations", num(r.evaluations)}, {"values", arr(v)}, {"energies", arr(e)}, {"forces", arr(f)}, {"geometries", geo + "]"}};
     mol = r.points.back().molecule;
+    const auto [low, high] = std::minmax_element(e.begin(), e.end());
+    const char* unit = sc.atoms.size() == 2 ? "angstrom" : "degrees";
+    say("scan", "%d structures from %.4g to %.4g %s", (int)v.size(), v.front(), v.back(), unit);
+    say("lowest energy", "%.6f hartree at %.4g %s", *low, v[low - e.begin()], unit);
+    say("highest energy", "%.1f kcal/mol above it at %.4g %s", kcal * (*high - *low), v[high - e.begin()], unit);
+    optimised = r.converged ? "finished normally: every structure is converged" : "NOT CONVERGED: a structure of the scan is not optimised";
     if (scan_saddle) {
       std::size_t k = 0;
       for (std::size_t i = 1; i < r.points.size(); ++i)
@@ -795,6 +850,20 @@ int run(Keys& K) {
       }
     }
   }
+  const auto vibrations = [&](const dusk::Frequencies& f, const dusk::Thermo& t) -> Obj {
+    const Obj th = {{"temperature", num(t.temperature)}, {"pressure", num(t.pressure)},
+                    {"symmetry_number", num(t.symmetry_number)}, {"symmetry_detected", boolean(t.symmetry_detected)},
+                    {"qrrho_entropy", boolean(t.qrrho_entropy)}, {"qrrho_enthalpy", boolean(t.qrrho_enthalpy)},
+                    {"qrrho_freq0", num(t.qrrho_freq0)}, {"qrrho_bav", num(t.qrrho_bav)},
+                    {"rotational_constants", arr3(t.rotational_constants)},
+                    {"energy", num(t.energy)}, {"zpe", num(t.zpe)}, {"e_trans", num(t.e_trans)}, {"e_rot", num(t.e_rot)},
+                    {"e_vib", num(t.e_vib)}, {"s_elec", num(t.s_elec)}, {"s_trans", num(t.s_trans)},
+                    {"s_rot", num(t.s_rot)}, {"s_vib", num(t.s_vib)}, {"cv", num(t.cv)}, {"u", num(t.u)},
+                    {"h", num(t.h)}, {"s", num(t.s)}, {"g", num(t.g)}};
+    return {{"linear", boolean(f.linear)}, {"imaginary", num(f.imaginary)},
+            {"frequencies", arr(f.frequencies)}, {"reduced_masses", arr(f.reduced_masses)},
+            {"masses", arr(f.masses)}, {"thermo", obj(th)}};
+  };
   Obj path_out;
   if (search_now) {  // the rest runs at the highest transition state of the route, or the lowest one found
     const dusk::Options all = o;
@@ -853,6 +922,7 @@ int run(Keys& K) {
     const dusk::PathResult r = want_explore ? dusk::explore_scf(mol, xyz_end.empty() ? std::optional<dusk::Molecule>() : mol_end, build, ex, po, add)
                                : want_path  ? dusk::find_path_scf(mol, mol_end, build, po, add)
                                             : dusk::find_saddles_scf(mol, build, ss, po, add);
+    if (r.minima.empty() && r.saddles.empty()) path_files.clear();
     if (!path_files.empty())
       dusk::write_path_files(path_files, r, {task, o.method, basis_name, std::chrono::duration<double>(std::chrono::steady_clock::now() - search_t0).count()});
     o = all;
@@ -948,9 +1018,13 @@ int run(Keys& K) {
     std::vector<std::string> open;
     for (int k : r.unconnected) open.push_back(num(k));
     std::string frames, tops;
-    for (const auto& m : r.minima) minima.push_back(obj({{"energy", num(m.energy)}, {"converged", boolean(m.converged)}, {"geometry", geometry(m.molecule)}}));
+    const auto with_vibrations = [&](Obj one, const std::optional<dusk::Vibrations>& v) {
+      if (v) one.push_back({"frequencies", obj(vibrations(v->frequencies, v->thermo))});
+      return obj(one);
+    };
+    for (const auto& m : r.minima) minima.push_back(with_vibrations({{"energy", num(m.energy)}, {"converged", boolean(m.converged)}, {"geometry", geometry(m.molecule)}}, m.vibrations));
     for (const auto& t : r.saddles) {
-      saddles.push_back(obj({{"energy", num(t.energy)}, {"curvature", num(t.curvature)}, {"from", num(t.from)}, {"to", num(t.to)}, {"formed", pairs(t.formed, false)}, {"broken", pairs(t.broken, false)}, {"geometry", geometry(t.molecule)}}));
+      saddles.push_back(with_vibrations({{"energy", num(t.energy)}, {"curvature", num(t.curvature)}, {"from", num(t.from)}, {"to", num(t.to)}, {"formed", pairs(t.formed, false)}, {"broken", pairs(t.broken, false)}, {"geometry", geometry(t.molecule)}}, t.vibrations));
       if (!want_ts) tops += xyz_text(t.molecule, "transition state between minima " + std::to_string(t.from) + " and " + std::to_string(t.to) + ", E = " + num(t.energy));
     }
     for (int k : r.selection)
@@ -972,13 +1046,36 @@ int run(Keys& K) {
     path_out = {{"connected", boolean(r.connected)}, {"message", str(r.message)}, {"barrier", num(r.barrier)}, {"evaluations", num(r.evaluations)},
                 {"rounds", num(r.rounds)}, {"minima", list(minima)}, {"transition_states", list(saddles)}, {"route", list(route)}, {"selection", list(chosen)}, {"trivial_left_out", num(r.trivial)}, {"unconnected", list(open)},
                 {"path_length", arr(at)}, {"path_energies", arr(e)}, {"path_errors", arr(d)}};
-    double top = -1e300, low = 1e300;
-    if (want_ts && !r.selection.empty()) mol = r.saddles[r.selection[0]].molecule, saddle_there = true;
+    const dusk::PathSaddle* ts = nullptr;
+    if (want_ts && !r.selection.empty()) ts = &r.saddles[r.selection[0]];
     if (!want_path && !want_ts)
       for (const auto& t : r.saddles)
-        if ((!ss.minimum || (t.from == 0 && t.to != 0)) && t.energy < low) low = t.energy, mol = t.molecule, saddle_there = true;
+        if ((!ss.minimum || (t.from == 0 && t.to != 0)) && (!ts || t.energy < ts->energy)) ts = &t;
+    bool on_route = false;
     for (const auto& t : r.route)
-      if (t.saddle >= 0 && r.saddles[t.saddle].energy > top) top = r.saddles[t.saddle].energy, mol = r.saddles[t.saddle].molecule, saddle_there = true;
+      if (t.saddle >= 0 && (!on_route || r.saddles[t.saddle].energy > ts->energy)) ts = &r.saddles[t.saddle], on_route = true;
+    saddle_there = saddle_there || ts;
+    if (ts) mol = ts->molecule;
+    // energies of the summary: relative to the start, or for a guess of a transition state from the minimum on either side
+    const auto above = [&](const auto& x, int k) {
+      const dusk::PathMinimum& m = r.minima[k];
+      std::string s = text("%.1f kcal/mol", kcal * (x.energy - m.energy));
+      if (x.vibrations && m.vibrations) s += text(", free energy %.1f", kcal * (x.vibrations->thermo.g - m.vibrations->thermo.g)) + text(" at %.0f K", to.temperature);
+      return s;
+    };
+    if (want_ts) say("transition states", "%d below %.0f kcal/mol", (int)r.selection.size(), ts_max_barrier);
+    if (ts && ts->from >= 0 && ts->to >= 0) {
+      if (!on_route && !ss.minimum) {
+        summary.push_back({"barrier from one side", above(*ts, ts->from)});
+        summary.push_back({"from the other side", above(*ts, ts->to)});
+      } else {
+        summary.push_back({on_route || !want_ts ? "barrier" : "lowest barrier", above(*ts, on_route ? 0 : ts->from)});
+        summary.push_back({"reaction energy", above(r.minima[on_route ? r.route.back().to : ts->to], on_route ? 0 : ts->from)});
+      }
+      if (ts->vibrations) say("imaginary frequencies", "%d, lowest frequencies %s cm^-1", ts->vibrations->frequencies.imaginary, lowest(ts->vibrations->frequencies.frequencies).c_str());
+    }
+    optimised = !r.connected ? "NOT FOUND: " + r.message : want_path || on_route ? "finished normally: the two structures are connected"
+              : "finished normally: " + (r.selection.size() > 1 ? std::to_string(r.selection.size()) + " transition states" : std::string("transition state")) + " found";
   }
   const bite::Basis basis = dusk::load_basis(mol, basis_name);
   dusk::SCF scf = build(mol);
@@ -1044,13 +1141,15 @@ int run(Keys& K) {
   if (optimise) res.push_back({"optimization", obj(opt_out)});
   if (search_now) res.push_back({want_explore ? "exploration" : want_path ? "reaction_path" : "saddle_search", obj(path_out)});
   if (want_scan) res.push_back({"scan", obj(scan_out)});
+  const std::size_t details = summary.size();
   if (want_freq && !searches) {  // a search has those of all its transition states. At the final geometry; the reference SCF starts from the orbitals of the SCF above
     bool first = true;
     const auto freq_t0 = std::chrono::steady_clock::now();
     dusk::HessianResult h;
     if (freq_analytic) {
       h = dusk::hessian_analytic(scf, r, hao);
-      if (add) {  // D3: central differences of its analytic gradient (no SCF)
+      if (add) {  // D3, D4: central differences of the analytic gradient (no SCF), silent: its lines would show the dispersion energy alone
+        ho.verbosity = 0;
         const dusk::HessianResult d = dusk::hessian_fd(mol, add, ho);
         h.energy += d.energy;
         for (std::size_t k = 0; k < h.gradient.a.size(); ++k) h.gradient.a[k] += d.gradient.a[k];
@@ -1070,20 +1169,10 @@ int run(Keys& K) {
       std::fprintf(stderr, "dusk_cli: warning: %d imaginary frequenc%s (not a minimum), left out of the thermochemistry\n",
                    f.imaginary, f.imaginary == 1 ? "y" : "ies");
     const dusk::Thermo t = dusk::thermo(h.molecule, f, h.energy, to);
-    const Obj th = {{"temperature", num(t.temperature)}, {"pressure", num(t.pressure)},
-                    {"symmetry_number", num(t.symmetry_number)}, {"symmetry_detected", boolean(t.symmetry_detected)},
-                    {"qrrho_entropy", boolean(t.qrrho_entropy)}, {"qrrho_enthalpy", boolean(t.qrrho_enthalpy)},
-                    {"qrrho_freq0", num(t.qrrho_freq0)}, {"qrrho_bav", num(t.qrrho_bav)},
-                    {"rotational_constants", arr3(t.rotational_constants)},
-                    {"energy", num(t.energy)}, {"zpe", num(t.zpe)}, {"e_trans", num(t.e_trans)}, {"e_rot", num(t.e_rot)},
-                    {"e_vib", num(t.e_vib)}, {"s_elec", num(t.s_elec)}, {"s_trans", num(t.s_trans)},
-                    {"s_rot", num(t.s_rot)}, {"s_vib", num(t.s_vib)}, {"cv", num(t.cv)}, {"u", num(t.u)},
-                    {"h", num(t.h)}, {"s", num(t.s)}, {"g", num(t.g)}};
     Obj fo = {{"method", str(freq_analytic ? "analytic" : "fd")}, {"step", num(ho.step)}, {"evaluations", num(h.evaluations)},
               {"cphf_iterations", num(h.cphf_iterations)}, {"cphf_residual", num(h.cphf_residual)}, {"seconds", num(freq_seconds)}, {"asymmetry", num(h.asymmetry)},
-              {"energy", num(h.energy)}, {"linear", boolean(f.linear)}, {"imaginary", num(f.imaginary)},
-              {"frequencies", arr(f.frequencies)}, {"reduced_masses", arr(f.reduced_masses)},
-              {"masses", arr(f.masses)}, {"thermo", obj(th)}};
+              {"energy", num(h.energy)}};
+    for (auto& entry : vibrations(f, t)) fo.push_back(std::move(entry));
     if (freq_hessian) {
       std::string rows = "[";
       for (std::size_t i = 0; i < h.hessian.rows; ++i)
@@ -1092,6 +1181,18 @@ int run(Keys& K) {
       fo.push_back({"hessian", rows + "]"});
     }
     res.push_back({"frequencies", obj(fo)});
+    if (!freq_molden.empty()) dusk::write_molden(freq_molden, h.molecule, f);
+    summary.push_back({"imaginary frequencies", num(f.imaginary) + (f.imaginary == 0 ? "" : ", which atoms move: " + (freq_molden.empty() ? "run again with freq_molden=" : "the first in " + freq_molden))});
+    if (!f.frequencies.empty()) say("lowest frequencies", "%s cm^-1", lowest(f.frequencies).c_str());
+    say("H and G at " + text("%g K", t.temperature), "%.6f and %.6f hartree", t.h, t.g);
+    double gmax = 0;
+    for (std::size_t a = 0; a < h.gradient.rows; ++a) gmax = std::max(gmax, std::hypot(h.gradient(a, 0), h.gradient(a, 1), h.gradient(a, 2)));
+    if (!opt_converged) {
+    } else if (gmax > dusk::OptConvergence::loose().gmax) optimised = "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)";
+    else if (f.frequencies.empty()) optimised = "finished normally: a single atom has no vibrations";
+    else if (f.imaginary == 0) optimised = "finished normally: this is a minimum";
+    else if (f.imaginary == 1) optimised = "finished normally: this is not a minimum but a transition state (one imaginary frequency)";
+    else optimised = "finished normally: this is neither a minimum nor a transition state (" + std::to_string(f.imaginary) + " imaginary frequencies)";
   }
 
   double e_method = r.energy;  // the SCF energy, or the double-hybrid total
@@ -1118,16 +1219,18 @@ int run(Keys& K) {
     return rows + "]";
   };
   dusk::Matrix g_disp;
+  double e_disp = 0;
   if (dispersion == "d4") {
     const dusk::D4Result d4 = dusk::d4_dispersion(m, d4_params, m.charge, want_gradient);
+    e_disp = d4.energy;
     Obj d4_out = {{"model", str("d4")}, {"parameters", str(d4_name)}, {"energy", num(d4.energy)}, {"e2", num(d4.e2)}, {"e3", num(d4.e3)}};
     if (want_gradient) g_disp = d4.gradient, d4_out.push_back({"gradient", rows_of(g_disp)});
     res.push_back({"dispersion", obj(d4_out)});
     res.push_back({"energy_with_dispersion", num(e_method + d4.energy)});
   }
-  dusk::D3Result d3;
   if (dispersion == "d3bj" || dispersion == "d3zero") {
-    d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
+    const dusk::D3Result d3 = dusk::d3_dispersion(m, d3_params, want_gradient);
+    e_disp = d3.energy;
     Obj d3_out = {{"model", str(dispersion)}, {"parameters", str(d3_name)}, {"atm", d3_atm ? "true" : "false"},
                   {"energy", num(d3.energy)}, {"e2", num(d3.e2)}, {"e3", num(d3.e3)}};
     if (want_gradient) g_disp = d3.gradient, d3_out.push_back({"gradient", rows_of(g_disp)});
@@ -1135,6 +1238,7 @@ int run(Keys& K) {
     res.push_back({"energy_with_dispersion", num(e_method + d3.energy)});
   }
   if (want_eeq) res.push_back({"eeq_charges", arr(dusk::eeq_charges(m))});
+  double e_total = e_method + e_disp;  // or that of the last method of post=, without dispersion
   if (want_gradient) {
     dusk::Matrix g = scf.gradient(r, grid_response);
     res.push_back({"gradient", rows_of(g)});
@@ -1167,6 +1271,9 @@ int run(Keys& K) {
       if (!dd.empty()) so.push_back({"difference_densities", obj(dd)});
       states += (k ? ", " : "") + obj(so);
     }
+    std::vector<double> ev;
+    for (const auto& s : x.states) ev.push_back(s.energy * 27.211386245988);
+    summary.push_back({"excitation energies", lowest(ev, "%.2f") + " eV"});
     const char* spin = r.wfn.unrestricted ? "unrestricted" : tdo.triplet ? "triplet" : "singlet";
     res.push_back({"excited_states", obj({{"kind", str(td)}, {"spin", str(spin)},
                                           {"solver", str(x.dense ? "dense" : "davidson")}, {"pairs", num(x.pairs)},
@@ -1188,6 +1295,7 @@ int run(Keys& K) {
     };
     if (t == "mp2") {
       const auto x = dusk::mp2(scf, r, {.frozen_core = frozen_core, .relaxed = want_relaxed});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_corr", num(x.e_corr)}, {"e_same_spin", num(x.e_same_spin)},
            {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_singles", num(x.e_singles)}, {"e_total", num(x.e_total)}};
       if (want_unrelaxed) density("unrelaxed", x.D_unrelaxed);
@@ -1195,6 +1303,7 @@ int run(Keys& K) {
     } else if (t.rfind("mp", 0) == 0) {
       const auto method = t == "mp3" ? dusk::MPnMethod::MP3 : t == "mp4sdq" ? dusk::MPnMethod::MP4SDQ : dusk::MPnMethod::MP4;
       const auto x = dusk::mpn(scf, r, {.method = method, .frozen_core = frozen_core, .density = want_unrelaxed});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e2", num(x.e2)}, {"e3", num(x.e3)}, {"e4_sdq", num(x.e4_sdq)}, {"e4_t", num(x.e4_t)},
            {"e_corr", num(x.e_corr)}, {"e_total", num(x.e_total)}};
       if (want_unrelaxed) density("unrelaxed", x.D);
@@ -1205,6 +1314,7 @@ int run(Keys& K) {
       c.triples_density = c.triples && c.density;
       c.relaxed_density = want_relaxed;
       const auto x = dusk::cc(scf, r, c);
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_ccsd_corr", num(x.e_ccsd_corr)}, {"e_triples", num(x.e_triples)},
            {"e_ccsd", num(x.e_ccsd)}, {"e_total", num(x.e_total)}, {"iterations", num(x.iterations)},
            {"iterations_lambda", num(x.iterations_lambda)}};
@@ -1212,6 +1322,7 @@ int run(Keys& K) {
       if (want_relaxed) density("relaxed", x.D_relaxed);
     } else if (t == "df-mp2" && (want_unrelaxed || want_relaxed)) {  // RI-MP2 (MP2Options::aux_basis) with its densities
       const auto x = dusk::mp2(scf, r, {.frozen_core = frozen_core, .relaxed = want_relaxed, .aux_basis = caux.get()});
+      e_total = x.e_total;
       p = {{"e_hf", num(x.e_hf)}, {"e_corr", num(x.e_corr)}, {"e_same_spin", num(x.e_same_spin)},
            {"e_opposite_spin", num(x.e_opposite_spin)}, {"e_singles", num(x.e_singles)}, {"e_total", num(x.e_total)},
            {"naux", num(caux->nbf())}};
@@ -1227,7 +1338,7 @@ int run(Keys& K) {
       if (df_density) density("unrelaxed", x.D);
       const double corr = t == "df-mp2" ? x.e_mp2 : x.e_ccsd + x.e_triples;
       p = {{"e_hf", num(x.e_hf)}, {"e_mp2", num(x.e_mp2)}, {"e_mp2_os", num(x.e_mp2_os)}, {"e_mp2_ss", num(x.e_mp2_ss)},
-           {"e_mp2_singles", num(x.e_mp2_singles)}, {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(x.e_hf + corr)},
+           {"e_mp2_singles", num(x.e_mp2_singles)}, {"e_ccsd", num(x.e_ccsd)}, {"e_triples", num(x.e_triples)}, {"e_total", num(e_total = x.e_hf + corr)},
            {"naux", num(x.naux)}, {"iterations", num(x.iterations)}};
     } else {  // local
       dusk::LocalCorrelationOptions l = lo;
@@ -1242,15 +1353,32 @@ int run(Keys& K) {
       const double corr = t == "lmp2" ? x.e_mp2 : x.e_ccsd_corrected + x.e_triples;
       p = {{"e_hf", num(x.e_hf)}, {"e_mp2_full", num(x.e_mp2_full)}, {"e_mp2", num(x.e_mp2)}, {"e_ccsd", num(x.e_ccsd)},
            {"e_ccsd_corrected", num(x.e_ccsd_corrected)}, {"e_triples", num(x.e_triples)},
-           {"e_total", num(x.e_hf + corr)}, {"n_lno", arr(x.n_lno)}, {"nvir", num(x.nvir)}};
+           {"e_total", num(e_total = x.e_hf + corr)}, {"n_lno", arr(x.n_lno)}, {"nvir", num(x.nvir)}};
       if (want_unrelaxed) density("unrelaxed", t == "lmp2" ? x.D_mp2 : x.D_ccsd);
     }
     if (!dd.empty()) p.push_back({"densities", obj(dd)});
     post_out.push_back({t, obj(p)});
   }
   if (!post.empty()) res.push_back({"post", obj(post_out)});
+  res.push_back({"total_energy", num(e_total)});
 
   write_json(res);
+  if (!search_now && !want_scan) {
+    const std::size_t end = summary.size();
+    if (!optimise) say("SCF", "%s after %d iterations", r.converged ? "converged" : "NOT converged", r.iterations);
+    say("total energy", "%.6f hartree%s", e_total, !post.empty() ? (" (" + post.back() + (dispersion != "none" ? ", without dispersion)" : ")")).c_str() : dispersion != "none" ? text(" (dispersion %.6f included)", e_disp).c_str() : "");
+    const std::array<double, 3> mu = P.dipole(D);
+    say(post.empty() ? "dipole moment" : "dipole moment (SCF)", "%.2f debye%s", 2.541746 * std::hypot(mu[0], mu[1], mu[2]), charge ? " (of an ion: depends on the origin)" : "");
+    const auto& eps0 = r.wfn.eps[0];
+    const auto& eps1 = r.wfn.eps[r.wfn.unrestricted];
+    const int na = r.wfn.nalpha, nb = r.wfn.nbeta;
+    const bool one_set = r.wfn.restricted_open;  // ROHF: the same energies in both spins, eps1[nb] is the singly occupied orbital
+    if (na > 0 && na < (int)eps0.size())
+      say("HOMO and LUMO", "%.2f and %.2f eV", 27.211386 * std::max(eps0[na - 1], nb > 0 ? eps1[nb - 1] : -1e300), 27.211386 * (one_set ? eps0[na] : std::min(eps0[na], eps1[nb])));
+    if (r.wfn.unrestricted) say("S^2", "%.3f (%.3f without spin contamination)", std::abs(r.s_squared), 0.25 * (mult * mult - 1));
+    std::rotate(summary.begin() + details, summary.begin() + end, summary.end());  // before the vibrations and excitations
+  }
+  finish(r.converged ? optimised : "NOT CONVERGED: the SCF stopped after " + std::to_string(r.iterations) + " iterations, do not use these numbers");
   return r.converged && opt_converged ? 0 : 1;
 }
 

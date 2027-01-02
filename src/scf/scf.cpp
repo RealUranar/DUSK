@@ -376,7 +376,7 @@ Result SCF::Impl::run() {
   // touching any rohf branch. Held as an unrestricted wavefunction whose spin blocks carry the same orbitals.
   const bool rohf = opt.reference == Reference::RestrictedOpen;
   const bool uhf = opt.reference != Reference::Restricted;
-  if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted");
+  if (!uhf && nalpha != nbeta) throw std::invalid_argument("RHF needs a closed shell, use Reference::Unrestricted (dusk_cli: reference=uhf)");
   if (opt.guess == Guess::Read && !start) throw std::invalid_argument("Guess::Read: no wavefunction, call SCF::set_guess");
   const int ns = uhf ? 2 : 1, nocc[2] = {nalpha, nbeta};
   const std::size_t n = basis.nbf();
@@ -1861,7 +1861,7 @@ AnalyticHessianContext analytic_hessian_context(SCF& scf, const Result& r) {
   std::vector<Term> terms;
   for (const Term& t : I.model_terms) {
     if (t.strength == 0) continue;
-    if (t.solvent) throw std::invalid_argument(who + ": Options::solvent is not differentiated twice (hessian_fd, or strength 0)");
+    if (t.solvent) throw std::invalid_argument(who + ": Options::solvent is not differentiated twice; use hessian_fd (dusk_cli: freq_method=fd) or strength 0");
     terms.push_back(t);
   }
   return {I.mol, I.basis, I.opt, I.ecp, *I.fock, std::move(terms)};

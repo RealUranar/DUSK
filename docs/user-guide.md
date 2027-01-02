@@ -1516,8 +1516,8 @@ double e_int = dusk::d4_dispersion(ab, p).energy - dusk::d4_dispersion(a, p).ene
 DFT-D4 of Caldeweyher et al. (J. Chem. Phys. 150, 154122 (2019)) with EEQ charges (`eeq_charges`), rational damping and the
 Axilrod-Teller-Muto three-body term (`s9`, set it to 0 for the two-body energy only). `d4_parameters` knows the published
 `bj-eeq-atm` parameters of about 120 functionals (case-insensitive: `pbe`, `pbe0`, `b3lyp`, `tpss`, `r2scan`, `wb97x`, `hf`,
-`blyp`, ...) and throws `std::invalid_argument` for an unknown name. Z = 1..103, non-periodic, energy only (no gradients
-yet), coordinates in bohr. `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
+`blyp`, ...) and throws `std::invalid_argument` for an unknown name. Z = 1..103, non-periodic, coordinates in bohr;
+`d4_dispersion(mol, p, mol.charge, true)` also gives the gradient (`r.gradient`, Eh/bohr). `wb97x` (alias `wb97x-2008`) is the set fitted for the original 2008 functional, which is
 the one behind DUSK's own `wb97x`; dftd4-python's plain `wb97x` means the 2013 set, which is not included. A pair interaction is the difference of three energies as shown. Reference data, source commits and
 licence: `data/d4/README.md`; checked against dftd4-python 4.3.1 to 1e-9 Eh.
 
@@ -1697,7 +1697,7 @@ Keys that are read:
 | Key | Type | Goes to | Remarks |
 |---|---|---|---|
 | `threads` (top level) | integer | `Options::threads` | absent: DUSK's default (OpenMP's count), not occ's 1 |
-| `verbosity` (top level) | string | `Options::verbosity` | `silent`, `minimal`: 0; `normal`: 1; `verbose`, `debug`: 2; another word is taken as `normal` (as occ does), with a note |
+| `verbosity` (top level) | string | `Options::verbosity` | absent: 0 (occ: normal); `silent`, `minimal`: 0; `normal`: 1; `verbose`, `debug`: 2; another word is taken as `normal` (as occ does), with a note |
 | `scf.input` | string | atoms and positions | an XYZ file (angstrom); other formats are refused. `geometry_filename`, which occ's example files use, is taken as the same key |
 | `scf.method` | string | `Options::method`, `reference` | `hf`, `rhf`; `uhf` (unrestricted); anything else is passed on as a functional name (section 4) and refused by the SCF if unknown. Absent: `rhf` |
 | `scf.basis` | string | `Input::basis`, `Input::ecp` | a name or a Gaussian94 file, looked up as in section 1 (a file relative to the input is tried first). An ECP in that file is applied to its elements, with a note. Absent: occ's default `3-21G`, which is not bundled |
@@ -2098,8 +2098,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `opt_xyz` | path (none) | the final geometry (XYZ, angstrom) |
 | `opt_trajectory` | path (none) | every evaluated geometry (multi-frame XYZ; step, energy, grms, gmax in the comment line) |
 
-With `task=opt`, `dispersion=d3bj|d3zero` puts the D3 energy and gradient into the optimised energy; `dispersion=d4`
-(no gradient) and double hybrids are refused; `grid_response` and `verbosity` (one line per step) apply.
+With `task=opt`, `dispersion` puts the D3 or D4 energy and gradient into the optimised energy; double hybrids are refused; `grid_response` and `verbosity` (one line per step) apply.
 
 **Reaction path** (docs/reaction-path.md): `task=path`, or `task=path+freq` for the frequencies at the highest transition state
 
@@ -2111,11 +2110,12 @@ With `task=opt`, `dispersion=d3bj|d3zero` puts the D3 energy and gradient into t
 | `path_start` | path (none) | the first starting path: 3 or more structures from `xyz` to `xyz_end` (XYZ, angstrom) |
 | `path_images` (11), `path_error` (1e-3) | | images of a path; hartree, how sure the model has to be of each |
 | `path_relax` | `true` \| `false` (`false`) | minimise every image across the path: computed energies |
-| `path_max_evaluations` (400), `path_max_minima` (8) | | where the search stops |
+| `path_max_evaluations` (1500), `path_max_minima` (8) | | where the search stops |
 | `path_optimize_ends` | `true` \| `false` (`true`) | minimise the two structures first |
 | `path_xyz`, `path_saddles`, `path_points` | paths (none) | the images; the transition states (XYZ, angstrom); every computed point with its gradient (atomic units) |
 
-`opt_convergence` holds for the minima and transition states. JSON: `"reaction_path"`. Exit code 1 when the ends were not connected.
+`opt_convergence` holds for the minima and transition states. JSON: `"reaction_path"`; with `+freq`, here and in the searches below, every minimum and transition state with
+vibrations has them as `frequencies` (`imaginary`, `frequencies`, `thermo`, ..., as in the `frequencies` of `task=freq`). Exit code 1 when the ends were not connected.
 
 **Transition states from one structure** (docs/reaction-path.md): `task=saddle`, `task=saddle+freq`
 
@@ -2168,7 +2168,7 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 | `freq_cphf_grid` | 0 to 5 (0) | analytic: grid of the exchange-correlation kernel in the coupled-perturbed equations, 0: that of the SCF. `1` with `freq_cphf_tolerance=1e-6` takes a fifth of the time with a GGA, and frequencies move by up to 0.1 cm^-1 |
 | `freq_cphf_tolerance` | hartree (1e-9) | `HessianAnalyticOptions::cphf_tolerance`; needs `freq_method=analytic` |
 | `freq_cphf_max_iterations`, `freq_cphf_batch` | int >= 1 (60), int >= 0 (0) | `HessianAnalyticOptions::cphf_max_iterations`, `cphf_batch`; need `freq_method=analytic` |
-| `freq_step` | bohr (0.001) | `HessianOptions::step`; with `freq_method=analytic` only together with D3 |
+| `freq_step` | bohr (0.001) | `HessianOptions::step`; with `freq_method=analytic` only together with `dispersion`, whose part is always by differences |
 | `freq_temperature`, `freq_pressure` | K (298.15), Pa (101325) | of the thermochemistry |
 | `freq_cphf_block` | bool (true) | `HessianAnalyticOptions::cphf_block`: all right-hand sides in one subspace; false: conjugate gradients for each; needs `freq_method=analytic` |
 | `freq_symmetry` | `auto` or an integer >= 1 (auto) | rotational symmetry number; auto: from the geometry (2 for water, 3 for ammonia); before 2026-12-19 the default was 1 |
@@ -2178,11 +2178,12 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 | `freq_qrrho_freq0` | cm^-1 (100) | frequency where the quasi-RRHO weight is 1/2 |
 | `freq_qrrho_bav` | kg m^2 or `molecule` (1e-44) | B_av of the free-rotor entropy; `molecule`: its mean moment of inertia |
 | `freq_hessian` | true/false (false) | write the Hessian (3N x 3N, hartree/bohr^2) into the JSON |
+| `freq_molden` | path (none) | the vibrations as a Molden file, for viewers that show the motion (`dusk::write_molden(file, molecule, frequencies)`); `task=freq` and `opt+freq`, a search writes them with `path_files` |
 
 `task=freq` sets `convergence=tight` with `conv_commutator=1e-9`, `conv_gradient=1e-8`, `conv_density_rms=1e-10`,
 `conv_density_max=1e-9` unless `convergence` or a `conv_` key is given (docs/hessian.md: the step study); with
-`freq_method=analytic` it sets `convergence=tight` only (no differences amplify the SCF's residual). D3 enters the Hessian and the
-thermochemistry's energy as with `task=opt`; `dispersion=d4`, double hybrids, `field` and point charges are refused.
+`freq_method=analytic` it sets `convergence=tight` only (no differences amplify the SCF's residual). D3 and D4 enter the Hessian and the
+thermochemistry's energy as with `task=opt`; double hybrids, `field` and point charges are refused.
 
 **Point-group symmetry** (docs/symmetry.md)
 
@@ -2242,6 +2243,10 @@ A UHF reference sets `open_shell` of the DF and local methods.
 | `td_residual` | number (1e-6) | Davidson `residual` |
 | `td_density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | difference densities; `relaxed` runs the Z-vector solve |
 
+**Summary.** With `out` the run ends with a short text on the screen: method, convergence, `total_energy`, dipole moment, HOMO and LUMO, and what belongs to the task
+(imaginary and lowest frequencies, H and G, barrier and reaction energy, scan, excitation energies), the files written, and a last line that begins with `finished normally` if all went
+well, else with `finished, but`, `NOT CONVERGED` or `NOT FOUND`. Without `out` the screen has the JSON alone.
+
 **Output.** One object; numbers in atomic units, non-finite numbers as `null`:
 
 - `program`, `input` (every key as given), `natoms`, `atomic_numbers`, `nuclear_charges` (Z minus ECP core),
@@ -2253,13 +2258,15 @@ A UHF reference sets `open_shell` of the DF and local methods.
 - `double_hybrid` (double-hybrid `method` only: `e_scf`, `e_mp2_os`, `e_mp2_ss`, `c_os`, `c_ss`, `e_pt2`,
   `e_dispersion`, `e_total`, `frozen_core`, `aux_basis`); `energy`: the method's energy, `scf.energy` or, for a
   double hybrid, its `e_total` (`dusk_cli ... method=b2plyp` gives the B2PLYP total here);
-- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`; for D3 also `atm` and, with `gradient=true`, `gradient`) and
+- `dispersion` (`model`, `parameters`, `energy`, `e2`, `e3`; for D3 also `atm`; with `gradient=true` also `gradient`) and
   `energy_with_dispersion` (`energy` plus the dispersion; refused for `revdsd-pbep86-d4`, which has its D4, and D4 for
   `dsd-pbep86` unless `d4_functional=` is given: which DSD-PBEP86 set dftd4's `dsdpbep86` belongs to is not checked);
   `eeq_charges`;
   `gradient` (`[[dE/dx, dE/dy, dE/dz], ...]` per atom, hartree/bohr; the SCF gradient with the field and point
-  charges, without dispersion) and, for D3, `gradient_with_dispersion`; with point charges, `point_charge_gradient` (the
+  charges, without dispersion) and, with `dispersion`, `gradient_with_dispersion`; with point charges, `point_charge_gradient` (the
   same per charge, `SCF::source_gradient`; the force on a charge is minus it);
+- `total_energy`, the last entry: the number to use. `energy`, with the dispersion if `dispersion` is given; with `post` the `e_total` of the last
+  method listed there, without dispersion (at the structure the run ends with: after a search the transition state, after a scan its last point);
 - `post.<method>`: `mp2`: `e_hf`, `e_corr`, `e_same_spin`, `e_opposite_spin`, `e_singles` (ROHF reference; else 0),
   `e_total`; `mp3`/`mp4sdq`/`mp4`: `e_hf`,
   `e2`, `e3`, `e4_sdq`, `e4_t`, `e_corr`, `e_total`; `ccsd`/`ccsd(t)`: `e_hf`, `e_ccsd_corr`, `e_triples`, `e_ccsd`,
@@ -2286,7 +2293,7 @@ A UHF reference sets `open_shell` of the DF and local methods.
 Every dipole is nuclear (effective charges) plus electronic, about the origin of the coordinates, so it depends on the
 origin for a charged molecule; the field is about the same origin.
 
-Not covered: `Guess::Read` and restarts, scans, transition states, ROHF densities after post-HF (the library refuses), the CE
+Not covered: `Guess::Read` and restarts, CASCI and full CI, ROHF densities after post-HF (the library refuses), the CE
 polarisation (two monomers), localised orbitals on their own, Hessian-DF and the remaining solver options of
 `options.hpp` (`adiis`, `confirm_convergence`, `soscf_start`, ...): those need the C++ API.
 

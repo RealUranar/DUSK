@@ -436,6 +436,9 @@ Trah::Outcome Trah::step(double E, std::vector<Matrix>& C, const std::vector<Mat
     model_.save_terms();
     return Outcome::Rejected;
   }
+  // taken although E rose: a smaller radius, or along a flat direction (the hole of OH about the axis) the same step
+  // goes back and forth until the iterations run out
+  if (stepped && !judged && E > Eref_ + noise) trust_ = std::max(kTrustMin, 0.5 * std::min(trust_, norm(kappa_)));
   floored_ = 0;
   Eref_ = E;
   set_reference(C, D, F);

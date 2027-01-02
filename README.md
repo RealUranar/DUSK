@@ -147,6 +147,6 @@ searches. Every refusal throws with its reason; the full list is at the end of [
 
 ## Licence
 
-BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own: libxc, which the build
-downloads, is under the MPL 2.0; the D4 and EEQ parameter tables are Apache-2.0 (`data/d4/README.md`, `data/eeq/README.md`, each with its `LICENSE`);
-the UFF parameter table is RDKit's form of the published one, BSD 3-Clause (`src/opt/uff_params.inc`).
+BSD 2-Clause ([LICENSE](LICENSE)), the licence of NoSpherA2. Third-party parts keep their own, among them libxc (MPL 2.0) and the D3, D4 and EEQ
+parameters (Apache 2.0): [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists all of them. `cmake --install` puts the list and the licence texts into
+`share/doc/dusk/licences`; pass them on with every program that contains DUSK.

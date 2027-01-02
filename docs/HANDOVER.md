@@ -443,7 +443,8 @@ machine-specific and will bite:
   and exports `DUSK_BASIS_DIR`. Tested on Linux with a two-line parent project (run files in
   `/home/lukas/agent-work/dusk/2026-11-30_subproject` on AKL007); not tested on Windows, on macOS, with /MT or
   with a parent that brings its own MKL and libxc.
-- No licence file yet: the licence of DUSK (and BITE) is undecided.
+- Licence: BSD 2-Clause, as BITE. Whoever adds code, tables or data of others adds a line to `THIRD_PARTY_LICENSES.md`, and the licence text to the
+  install rules in `CMakeLists.txt`.
 
 ## Tests
 

@@ -47,7 +47,7 @@ dusk_cli job.inp
 finished normally: this is a minimum
 ```
 
-- The last line says it all. If it says "this is not a minimum but a transition state", the structure is the top of a barrier between two minima.
+- The last line says it all. If it says "this is not a minimum but a transition state", the structure is the top of a barrier between two minima; `freq_molden = modes.molden` shows which atoms move.
 - `final.xyz` has the optimised structure. `steps.xyz` has every structure on the way; most molecule viewers play it as a film.
 - `total energy` is the energy that was minimised. `H` is the enthalpy and `G` the free energy. Both contain it. An *imaginary* frequency is printed with a minus sign.
 

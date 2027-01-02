@@ -104,6 +104,7 @@ dusk_cli xyz=water.opt.xyz task=freq convergence=tight method=b3lyp basis=def2-s
 ## Imaginary frequencies
 
 An imaginary frequency (printed with a minus sign) belongs to a motion along which the energy falls. The last line of the summary then says "this is not a minimum".
+Run it with `freq_molden = modes.molden` and look at the first vibration in a viewer: which atoms move?
 
 | what you see | what to do |
 |---|---|
@@ -119,6 +120,7 @@ An imaginary frequency (printed with a minus sign) belongs to a motion along whi
 | `freq_temperature`, `freq_pressure` | kelvin (298.15) and pascal (101325). For a solution of 1 mol/L at 298 K take `freq_pressure = 2478957` |
 | `freq_method` | `analytic` where it works; with a solvent or a VV10 functional such as `wb97m-v` leave the line out |
 | `freq_symmetry` | The symmetry number of the rotation is found by itself (2 for water). Set it if a structure is almost symmetric and DUSK misses it |
+| `freq_molden = modes.molden` | writes the vibrations into a file in the Molden format; viewers that read it show the atoms moving |
 | `freq_hessian = true` | also writes the second derivatives of the energy, for other programs |
 
 ## Where it misleads
@@ -139,4 +141,4 @@ In NoSpherA2 and in the GUI: (added later)
 - Quasi-RRHO: S. Grimme, [doi:10.1002/chem.201200497](https://doi.org/10.1002/chem.201200497); for the enthalpy: Y.-P. Li and others, [doi:10.1021/jp509921r](https://doi.org/10.1021/jp509921r)
 
 ---
-Previous: [Geometry optimisation](05-geometry-optimisation.md) | [Contents](README.md) | Next: 7 Scans *(to come)*
+Previous: [Geometry optimisation](05-geometry-optimisation.md) | [Contents](README.md) | Next: [Scans](07-scans.md)

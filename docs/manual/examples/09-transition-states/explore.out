@@ -1,0 +1,7 @@
+Minima: 6. Transition states below 40 kcal/mol: 3 (kcal/mol above minimum 0; G at 298 K)
+  ts  from   to         E        G  E(from)    E(to)  imaginary/cm-1  what happens
+   1     1    3      23.2     18.4    -55.5    -41.4           -1785  forms H3-H4; breaks C1-H3, C1-H4
+   0     0    1      26.5     22.9      0.0    -55.5           -1827  forms C1-H4; breaks O2-H4
+   4     0    4      31.9     29.1      0.0      5.3           -1548  conformer change
+Route 1, barrier 26.5: 0 -(ts 0)- 1
+connected; ...

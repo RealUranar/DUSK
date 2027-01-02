@@ -19,4 +19,5 @@ for k, m in enumerate(r["minima"]):
 for k, t in enumerate(r["transition_states"]):
     print("ts      %2d %7s  %7s   between %d and %d" % (k, kcal(t), kcal(t, "free_energy"), t["from"], t["to"]), end="")
     print(", %.0f cm^-1" % t["imaginary_frequency"] if t["imaginary_frequency"] is not None else "")
-print("path: " + " ".join(kcal(i) for i in r["images"]))
+if r["images"]:
+    print("path: " + " ".join(kcal(i) for i in r["images"]))

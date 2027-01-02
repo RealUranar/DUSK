@@ -6,7 +6,7 @@ You know the starting material and the product, and want to know how one becomes
 the barrier is. DUSK needs the two structures and no guess of the transition state. It optimises both, searches the transition
 state between them (and further minima, if there are any on the way), and walks down from it on both sides to see that it really connects the two.
 
-If you know only the starting material, see page 9, Transition states from one structure *(to come)*.
+If you know only the starting material, see [Transition states from one structure](09-transition-states.md).
 
 ## Example to copy
 
@@ -98,7 +98,7 @@ The barrier of PBE is 7 kcal/mol lower, [pbe.out](examples/08-reaction-paths/pbe
 connected, 50.0 kcal/mol
 ```
 
-`task = explore` also looks for other ways between the two structures, and for reactions that lead elsewhere: page 9 *(to come)*.
+`task = explore` also looks for other ways between the two structures, and for reactions that lead elsewhere: [page 9](09-transition-states.md).
 
 ## Which settings matter
 
@@ -132,4 +132,4 @@ In NoSpherA2 and in the GUI: (added later)
 - How good functionals are for barriers: L. Goerigk and others, [doi:10.1039/C7CP04913G](https://doi.org/10.1039/C7CP04913G)
 
 ---
-Previous: 7 Scans *(to come)* | [Contents](README.md) | Next: 9 Transition states from one structure *(to come)*
+Previous: [Scans](07-scans.md) | [Contents](README.md) | Next: [Transition states from one structure](09-transition-states.md)

@@ -5,7 +5,7 @@
 What a molecule feels besides its own electrons and nuclei: the dispersion that most functionals lack, a solvent, an electric field or charges around it, and relativity in
 heavy atoms. Each is one line in the input file, and each works with every functional and with Hartree-Fock (`method = hf`), if the page does not say otherwise.
 
-Which functional to take: [Choosing a method](02-choosing-a-method.md). Hartree-Fock itself is the first step of the methods on page 10 *(to come)*.
+Which functional to take: [Choosing a method](02-choosing-a-method.md). Hartree-Fock itself is the first step of the methods on [page 10](10-correlated-methods.md).
 
 ## Example to copy: a solvent
 

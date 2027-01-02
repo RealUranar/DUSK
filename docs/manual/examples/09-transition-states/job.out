@@ -1,0 +1,5 @@
+  barrier from one side 47.9 kcal/mol, free energy 43.3 at 298 K
+  from the other side   34.2 kcal/mol, free energy 29.9 at 298 K
+  imaginary frequencies 1, lowest frequencies -1131.5, 2091.2, 2624.0 cm^-1
+  files                 job.json, job.*
+finished normally: transition state found

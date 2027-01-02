@@ -1,0 +1,13 @@
+  scan                  13 structures from 0 to 180 degrees
+  lowest energy         -151.424188 hartree at 120 degrees
+  highest energy        8.3 kcal/mol above it at 0 degrees
+  files                 job.json, scan.xyz
+finished normally: every structure is converged
+    0.00     8.29  *********************************
+   15.00     7.87  *******************************
+   30.00     6.70  ***************************
+...
+  105.00     0.17  *
+  120.00     0.00
+...
+  180.00     0.54  **

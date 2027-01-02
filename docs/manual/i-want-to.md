@@ -14,7 +14,7 @@ something else, use `method = b3lyp`, `dispersion = d4`, `basis = def2-svp` and 
 | know whether a structure is a minimum | `task = opt+freq` | [5](05-geometry-optimisation.md) |
 | compare conformers | `task = opt` for each, then compare the energies | [5](05-geometry-optimisation.md) |
 | clean up a structure I have drawn | `method = uff`, `task = opt`, nothing else | 13 |
-| turn a bond or stretch it step by step | `task = scan`, `scan_atoms`, `scan_from`, `scan_to` | 7 |
+| turn a bond or stretch it step by step | `task = scan`, `scan_atoms`, `scan_from`, `scan_to` | [7](07-scans.md) |
 
 ## Energies
 
@@ -29,23 +29,23 @@ something else, use `method = b3lyp`, `dispersion = d4`, `basis = def2-svp` and 
 | put the molecule into a solvent | `solvent_name = water` | [3](03-dft-and-hartree-fock.md) |
 | put it into an electric field, or among charges | `field`, `point_charges_file` | [3](03-dft-and-hartree-fock.md) |
 | compute a compound of a heavy element | `basis = def2-svp` brings the core potential with it | [3](03-dft-and-hartree-fock.md) |
-| get a very accurate energy of a small molecule | `method = hf`, `post = ccsd(t)`, `basis = cc-pvtz` or larger, no `aux_basis` | 10 |
+| get a very accurate energy of a small molecule | `method = hf`, `post = ccsd(t)`, `basis = cc-pvtz` or larger, no `aux_basis` | [10](10-correlated-methods.md) |
 
 ## Reactions
 
 | I want to ... | keys | page |
 |---|---|---|
 | find the barrier between two structures | `task = path+freq`, `xyz_end` | [8](08-reaction-paths.md) |
-| improve my guess of a transition state | `task = saddle+freq` | 9 |
-| see which reactions start from a molecule | `task = ts+freq` | 9 |
-| see other ways between two structures | `task = explore`, `xyz_end` | 9 |
+| improve my guess of a transition state | `task = saddle+freq` | [9](09-transition-states.md) |
+| see which reactions start from a molecule | `task = ts+freq` | [9](09-transition-states.md) |
+| see other ways between two structures | `task = explore`, `xyz_end` | [9](09-transition-states.md) |
 | search with a fast machine-learned potential | `path_external` | 13 |
 
 ## Spectra and properties
 
 | I want to ... | keys | page |
 |---|---|---|
-| know the vibrations | `task = opt+freq` (positions only, no intensities) | [6](06-frequencies-and-thermochemistry.md) |
+| know the vibrations, and see the atoms move | `task = opt+freq`, `freq_molden = file` (positions only, no intensities) | [6](06-frequencies-and-thermochemistry.md) |
 | know where a molecule absorbs light | `td = tda`, `td_roots = 10` | 12 |
 | know dipole moment, charges and orbital energies | nothing, they are in every result | [1](01-getting-started.md), 14 |
 | look at orbitals in a viewer | `molden = orbitals.molden` | 14 |
@@ -58,7 +58,7 @@ something else, use `method = b3lyp`, `dispersion = d4`, `basis = def2-svp` and 
 | compute a singlet whose two electrons sit at different atoms | `reference = uhf`, `broken_symmetry = 45` | [4](04-radicals-and-metals.md) |
 | get a stubborn calculation to converge | `second_order = on`, or `level_shift`, `damping` | [4](04-radicals-and-metals.md) |
 | test whether the SCF found the right state | `reference = uhf`, `stability_check = true` | [4](04-radicals-and-metals.md) |
-| go beyond a single determinant | from C++ only | 11 |
+| go beyond a single determinant | from C++ only | [11](11-casci-and-full-ci.md) |
 
 ## Everything else
 

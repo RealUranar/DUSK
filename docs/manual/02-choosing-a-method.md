@@ -83,7 +83,7 @@ of the other one to improve itself, which looks like binding.
 | no exact exchange | `pbe`, `r2scan`, each with `dispersion = d4` | large molecules, first looks, many structures. Barriers usually come out too low |
 | hybrid | `b3lyp`, `pbe0`, each with `dispersion = d4` | organic and main group chemistry, structures, vibrations |
 | range-separated hybrid | `wb97x-v`, `wb97m-v`, without `dispersion` | energies that should be good: reactions, barriers, weak binding, charge transfer |
-| double hybrid, coupled cluster | see page 10 *(to come)* | the best energies of small molecules |
+| double hybrid, coupled cluster | see [page 10](10-correlated-methods.md) | the best energies of small molecules |
 
 *Exact exchange* is a part taken over from Hartree-Fock. It costs time and improves barriers and gaps between orbitals. *Range-separated* means that this part grows with the
 distance between two electrons.
@@ -96,7 +96,7 @@ distance between two electrons.
 | `def2-tzvp` | energies; structures that will be published |
 | `def2-qzvpp` | energies close to the limit of a large basis |
 | `def2-svpd`, `def2-qzvppd` | with diffuse functions, which reach far out: anions, weak binding, excited states of small molecules |
-| `cc-pvdz`, `cc-pvtz`, `cc-pvqz`, `aug-cc-pvtz` | correlated methods, page 10 *(to come)* |
+| `cc-pvdz`, `cc-pvtz`, `cc-pvqz`, `aug-cc-pvtz` | correlated methods, [page 10](10-correlated-methods.md) |
 
 **Technical settings:**
 

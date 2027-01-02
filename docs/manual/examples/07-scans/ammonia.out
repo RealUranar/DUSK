@@ -1,0 +1,7 @@
+  scan                  11 structures from 115 to 245 degrees
+  lowest energy         -56.509967 hartree at ... degrees
+  highest energy        5.8 kcal/mol above it at 180 degrees
+  barrier from one side 5.9 kcal/mol
+  from the other side   5.9 kcal/mol
+...
+finished normally: transition state found

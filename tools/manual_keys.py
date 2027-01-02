@@ -73,6 +73,7 @@ freq_cphf_max_iterations | frequencies | analytic frequencies: the largest numbe
 freq_cphf_tolerance | frequencies | analytic frequencies: how exactly the equations are solved
 freq_hessian | 6 | also writes the second derivatives of the energy into the result
 freq_method | 5 | `analytic` is usually faster; `fd` (finite differences) works for every method that has forces
+freq_molden | 6 | writes the vibrations into this file, for viewers that show which atoms move
 freq_pressure | 6 | pressure in pascal
 freq_qrrho | 6 | better entropy of soft vibrations (quasi-RRHO, Grimme). Good choice for flexible molecules: `true`
 freq_qrrho_bav | frequencies | quasi-RRHO: mean moment of inertia in kg m², or `molecule`
@@ -175,7 +176,7 @@ td_solver | driver | excited states: how the equations are solved
 td_spin | 12 | `triplet`: excited triplet states of a closed-shell molecule
 threads | 1 | number of processor cores
 triples_invariant | correlation | density of CCSD(T): `false` takes an older formula
-ts_directions | 9 | pairs of atoms that are pushed together
+ts_directions | 9 | so many pairs of atoms are pushed together
 ts_max_barrier | 9 | higher barriers are not looked for, in kcal/mol
 ts_trivial | 9 | also lists rotations of CH3 and the like
 units | driver | unit of the structure file

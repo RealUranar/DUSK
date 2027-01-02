@@ -118,6 +118,20 @@ def plot(x0, y0, width, height, curves, xlabel, ylabel, xticks, yticks, sticks=F
     return "\n".join(s)
 
 
+def levels(x0, y0, width, height, states):
+    """Energy levels [(name, kcal/mol, is it a transition state)] joined by lines."""
+    low, high, step = min(s[1] for s in states), max(s[1] for s in states), width / len(states)
+    Y = lambda e: y0 + 40 + (high - e) / (high - low) * (height - 90)
+    s = []
+    for k, (name, e, top) in enumerate(states):
+        x = x0 + step * (k + 0.5)
+        s.append('<path d="M%.1f %.1f h%.1f" stroke="%s" stroke-width="4"/>' % (x - 0.28 * step, Y(e), 0.56 * step, "#d9822b" if top else "#2b6cb0"))
+        if k:
+            s.append('<path d="M%.1f %.1f L%.1f %.1f" stroke="#999" stroke-dasharray="4,4"/>' % (x - 0.72 * step, Y(states[k - 1][1]), x - 0.28 * step, Y(e)))
+        s.append(text(x, Y(e) + (-22 if top else 18), name, 12) + text(x, Y(e) + (-8 if top else 33), "%.1f" % e, 12))
+    return "\n".join(s)
+
+
 def save(name, width, height, *parts):
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, name + ".svg"), "w", newline="\n") as f:
@@ -150,6 +164,13 @@ def main(run):
     end = molecule(read_xyz(at(p, "final.xyz")), 250, 0, 220, 170, 42)
     save("ethanol", 470, 200, start, end, text(110, 188, "drawn by hand"), text(360, 188, "optimised"), text(235, 92, "&#8594;", 26))
 
+    p = "07-scans"
+    curve = lambda file: (result(p, file)["scan"]["values"], kcal(result(p, file)["scan"]["energies"]))
+    save("h2o2-scan", 660, 260, molecule(read_xyz(at(p, "h2o2.xyz")), 0, 20, 200, 200, 55, numbers=True),
+         plot(200, 0, 460, 260, [(*curve("job.json"), "#2b6cb0", None)], "dihedral H-O-O-H (degrees)", "energy (kcal/mol)", range(0, 181, 30), range(0, 11, 2)))
+    save("biphenyl-scan", 720, 260, molecule(read_xyz(at(p, "biphenyl.xyz")), 0, 30, 270, 200, 21, (50, -15)),
+         plot(260, 0, 460, 260, [(*curve("relaxed.json"), "#2b6cb0", "relaxed"), (*curve("rigid.json"), "#d9822b", "rigid")], "angle between the rings (degrees)", "energy (kcal/mol)", range(0, 91, 15), range(0, 5)))
+
     p = "08-reaction-paths"
     parts = []
     for k, (file, name) in enumerate((("start.xyz", "vinyl alcohol"), ("job.ts.xyz", "transition state"), ("end.xyz", "acetaldehyde"))):
@@ -158,6 +179,22 @@ def main(run):
     images = result(p, "job.path.json")["images"]
     ys = kcal([i["energy"] for i in images], images[0]["energy"])
     save("path-energy", 460, 260, plot(0, 0, 460, 260, [([0.529177 * i["s"] for i in images], ys, "#2b6cb0", None)], "way along the path (angstrom)", "energy (kcal/mol)", range(0, 5), range(-20, 61, 20)))
+
+    p = "09-transition-states"
+    r = result(p, "job.path.json")
+    parts = []
+    for k, (state, name) in enumerate(((r["minima"][0], "HCN"), (r["transition_states"][0], "transition state"), (r["minima"][1], "HNC"))):
+        parts += [molecule(list(zip(r["atoms"], state["geometry"])), 190 * k, 0, 180, 130, 42, (0, 0), partial=k == 1, frame=[[1, 0, 0], [0, 1, 0], [0, 0, 1]]), text(190 * k + 90, 148, name)]
+    save("hcn", 560, 160, *parts)
+    r = result(p, "explore.json")["exploration"]
+    minima, saddles = r["minima"], r["transition_states"]
+    zero = minima[0]["energy"]
+    way = [("H2 + CO", minima[3], 0), ("ts 1", saddles[1], 1), ("formaldehyde", minima[1], 0), ("ts 0", saddles[0], 1), ("hydroxycarbene", minima[0], 0), ("ts 4", saddles[4], 1), ("its conformer", minima[4], 0)]
+    save("explore", 720, 300, levels(0, 0, 720, 300, [(name, kcal([state["energy"]], zero)[0], top) for name, state, top in way]))
+
+    p = "11-casci-and-full-ci"
+    axis = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
+    save("ethylene", 460, 190, *[molecule(read_xyz(at(p, f + ".xyz")), 230 * k, 0, 230, 160, 42, (25, 25), frame=axis) + text(230 * k + 115, 178, f) for k, f in enumerate(("flat", "twisted"))])
 
 
 if __name__ == "__main__":

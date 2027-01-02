@@ -18,11 +18,11 @@ After the first page each page stands on its own.
 | 4 | [Radicals, metal complexes, hard cases](04-radicals-and-metals.md) | What if there are unpaired electrons, or it does not converge? |
 | 5 | [Geometry optimisation](05-geometry-optimisation.md) | What does the molecule look like, and is it a minimum? |
 | 6 | [Frequencies and thermochemistry](06-frequencies-and-thermochemistry.md) | Vibrations, enthalpies, free energies |
-| 7 | Scans *(to come)* | How does the energy change along one bond, angle or dihedral? |
+| 7 | [Scans](07-scans.md) | How does the energy change along one bond, angle or dihedral? |
 | 8 | [Reaction paths](08-reaction-paths.md) | How does A turn into B, and how high is the barrier? |
-| 9 | Transition states from one structure *(to come)* | Which reactions start from this molecule? |
-| 10 | Correlated methods *(to come)* | MP2, double hybrids, CCSD(T): when, and at what cost? |
-| 11 | CASCI and full CI *(to come)* | What if one determinant is not enough? |
+| 9 | [Transition states from one structure](09-transition-states.md) | Which reactions start from this molecule? |
+| 10 | [Correlated methods](10-correlated-methods.md) | MP2, double hybrids, CCSD(T): when, and at what cost? |
+| 11 | [CASCI and full CI](11-casci-and-full-ci.md) | What if one determinant is not enough? |
 | 12 | Excited states *(to come)* | Where does the molecule absorb? |
 | 13 | Force field and forces from outside *(to come)* | Clean up a rough structure, search with a cheap potential |
 | 14 | Densities and orbitals *(to come)* | Charges, dipoles, files for other programs |

@@ -33,7 +33,7 @@ Leave everything else alone until a page of this manual tells you otherwise. The
 
 A key of a task that you did not ask for is an error: `scan_points` needs `task = scan`, `td_roots` needs `td`.
 
-## All 152 keys
+## All 153 keys
 
 Write `true` or `false` for yes or no. *Reference* in the last column: a key for experts, described in the technical documentation. A page number without a link: that
 page is not written yet.
@@ -56,7 +56,7 @@ page is not written yet.
 | `conv_energy` | number | 1e-7 | SCF convergence: change of the energy in hartree | [reference](../user-guide.md#3-options) |
 | `conv_gradient` | number | 7e-5 | SCF convergence: largest element of the Fock matrix between an occupied and an empty orbital | [reference](../user-guide.md#3-options) |
 | `convergence` | `normal` `sloppy` `tight` `nosphera2` | `normal` | how exactly the SCF is solved. `normal` is enough for energies, `tight` is better when the atoms move | [4](04-radicals-and-metals.md) |
-| `corr_aux` | text | none | auxiliary basis of the methods that begin with `df-` (needed) or `l` | 10 |
+| `corr_aux` | text | none | auxiliary basis of the methods that begin with `df-` (needed) or `l` | [10](10-correlated-methods.md) |
 | `cosx_grid` | whole number | 1 | `jk = cosx`: grid of the exchange, 1 (coarse) to 5. Take 2 or more when the atoms move | [reference](../cosx.md) |
 | `cosx_overlap_fit` | `true` `false` | `true` | `jk = cosx`: corrects the error of the grid. Has to be `false` when the atoms move or frequencies are wanted | [2](02-choosing-a-method.md) |
 | `cosx_schedule` | `true` `false` | `true` | `jk = cosx`: begins on a coarser grid. Saves time, same result | [reference](../cosx.md) |
@@ -64,9 +64,9 @@ page is not written yet.
 | `d3_functional` | text | `method` | D3: take the parameters of this functional | [reference](../user-guide.md#13-command-line-driver) |
 | `d4_functional` | text | `method` | D4: take the parameters of this functional | [reference](../user-guide.md#13-command-line-driver) |
 | `damping` | number | 0 | mixes in this part of the old density (0 to below 1), against an SCF that swings | [4](04-radicals-and-metals.md) |
-| `density` | `none` `unrelaxed` `relaxed` `both` | `none` | dipole and charges from a correlated method. `relaxed` is the one to take for a dipole moment | 10 |
+| `density` | `none` `unrelaxed` `relaxed` `both` | `none` | dipole and charges from a correlated method. `relaxed` is the one to take for a dipole moment | [10](10-correlated-methods.md) |
 | `density_file` | text | none | writes the density matrices as text | 14 |
-| `dh_aux` | text | `none` | auxiliary basis of the MP2 part of a double hybrid | 10 |
+| `dh_aux` | text | `none` | auxiliary basis of the MP2 part of a double hybrid | [10](10-correlated-methods.md) |
 | `diis_size` | whole number | 8 | SCF: how many earlier steps are used for the next one | [reference](../user-guide.md#3-options) |
 | `dispersion` | `none` `d4` `d3bj` `d3zero` | `none` | adds the dispersion energy most functionals lack. Good choice: `d4`. Not for functionals that contain it | [3](03-dft-and-hartree-fock.md) |
 | `domain_threshold` | number | 0 | local methods: atoms with less than this part of an orbital are left out | [reference](../user-guide.md#8-correlated-methods-mp2-mp3-mp4-ccsd-ccsdt) |
@@ -80,6 +80,7 @@ page is not written yet.
 | `freq_cphf_tolerance` | number | 1e-9 | analytic frequencies: how exactly the equations are solved | [reference](../user-guide.md#hessian-frequencies-thermochemistry-2026-12-19) |
 | `freq_hessian` | `true` `false` | `false` | also writes the second derivatives of the energy into the result | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_method` | `fd` `analytic` | `fd` | `analytic` is usually faster; `fd` (finite differences) works for every method that has forces | [5](05-geometry-optimisation.md) |
+| `freq_molden` | text | none | writes the vibrations into this file, for viewers that show which atoms move | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_pressure` | number | 101325 | pressure in pascal | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_qrrho` | `true` `false` | `false` | better entropy of soft vibrations (quasi-RRHO, Grimme). Good choice for flexible molecules: `true` | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_qrrho_bav` | `molecule` or number | `1e-44` | quasi-RRHO: mean moment of inertia in kg m², or `molecule` | [reference](../user-guide.md#hessian-frequencies-thermochemistry-2026-12-19) |
@@ -89,7 +90,7 @@ page is not written yet.
 | `freq_symmetry` | `auto` or number | `auto` | symmetry number of the rotation; `auto` finds it from the structure | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_symmetry_tolerance` | number | 1e-2 | how exact the symmetry has to be for that, in bohr | [reference](../user-guide.md#hessian-frequencies-thermochemistry-2026-12-19) |
 | `freq_temperature` | number | 298.15 | temperature in kelvin | [6](06-frequencies-and-thermochemistry.md) |
-| `frozen_core` | whole number | 0; double hybrid: the chemical core | so many orbitals, the lowest ones, are left out of the correlation | 10 |
+| `frozen_core` | whole number | 0; double hybrid: the chemical core | so many orbitals, the lowest ones, are left out of the correlation | [10](10-correlated-methods.md) |
 | `gradient` | `true` `false` | `false` | also computes the forces on the atoms (the gradient) | 14 |
 | `grid` | whole number | 3 | accuracy of the numerical integration of the functional, 1 (coarse) to 5 (best) | [2](02-choosing-a-method.md) |
 | `grid_pruning` | `on` `off` `core` | `on` | fewer grid points near the nuclei and far out. `off` and `core` are more exact and slower | [reference](../user-guide.md#3-options) |
@@ -142,7 +143,7 @@ page is not written yet.
 | `path_xyz` | text | none | writes the structures along the path into this file | [reference](../reaction-path.md) |
 | `point_charges` | numbers | none | charges around the molecule, as `q,x,y,z;q,x,y,z` | [3](03-dft-and-hartree-fock.md) |
 | `point_charges_file` | text | none | the same from a file, one charge per line | [3](03-dft-and-hartree-fock.md) |
-| `post` | text | none | correlated methods, separated by commas: `mp2`, `ccsd`, `"ccsd(t)"`, `df-mp2` and more | 10 |
+| `post` | text | none | correlated methods, separated by commas: `mp2`, `ccsd`, `"ccsd(t)"`, `df-mp2` and more | [10](10-correlated-methods.md) |
 | `radial_points` | whole number | from `grid` | grid: points from the nucleus outwards | [reference](../user-guide.md#3-options) |
 | `reference` | `rhf` `uhf` `rohf` | `rhf` | `rhf`: all electrons paired. `uhf`: unpaired electrons. `rohf` is experimental | [4](04-radicals-and-metals.md) |
 | `relativity` | `none` `x2c` | `none` | `x2c`: relativistic effects without a core potential, needs an all-electron basis | [3](03-dft-and-hartree-fock.md) |
@@ -151,16 +152,16 @@ page is not written yet.
 | `ri_occ_k_from` | whole number | never | density fitting: a faster exchange from this many basis functions on | [reference](../user-guide.md#5-density-fitting) |
 | `ri_rsh_one_tensor` | `true` `false` | `false` | density fitting of range-separated hybrids with half the memory, less exact for small ions | [reference](../user-guide.md#5-density-fitting) |
 | `ri_single_precision` | `true` `false` | `false` | density fitting: half the memory, an error of about 1e-6 hartree | [reference](../user-guide.md#5-density-fitting) |
-| `saddle_along` | text | none | the bonds, angles or dihedrals that change, as `2,7/3,7` | 9 |
-| `saddle_from` | `guess` `minimum` | `guess` | whether `xyz` is a guess of the transition state or a minimum | 9 |
-| `scan_atoms` | numbers | needed | 2, 3 or 4 atoms: the bond, angle or dihedral to change | 7 |
-| `scan_back` | `true` `false` | `false` | also scans backwards and keeps the lower energies | 7 |
-| `scan_from` | number | needed | first value, in angstrom or degrees | 7 |
-| `scan_points` | whole number | 11 | number of structures, both ends included | 7 |
-| `scan_relax` | `true` `false` | `true` | `false`: the other atoms stay where they are | 7 |
-| `scan_saddle` | `true` `false` | `false` | goes on from the highest point to the transition state | 7 |
-| `scan_to` | number | needed | last value | 7 |
-| `scan_xyz` | text | none | writes the structures into this file | 7 |
+| `saddle_along` | text | none | the bonds, angles or dihedrals that change, as `2,7/3,7` | [9](09-transition-states.md) |
+| `saddle_from` | `guess` `minimum` | `guess` | whether `xyz` is a guess of the transition state or a minimum | [9](09-transition-states.md) |
+| `scan_atoms` | numbers | needed | 2, 3 or 4 atoms: the bond, angle or dihedral to change | [7](07-scans.md) |
+| `scan_back` | `true` `false` | `false` | also scans backwards and keeps the lower energies | [7](07-scans.md) |
+| `scan_from` | number | needed | first value, in angstrom or degrees | [7](07-scans.md) |
+| `scan_points` | whole number | 11 | number of structures, both ends included | [7](07-scans.md) |
+| `scan_relax` | `true` `false` | `true` | `false`: the other atoms stay where they are | [7](07-scans.md) |
+| `scan_saddle` | `true` `false` | `false` | goes on from the highest point to the transition state | [7](07-scans.md) |
+| `scan_to` | number | needed | last value | [7](07-scans.md) |
+| `scan_xyz` | text | none | writes the structures into this file | [7](07-scans.md) |
 | `scratch_dir` | text | working folder | folder for temporary files, best on a fast local disk | [reference](../user-guide.md#13-command-line-driver) |
 | `second_order` | `off` `auto` `on` | `auto` | slower and safer SCF steps: when needed (`auto`), from the start (`on`), never (`off`) | [4](04-radicals-and-metals.md) |
 | `solvent_eps` | number | from `solvent_name` | solvent by its dielectric constant | [3](03-dft-and-hartree-fock.md) |
@@ -182,9 +183,9 @@ page is not written yet.
 | `td_spin` | `singlet` `triplet` | `singlet` | `triplet`: excited triplet states of a closed-shell molecule | 12 |
 | `threads` | whole number | all cores | number of processor cores | [1](01-getting-started.md) |
 | `triples_invariant` | `true` `false` | `true` | density of CCSD(T): `false` takes an older formula | [reference](../user-guide.md#8-correlated-methods-mp2-mp3-mp4-ccsd-ccsdt) |
-| `ts_directions` | whole number | 16 | pairs of atoms that are pushed together | 9 |
-| `ts_max_barrier` | number | 60 | higher barriers are not looked for, in kcal/mol | 9 |
-| `ts_trivial` | `true` `false` | `false` | also lists rotations of CH3 and the like | 9 |
+| `ts_directions` | whole number | 16 | so many pairs of atoms are pushed together | [9](09-transition-states.md) |
+| `ts_max_barrier` | number | 60 | higher barriers are not looked for, in kcal/mol | [9](09-transition-states.md) |
+| `ts_trivial` | `true` `false` | `false` | also lists rotations of CH3 and the like | [9](09-transition-states.md) |
 | `units` | `angstrom` `bohr` | `angstrom` | unit of the structure file | [reference](../user-guide.md#13-command-line-driver) |
 | `verbosity` | whole number | 0 | 1 shows every step on the screen, 2 also the times. Use it together with `out` | [1](01-getting-started.md) |
 | `xc_coarse_level` | whole number | off | functionals: begin the SCF on this coarser grid | [reference](../user-guide.md#3-options) |

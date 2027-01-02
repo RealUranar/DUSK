@@ -1,0 +1,7 @@
+xyz         = dimer.xyz            # an optimised structure
+method      = hf                   # the start, as above
+post        = df-mp2               # MP2 with density fitting: much faster, almost the same energy
+corr_aux    = autoaux              # its auxiliary basis, made to fit the basis set
+basis       = aug-cc-pvtz          # large, with diffuse functions
+frozen_core = 2                    # inner orbitals of this molecule: one for each of its two oxygen atoms
+out         = dimer.large.json     # all results

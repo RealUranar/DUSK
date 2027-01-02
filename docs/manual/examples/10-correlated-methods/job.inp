@@ -1,0 +1,6 @@
+xyz         = dimer.xyz            # an optimised structure
+method      = hf                   # the start of every correlated method is Hartree-Fock
+post        = mp2, ccsd, ccsd(t)   # all three in one run; the last one gives the total energy
+basis       = def2-svpd            # small, with diffuse functions
+frozen_core = 2                    # inner orbitals of this molecule: one for each of its two oxygen atoms
+out         = dimer.json           # all results

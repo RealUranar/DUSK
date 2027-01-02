@@ -31,7 +31,7 @@ it takes as many iterations as with exact K. Fock builds and the exact step chan
 J is not semi-numerical: RI-J when an auxiliary basis was set (`SCF::set_aux_basis`), else the four-index J that
 `JKMethod::Auto` would pick without one (Stored if it fits `memory_mb`, else Direct; spill as there). 
 A range-separated hybrid has one builder for both ranges, of the operator `full / r + sr erfc(omega r)/r` (`KOperator`: wB97X
-0.158 and 0.842, HSE06 0 and 0.25), and with it everything a global hybrid has: coarse grid, stored potentials, single precision, the one
+1 and -0.842, HSE06 0 and 0.25), and with it everything a global hybrid has: coarse grid, stored potentials, single precision, the one
 K on the final grid. It works because erf(omega r)/r with a Gaussian charge of exponent p is 1/r with one of exponent p omega^2 / (p + omega^2)
 (`bite::ExecOptions::full_part`, `omega_part`). Only with `hessian_threshold` above `integral_threshold` or an auxiliary basis of the
 response are there two builders, 1/r and erfc (omega != 0), the second without J and without a coarse grid.

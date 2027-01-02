@@ -92,6 +92,8 @@ class JKBuilder {
     (void)response_columns;
     return 0;
   }
+  /// The same for builds of J alone
+  virtual std::size_t coulomb_bytes() const { return memory_bytes(); }
   /// The part of memory_bytes() that stays allocated between builds (integral-direct: nothing)
   virtual std::size_t held_bytes() const { return memory_bytes(); }
   /// Lowers the builder's budget to `bytes` in all (what it already holds stays; only later optional work, such as

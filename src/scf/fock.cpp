@@ -10,9 +10,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
-#include <span>
 #include <cstdlib>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -124,17 +125,20 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
       if (opt.jk == JKMethod::COSX)
         throw std::invalid_argument("set_jk_builder: Options::jk = COSX is DUSK's own semi-numerical exchange and bypasses the external builder");
       jk_ = make_callback_jk(std::move(external_jk), basis.nbf());
-    } else if (!(cosx_ && symmetric) && !(defer_jk = exact_later(opt, 0.0, plan_.jk))) {  // COSX: nothing the plan counts
+    } else if (!(cosx_ && symmetric) && !(defer_jk = exact_later(opt, 0.0, plan_.jk))) {  // COSX: in jk(), on the unique atoms
       // an eri_file computed here is written in the background; SCF::run waits for it (finish_eri_save)
       Options o = split ? with_jk_share(opt, jk_share / 2) : opt;
       jk_ = make_full(aux, o, &mol, true);
     }
   }
-  if (!defer_jk) plan_.jk = jk_ ? (double)jk_->memory_bytes() : 0.0;
+  const auto planned = [&](const JKBuilder& b) { return (double)(ax_ == 0 && !hooked ? b.coulomb_bytes() : b.memory_bytes()); };
+  if (!defer_jk) plan_.jk = jk_ ? planned(*jk_) : 0.0;
   if (auto* cx = dynamic_cast<CosxBuilder*>(jk_.get()); cx && ks) cx->set_share(ax_);  // cosx() does it for those made later
   if (later) {
     Timer tm("jk_setup");
     plan_.jk = std::min((double)RIBuilder::in_core_bytes(basis, *aux, ri_options(false), 0.0), split ? jk_share / 2 : jk_share);
+  } else if (ri_ && cosx_ && symmetric) {  // the tensor of its RI-J, if that will be in core
+    if (const double b = (double)RIBuilder::in_core_bytes(basis, *aux, opt, 0.0); b <= jk_share) plan_.jk = b;
   }
   if (short_range()) {
     Timer tm("jk_setup");
@@ -177,7 +181,7 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
     } else {
       for (JKBuilder* b : {jk_.get(), jk_sr_.get()})
         if (b && b->memory_bytes() > b->held_bytes()) b->limit_memory((std::size_t)((double)b->held_bytes() + plan_.reserved - need));
-      if (!defer_jk) plan_.jk = jk_ ? (double)jk_->memory_bytes() : 0.0;
+      if (!defer_jk) plan_.jk = jk_ ? planned(*jk_) : 0.0;
       if (!defer_sr) plan_.jk_sr = jk_sr_ ? (double)jk_sr_->memory_bytes() : 0.0;
     }
   }
@@ -817,83 +821,69 @@ Options model_options(Options o) {
   o.integral_threshold = std::max(o.integral_threshold, kModelThreshold);
   return o;
 }
-
-bite::FitOptions fit_options(const Options& opt, double omega) {
-  bite::FitOptions f;
-  f.exec.nthreads = opt.threads, f.exec.omega = omega, f.exec.screening.threshold = std::max(opt.integral_threshold, kModelThreshold);
-  return f;
-}
-
-std::vector<float> to_float(const Matrix& A) { return std::vector<float>(A.a.begin(), A.a.end()); }
-
-// c = op(a) b + beta c, op(a) m x k
-void sgemm(bool ta, std::size_t m, std::size_t n, std::size_t k, const float* a, const float* b, float beta, float* c) {
-  cblas_sgemm(CblasRowMajor, ta ? CblasTrans : CblasNoTrans, CblasNoTrans, (int)m, (int)n, (int)k, 1.0f, a, (int)(ta ? m : k), b, (int)n, beta, c, (int)n);
-}
 }  // namespace
 
-// K of model_response: the fitted tensor of a few functions per atom as full square matrices in single precision. RIBuilder
-// clears and sums a private K per thread and product, which cost more than the products themselves here (a sixth of an iteration)
-struct FockModel::ModelK {
-  std::size_t n, np;
-  std::vector<float> B, G;               // [mu][P][nu]; scratch of subtract
-  std::vector<std::vector<float>> H, O;  // per spin B Co [mu][P][i] and Co^T B Co [P][i][j] of the orbitals C
-  std::vector<Matrix> C;
+// J and K of model_response with zero differential overlap between the Loewdin-orthogonalised functions S^1/2 C, as in simplified
+// TD-DFT (doi:10.1063/1.4811331): (mn|ls) = d_mn d_ls g(shell of m, shell of l), g the repulsion of two s Gaussians with the
+// <r^2> of the shells. Costs O(nbf^2 nocc) and needs neither integrals nor a tensor
+struct FockModel::Zdo {
+  Matrix R, J, K;                // S^1/2; g for J and, scaled by the exact exchange, for K, per pair of shells
+  std::vector<std::size_t> sh;   // shell of each function
+  std::vector<Matrix> C, c;      // per spin the orbitals and R C
+  int threads;
 
-  ModelK(const bite::Basis& basis, const bite::Basis& aux, const Options& opt, double omega) : n(basis.nbf()), np(aux.nbf()), B(n * n * np) {
-    const bite::FitOptions f = fit_options(opt, omega);
-    const bite::DensityFitter fit(aux, f);
-    const std::vector<bite::ShellPair> pairs = bite::coulomb_3c_significant_pairs(basis, aux, f.exec);
-    std::vector<double> T;
-    std::vector<std::size_t> at;
-    for (std::size_t p0 = 0, p1; p0 < pairs.size(); p0 = p1) {  // batches of about 64 MB
-      std::size_t rows = 0;
-      at.clear();
-      for (p1 = p0; p1 < pairs.size() && rows * np * 8 < (64u << 20); ++p1) {
-        at.push_back(rows * np);
-        rows += (std::size_t)basis.shell(pairs[p1].i).nfunc * basis.shell(pairs[p1].j).nfunc;
-      }
-      T.resize(rows * np);
-      fit.b_tensor_pairs(basis, std::span<const bite::ShellPair>(pairs).subspan(p0, p1 - p0), T.data());
-#pragma omp parallel for schedule(static) num_threads(opt.threads > 0 ? opt.threads : omp_get_max_threads())
-      for (std::ptrdiff_t p = (std::ptrdiff_t)p0; p < (std::ptrdiff_t)p1; ++p) {
-        const auto si = basis.shell(pairs[p].i), sj = basis.shell(pairs[p].j);
-        const double* row = T.data() + at[p - p0];
-        for (std::size_t m = si.offset; m < (std::size_t)(si.offset + si.nfunc); ++m)
-          for (std::size_t v = sj.offset; v < (std::size_t)(sj.offset + sj.nfunc); ++v, row += np)
-            for (std::size_t q = 0; q < np; ++q) B[(m * np + q) * n + v] = B[(v * np + q) * n + m] = (float)row[q];
-      }
+  // X: the canonical orthogonaliser V w^-1/2, so S^1/2 = X w^3/2 X^T with w = 1 / |X_k|^2
+  Zdo(const bite::Basis& basis, const Matrix& X, double ax, double bx, double omega, int nt)
+      : J(basis.nshell(), basis.nshell()), K(J), sh(basis.nbf()), threads(nt > 0 ? nt : omp_get_max_threads()) {
+    std::vector<double> w(X.cols), a(basis.nshell());
+    for (std::size_t i = 0; i < X.a.size(); ++i) w[i % X.cols] += X.a[i] * X.a[i];
+    Matrix Xw = X;
+    for (std::size_t i = 0; i < X.a.size(); ++i) Xw.a[i] *= std::pow(w[i % X.cols], -1.5);
+    R = la::gemm(Xw, false, X, true);
+    for (std::size_t s = 0; s < a.size(); ++s) {
+      const auto v = basis.shell(s);
+      std::fill_n(sh.begin() + v.offset, v.nfunc, s);
+      double norm = 0, r2 = 0;
+      for (int p = 0; p < v.nprim; ++p)
+        for (int q = 0; q < v.nprim; ++q) {
+          const double e = v.exps[p] + v.exps[q], t = v.coefs[p] * v.coefs[q] * std::pow(e, -(v.l + 1.5));
+          norm += t, r2 += t * (v.l + 1.5) / e;
+        }
+      a[s] = 1.5 * norm / r2;
     }
-  }
-
-  // [P][i][j] = (A^T H)_P, H [mu][P][j]
-  std::vector<float> contract(const std::vector<float>& A, const std::vector<float>& h, std::size_t no) const {
-    std::vector<float> t(no * np * no), r(np * no * no);
-    sgemm(true, no, np * no, n, A.data(), h.data(), 0, t.data());
-    for (std::size_t i = 0; i < no; ++i)
-      for (std::size_t p = 0; p < np; ++p) std::copy_n(&t[(i * np + p) * no], no, &r[(p * no + i) * no]);
-    return r;
-  }
-
-  /// R[s] -= factor K[Co Y^T + Y Co^T] Co for the first ns spins. With H = B Co and G = B Y: K Co = sum_P H (Y^T H) + G (Co^T H)
-  void subtract(double factor, const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::size_t ns, std::vector<Matrix>& R) {
-    C.resize(Co.size()), H.resize(Co.size()), O.resize(Co.size());
-    for (std::size_t s = 0; s < ns; ++s) {
-      const std::size_t no = Co[s].cols;
-      if (no == 0) continue;
-      if (C[s].cols != no || C[s].a != Co[s].a) {
-        const std::vector<float> c = to_float(Co[s]);
-        C[s] = Co[s], H[s].resize(n * np * no);
-        sgemm(false, n * np, no, n, B.data(), c.data(), 0, H[s].data());
-        O[s] = contract(c, H[s], no);
+    const auto g = [](double q, double r) { return r < 1e-6 ? 2 * q / std::sqrt(std::numbers::pi) : std::erf(q * r) / r; };
+    for (std::size_t s = 0; s < a.size(); ++s)
+      for (std::size_t t = 0; t < a.size(); ++t) {
+        const double *A = basis.shell(s).center, *B = basis.shell(t).center;
+        const double r = std::hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]), q = std::sqrt(a[s] * a[t] / (a[s] + a[t]));
+        J(s, t) = g(q, r);
+        K(s, t) = (ax + bx) * J(s, t) - (bx != 0 ? bx * g(q * omega / std::hypot(q, omega), r) : 0);
       }
-      const std::vector<float> y = to_float(Y[s]), A = contract(y, H[s], no);
-      std::vector<float> K(n * no);
-      G.resize(n * np * no);
-      sgemm(false, n * np, no, n, B.data(), y.data(), 0, G.data());
-      sgemm(false, n, no, np * no, H[s].data(), A.data(), 0, K.data());
-      sgemm(false, n, no, np * no, G.data(), O[s].data(), 1, K.data());
-      for (std::size_t i = 0; i < K.size(); ++i) R[s].a[i] -= factor * K[i];
+  }
+
+  /// R[s] += (J[dD] - K[dD_s]) Co[s] for the first ns spins, dD_s = Co Y^T + Y Co^T; spins: how many each one stands for.
+  /// J: only if with_j
+  void add(bool with_j, double spins, const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::size_t ns, std::vector<Matrix>& out) {
+    const std::size_t n = sh.size();
+    C.resize(Co.size()), c.resize(Co.size());
+    std::vector<Matrix> y;
+    std::vector<double> q(J.rows), v(J.rows);
+    for (std::size_t s = 0; s < Co.size(); ++s) {
+      if (C[s].a != Co[s].a) C[s] = Co[s], c[s] = la::gemm(R, false, Co[s], false);
+      y.push_back(la::gemm(R, false, Y[s], false));
+      for (std::size_t m = 0; with_j && m < n; ++m) q[sh[m]] += 2 * spins * cblas_ddot((int)y[s].cols, &y[s].a[m * y[s].cols], 1, &c[s].a[m * y[s].cols], 1);
+    }
+    for (std::size_t s = 0; with_j && s < v.size(); ++s) v[s] = cblas_ddot((int)v.size(), &J.a[s * v.size()], 1, q.data(), 1);
+    for (std::size_t s = 0; s < ns; ++s) {
+      const Matrix P = la::gemm(y[s], false, c[s], true);
+      Matrix F = P;
+      la::add_transposed(F, 1.0, P);
+#pragma omp parallel for schedule(static) num_threads(threads)
+      for (std::ptrdiff_t m = 0; m < (std::ptrdiff_t)n; ++m) {
+        for (std::size_t l = 0; l < n; ++l) F(m, l) *= -K(sh[m], sh[l]);
+        F(m, m) += v[sh[m]];
+      }
+      la::axpy(out[s], 1.0, la::gemm(R, false, la::gemm(F, false, c[s], false), false));
     }
   }
 };
@@ -903,46 +893,43 @@ bool FockModel::solvent_only() const {
   return std::all_of(terms_.begin(), terms_.end(), [](const Term& t) { return t.solvent; });
 }
 
-// The model: exponents 0.2 / r^2 as in the "ris" papers (0.4, d functions for J and p functions for K changed the
-// iteration counts of 14 open-shell cases by less than 5 %). At most `bytes` of memory
+// The model: J of a minimal auxiliary basis, exponents 0.2 / r^2 as in the "ris" papers (0.4 and d functions changed the iteration
+// counts of 14 open-shell cases by less than 5 %), if it fits `bytes`, else of Zdo (about one iteration more); K of Zdo
 void FockModel::make_model(double bytes) {
-  std::vector<bite::Shell> js, ks;
+  std::vector<bite::Shell> js;
   for (std::size_t a = 0; a < mol_.atoms.size(); ++a)
     for (double r : valence_radii(mol_.atoms[a].Z))
-      for (int l = 0; l <= (mol_.atoms[a].Z > 2 ? 1 : 0); ++l) {
-        js.push_back({l, mol_.atoms[a].position, {0.2 / (r * r)}, {1.0}, 1, (int)a});
-        if (l == 0) ks.push_back(js.back());
-      }
-  maux_j_ = std::make_unique<bite::Basis>(std::move(js), bite::Angular::Spherical);
-  maux_k_ = std::make_unique<bite::Basis>(std::move(ks), bite::Angular::Spherical);
-  const double n = (double)basis_->nbf(), k = 4 * n * n * (double)maux_k_->nbf() * ((ax_ != 0) + (bx_ != 0));
-  const double j = (double)RIBuilder::in_core_bytes(*basis_, *maux_j_, model_options(opt_), 0.0);
-  // J alone does for closed shells (one or two iterations more in HF, none for hybrids; radical cations took a third more).
-  // With J integral-direct beyond that 476 atoms took 12 iterations of 1.1 times the length against 13 of DIIS: not worth it
-  model_k_ = j + k <= bytes;
-  if (model_k_) plan_.model = j + k;
-  else if (!uhf_ && j <= bytes) plan_.model = j;
+      for (int l = 0; l <= (mol_.atoms[a].Z > 2 ? 1 : 0); ++l) js.push_back({l, mol_.atoms[a].position, {0.2 / (r * r)}, {1.0}, 1, (int)a});
+  maux_ = std::make_unique<bite::Basis>(std::move(js), bite::Angular::Spherical);
+  const double j = (double)RIBuilder::in_core_bytes(*basis_, *maux_, model_options(opt_), 0.0), n = (double)basis_->nbf();
+  model_j_ = j <= bytes;
+  plan_.model = (model_j_ ? j : 0) + 8 * n * n;
 }
 
 void FockModel::model_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD,
                                std::vector<Matrix>& dFCo) {
-  if (!mj_) {
+  if (!mj_ && !zdo_) {
     Timer tm("jk_setup");
-    mj_ = make_jk(*basis_, maux_j_.get(), with_jk_share(model_options(opt_), plan_.model));
-    if (ax_ != 0 && model_k_) mk_ = std::make_unique<ModelK>(*basis_, *maux_k_, opt_, 0.0);
-    if (bx_ != 0 && model_k_) mk_sr_ = std::make_unique<ModelK>(*basis_, *maux_k_, opt_, omega_);
+    if (model_j_) mj_ = make_jk(*basis_, maux_.get(), with_jk_share(model_options(opt_), plan_.model));
+    if (!model_j_ || ax_ != 0 || bx_ != 0) {
+      Matrix X(0, 0);
+      if (!orthogonaliser) X = Matrix(basis_->nbf(), basis_->nbf()), X.a = bite::overlap(*basis_), X = la::orthogonalizer(X, opt_.linear_dependence);
+      zdo_ = std::make_unique<Zdo>(*basis_, orthogonaliser ? *orthogonaliser : X, ax_, bx_, std::abs(omega_), opt_.threads);
+    }
   }
   Timer tm("model_response");
   const std::size_t ns = dD.size();
-  Matrix dDt = dD[0];
-  la::axpy(dDt, 1.0, dD[uhf_ ? 1 : 0]);
-  std::vector<Matrix> J;
-  mj_->build({std::move(dDt)}, &J, nullptr);
   const std::size_t own = ns == 2 && Co[0].a == Co[1].a && Y[0].a == Y[1].a ? 1 : ns;  // equal spins stay equal (build_spins)
   dFCo.clear();
-  for (std::size_t s = 0; s < own; ++s) dFCo.push_back(la::gemm(J[0], false, Co[s], false));
-  if (mk_) mk_->subtract(ax_, Co, Y, own, dFCo);
-  if (mk_sr_) mk_sr_->subtract(bx_, Co, Y, own, dFCo);
+  if (mj_) {
+    Matrix dDt = dD[0];
+    la::axpy(dDt, 1.0, dD[uhf_ ? 1 : 0]);
+    std::vector<Matrix> J;
+    mj_->build({std::move(dDt)}, &J, nullptr);
+    for (std::size_t s = 0; s < own; ++s) dFCo.push_back(la::gemm(J[0], false, Co[s], false));
+  } else
+    for (std::size_t s = 0; s < own; ++s) dFCo.emplace_back(Co[s].rows, Co[s].cols);
+  if (zdo_) zdo_->add(!mj_, uhf_ ? 1 : 2, Co, Y, own, dFCo);
   if (own < ns) dFCo.push_back(Matrix(dFCo[0]));
 }
 
@@ -1151,7 +1138,7 @@ void FockModel::mix_step(double lambda, const std::vector<Matrix>& Dm) {
 void FockModel::release_response() {
   mixed_ = false;
   xc_coarse_.reset(), dvxc_.clear(), dexc_ = 0, correct_xc = false;
-  mj_.reset(), mk_.reset(), mk_sr_.reset();
+  mj_.reset(), zdo_.reset();
   for (JKBuilder* b : {jk_.get(), jk_sr_.get(), hjk_.get(), hjk_sr_.get(), cx_red_.get(), cx_sr_red_.get(), jk_red_.get(),
                        jk_sr_red_.get()})
     if (b) b->release_response();

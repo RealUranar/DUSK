@@ -46,6 +46,7 @@ void header() {
 
 int main(int argc, char** argv) {
   using namespace dusk;
+  std::setvbuf(stdout, nullptr, _IONBF, 0);  // a long run written to a file shows where it is
   if (argc == 2 && !std::strcmp(argv[1], "--header")) return header(), 0;
   if (argc < 9) {
     std::puts("usage: dusk_bench <xyz> <basis> <method> <direct|stored|ri|cosx> <aux|-> <threads> <grid> <repeats> [conv] [memory_mb]");

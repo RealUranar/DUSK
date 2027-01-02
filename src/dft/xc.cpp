@@ -378,7 +378,7 @@ struct XC::Impl {
     }
     // tighter than the value threshold because gradients enter GGA and meta-GGA terms; with the laplacian the bound
     // covers the second derivatives themselves
-    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12, lapl ? 2 : 0);
+    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-9, lapl ? 2 : 0);
     block_lists(grid, R, shells, bfs);
     if (f.vv10_b != 0) {
       const int nll = nl_level > 0 ? nl_level : nl_grid_default(level);
@@ -632,58 +632,54 @@ void densities_factored(const Block& B, const std::vector<Matrix>& Co, const std
   }
 }
 
-// D ~= L L^T (L: nbf x r, row-major) by Cholesky with complete pivoting, right-looking (the whole remaining matrix is
-// updated, so what is left out is known): stops once the largest remaining diagonal is at most kLrStop max_i D_ii.
-// Returns r, or 0 with L empty when more than rcap columns would be needed or a remaining element exceeds kLrKeep
-// max_i D_ii (D not positive semidefinite to that tolerance) or D is not symmetric to it. An SCF density C_occ C_occ^T
-// gives r = nocc; a zero matrix r = 0 with L empty and true in `zero`.
+// D ~= L L^T (L: nbf x r, row-major) by Cholesky with complete pivoting: stops once the largest remaining diagonal is at
+// most kLrStop max_i D_ii. Returns r, or 0 with L empty when more than rcap columns would be needed or, checked last, a
+// remaining element exceeds kLrKeep max_i D_ii (D not positive semidefinite to that tolerance) or D is not symmetric to it.
+// Left-looking: a density of too high a rank (every one of a large molecule) costs n rcap^2 and no copy of D. An SCF
+// density C_occ C_occ^T gives r = nocc; a zero matrix r = 0 with L empty and true in `zero`.
 constexpr double kLrStop = 1e-14, kLrKeep = 1e-13;
 std::size_t low_rank_factor(const Matrix& D, std::size_t rcap, Matrix& L, bool& zero) {
-  const std::size_t n = D.rows;
+  const std::size_t n = D.rows, w = std::min(rcap, n);
   L = Matrix();
   zero = false;
-  double dmax = 0;
-  for (std::size_t i = 0; i < n; ++i) dmax = std::max(dmax, D(i, i));
+  std::vector<double> d(n);  // the remaining diagonal, 0 for the pivots
+  for (std::size_t i = 0; i < n; ++i) d[i] = D(i, i);
+  const double dmax = n ? *std::max_element(d.begin(), d.end()) : 0;
   if (!(dmax > 0)) {  // a zero (or not positive semidefinite) matrix: zero only if every element is
     zero = la::maxabs(D) == 0;
     return 0;
   }
-  const double stop = kLrStop * dmax, keep = kLrKeep * dmax;
-  // the elimination reads the pivot columns only: a D that is not symmetric (to keep) is left to the dense route
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; j < i; ++j)
-      if (std::abs(D(i, j) - D(j, i)) > keep) return 0;
-  std::vector<double> A(D.a), cols;  // cols: column k of L at [k * n + i]
+  const double keep = kLrKeep * dmax;
+  Matrix A(n, w);
   std::vector<char> used(n, 0);
+  const auto dot = [&](std::size_t i, std::size_t j, std::size_t r) {
+    const double *a = &A.a[i * w], *b = &A.a[j * w];
+    double v = 0;
+#pragma omp simd reduction(+ : v)
+    for (std::size_t k = 0; k < r; ++k) v += a[k] * b[k];
+    return v;
+  };
   std::size_t r = 0;
-  for (;;) {
-    std::size_t q = n;
-    double best = stop;
+  for (;; ++r) {
+    const std::size_t q = std::max_element(d.begin(), d.end()) - d.begin();
+    if (!(d[q] > kLrStop * dmax)) break;
+    if (r == w) return 0;
+    const double s = 1 / std::sqrt(d[q]);
+#pragma omp parallel for schedule(static) if (n * r >= 1 << 16)
+    for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i)
+      if (!used[i]) A(i, r) = (D(q, i) - dot(i, q, r)) * s;
     for (std::size_t i = 0; i < n; ++i)
-      if (!used[i] && A[i * n + i] > best) best = A[i * n + i], q = i;
-    if (q == n) break;
-    if (r == rcap) return 0;
-    used[q] = 1;
-    cols.resize((r + 1) * n);
-    double* l = &cols[r * n];
-    const double s = 1 / std::sqrt(best);
-    for (std::size_t i = 0; i < n; ++i) l[i] = used[i] && i != q ? 0.0 : A[i * n + q] * s;
-#pragma omp parallel for schedule(static) if (n >= 512)
-    for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i) {
-      if (used[i]) continue;
-      double* a = &A[i * n];
-      const double li = l[i];
-      for (std::size_t j = 0; j < n; ++j) a[j] -= li * l[j];
-    }
-    for (std::size_t i = 0; i < n; ++i) A[q * n + i] = A[i * n + q] = 0.0;
-    ++r;
+      if (!used[i]) d[i] -= A(i, r) * A(i, r);
+    used[q] = 1, d[q] = 0;
   }
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; !used[i] && j < n; ++j)
-      if (!used[j] && std::abs(A[i * n + j]) > keep) return 0;
+  bool ok = *std::min_element(d.begin(), d.end()) >= -keep;
+#pragma omp parallel for schedule(dynamic, 16) reduction(&& : ok)
+  for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i)
+    for (std::size_t j = 0; ok && j < (std::size_t)i; ++j)
+      ok = std::abs(D(i, j) - D(j, i)) <= keep && (used[i] || used[j] || std::abs(D(i, j) - dot(i, j, r)) <= keep);
+  if (!ok) return 0;
   L = Matrix(n, r);
-  for (std::size_t k = 0; k < r; ++k)
-    for (std::size_t i = 0; i < n; ++i) L.a[i * r + k] = cols[k * n + i];
+  for (std::size_t i = 0; i < n; ++i) std::copy_n(&A.a[i * w], r, &L.a[i * r]);
   return r;
 }
 

@@ -264,10 +264,8 @@ MB instead of 43.5 GB; peak within max(estimate, `memory_mb`) + 0.38 GB, section
 2. RI-K's B C_occ of the second-order products (section 5) only when it fits the 3/4 next to both builders.
 3. The SCF's own matrices (DIIS pairs, accumulated J/K/Vxc, orbitals; an estimate, 8 nbf^2 (nd (2 diis_size + 5) + 10) bytes).
 4. The model Hessian of the quasi-Newton steps (`second_order` Auto, no perturbations), at most a quarter of `memory_mb`:
-   J and K tensors of 4 and 1 functions per atom (100 atoms def2-TZVP: 2 GB). Closed shells do without its K when that
-   does not fit; otherwise the run stays with DIIS.
-   So a difficult open shell can end in another state under a small `memory_mb`: ferrocene+ B3LYP/def2-SVP stops at a saddle
-   point 20 mEh too high with 1000 MB, not with 1500 MB. `stability_check` finds it.
+   a J tensor of 4 functions per atom (100 atoms def2-TZVP: 1.6 GB). Without room for it J comes, as K always does, from
+   zero differential overlap, which needs no memory (about one iteration more).
 5. The XC object everything that is left: first its work scratch (`work` in that line: the block scratch of the XC
    passes, which every thread keeps, and the response kernel at every grid point; alanine def2-TZVP PBE, 16 threads:
    78 MB), then the Vxc accumulation buffers, the incremental state and the AO cache (section 4,

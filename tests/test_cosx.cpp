@@ -12,6 +12,7 @@
 #include "common.hpp"
 #include "core/linalg.hpp"
 #include "cosx/cosx.hpp"
+#include "dusk/ecp.hpp"
 #include "dusk/mp2.hpp"
 #include "dusk/tddft.hpp"
 #include "dft/grid.hpp"
@@ -418,4 +419,17 @@ TEST_CASE("cosx: a functional without exact exchange runs with density fitting a
   }
   CHECK(std::abs(r[1].energy - r[0].energy) < 1e-10);
   CHECK(r[1].iterations == r[0].iterations);
+}
+
+TEST_CASE("cosx: the solver does not take back steps over the error of the fitted exchange, CsF B3LYP def2-TZVP") {
+  const Molecule mol = make_mol({{55, {0, 0, 0.210662}}, {9, {0, 0, 2.588638}}});
+  Options o;
+  o.method = "b3lyp5", o.jk = JKMethod::COSX, o.ri_mixed_precision = true;
+  o.xc_coarse_level = 1, o.xc_grid_final = 1e-5;
+  SCF scf(mol, load_basis(mol, "def2-tzvp"), o);
+  scf.set_ecp(load_ecp(mol, "def2-tzvp"));
+  scf.set_aux_basis(load_basis(mol, "def2-universal-jkfit"));
+  const Result r = scf.run();
+  CHECK(r.converged);
+  CHECK(r.iterations < 30);  // 54 without convergence before
 }

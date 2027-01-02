@@ -114,7 +114,8 @@ matrices leave the DIIS subspace if the first final-grid iteration did not lower
 aug-cc-pVTZ: kept, they held it at 3e-4 for three iterations; alanine def2-SVP: dropped, one iteration more).
 
 Coarse grid: level `cosx_grid_level - 1`; at level 1 level 1's angular rules and pruning with 20 radial points per atom
-(level 1: 30 H-He, 40 Li-Ne), 57 % of the points; K screening 1000 x `integral_threshold` there. Its own overlap fit;
+(level 1: 30 H-He, 40 Li-Ne), 57 % of the points; K screening 300 x `integral_threshold` there, with the
+largest |chi| of every point moved from X into the weights, so that the bound is that of K's elements (since 2027-01-01). Its own overlap fit;
 shares the point-potential plan. If its fit fails the conditioning check, no schedule (verbosity 1 says so).
 
 Potentials kept between builds (since 2026-12-30): the coarse grid's A_g[v][t] depend on the geometry only, so they are

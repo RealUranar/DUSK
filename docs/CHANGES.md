@@ -3,6 +3,32 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2027-01-02
+
+- Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
+  now 18: a rise of the energy up to 3e-7 Eh is the error of the fitted exchange and no longer a bad step. Test: test_cosx "the solver does not
+  take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the
+  periodic full build on the coarse grid moved the energy by 1.3e-4 Eh, and the step before it is no longer judged by that. (3) 198 atoms
+  HF/def2-SVP 15 -> 11 iterations: the final grid is taken from a commutator of 3e-4 on when it no longer falls fast. [exchange-gap]
+- K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
+- `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
+
+## 2027-01-01
+
+- Exchange in the model Hessian of the quasi-Newton steps from zero differential overlap instead of a fitted tensor of
+  4 nbf^2 bytes per auxiliary function: no memory, and time as nbf^3 instead of nbf^4 (105 atoms HF/def2-SVP: 6.7 -> 1.1 s a run). Small `memory_mb` no longer
+  changes the state reached (ferrocene+ B3LYP/def2-SVP at 1000 MB ended 20 mEh too high). Energies of COSX runs move by up to
+  9e-8 Eh, their scatter at the default convergence; tightly converged they agree within 3e-9. Test: test_convergence "the model Hessian ...". [exchange-gap]
+- `memory_mb` counts the COSX builder with its RI-J tensor, and RI-J of a functional without exact exchange without the
+  buffers of K. 100 atoms B3LYP/def2-SVP with COSX at 10000 MB needed more than 16 GB, now 9.8 GB; large pure functionals get a larger AO
+  cache. [exchange-gap]
+- RI-J that is not in core takes the auxiliary functions far from a shell pair through multipoles (BITE's
+  `ExecOptions::far_field`): a third of the time for 198 atoms PBE/def2-SVP, energy within 4e-9 Eh. Recompile everything.
+  Test: BITE's test_far_field. [exchange-gap]
+- COSX and XC of large molecules: the coarse COSX grid is screened by the elements of K (300 x `integral_threshold`), AO values
+  below 1e-9 are left out (was 1e-12), and only functions within reach of a block of points are evaluated. 198 atoms
+  B3LYP/def2-SVP 200 -> 159 s (220 s before all of these changes), energies within 1e-8 Eh. [exchange-gap]
+
 ## 2026-12-31
 
 - UFF force field as an energy for the geometry optimiser, new header `dusk/uff.hpp`: `uff`, `optimize_uff`, `parse_bonds`, `guess_bonds`;

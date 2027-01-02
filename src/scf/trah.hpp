@@ -42,7 +42,9 @@ class Trah {
 
   void reset();
   std::vector<double> gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F,
-                               std::vector<double>* hdiag = nullptr) const;
+                               std::vector<double>* hdiag = nullptr, std::vector<Matrix>* Foo = nullptr,
+                               std::vector<std::vector<double>>* eps = nullptr) const;
+  std::vector<double> gradient(std::vector<double>& hdiag) const { return hdiag = hdiag_, g_; }  ///< of the reference
   std::vector<Matrix> rotate(const std::vector<Matrix>& C, const std::vector<double>& kappa) const;
   /// Point the Hessian is taken at: orbitals, their densities and the Fock matrices built from those.
   void set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F);
@@ -61,8 +63,8 @@ class Trah {
   /// step (reject it if E rose beyond the noise: restore the perturbations, re-solve at the smaller radius) or
   /// take these orbitals as the new reference and solve for the next step. C becomes the trial orbitals;
   /// perturbations are saved before every trial. GiveUp: two rejections at the smallest radius, C is the last
-  /// accepted orbitals and the caller goes back to DIIS.
-  Outcome step(double E, std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F);
+  /// accepted orbitals and the caller goes back to DIIS. `floor`: a rise of the energy up to it is no rise.
+  Outcome step(double E, std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F, double floor = 0);
   /// Densities after the diagonal-preconditioned step from C, within the trust radius: the step to come, which the
   /// density convergence criteria judge under second order (no Fock build).
   std::vector<Matrix> preview(const std::vector<Matrix>& C, const std::vector<Matrix>& F) const;
@@ -112,7 +114,8 @@ class Trah {
   bool boundary_ = false, model_terms_ = true, rohf_ = false;
   int refine_steps_ = 10;
   int floored_ = 0;
-  std::vector<Matrix> Cref_, Dref_, Fref_, Foo_, Fvv_;
+  std::vector<Matrix> Cref_, Dref_, Fref_, Foo_;
+  std::vector<std::vector<double>> eps_;  ///< diagonal of C^T F C per spin
   std::vector<double> g_, hdiag_, kappa_;
   std::vector<std::vector<double>> B_, HB_, H0B_;
   const Matrix* S_;

@@ -38,6 +38,15 @@ Matrix columns(const Matrix& C, std::size_t j0, std::size_t j1) {
   return A;
 }
 
+// C_o^T F C and, in e, the diagonal of C^T F C
+Matrix occupied_rows(const Matrix& C, const Matrix& F, std::size_t no, Vec& e) {
+  const Matrix FC = la::gemm(F, false, C, false);
+  e.assign(C.cols, 0.0);
+  for (std::size_t i = 0; i < C.rows; ++i)
+    for (std::size_t j = 0; j < C.cols; ++j) e[j] += C(i, j) * FC(i, j);
+  return la::gemm(columns(C, 0, no), true, FC, false);
+}
+
 // occ::qm::trust_radius_update: grow after a good step that hit the boundary, keep after a good one inside it, and
 // otherwise size the radius by the cube root of how far the model error is from a tenth of the predicted decrease
 double trust_update(double trust, double taken, double predicted, double actual, bool boundary, double noise) {
@@ -77,18 +86,20 @@ void Trah::reset() {
   kappa_.clear(), B_.clear(), HB_.clear(), H0B_.clear();
 }
 
-Vec Trah::gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F, Vec* hdiag) const {
+Vec Trah::gradient(const std::vector<Matrix>& C, const std::vector<Matrix>& F, Vec* hdiag, std::vector<Matrix>* Foo, std::vector<Vec>* eps) const {
   Vec g;
   if (hdiag) hdiag->clear();
   for (std::size_t s = 0; s < nocc_.size(); ++s) {
     const std::size_t no = nocc_[s], nmo = C[s].cols;
-    const Matrix M = la::gemm(la::gemm(C[s], true, F[s], false), false, C[s], false);
+    Vec e;
+    const Matrix M = occupied_rows(C[s], F[s], no, e);
     for (std::size_t i = 0; i < no; ++i)
       for (std::size_t a = no; a < nmo; ++a) {
-        g.push_back(fac_ * M(a, i));
+        g.push_back(fac_ * M(i, a));
         // floored so that a near-degenerate pair cannot blow up the step
-        if (hdiag) hdiag->push_back(fac_ * std::max(M(a, a) - M(i, i), 0.02));
+        if (hdiag) hdiag->push_back(fac_ * std::max(e[a] - e[i], 0.02));
       }
+    if (Foo) Foo->push_back(columns(M, 0, no)), eps->push_back(std::move(e));
   }
   // ROHF (experimental, see rohf.hpp): P^T of the unrestricted gradient and of its diagonal
   if (rohf_) {
@@ -105,16 +116,27 @@ std::vector<Matrix> Trah::rotate(const std::vector<Matrix>& C, const Vec& kappa)
   const Matrix Kr = rohf_ ? rohf::rotation(kappa, nocc_[0], nocc_[1], C[0].cols) : Matrix();
   for (std::size_t s = 0; s < nocc_.size(); ++s) {
     const std::size_t no = nocc_[s], n = C[s].cols;
-    Matrix A(n, n), B(n, n);  // Cayley: U = (1 - K/2)^-1 (1 + K/2)
-    for (std::size_t i = 0; i < n; ++i) A(i, i) = B(i, i) = 1.0;
-    if (rohf_)
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) A(i, j) -= 0.5 * Kr(i, j), B(i, j) += 0.5 * Kr(i, j);
-    for (std::size_t i = 0; i < no && !rohf_; ++i)
-      for (std::size_t a = no; a < n; ++a, ++at) {
-        const double k = 0.5 * kappa[at];
-        A(a, i) = -k, A(i, a) = k, B(a, i) = k, B(i, a) = -k;
+    // Cayley: U = (1 - K/2)^-1 (1 + K/2)
+    if (!rohf_) {  // = 2 (1 - K/2)^-1 - 1, K/2 = [0 -x; x^T 0]: Z = (C_o + C_v x^T) (1 + x x^T)^-1 gives 2 Z - C_o, C_v - 2 Z x
+      Matrix x(no, n - no), W(no, no), Z = columns(C[s], 0, no);
+      for (double& k : x.a) k = 0.5 * kappa[at++];
+      Matrix A = la::gemm(x, false, x, true);
+      for (std::size_t i = 0; i < no; ++i) A(i, i) += 1.0, W(i, i) = 1.0;
+      blas::gesv((int)no, A.data(), W.data());  // positive definite
+      la::axpy(Z, 1.0, la::gemm(columns(C[s], no, n), false, x, true));
+      Z = la::gemm(Z, false, W, false);
+      const Matrix Zx = la::gemm(Z, false, x, false);
+      out[s] = C[s];
+      for (std::size_t i = 0; i < Z.rows; ++i) {
+        for (std::size_t j = 0; j < no; ++j) out[s](i, j) = 2 * Z(i, j) - C[s](i, j);
+        for (std::size_t a = no; a < n; ++a) out[s](i, a) -= 2 * Zx(i, a - no);
       }
+      continue;
+    }
+    Matrix A(n, n), B(n, n);
+    for (std::size_t i = 0; i < n; ++i) A(i, i) = B(i, i) = 1.0;
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j) A(i, j) -= 0.5 * Kr(i, j), B(i, j) += 0.5 * Kr(i, j);
     if (blas::gesv((int)n, A.data(), B.data()) != 0)
       throw std::runtime_error("TRAH: Cayley transform failed");
     out[s] = la::gemm(C[s], false, B, false);
@@ -123,15 +145,9 @@ std::vector<Matrix> Trah::rotate(const std::vector<Matrix>& C, const Vec& kappa)
 }
 
 void Trah::set_reference(const std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F) {
-  Cref_ = C, Dref_ = D;
-  if (rohf_) Fref_ = F;
-  Foo_.resize(C.size()), Fvv_.resize(C.size());
-  for (std::size_t s = 0; s < nocc_.size(); ++s) {
-    const Matrix Co = columns(C[s], 0, nocc_[s]), Cv = columns(C[s], nocc_[s], C[s].cols);
-    Foo_[s] = la::gemm(la::gemm(Co, true, F[s], false), false, Co, false);
-    Fvv_[s] = la::gemm(la::gemm(Cv, true, F[s], false), false, Cv, false);
-  }
-  g_ = gradient(C, F, &hdiag_);
+  Cref_ = C, Dref_ = D, Fref_ = F;
+  Foo_.clear(), eps_.clear();
+  g_ = gradient(C, F, &hdiag_, &Foo_, &eps_);
   model_terms_ = true;
   // the memory to these orbitals: V' = U_v V U_o^T with U = C^T S C_old per block (a projection where the occupied
   // spaces differ), then orthonormalised again
@@ -230,14 +246,12 @@ Vec Trah::hessian_vector(const Vec& v, TwoElectron kind, bool model) {
   for (std::size_t s = 0; s < ns; ++s) {
     const std::size_t no = nocc_[s], nv = Cref_[s].cols - no;
     Co[s] = columns(Cref_[s], 0, no), Cv[s] = columns(Cref_[s], no, Cref_[s].cols);
-    V[s] = Matrix(nv, no);
-    for (std::size_t i = 0; i < no; ++i)
-      for (std::size_t a = 0; a < nv; ++a) V[s](a, i) = v[at++];
-    Y[s] = la::gemm(Cv[s], false, V[s], false);
+    V[s] = Matrix(no, nv);
+    std::copy_n(v.begin() + at, no * nv, V[s].a.begin()), at += no * nv;
+    Y[s] = la::gemm(Cv[s], false, V[s], true);
     const Matrix X = la::gemm(Y[s], false, Co[s], true);
     dD[s] = X;
-    for (std::size_t i = 0; i < X.rows; ++i)
-      for (std::size_t j = 0; j < X.cols; ++j) dD[s](i, j) += X(j, i);
+    la::add_transposed(dD[s], 1.0, X);
   }
   if (kind == TwoElectron::Model) model_.model_response(Co, Y, dD, dF);
   else if (two_electron) model_.response(Dref_, dD, dF, false, 0, &Co, &Y, model);
@@ -248,14 +262,11 @@ Vec Trah::hessian_vector(const Vec& v, TwoElectron kind, bool model) {
   Vec Hv;
   Hv.reserve(v.size());
   for (std::size_t s = 0; s < ns; ++s) {
-    Matrix M = kind == TwoElectron::Model ? la::gemm(Cv[s], true, dF[s], false)  // dF Co
-                                          : la::gemm(la::gemm(Cv[s], true, dF[s], false), false, Co[s], false);
-    if (model) {
-      la::axpy(M, 1.0, la::gemm(Fvv_[s], false, V[s], false));
-      la::axpy(M, -1.0, la::gemm(V[s], false, Foo_[s], false));
-    }
-    for (std::size_t i = 0; i < M.cols; ++i)
-      for (std::size_t a = 0; a < M.rows; ++a) Hv.push_back(fac_ * M(a, i));
+    if (kind != TwoElectron::Model) dF[s] = la::gemm(dF[s], false, Co[s], false);  // as model_response gives it
+    if (model) la::axpy(dF[s], 1.0, la::gemm(Fref_[s], false, Y[s], false));
+    Matrix M = la::gemm(dF[s], true, Cv[s], false);
+    if (model) la::axpy(M, -1.0, la::gemm(Foo_[s], false, V[s], false));
+    for (double m : M.a) Hv.push_back(fac_ * m);
   }
   return Hv;
 }
@@ -264,7 +275,7 @@ Vec Trah::diagonal() const {
   Vec diag;
   for (std::size_t s = 0; s < nocc_.size(); ++s)
     for (std::size_t i = 0; i < Foo_[s].rows; ++i)
-      for (std::size_t a = 0; a < Fvv_[s].rows; ++a) diag.push_back(fac_ * (Fvv_[s](a, a) - Foo_[s](i, i)));
+      for (std::size_t a = Foo_[s].rows; a < eps_[s].size(); ++a) diag.push_back(fac_ * (eps_[s][a] - eps_[s][i]));
   return rohf_ ? rohf::project(diag, nocc_[0], nocc_[1], Cref_[0].cols) : diag;
 }
 
@@ -398,11 +409,11 @@ Vec Trah::model_solve(const Vec& r, double shift) {
   return x;
 }
 
-Trah::Outcome Trah::step(double E, std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F) {
+Trah::Outcome Trah::step(double E, std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F, double floor) {
   const bool stepped = !kappa_.empty();
   // a step predicted to gain less than the noise of a Fock build cannot be judged by the energy: it keeps the
   // radius and is taken unless the rise is beyond any noise; the noise grows with the size of the energy
-  const double noise = std::max(kNoise, 1e-10 * std::abs(E));
+  const double noise = std::max({kNoise, 1e-10 * std::abs(E), floor});
   const bool judged = -pred_ > noise;
   if (stepped && judged) trust_ = trust_update(trust_, norm(kappa_), pred_, E - Eref_, boundary_, noise);
   double kmax = 0;

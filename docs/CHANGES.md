@@ -28,6 +28,9 @@ covers it. Commits and branches in brackets.
 - COSX and XC of large molecules: the coarse COSX grid is screened by the elements of K (300 x `integral_threshold`), AO values
   below 1e-9 are left out (was 1e-12), and only functions within reach of a block of points are evaluated. 198 atoms
   B3LYP/def2-SVP 200 -> 159 s (220 s before all of these changes), energies within 1e-8 Eh. [exchange-gap]
+- `method` knows the usual names of many more functionals (M06-2X, M06, M06-L, CAM-B3LYP, HSE06, BP86, TPSSh, r2SCAN0, PW6B95, ...); case, `-` and
+  `_` do not matter, also for the D3 parameters. The message for an unknown name lists them. Test: test_dft "functional names mean what
+  pyscf 2.11 means by them". [functional-names]
 
 ## 2026-12-31
 

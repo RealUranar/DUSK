@@ -147,6 +147,10 @@ Error: total energy against ORCA 7 without density fitting, COSX and with DefGri
 fitting is part of it: for PBE nothing else is left from `DuskGrid2` on. Time: 198 atoms, def2-SVP, 8 threads, mean of 3 runs. At that size
 `DuskGrid1` is off by 0.8 to 1.1 mEh from `DuskGrid3`, `DuskGrid2` by 0.1. Gradients with COSX need `cosx_grid` 2 or more (docs/cosx.md).
 
+Densities: X-ray form factors of up to 88 molecules, def2-TZVP, compared with the same strict ORCA run. Closer to it than ORCA 7 with its normal
+settings: HF / B3LYP / PBE `DuskGrid1` 73 of 82 / 72 / 70 of 88, `DuskGrid2` 73 / 84 / 86, `DuskGrid3` 81 / 87 / 87. Do not take `DuskGrid1` for densities of ionic
+molecules (MgF2 with PBE is 29 times worse than ORCA); with HF take `DuskGrid3` for them.
+
 #### Angular pruning and frequencies (2026-12-20)
 
 Levels 1-4 prune the Lebedev rules by distance from each nucleus: the two regions nearest it (below 0.5 Bragg radii,

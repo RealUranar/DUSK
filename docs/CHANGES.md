@@ -3,6 +3,12 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2027-01-02
+
+- New bundled basis set `def2-qzvpp`, H to Rn with the def2 ECPs from Rb on, from occ's Basis Set Exchange file by tools/convert_occ_basis.py.
+  HF of five molecules equal to pyscf 2.11 within 1e-9 Eh. Tests: test_ecp "ecp: HF/def2-qzvpp against pyscf ...", "ecp: every element ...".
+  [def2-qzvpp]
+
 ## 2026-12-31
 
 - UFF force field as an energy for the geometry optimiser, new header `dusk/uff.hpp`: `uff`, `optimize_uff`, `parse_bonds`, `guess_bonds`;

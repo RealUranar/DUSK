@@ -496,9 +496,9 @@ TEST_CASE("ecp: bundled def2 files round-trip against occ's JSON (exponents, coe
   CHECK(elements >= 12);
 }
 
-TEST_CASE("ecp: every element Rb..Rn has an orbital basis and an ECP in def2-svp, def2-tzvp, and a JK fit") {
+TEST_CASE("ecp: every element Rb..Rn has an orbital basis and an ECP in def2-svp, def2-tzvp, def2-qzvpp, and a JK fit") {
   const auto dir = std::filesystem::path(DUSK_TEST_DIR).parent_path() / "data" / "basis";
-  for (const char* name : {"def2-svp", "def2-tzvp"}) {
+  for (const char* name : {"def2-svp", "def2-tzvp", "def2-qzvpp"}) {
     const auto bs = bite::load_gaussian94(dir / (std::string(name) + ".gbs"));
     const auto es = bite::load_gaussian94_ecp(dir / (std::string(name) + ".gbs"));
     for (int Z = 37; Z <= 86; ++Z) {
@@ -512,6 +512,18 @@ TEST_CASE("ecp: every element Rb..Rn has an orbital basis and an ECP in def2-svp
   }
   const auto fit = bite::load_gaussian94(dir / "def2-universal-jkfit.gbs");
   for (int Z = 1; Z <= 86; ++Z) CHECK(fit.has_element(Z));
+}
+
+TEST_CASE("ecp: HF/def2-qzvpp against pyscf 2.11 (water, AgH, I2)") {
+  const std::vector<std::pair<Molecule, double>> cases = {
+      {make_mol({{8, {0, 0, 0.11779}}, {1, {0, 0.755453, -0.471161}}, {1, {0, -0.755453, -0.471161}}}), -76.066702733},
+      {agh(), -146.661666008},
+      {make_mol({{53, {0, 0, 0}}, {53, {0, 0, 2.666}}}), -593.343228896}};
+  for (const auto& [mol, e] : cases) {
+    const Result r = run_ecp(mol, "def2-qzvpp", hf_opts());
+    CHECK(r.converged);
+    CHECK(std::abs(r.energy - e) < 2e-8);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

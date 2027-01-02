@@ -86,12 +86,17 @@ def convert(name, has_ecp, jdir, outdir):
 
 
 def convert_new(name, zmax, jdir, outdir):
-    """A whole new orbital basis file (Z = 1..zmax, no ECP) from occ's JSON, e.g. def2-svpd (def2-SVP plus diffuse functions;
-    occ's local share has no aug-cc-pVDZ)."""
+    """A whole new orbital basis file (Z = 1..zmax, with the ECPs the JSON has) from occ's JSON, e.g. def2-svpd (def2-SVP plus diffuse
+    functions; occ's local share has no aug-cc-pVDZ) up to 36 and def2-qzvpp up to 86."""
     els = json.loads((jdir / f"{name}.json").read_text())["elements"]
     out = [f"! Basis set: {name}, Z = 1..{zmax}, from occ share/basis/{name}.json by tools/convert_occ_basis.py --new", ""]
     for z in range(1, zmax + 1):
         out += basis_block(SYMBOLS[z - 1], els[str(z)])
+    ecps = [z for z in range(1, zmax + 1) if els[str(z)].get("ecp_potentials")]
+    if ecps:
+        out += ["", "! def2 effective core potentials (scalar, Stuttgart-Cologne form), power n in r^(n-2)"]
+    for z in ecps:
+        out += ecp_block(SYMBOLS[z - 1], els[str(z)])
     with open(outdir / f"{name}.gbs", "w", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     print(f"{outdir / (name + '.gbs')}: {len(out)} lines")
@@ -130,11 +135,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--occ-basis", type=Path, default=DEFAULT_JSON)
     ap.add_argument("--golden", action="store_true", help="also write tests/ref/ecp_roundtrip.txt for the C++ round-trip test")
-    ap.add_argument("--new", help="comma-separated basis names to convert in full (Z <= 36) instead of extending the def2 files")
+    ap.add_argument("--new", help="comma-separated basis names to convert in full (Z <= --zmax) instead of extending the def2 files")
+    ap.add_argument("--zmax", type=int, default=36, help="last element of --new (def2-qzvpp: 86)")
     a = ap.parse_args()
     if a.new:
         for n in a.new.split(","):
-            convert_new(n, 36, a.occ_basis, HERE.parent / "data" / "basis")
+            convert_new(n, a.zmax, a.occ_basis, HERE.parent / "data" / "basis")
         raise SystemExit(0)
     for n, e in FILES.items():
         convert(n, e, a.occ_basis, HERE.parent / "data" / "basis")

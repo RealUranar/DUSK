@@ -1,0 +1,42 @@
+# The DUSK manual
+
+DUSK computes energies, structures, vibrations, reaction paths and spectra of molecules with density functional theory,
+Hartree-Fock and correlated methods. This manual is ordered by what you want to do. It is written for chemists: you should
+know what a functional and a basis set are, nothing more.
+
+New here? Read [Getting started](01-getting-started.md) first. After that each page stands on its own.
+
+| | page | the question it answers |
+|---|---|---|
+| 1 | [Getting started](01-getting-started.md) | How do I get DUSK, compute an energy and read the result? |
+| 2 | Choosing a method *(to come)* | Which functional, basis set, grid and density fitting? |
+| 3 | DFT and Hartree-Fock *(to come)* | Hybrids, dispersion, solvent, heavy elements |
+| 4 | Radicals, metal complexes, hard cases *(to come)* | What if there are unpaired electrons, or it does not converge? |
+| 5 | [Geometry optimisation](05-geometry-optimisation.md) | What does the molecule look like, and is it a minimum? |
+| 6 | Frequencies and thermochemistry *(to come)* | Vibrations, enthalpies, free energies |
+| 7 | Scans *(to come)* | How does the energy change along one bond, angle or dihedral? |
+| 8 | [Reaction paths](08-reaction-paths.md) | How does A turn into B, and how high is the barrier? |
+| 9 | Transition states from one structure *(to come)* | Which reactions start from this molecule? |
+| 10 | Correlated methods *(to come)* | MP2, double hybrids, CCSD(T): when, and at what cost? |
+| 11 | CASCI and full CI *(to come)* | What if one determinant is not enough? |
+| 12 | Excited states *(to come)* | Where does the molecule absorb? |
+| 13 | Force field and forces from outside *(to come)* | Clean up a rough structure, search with a cheap potential |
+| 14 | Densities and orbitals *(to come)* | Charges, dipoles, files for other programs |
+| 15 | Coming from ORCA *(to come)* | Which keyword is which? |
+| 16 | Troubleshooting *(to come)* | What does this message mean? |
+
+## How the pages are built
+
+Every page has the same parts in the same order: what it is for, an example to copy, what comes out, which settings matter,
+where it misleads, further reading.
+
+The files of every example are in [examples](examples), one folder per page. Copy the folder, run the commands of the page in
+it, then put in your own molecule. All examples are small: each takes less than two minutes on four processor cores.
+
+- **Input files** have one `key = value` per line. Everything after a `#` is a comment.
+- **Output** is shortened. `...` means that something was left out, and numbers are rounded.
+- **For programmers** there are short programs in C++ and Python at the end of an example. Skip them if you do not write programs.
+
+The examples are checked: [tools/check_manual.py](../../tools/check_manual.py) runs them as they are printed and compares the numbers.
+
+Every setting and every function is described in the reference, the [user guide](../user-guide.md).

@@ -1,6 +1,7 @@
 # DUSK_SHARED: the shared library exports only the C interface, so the C++ tests cannot link; only the python test is built
 # (configure with -DDUSK_SHARED=ON -DDUSK_BUILD_TESTS=ON -DDUSK_BUILD_PROGRAMS=OFF)
 include(${CMAKE_CURRENT_SOURCE_DIR}/python_test.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/manual.cmake)
 if(DUSK_SHARED)
   return()
 endif()

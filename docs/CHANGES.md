@@ -39,6 +39,9 @@ covers it. Commits and branches in brackets.
   Table of errors and times in docs/user-guide.md "Named grids". Test: test_cli "cli: grids= ...". [dusk-grid]
 - H, H2+ and every other system with a spin without electrons crashed in the quasi-Newton steps since DUSK 66: the exchange of their model Hessian
   kept an orbital matrix of the wrong size. Test: test_convergence "convergence: a spin without electrons ...". [no-electrons-of-a-spin]
+- A manual for chemists, `docs/manual`, one page per task with examples to copy; so far getting started, geometry optimisation and reaction paths.
+  `tools/check_manual.py` runs the examples as they are printed and compares the numbers: ctest `manual-<page>`, label slow. [manual]
+- Messages of an open shell with RHF and of an analytic Hessian that is not available name the key of `dusk_cli` to set (`reference=uhf`, `freq_method=fd`). [manual]
 - Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
   now 18: a rise of the energy up to 3e-7 Eh is the error of the fitted exchange and no longer a bad step. Test: test_cosx "the solver does not
   take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the

@@ -1,0 +1,12 @@
+xyz             = ethanol.xyz             # where the search starts
+task            = opt+freq                # find the minimum, then compute the vibrations there
+method          = b3lyp                   # functional
+dispersion      = d4                      # adds the dispersion energy that b3lyp lacks
+basis           = def2-svp                # small, good enough for most structures
+aux_basis       = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence     = tight                   # accurate energies, so that the forces are accurate
+opt_convergence = tight                   # stop only when the forces are very small
+freq_method     = analytic                # much faster than finite differences
+opt_xyz         = final.xyz               # the optimised structure
+opt_trajectory  = steps.xyz               # every structure on the way there
+out             = job.json                # all results

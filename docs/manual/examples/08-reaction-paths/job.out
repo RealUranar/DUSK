@@ -1,0 +1,6 @@
+connected
+                E        G   (kcal/mol, relative to minimum 0)
+minimum  0     0.0      0.0
+minimum  1   -11.1    -12.2
+ts       0    57.2     53.1   between 0 and 1, -2156 cm^-1
+path: 0.0 1.0 4.5 11.2 22.3 40.4 57.3 36.1 7.7 -6.6 -10.5 -11.0 -11.2

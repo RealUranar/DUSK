@@ -660,6 +660,8 @@ int run(Keys& K) {
     if (want_relaxed && t[0] == 'l') fail(t + ": no relaxed density (density=unrelaxed)");
   }
 
+  if (!freq_molden.empty() && !std::ofstream(freq_molden, std::ios::app)) fail("cannot write freq_molden '" + freq_molden + "'");  // now, not after the Hessian
+
   // ---- geometry, basis ----
   if (!basis_dir.empty()) dusk::set_basis_directory(basis_dir);
   dusk::Molecule mol = dusk::read_xyz(xyz, charge, mult), mol_end;
@@ -1181,12 +1183,13 @@ int run(Keys& K) {
     res.push_back({"frequencies", obj(fo)});
     if (!freq_molden.empty()) dusk::write_molden(freq_molden, h.molecule, f);
     summary.push_back({"imaginary frequencies", num(f.imaginary) + (f.imaginary == 0 ? "" : ", which atoms move: " + (freq_molden.empty() ? "run again with freq_molden=" : "the first in " + freq_molden))});
-    say("lowest frequencies", "%s cm^-1", lowest(f.frequencies).c_str());
+    if (!f.frequencies.empty()) say("lowest frequencies", "%s cm^-1", lowest(f.frequencies).c_str());
     say("H and G at " + text("%g K", t.temperature), "%.6f and %.6f hartree", t.h, t.g);
     double gmax = 0;
     for (std::size_t a = 0; a < h.gradient.rows; ++a) gmax = std::max(gmax, std::hypot(h.gradient(a, 0), h.gradient(a, 1), h.gradient(a, 2)));
     if (!opt_converged) {
     } else if (gmax > dusk::OptConvergence::loose().gmax) optimised = "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)";
+    else if (f.frequencies.empty()) optimised = "finished normally: a single atom has no vibrations";
     else if (f.imaginary == 0) optimised = "finished normally: this is a minimum";
     else if (f.imaginary == 1) optimised = "finished normally: this is not a minimum but a transition state (one imaginary frequency)";
     else optimised = "finished normally: this is neither a minimum nor a transition state (" + std::to_string(f.imaginary) + " imaginary frequencies)";
@@ -1363,14 +1366,15 @@ int run(Keys& K) {
   if (!search_now && !want_scan) {
     const std::size_t end = summary.size();
     if (!optimise) say("SCF", "%s after %d iterations", r.converged ? "converged" : "NOT converged", r.iterations);
-    say("total energy", "%.6f hartree%s", e_total, !post.empty() ? (" (" + post.back() + ")").c_str() : dispersion != "none" ? text(" (dispersion %.6f included)", e_disp).c_str() : "");
+    say("total energy", "%.6f hartree%s", e_total, !post.empty() ? (" (" + post.back() + (dispersion != "none" ? ", without dispersion)" : ")")).c_str() : dispersion != "none" ? text(" (dispersion %.6f included)", e_disp).c_str() : "");
     const std::array<double, 3> mu = P.dipole(D);
     say(post.empty() ? "dipole moment" : "dipole moment (SCF)", "%.2f debye%s", 2.541746 * std::hypot(mu[0], mu[1], mu[2]), charge ? " (of an ion: depends on the origin)" : "");
     const auto& eps0 = r.wfn.eps[0];
     const auto& eps1 = r.wfn.eps[r.wfn.unrestricted];
     const int na = r.wfn.nalpha, nb = r.wfn.nbeta;
-    const double homo = std::max(eps0[na - 1], nb > 0 ? eps1[nb - 1] : -1e300);
-    if (na < (int)eps0.size()) say("HOMO and LUMO", "%.2f and %.2f eV", 27.211386 * homo, 27.211386 * std::min(eps0[na], eps1[nb]));
+    const bool one_set = r.wfn.restricted_open;  // ROHF: the same energies in both spins, eps1[nb] is the singly occupied orbital
+    if (na > 0 && na < (int)eps0.size())
+      say("HOMO and LUMO", "%.2f and %.2f eV", 27.211386 * std::max(eps0[na - 1], nb > 0 ? eps1[nb - 1] : -1e300), 27.211386 * (one_set ? eps0[na] : std::min(eps0[na], eps1[nb])));
     if (r.wfn.unrestricted) say("S^2", "%.3f (%.3f without spin contamination)", std::abs(r.s_squared), 0.25 * (mult * mult - 1));
     std::rotate(summary.begin() + details, summary.begin() + end, summary.end());  // before the vibrations and excitations
   }

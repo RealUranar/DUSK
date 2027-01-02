@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -354,6 +355,9 @@ TEST_CASE("cli: freq_molden writes the vibrations, and with an imaginary one the
   CHECK(std::abs(sum - 1) < 1e-6);
   CHECK(out_of_plane > 0.999);
   CHECK(cli({"xyz=" + flat, "basis=sto-3g", "task=saddle+freq", "freq_molden=" + file}, "modes").exit == 2);
+  const Run nowhere = cli({args[0], args[1], args[2], args[3], "freq_molden=" + (temp_dir() / "no_such_folder" / "x.molden").string()}, "modes");
+  CHECK(nowhere.exit == 2);  // before the calculation, not after it
+  CHECK(nowhere.json.find("cannot write freq_molden") != std::string::npos);
 }
 
 TEST_CASE("cli: a search that finds nothing says so in the JSON and on the screen, path_files or not") {
@@ -702,6 +706,18 @@ TEST_CASE("cli: with out= the screen has a summary that ends with one clear line
   screen({"xyz=" + flat, "task=opt+freq"}, 0, "finished normally: this is not a minimum but a transition state (one imaginary frequency)");
   screen({water, "max_iterations=2"}, 1, "NOT CONVERGED: the SCF stopped after 2 iterations, do not use these numbers");
   screen({water, "task=opt", "opt_max_steps=1"}, 1, "NOT CONVERGED: the optimisation stopped before the forces were gone (maximum number of steps reached)");
+  {  // ROHF has one set of orbital energies: the LUMO is the first empty orbital, not the singly occupied one
+    const std::string radical = std::string("xyz=") + DUSK_TEST_DIR + "/ref/geom/ch3.xyz";
+    const Run o = screen({radical, "multiplicity=2", "reference=rohf"}, 0, "finished normally");
+    const std::vector<double> e = numbers(o.json, "\"scf\"", "alpha", 6);  // CH3: 5 alpha, 4 beta electrons
+    double homo = 0, lumo = 0;
+    REQUIRE(std::sscanf(o.screen.c_str() + o.screen.find("HOMO and LUMO") + 13, "%lf and %lf", &homo, &lumo) == 2);
+    CHECK(std::abs(homo - 27.211386 * e[4]) < 0.01);
+    CHECK(std::abs(lumo - 27.211386 * e[5]) < 0.01);
+  }
+  const std::string atom = (temp_dir() / "atom.xyz").string();
+  std::ofstream(atom) << "1\n\nH 0 0 0\n";
+  CHECK(screen({"xyz=" + atom, "charge=1"}, 0, "finished normally").screen.find("HOMO") == std::string::npos);  // no electrons
   const Run plain = cli({water, "basis=sto-3g"}, "");
   CHECK(plain.exit == 0);
   CHECK(plain.screen.substr(0, 1) == "{");

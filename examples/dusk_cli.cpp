@@ -71,6 +71,11 @@ std::string str(const std::string& s) {
   }
   return r + "\"";
 }
+std::string text(const char* format, double x) {
+  char b[64];
+  std::snprintf(b, sizeof b, format, x);
+  return b;
+}
 std::string boolean(bool b) { return b ? "true" : "false"; }
 template <class T>
 std::string arr(const std::vector<T>& v) {
@@ -694,6 +699,39 @@ int run(Keys& K) {
     return s;
   };
 
+  // ---- the summary on the screen, for a run whose JSON goes to a file ----
+  std::vector<std::pair<std::string, std::string>> summary;
+  const auto say = [&](const std::string& what, const char* format, auto... x) {
+    char c[256];
+    std::snprintf(c, sizeof c, format, x...);
+    summary.push_back({what, c});
+  };
+  const auto lowest = [](const std::vector<double>& v, const char* format = "%.1f") {
+    std::string s;
+    for (std::size_t k = 0; k < std::min<std::size_t>(3, v.size()); ++k) s += (k ? ", " : "") + text(format, v[k]);
+    return s;
+  };
+  const auto finish = [&](const std::string& verdict) {
+    if (out.empty()) return;
+    std::string files = out;
+    for (const char* k : {"opt_xyz", "opt_trajectory", "scan_xyz", "path_xyz", "path_saddles", "path_points", "molden", "density_file"})
+      if (K.has(k)) files += ", " + K.kv[k];
+    if (!path_files.empty()) files += ", " + path_files + ".*";
+    summary.push_back({"files", files});
+    std::printf("\ndusk %s: task %s, %s\n", dusk::version_string(), task.c_str(), xyz.c_str());
+    for (const auto& [what, value] : summary) std::printf("  %-22s%s\n", what.c_str(), value.c_str());
+    std::printf("%s\n", verdict.c_str());
+  };
+  {
+    std::string how = K.s("method", "hf");
+    for (const std::string& p : post) how += " + " + p;
+    if (dispersion != "none") how += " with " + dispersion;
+    if (!uff) how += ", basis " + basis_name;
+    if (o.solvent.active()) how += ", solvent " + (o.solvent.name.empty() ? "eps " + text("%g", o.solvent.eps) : o.solvent.name);
+    summary.push_back({"method", how});
+    say("molecule", "%d atom%s, charge %d, multiplicity %d", (int)mol.atoms.size(), mol.atoms.size() > 1 ? "s" : "", charge, mult);
+  }
+
   // ---- geometry optimisation: everything below runs at the final geometry ----
   dusk::EnergyGradientFunction add;  // D3 or D4 is added to the energy and gradient that the optimiser and the Hessian see
   if (dispersion == "d3bj" || dispersion == "d3zero")
@@ -709,6 +747,7 @@ int run(Keys& K) {
   Obj opt_out;
   bool opt_converged = true;
   double opt_energy = 0;
+  std::string optimised = "finished normally";
   std::optional<dusk::Wavefunction> opt_wfn;
   if (optimise) {
     std::ofstream traj;
@@ -726,6 +765,8 @@ int run(Keys& K) {
     const dusk::OptResult opt = uff ? dusk::optimize_uff(mol, bond_text.empty() ? dusk::guess_bonds(mol) : dusk::parse_bonds(bond_text), oo)
                                     : dusk::optimize_scf(mol, build, oo, add);
     opt_converged = opt.converged, opt_energy = opt.energy;
+    say("optimisation", "%s after %d steps", opt.converged ? "converged" : "NOT converged", opt.evaluations);
+    optimised = opt.converged ? "finished normally: the structure is optimised" : "NOT CONVERGED: the optimisation stopped before the forces were gone (" + opt.message + ")";
     mol = opt.molecule;
     if (opt.scf) opt_wfn = opt.scf->wfn;
     std::vector<double> e, gr, gm;
@@ -754,6 +795,8 @@ int run(Keys& K) {
     std::vector<int> z;
     for (const auto& a : mol.atoms) z.push_back(a.Z);
     write_json({{"program", program}, {"input", input()}, {"natoms", num(mol.atoms.size())}, {"atomic_numbers", arr(z)}, {"optimization", obj(opt_out)}, {"total_energy", num(opt_energy)}});
+    say("total energy", "%.6f hartree (force field)", opt_energy);
+    finish(optimised);
     return opt_converged ? 0 : 1;
   }
   Obj scan_out;
@@ -779,6 +822,12 @@ int run(Keys& K) {
     }
     scan_out = {{"converged", boolean(r.converged)}, {"evaluations", num(r.evaluations)}, {"values", arr(v)}, {"energies", arr(e)}, {"forces", arr(f)}, {"geometries", geo + "]"}};
     mol = r.points.back().molecule;
+    const auto [low, high] = std::minmax_element(e.begin(), e.end());
+    const char* unit = sc.atoms.size() == 2 ? "angstrom" : "degrees";
+    say("scan", "%d structures from %.4g to %.4g %s", (int)v.size(), v.front(), v.back(), unit);
+    say("lowest energy", "%.6f hartree at %.4g %s", *low, v[low - e.begin()], unit);
+    say("highest energy", "%.1f kcal/mol above it at %.4g %s", kcal * (*high - *low), v[high - e.begin()], unit);
+    optimised = r.converged ? "finished normally: every structure is converged" : "NOT CONVERGED: a structure of the scan is not optimised";
     if (scan_saddle) {
       std::size_t k = 0;
       for (std::size_t i = 1; i < r.points.size(); ++i)
@@ -986,13 +1035,36 @@ int run(Keys& K) {
     path_out = {{"connected", boolean(r.connected)}, {"message", str(r.message)}, {"barrier", num(r.barrier)}, {"evaluations", num(r.evaluations)},
                 {"rounds", num(r.rounds)}, {"minima", list(minima)}, {"transition_states", list(saddles)}, {"route", list(route)}, {"selection", list(chosen)}, {"trivial_left_out", num(r.trivial)}, {"unconnected", list(open)},
                 {"path_length", arr(at)}, {"path_energies", arr(e)}, {"path_errors", arr(d)}};
-    double top = -1e300, low = 1e300;
-    if (want_ts && !r.selection.empty()) mol = r.saddles[r.selection[0]].molecule, saddle_there = true;
+    const dusk::PathSaddle* ts = nullptr;
+    if (want_ts && !r.selection.empty()) ts = &r.saddles[r.selection[0]];
     if (!want_path && !want_ts)
       for (const auto& t : r.saddles)
-        if ((!ss.minimum || (t.from == 0 && t.to != 0)) && t.energy < low) low = t.energy, mol = t.molecule, saddle_there = true;
+        if ((!ss.minimum || (t.from == 0 && t.to != 0)) && (!ts || t.energy < ts->energy)) ts = &t;
+    bool on_route = false;
     for (const auto& t : r.route)
-      if (t.saddle >= 0 && r.saddles[t.saddle].energy > top) top = r.saddles[t.saddle].energy, mol = r.saddles[t.saddle].molecule, saddle_there = true;
+      if (t.saddle >= 0 && (!on_route || r.saddles[t.saddle].energy > ts->energy)) ts = &r.saddles[t.saddle], on_route = true;
+    saddle_there = saddle_there || ts;
+    if (ts) mol = ts->molecule;
+    // energies of the summary: relative to the start, or for a guess of a transition state from the minimum on either side
+    const auto above = [&](const auto& x, int k) {
+      const dusk::PathMinimum& m = r.minima[k];
+      std::string s = text("%.1f kcal/mol", kcal * (x.energy - m.energy));
+      if (x.vibrations && m.vibrations) s += text(", free energy %.1f", kcal * (x.vibrations->thermo.g - m.vibrations->thermo.g)) + text(" at %.0f K", to.temperature);
+      return s;
+    };
+    if (want_ts) say("transition states", "%d below %.0f kcal/mol", (int)r.selection.size(), ts_max_barrier);
+    if (ts && ts->from >= 0 && ts->to >= 0) {
+      if (!on_route && !ss.minimum) {
+        summary.push_back({"barrier from one side", above(*ts, ts->from)});
+        summary.push_back({"from the other side", above(*ts, ts->to)});
+      } else {
+        summary.push_back({on_route || !want_ts ? "barrier" : "lowest barrier", above(*ts, on_route ? 0 : ts->from)});
+        summary.push_back({"reaction energy", above(r.minima[on_route ? r.route.back().to : ts->to], on_route ? 0 : ts->from)});
+      }
+      if (ts->vibrations) say("imaginary frequencies", "%d, lowest frequencies %s cm^-1", ts->vibrations->frequencies.imaginary, lowest(ts->vibrations->frequencies.frequencies).c_str());
+    }
+    optimised = !r.connected ? "NOT FOUND: " + r.message : want_path || on_route ? "finished normally: the two structures are connected"
+              : "finished normally: " + (r.selection.size() > 1 ? std::to_string(r.selection.size()) + " transition states" : std::string("transition state")) + " found";
   }
   const bite::Basis basis = dusk::load_basis(mol, basis_name);
   dusk::SCF scf = build(mol);
@@ -1058,6 +1130,7 @@ int run(Keys& K) {
   if (optimise) res.push_back({"optimization", obj(opt_out)});
   if (search_now) res.push_back({want_explore ? "exploration" : want_path ? "reaction_path" : "saddle_search", obj(path_out)});
   if (want_scan) res.push_back({"scan", obj(scan_out)});
+  const std::size_t details = summary.size();
   if (want_freq && !searches) {  // a search has those of all its transition states. At the final geometry; the reference SCF starts from the orbitals of the SCF above
     bool first = true;
     const auto freq_t0 = std::chrono::steady_clock::now();
@@ -1097,6 +1170,16 @@ int run(Keys& K) {
       fo.push_back({"hessian", rows + "]"});
     }
     res.push_back({"frequencies", obj(fo)});
+    say("imaginary frequencies", "%d", f.imaginary);
+    say("lowest frequencies", "%s cm^-1", lowest(f.frequencies).c_str());
+    say("H and G at " + text("%g K", t.temperature), "%.6f and %.6f hartree", t.h, t.g);
+    double gmax = 0;
+    for (std::size_t a = 0; a < h.gradient.rows; ++a) gmax = std::max(gmax, std::hypot(h.gradient(a, 0), h.gradient(a, 1), h.gradient(a, 2)));
+    if (!opt_converged) {
+    } else if (gmax > dusk::OptConvergence::loose().gmax) optimised = "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)";
+    else if (f.imaginary == 0) optimised = "finished normally: this is a minimum";
+    else if (f.imaginary == 1) optimised = "finished normally: this is not a minimum but a transition state (one imaginary frequency)";
+    else optimised = "finished normally: this is neither a minimum nor a transition state (" + std::to_string(f.imaginary) + " imaginary frequencies)";
   }
 
   double e_method = r.energy;  // the SCF energy, or the double-hybrid total
@@ -1175,6 +1258,9 @@ int run(Keys& K) {
       if (!dd.empty()) so.push_back({"difference_densities", obj(dd)});
       states += (k ? ", " : "") + obj(so);
     }
+    std::vector<double> ev;
+    for (const auto& s : x.states) ev.push_back(s.energy * 27.211386245988);
+    summary.push_back({"excitation energies", lowest(ev, "%.2f") + " eV"});
     const char* spin = r.wfn.unrestricted ? "unrestricted" : tdo.triplet ? "triplet" : "singlet";
     res.push_back({"excited_states", obj({{"kind", str(td)}, {"spin", str(spin)},
                                           {"solver", str(x.dense ? "dense" : "davidson")}, {"pairs", num(x.pairs)},
@@ -1264,6 +1350,21 @@ int run(Keys& K) {
   res.push_back({"total_energy", num(e_total)});
 
   write_json(res);
+  if (!search_now && !want_scan) {
+    const std::size_t end = summary.size();
+    if (!optimise) say("SCF", "%s after %d iterations", r.converged ? "converged" : "NOT converged", r.iterations);
+    say("total energy", "%.6f hartree%s", e_total, !post.empty() ? (" (" + post.back() + ")").c_str() : dispersion != "none" ? text(" (dispersion %.6f included)", e_disp).c_str() : "");
+    const std::array<double, 3> mu = P.dipole(D);
+    say(post.empty() ? "dipole moment" : "dipole moment (SCF)", "%.2f debye%s", 2.541746 * std::hypot(mu[0], mu[1], mu[2]), charge ? " (of an ion: depends on the origin)" : "");
+    const auto& eps0 = r.wfn.eps[0];
+    const auto& eps1 = r.wfn.eps[r.wfn.unrestricted];
+    const int na = r.wfn.nalpha, nb = r.wfn.nbeta;
+    const double homo = std::max(eps0[na - 1], nb > 0 ? eps1[nb - 1] : -1e300);
+    if (na < (int)eps0.size()) say("HOMO and LUMO", "%.2f and %.2f eV", 27.211386 * homo, 27.211386 * std::min(eps0[na], eps1[nb]));
+    if (r.wfn.unrestricted) say("S^2", "%.3f (%.3f without spin contamination)", std::abs(r.s_squared), 0.25 * (mult * mult - 1));
+    std::rotate(summary.begin() + details, summary.begin() + end, summary.end());  // before the vibrations and excitations
+  }
+  finish(r.converged ? optimised : "NOT CONVERGED: the SCF stopped after " + std::to_string(r.iterations) + " iterations, do not use these numbers");
   return r.converged && opt_converged ? 0 : 1;
 }
 

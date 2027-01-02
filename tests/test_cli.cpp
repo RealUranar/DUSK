@@ -43,13 +43,14 @@ struct Run {
   std::string json, screen;
 };
 
-// runs dusk_cli with the given arguments (each quoted) and returns the exit code and the JSON it wrote
+// runs dusk_cli with the given arguments (each quoted) and returns the exit code, the JSON it wrote and the screen; without a tag no out=
 Run cli(const std::vector<std::string>& args, const std::string& tag) {
   static int counter = 0;
   const std::string out = (temp_dir() / (tag + std::to_string(counter++) + ".json")).string();
   std::string cmd = std::string("\"") + DUSK_CLI_EXE + "\"";
   for (const auto& a : args) cmd += " \"" + a + "\"";
-  cmd += " \"out=" + out + "\" threads=1 > " + (temp_dir() / "stdout.txt").string() + " 2>&1";
+  if (!tag.empty()) cmd += " \"out=" + out + "\"";
+  cmd += " threads=1 > " + (temp_dir() / "stdout.txt").string() + " 2>&1";
 #if defined(_WIN32)
   cmd = "\"" + cmd + "\"";
 #endif
@@ -604,6 +605,41 @@ TEST_CASE("cli: total_energy is the energy of the last method asked for, dispers
   total("hf", {"post=lmp2"}, "\"lmp2\"", "e_total");
   const Run f = cli({"xyz=" + geom_water(), "method=uff", "task=opt"}, "total");
   CHECK(numbers(f.json, "", "total_energy", 1)[0] == numbers(f.json, "\"optimization\"", "energy", 1)[0]);
+}
+
+TEST_CASE("cli: with out= the screen has a summary that ends with one clear line, without it the JSON alone") {
+  const auto screen = [](std::vector<std::string> args, int exit, const std::string& verdict) {
+    args.insert(args.end(), {"basis=sto-3g", "convergence=tight"});
+    const Run c = cli(args, "summary");
+    CAPTURE(c.screen);
+    CHECK(c.exit == exit);
+    CHECK(c.screen.size() > verdict.size());
+    CHECK(c.screen.substr(c.screen.size() - std::min(c.screen.size(), verdict.size() + 1)) == verdict + "\n");
+    return c;
+  };
+  const std::string water = "xyz=" + geom_water(), flat = (temp_dir() / "flat3.xyz").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0\nH 1 0 0\nH -0.5 0.866025 0\nH -0.5 -0.866025 0\n";
+  const Run c = screen({water, "method=pbe", "dispersion=d4", "task=opt+freq", "freq_method=analytic"}, 0, "finished normally: this is a minimum");
+  const auto shows = [&](const std::string& what, double value, double tolerance) {
+    const std::size_t at = c.screen.find("  " + what);
+    REQUIRE(at != std::string::npos);
+    CHECK(std::abs(std::atof(c.screen.c_str() + at + 24) - value) < tolerance);
+  };
+  shows("total energy", numbers(c.json, "", "total_energy", 1)[0], 1e-6);
+  shows("lowest frequencies", numbers(c.json, "\"imaginary\"", "frequencies", 1)[0], 0.1);
+  const std::vector<double> mu = numbers(c.json, "\"scf\"", "dipole", 3);
+  shows("dipole moment", 2.541746 * std::sqrt(mu[0] * mu[0] + mu[1] * mu[1] + mu[2] * mu[2]), 0.01);
+  shows("HOMO and LUMO", 27.211386 * numbers(c.json, "\"scf\"", "alpha", 5)[4], 0.01);
+  screen({water}, 0, "finished normally");
+  screen({water, "task=opt"}, 0, "finished normally: the structure is optimised");
+  screen({water, "task=freq"}, 0, "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)");
+  screen({"xyz=" + flat, "task=opt+freq"}, 0, "finished normally: this is not a minimum but a transition state (one imaginary frequency)");
+  screen({water, "max_iterations=2"}, 1, "NOT CONVERGED: the SCF stopped after 2 iterations, do not use these numbers");
+  screen({water, "task=opt", "opt_max_steps=1"}, 1, "NOT CONVERGED: the optimisation stopped before the forces were gone (maximum number of steps reached)");
+  const Run plain = cli({water, "basis=sto-3g"}, "");
+  CHECK(plain.exit == 0);
+  CHECK(plain.screen.substr(0, 1) == "{");
+  CHECK(plain.screen.find("finished") == std::string::npos);
 }
 
 TEST_CASE("cli: error paths give exit code 2 and an error message") {

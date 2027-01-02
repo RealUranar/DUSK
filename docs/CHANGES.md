@@ -5,6 +5,15 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-02
 
+- `dusk_cli`: with `out=` a run ends with a summary on the screen (method, convergence, total energy, dipole moment, HOMO and LUMO, vibrations, barrier, files written) whose last
+  line says how it went, e.g. "finished normally: this is a minimum". Without `out=` the screen has the JSON alone, as before. New JSON entry `total_energy`: always the energy to use,
+  dispersion included, or that of the last method of `post=`; `energy` is unchanged. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
+- `task=path+freq`, `saddle+freq`, `ts+freq` and `explore`: the JSON holds the vibrations and free energies of every minimum and transition state; before, only the files of `path_files` did.
+  Test: test_cli "task=saddle+freq writes ...". [cli-summary]
+- `Options::verbosity` is 0 by default, in C and Python too: the library prints nothing unless asked for. **A program that relied on the lines of the SCF iterations sets it to 1.**
+  Test: test_capi "nothing is printed unless asked for". [cli-summary]
+- `verbosity=1` with D3 or D4 and `freq_method=analytic` no longer prints the finite-difference lines of the dispersion energy, which read like the energy of the molecule;
+  `freq_step` is accepted there with D4 as with D3. Test: test_cli "freq_method=analytic ...". [cli-summary]
 - H, H2+ and every other system with a spin without electrons crashed in the quasi-Newton steps since DUSK 66: the exchange of their model Hessian
   kept an orbital matrix of the wrong size. Test: test_convergence "convergence: a spin without electrons ...". [no-electrons-of-a-spin]
 - Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,

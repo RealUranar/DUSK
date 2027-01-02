@@ -2204,6 +2204,10 @@ A UHF reference sets `open_shell` of the DF and local methods.
 | `td_residual` | number (1e-6) | Davidson `residual` |
 | `td_density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | difference densities; `relaxed` runs the Z-vector solve |
 
+**Summary.** With `out` the run ends with a short text on the screen: method, convergence, `total_energy`, dipole moment, HOMO and LUMO, and what belongs to the task
+(imaginary and lowest frequencies, H and G, barrier and reaction energy, scan, excitation energies), the files written, and a last line that begins with `finished normally` if all went
+well, else with `finished, but`, `NOT CONVERGED` or `NOT FOUND`. Without `out` the screen has the JSON alone.
+
 **Output.** One object; numbers in atomic units, non-finite numbers as `null`:
 
 - `program`, `input` (every key as given), `natoms`, `atomic_numbers`, `nuclear_charges` (Z minus ECP core),

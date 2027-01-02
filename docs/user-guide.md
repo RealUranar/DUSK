@@ -101,7 +101,7 @@ Frequently used fields:
 | `broken_symmetry` | 0 | degrees of HOMO-LUMO mixing in the UHF guess, to reach broken-symmetry solutions |
 | `grid_level` | 3 | DFT grid, 1 (coarse) .. 5 (reference) |
 | `grid_radial_points` | 0 | radial points per atom instead of the level's count (0 = from the level); SCAN wants 300 to 400 where level 5 has 150 |
-| `grid_pruning` | `On` | angular pruning of levels 1-4 (level 5 is never pruned): `On` the pruned grid, `Core` finer rules in the two regions nearest each nucleus, `Off` the level's largest rule on every shell ("Angular pruning and frequencies" below) |
+| `grid_pruning` | `On` | angular pruning of levels 1-4 (level 5 is never pruned): `On` the pruned grid, `Core` finer rules in the two regions nearest each nucleus, `Off` the level's largest rule on every shell ("Angular pruning and frequencies" below); `Light` about half the points at levels 1-3, COSX grids included ("Light grids" below; C++ and `dusk_cli` only) |
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
 | `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-4 the density-change criteria are judged in the orthonormal basis; below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1 as well (subsection below) |
 | `memory_mb` | 8000 | one budget for the SCF stage: J/K builders (stored integrals, RI tensor), XC grid cache, SCF matrices ("Memory of the SCF" below); post-HF methods have their own rules (section 8) |
@@ -129,6 +129,27 @@ Solver and convergence options that NoSpherA2 sets (details and the NoSpherA2 ke
 
 For SCAN, set `grid_radial_points` to 300 to 400: level 5's 150 radial points leave 2.3e-5 Eh on water, 400 points are within
 1e-8 Eh of pyscf's converged grid (r2SCAN and the GGAs do not need it).
+
+#### Named grids
+
+`dusk::set_grids(opt, "DuskGrid2")`, `dusk_cli grids=DuskGrid2`: the DFT grid, its pruning and the COSX grid in one word, as ORCA's DefGrid
+(other grids, so other numbers). Keys given besides it (`grid`, `grid_pruning`, `cosx_grid`, `radial_points`) go on from there. Without a name everything is as
+before, which is `DuskGridClassic`. Energies of different names do not compare.
+
+| | for | DFT grid | COSX grid | error HF / B3LYP / PBE, mEh | time B3LYP / PBE |
+| --- | --- | --- | --- | --- | --- |
+| `DuskGrid1` | rough work, first steps | 1, light | 1, light | 0.05 (0.7) / 0.07 (0.5) / 0.08 (0.8) | 96 / 40 s |
+| `DuskGrid2` | everything | 3, light | 1, light | 0.05 (0.7) / 0.04 (0.2) / 0.04 (0.3) | 107 / 42 s |
+| `DuskGrid3` | final energies, HF and hybrids | 4 | 3, light | 0.04 (0.1) / 0.04 (0.2) / 0.03 (0.3) | 230 / 50 s |
+| `DuskGridClassic` | repeating older energies | 3 | 1 | 0.11 (2.2) / 0.05 (0.4) / 0.04 (0.3) | 129 / 47 s |
+
+Error: total energy against ORCA 7 without density fitting, COSX and with DefGrid3, 64 molecules from H to Bi, def2-TZVP, median (largest). Density
+fitting is part of it: for PBE nothing else is left from `DuskGrid2` on. Time: 198 atoms, def2-SVP, 8 threads, mean of 3 runs. At that size
+`DuskGrid1` is off by 0.8 to 1.1 mEh from `DuskGrid3`, `DuskGrid2` by 0.1. Gradients with COSX need `cosx_grid` 2 or more (docs/cosx.md).
+
+Densities: X-ray form factors of up to 88 molecules, def2-TZVP, compared with the same strict ORCA run. Closer to it than ORCA 7 with its normal
+settings: HF / B3LYP / PBE `DuskGrid1` 73 of 82 / 72 / 70 of 88, `DuskGrid2` 73 / 84 / 86, `DuskGrid3` 81 / 87 / 87. Do not take `DuskGrid1` for densities of ionic
+molecules (MgF2 with PBE is 29 times worse than ORCA); with HF take `DuskGrid3` for them.
 
 #### Angular pruning and frequencies (2026-12-20)
 
@@ -184,6 +205,14 @@ dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3          
 dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3 grid_pruning=core  # scf.energy -76.27203419340
 dusk_cli xyz=tests/ref/geom/water.xyz basis=def2-svp method=pbe grid=3 grid_pruning=off   # scf.energy -76.27203420341
 ```
+
+#### Light grids (2027-01-01)
+
+`grid_pruning = Light` (`dusk_cli grid_pruning=light`) is another grid of about the same quality at levels 1 to 3 with about half the points, for
+XC and for COSX. At the default levels the error of the XC energy is about that of `On` (1e-6 Eh per atom), the error of COSX
+1.3 to 4.7 times smaller, and a whole SCF takes 13 to 29 % less time (PBE of 200 atoms 9 to 11 %). Energies differ from those of `On` by about the error of
+either (HF with COSX: 5e-5 to 6e-4 Eh for 40 to 200 atoms, PBE 6e-6 to 7e-5), so do not mix the two in an energy difference. Not
+measured with all-electron basis sets below the fourth row, and not meant for `grid_level` 1. Tables: docs/performance-xc.md, "Light grids".
 
 #### Grid levels and heavy elements (2026-12-04)
 
@@ -2043,7 +2072,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `integral_threshold` (1e-12), `linear_dependence` (1e-7) | |
 | `relativity` | `none` \| `x2c` (`none`): sfX2C-1e for all-electron bases (section 6); `light_speed` (137.03599967994) |
 | `grid` (3), `radial_points` (0 = from the level), `nl_grid` (0 = two below `grid`) | DFT grids |
-| `grid_pruning` | `on` \| `off` \| `core` (`on`): `Options::grid_pruning` (section 3, "Angular pruning and frequencies") |
+| `grid_pruning` | `on` \| `off` \| `core` \| `light` (`on`): `Options::grid_pruning` (section 3, "Angular pruning and frequencies", "Light grids") |
 | `memory_mb` (8000), `scratch_dir` (cwd), `threads` (0 = OpenMP default), `ri_single_precision` (false), `ri_mixed_precision` (false) | |
 | `solvent_name`, `solvent_eps` | name of `dusk::solvent_names()` (none), dielectric constant (0 = from the name) | implicit solvent (docs/pcm.md); either switches it on |
 | `solvent_model`, `solvent_points`, `solvent_radii_scale`, `solvent_probe_radius` | `cpcm` \| `iefpcm` \| `cosmo` (`cpcm`), 50 \| 110 \| 194 \| 302 \| 434 \| 1454 (302), factor on the Bondi radii (1.2), angstrom (0) | need `solvent_name` or `solvent_eps` |

@@ -299,9 +299,9 @@ bool is_double_hybrid_method(const std::string& method) {
 }
 
 static Grid timed_grid(const Molecule& mol, int level, int threads, int radial_points,
-                       GridPruning prune = GridPruning::On, const SymmetryGroup* sym = nullptr) {
+                       GridPruning prune = GridPruning::On, const SymmetryGroup* sym = nullptr, bool all_radial = false) {
   Timer tm("grid_build");
-  return make_grid(mol, level, threads, radial_points, prune, sym ? sym->atom_weights() : std::vector<double>{});
+  return make_grid(mol, level, threads, radial_points, prune, sym ? sym->atom_weights() : std::vector<double>{}, all_radial);
 }
 
 struct XC::Impl {
@@ -413,7 +413,9 @@ struct XC::Impl {
   Impl(const Molecule& mol, const bite::Basis& b, const std::string& method, int level, int nt, double cache_mb,
        int radial_points, int nl_level, bool inc, bool polarized, GridPruning prune, const GridChoice& choice)
       : basis(b), f(parse_functional(method)),
-        grid(choice.grid ? *choice.grid : timed_grid(mol, level, nt, radial_points, prune, choice.symmetry)),
+        // GridPruning::Light: r2SCAN is 3e-5 Eh per atom off with its radial points (TPSS and the GGAs 1e-6)
+        grid(choice.grid ? *choice.grid : timed_grid(mol, level, nt, radial_points, prune, choice.symmetry,
+                                                     f.family == 2 && method.find("tpss") == std::string::npos)),
         threads(nt),
         incremental(inc) {
     if (nl_level < -1 || nl_level > 5) throw std::invalid_argument("nl_grid_level must be 0 (automatic) or 1..5");

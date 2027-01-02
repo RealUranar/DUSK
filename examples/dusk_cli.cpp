@@ -328,11 +328,13 @@ int run(Keys& K) {
   o.rescues = K.i("rescues", o.rescues);
   o.integral_threshold = K.d("integral_threshold", o.integral_threshold);
   o.linear_dependence = K.d("linear_dependence", o.linear_dependence);
+  if (K.has("grids")) dusk::set_grids(o, K.s("grids"));  // grid, radial_points, grid_pruning and cosx_grid go on from there
   o.grid_level = K.i("grid", o.grid_level);
   o.grid_radial_points = K.i("radial_points", o.grid_radial_points);
   o.nl_grid_level = K.i("nl_grid", o.nl_grid_level);
-  const std::string pruning = K.choice("grid_pruning", "on", {"on", "off", "core"});
-  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core : dusk::GridPruning::On;
+  const std::string pruning = K.choice("grid_pruning", o.grid_pruning == dusk::GridPruning::Light ? "light" : "on", {"on", "off", "core", "light"});
+  o.grid_pruning = pruning == "off" ? dusk::GridPruning::Off : pruning == "core" ? dusk::GridPruning::Core
+                   : pruning == "light" ? dusk::GridPruning::Light : dusk::GridPruning::On;
   o.memory_mb = K.d("memory_mb", o.memory_mb);
   o.scratch_dir = K.s("scratch_dir");
   o.threads = K.i("threads", o.threads);

@@ -283,7 +283,8 @@ count of every atom (angular rules and pruning stay those of the level; it is pa
 is below 1e-15 are dropped, below 1e-15 / Z^3 for Z > 10 (a flat cut lost 3e-7 Eh of Kr and 9e-6 Eh of Hg at level 5).
 Pruning regions (Bragg radii; H-He / Li-Ne / Na on): 0.25 / 0.1667 / 0.1, 0.5 / 0.5 / 0.4, 1.0 / 0.9 / 0.8, 4.5 / 3.5 / 2.5,
 beyond; rules (index into 50, 110, 194, 302, 434 for level k): 0, min(1, k - 1), k - 1, k, k - 1. `Options::grid_pruning`
-(part of the grid's key): `On` (default) these rules, `Off` every region rule k, `Core` the first two regions rule k - 1.
+(part of the grid's key): `On` (default) these rules, `Off` every region rule k, `Core` the first two regions rule k - 1,
+`Light` its own rules and radial counts (docs/performance-xc.md, "Light grids"; water 3994 / 9610 / 14762 points on levels 1 to 3).
 Water points On / Core / Off: level 1 6526 / 6526 / 10862, 2 16704 / 19404 / 28396,
 3 32054 / 42458 / 57682, 4 67372 / 95672 / 122616 (test "dft: grid_pruning: ...").
 

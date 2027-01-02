@@ -155,6 +155,35 @@ TEST_CASE("dft: grid_pruning: the default On is the pruned grid and energy bit f
   CHECK(std::abs(scf.run().energy - e[2]) < 1e-9);
 }
 
+TEST_CASE("dft: grid_pruning Light: fewer points than On at the error of On, XC and COSX, water def2-SVP") {
+  const Molecule mol = water();
+  const bite::Basis b = load_basis(mol, "def2-svp");
+  for (int level = 1; level <= 4; ++level) {
+    const dft::Grid on = dft::make_grid(mol, level), light = dft::make_grid(mol, level, 0, 0, GridPruning::Light);
+    MESSAGE("water level " << level << ": " << on.size() << " points On, " << light.size() << " Light");
+    if (level == 4) CHECK(light.w == on.w);
+    else CHECK(light.size() < on.size() * 3 / 4);
+  }
+  for (const char* method : {"pbe", "tpss", "r2scan", "hf"}) {
+    CAPTURE(std::string(method));
+    Options o = tight();
+    o.method = method;
+    const bool hf = o.method == "hf";
+    o.grid_level = 5;
+    const double ref = SCF(mol, b, o).run().energy;  // for HF exact exchange
+    o.grid_level = 3;
+    if (hf) o.jk = JKMethod::COSX;
+    double e[2];
+    for (int k = 0; k < 2; ++k) {
+      o.grid_pruning = k ? GridPruning::Light : GridPruning::On;
+      e[k] = SCF(mol, b, o).run().energy;
+    }
+    MESSAGE(std::string(method) << ": error On " << e[0] - ref << ", Light " << e[1] - ref << " Eh");
+    CHECK(e[0] != e[1]);
+    CHECK(std::abs(e[1] - ref) < (hf ? 1e-4 : 1e-5));
+  }
+}
+
 TEST_CASE("slow-dft: grid build time of gly15, 108 atoms (report only)") {
   const Molecule mol = read_xyz(std::filesystem::path(DUSK_TEST_DIR).parent_path() / "bench" / "geom" / "gly15.xyz");
   for (int level : {2, 3}) {
@@ -167,7 +196,7 @@ TEST_CASE("slow-dft: grid build time of gly15, 108 atoms (report only)") {
 }
 
 TEST_CASE("dft: Lebedev rules and grid quadrature") {
-  for (int n : {50, 110, 194, 302, 434, 1454}) {
+  for (int n : {14, 26, 50, 86, 110, 146, 194, 302, 434, 1454}) {
     const auto L = dft::lebedev(n);
     REQUIRE(L.size() == 4u * n);
     double s = 0, x2 = 0, x4 = 0;

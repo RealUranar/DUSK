@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
           if (k == "scratch") o.scratch_dir = v;
           if (k == "cosx_grid") o.cosx_grid_level = std::atoi(v.c_str());
           if (k == "cosx_schedule") o.cosx_grid_schedule = v != "0";
+          if (k == "pruning") o.grid_pruning = v == "light" ? GridPruning::Light : GridPruning::On;
           if (k == "xc_coarse") o.xc_coarse_level = std::atoi(v.c_str());
           if (k == "xc_switch") o.xc_grid_switch = std::atof(v.c_str());
           if (k == "xc_final") o.xc_grid_final = std::atof(v.c_str());

@@ -15,13 +15,12 @@ xyz         = dimer.xyz            # an optimised structure
 method      = hf                   # the start of every correlated method is Hartree-Fock
 post        = mp2, ccsd, ccsd(t)   # all three in one run; the last one gives the total energy
 basis       = def2-svpd            # small, with diffuse functions
-frozen_core = 2                    # inner orbitals of this molecule: one for each of its two oxygen atoms
 out         = dimer.json           # all results
 ```
 
 ```sh
 dusk_cli job.inp
-dusk_cli job.inp xyz=water.xyz frozen_core=1 out=water.json
+dusk_cli job.inp xyz=water.xyz out=water.json
 python3 ../scripts/difference.py dimer.json minus water.json water.json
 ```
 
@@ -56,13 +55,12 @@ method      = hf                   # the start, as above
 post        = df-mp2               # MP2 with density fitting: much faster, almost the same energy
 corr_aux    = autoaux              # its auxiliary basis, made to fit the basis set
 basis       = aug-cc-pvtz          # large, with diffuse functions
-frozen_core = 2                    # inner orbitals of this molecule: one for each of its two oxygen atoms
 out         = dimer.large.json     # all results
 ```
 
 ```sh
 dusk_cli large.inp
-dusk_cli large.inp xyz=water.xyz frozen_core=1 out=water.large.json
+dusk_cli large.inp xyz=water.xyz out=water.large.json
 python3 ../scripts/difference.py dimer.large.json minus water.large.json water.large.json
 ```
 
@@ -96,7 +94,7 @@ energy          -4.79 kcal/mol
 The summary shows the dipole moment of Hartree-Fock. `density = relaxed` adds those of the correlated methods. A small script, [dipole.py](examples/10-correlated-methods/dipole.py), prints them:
 
 ```sh
-dusk_cli xyz=water.xyz method=hf "post=mp2,ccsd,ccsd(t)" density=relaxed basis=aug-cc-pvtz frozen_core=1 out=dipole.json
+dusk_cli xyz=water.xyz method=hf "post=mp2,ccsd,ccsd(t)" density=relaxed basis=aug-cc-pvtz out=dipole.json
 python3 dipole.py dipole.json
 ```
 
@@ -116,16 +114,15 @@ python3 dipole.py dipole.json
 | `method = b2plyp`, `revdsd-pbep86-d4` | 32 times | energies better than those of hybrids. No forces: optimise with another functional |
 
 - **Basis sets:** `cc-pvtz`, `cc-pvqz`; with diffuse functions `aug-cc-pvtz`, `def2-svpd`, `def2-qzvppd`. `def2-svp` is too small.
-- **`frozen_core`** leaves the inner electrons out, as these basis sets expect. Without it they are included, except in double hybrids, which find the number by themselves.
+- **`frozen_core`:** the inner electrons are left out, as these basis sets expect. DUSK counts their orbitals for every element, and the summary gives the number. `frozen_core = 0` includes all electrons, for a basis set that is made for it. A
+  number counts the orbitals of the whole molecule, not of one atom.
 
 ## Where it misleads
 
 > [!WARNING]
-> **`frozen_core` counts the orbitals of the whole molecule**: none for H, one for C, N, O and F, five for P, S and Cl. The water dimer has 2, a single molecule 1. The same number for both is wrong by
-> 80 kcal/mol here, and nothing warns you.
+> **These methods start from one determinant.** Where that is wrong, as in breaking bonds and some metal complexes, CCSD(T) is wrong too, and nothing in the output shows it. See [page 11](11-casci-and-full-ci.md).
 
 - **Leave out `aux_basis`.** MP2 and coupled cluster need Hartree-Fock with exact integrals; DUSK refuses the other. Double hybrids are the exception.
-- **They start from one determinant.** Where that is wrong, as in breaking bonds and some metal complexes, CCSD(T) is wrong too. See [page 11](11-casci-and-full-ci.md).
 - **Weak binding in a small basis** comes out too strong, as on page 2. Check with a larger one.
 
 In NoSpherA2 and in the GUI: (added later)

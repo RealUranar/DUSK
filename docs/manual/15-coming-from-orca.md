@@ -71,7 +71,7 @@ dusk_cli xyz=water.xyz method=b3lyp5 dispersion=d4 basis=def2-tzvp aux_basis=def
 | `RIJK def2/JK` | `aux_basis = def2-universal-jkfit` |
 | `RIJCOSX` | the same and `jk = cosx` |
 | `NORI` | leave out `aux_basis` |
-| `MP2`, `RI-MP2`, `CCSD(T)` | `method = hf` with `post = mp2`, `df-mp2`, `ccsd(t)`, and `frozen_core` |
+| `MP2`, `RI-MP2`, `CCSD(T)` | `method = hf` with `post = mp2`, `df-mp2`, `ccsd(t)`; the inner electrons are left out, as in ORCA. `NoFrozenCore` is `frozen_core = 0` |
 | `B2PLYP` | `method = b2plyp` with `dh_aux = autoaux` |
 | `%tddft nroots 10 end`; with `tda false` | `td_roots = 10` and `td = tda`; `td = rpa` |
 | `CPCM(water)` | `solvent_name = water` |
@@ -102,7 +102,7 @@ dusk_cli xyz=water.xyz method=b3lyp5 dispersion=d4 basis=def2-tzvp aux_basis=def
 ## Where it misleads
 
 > [!IMPORTANT]
-> **Atoms count from 1 in DUSK, from 0 in ORCA.** And **`frozen_core` is 0** in DUSK, while ORCA freezes the inner electrons by itself: see [page 10](10-correlated-methods.md).
+> **Atoms count from 1 in DUSK, from 0 in ORCA**, in every key that takes atom numbers.
 
 - **The same name, not quite the same functional.** ORCA's own PBE has rounded constants: its energies are 0.01 (CH4) to 0.18 millihartree (Br2) lower. wB97X differs by 0.003 to 0.06. Most reaction energies do not notice. To compare total
   energies take ORCA's `LibXC(PBE)`: then both agree within a thousandth of a millihartree, and two for Cl2. That needs the same basis set, exact Coulomb integrals in both programs, and `grid = 5`.

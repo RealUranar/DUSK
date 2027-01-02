@@ -91,7 +91,7 @@ Write `true` or `false` for yes or no. *Reference* in the last column: a key for
 | `freq_symmetry` | `auto` or number | `auto` | symmetry number of the rotation; `auto` finds it from the structure | [6](06-frequencies-and-thermochemistry.md) |
 | `freq_symmetry_tolerance` | number | 1e-2 | how exact the symmetry has to be for that, in bohr | [reference](../user-guide.md#hessian-frequencies-thermochemistry-2026-12-19) |
 | `freq_temperature` | number | 298.15 | temperature in kelvin | [6](06-frequencies-and-thermochemistry.md) |
-| `frozen_core` | whole number | 0; double hybrid: the chemical core | so many orbitals, the lowest ones, are left out of the correlation | [10](10-correlated-methods.md) |
+| `frozen_core` | `auto` or number | `auto` | inner orbitals that are left out of the correlation. `auto` counts them for every element; a number is that of the whole molecule, `0` includes all electrons | [10](10-correlated-methods.md) |
 | `gradient` | `true` `false` | `false` | also computes the forces on the atoms (the gradient) | [14](14-densities-and-orbitals.md) |
 | `grid` | whole number | 3 | the grid of the functional alone, 1 (coarse) to 5 (best). `grids` sets all grids with one name | [2](02-choosing-a-method.md) |
 | `grid_pruning` | `on` `off` `core` `light` | `on`; `DuskGrid1` and `2`: `light` | fewer grid points near the nuclei and far out. `off` and `core` are more exact and slower | [reference](../user-guide.md#3-options) |

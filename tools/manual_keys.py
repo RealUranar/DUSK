@@ -26,7 +26,7 @@ REFERENCE = {"driver": "user-guide.md#13-command-line-driver", "options": "user-
 
 # what the source cannot say about a default; {} is the one of the source
 DEFAULTS = {"xyz": "needed", "basis": "needed", "basis_dir": "that of DUSK", "d3_functional": "`method`", "d4_functional": "`method`", "scratch_dir": "working folder",
-            "frozen_core": "0; double hybrid: the chemical core", "threads": "all cores", "grid": "{}", "grids": "`DuskGridClassic`", "grid_pruning": "`on`; `DuskGrid1` and `2`: `light`", "radial_points": "from `grid`",
+            "threads": "all cores", "grid": "{}", "grids": "`DuskGridClassic`", "grid_pruning": "`on`; `DuskGrid1` and `2`: `light`", "radial_points": "from `grid`",
             "nl_grid": "two below `grid`", "opt_coordinates": "`redundant`", "solvent_eps": "from `solvent_name`",
             "freq_cphf_grid": "`grid`", "freq_cphf_batch": "from `memory_mb`", "xc_coarse_level": "off", "xc_grid_final": "off", "ri_occ_k_from": "never",
             "out": "screen", "bonds": "from the distances", "scan_atoms": "needed", "scan_from": "needed", "scan_to": "needed", "xyz_end": "needed for `path`"}
@@ -84,7 +84,7 @@ freq_step | frequencies | finite differences: how far the atoms are moved, in bo
 freq_symmetry | 6 | symmetry number of the rotation; `auto` finds it from the structure
 freq_symmetry_tolerance | frequencies | how exact the symmetry has to be for that, in bohr
 freq_temperature | 6 | temperature in kelvin
-frozen_core | 10 | so many orbitals, the lowest ones, are left out of the correlation
+frozen_core | 10 | inner orbitals that are left out of the correlation. `auto` counts them for every element; a number is that of the whole molecule, `0` includes all electrons
 gradient | 14 | also computes the forces on the atoms (the gradient)
 grid | 2 | the grid of the functional alone, 1 (coarse) to 5 (best). `grids` sets all grids with one name
 grid_pruning | options | fewer grid points near the nuclei and far out. `off` and `core` are more exact and slower

@@ -48,8 +48,8 @@ S^2 = 0.00  E = -77.778934 hartree  occupations 1.00 1.00
 CCSD(T) is the best method of [page 10](10-correlated-methods.md), but it starts from one determinant:
 
 ```sh
-dusk_cli xyz=flat.xyz method=hf "post=ccsd(t)" basis=def2-tzvp frozen_core=2 out=flat.json
-dusk_cli xyz=twisted.xyz method=hf "post=ccsd(t)" basis=def2-tzvp frozen_core=2 out=twisted.json
+dusk_cli xyz=flat.xyz method=hf "post=ccsd(t)" basis=def2-tzvp out=flat.json
+dusk_cli xyz=twisted.xyz method=hf "post=ccsd(t)" basis=def2-tzvp out=twisted.json
 python3 ../scripts/difference.py twisted.json minus flat.json
 ```
 

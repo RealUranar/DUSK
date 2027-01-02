@@ -2222,7 +2222,7 @@ coordinates rounded as in a CIF) and `dusk_set_symmetry` (`dusk.h`, "POINT-GROUP
 | key | values (default) | |
 |---|---|---|
 | `post` | comma list (none) of `mp2`, `mp3`, `mp4sdq`, `mp4`, `ccsd`, `ccsd(t)`, `df-mp2`, `df-ccsd`, `df-ccsd(t)`, `lmp2`, `lccsd`, `lccsd(t)` | each runs on the same reference; `_t` may replace `(t)` (quote `(t)` in a shell) |
-| `frozen_core` | integer per spin (0; for a double hybrid the chemical core) | for every method and the MP2 part of a double hybrid |
+| `frozen_core` | `auto`, or the number of orbitals per spin (`auto`) | core orbitals left out of the correlation, for every method and the MP2 part of a double hybrid. `auto` counts the chemical core of each element (C 1, Cl 5, Fe 5, Br 9, I 18, Cm 34 orbitals; what a core potential replaces is taken off), as ORCA and pyscf do; `0` correlates all electrons and needs a basis made for it |
 | `dh_aux` | `none` \| name \| `autoaux` (`none`) | `method` = a double hybrid only: RI basis of its MP2 part (e.g. `def2-svp-rifit`); `none`: exact integrals |
 | `density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | a double hybrid (no `post`): `relaxed` only (`double_hybrid.densities`); MP2: both; MP3/MP4: unrelaxed; CCSD and CCSD(T): both (for `ccsd(t)` the CCSD(T) density, `triples_density`); local: unrelaxed (closed shell); `df-mp2`: RI-MP2 (`MP2Options::aux_basis` = `corr_aux`) unrelaxed and relaxed on explicit request, `df-ccsd`: unrelaxed (`DFCorrelationOptions::density`, RHF/UHF) on explicit request; the other `df-*` and `reference=rohf`: none. A kind a listed method cannot give is an error |
 | `corr_aux` | name \| `autoaux` (none) | fitting basis of `df-*` (required) and of `l*` (optional: exact integrals without it) |

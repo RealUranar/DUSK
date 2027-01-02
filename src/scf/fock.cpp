@@ -869,7 +869,8 @@ struct FockModel::Zdo {
     std::vector<Matrix> y;
     std::vector<double> q(J.rows), v(J.rows);
     for (std::size_t s = 0; s < Co.size(); ++s) {
-      if (C[s].a != Co[s].a) C[s] = Co[s], c[s] = la::gemm(R, false, Co[s], false);
+      // rows: a spin without electrons (H, H2+) has as many numbers in Co as the empty C of the start, none
+      if (C[s].rows != Co[s].rows || C[s].a != Co[s].a) C[s] = Co[s], c[s] = la::gemm(R, false, Co[s], false);
       y.push_back(la::gemm(R, false, Y[s], false));
       for (std::size_t m = 0; with_j && m < n; ++m) q[sh[m]] += 2 * spins * cblas_ddot((int)y[s].cols, &y[s].a[m * y[s].cols], 1, &c[s].a[m * y[s].cols], 1);
     }

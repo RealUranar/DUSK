@@ -754,3 +754,22 @@ TEST_CASE("convergence: the Hessian eigenvalue check reports an unconverged stop
   jin2.close();
   std::filesystem::remove(js);
 }
+
+TEST_CASE("convergence: a spin without electrons (H, H2+), quasi-Newton steps against plain DIIS") {
+  for (const auto& [mol, name] : {std::pair<Molecule, const char*>{make_mol({{1, {0, 0, 0}}}, 0, 2), "H"},
+                                  {make_mol({{1, {0, 0, 0}}, {1, {0, 0, 1.057}}}, 1, 2), "H2+"}})
+    for (const char* method : {"hf", "b3lyp"}) {
+      CAPTURE(name);
+      CAPTURE(method);
+      double e[2];
+      for (int k = 0; k < 2; ++k) {
+        Options o;
+        o.method = method, o.reference = Reference::Unrestricted, o.soscf = k == 0;
+        if (k) o.second_order = SecondOrder::Off;
+        const Result r = SCF(mol, load_basis(mol, "def2-svp"), o).run();
+        CHECK(r.converged);
+        e[k] = r.energy;
+      }
+      CHECK(std::abs(e[0] - e[1]) < 1e-7);
+    }
+}

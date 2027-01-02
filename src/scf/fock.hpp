@@ -5,6 +5,8 @@
 // (restricted: F = 1/2 dE/dD_alpha, the usual closed-shell Fock matrix).
 #pragma once
 
+#include <omp.h>
+
 #include <map>
 #include <memory>
 #include <string>
@@ -132,6 +134,7 @@ class FockModel {
   /// A reduced and a whole RI or stored builder that do not fit the memory plan together (Kohn-Sham: always, COSX's J too): the
   /// other kind is freed first, so a pointer from jk() / jk_short() holds until the next call of the other kind.
   dft::XC* xc(bool reduced = false);
+  int threads() const { return opt_.threads > 0 ? opt_.threads : omp_get_max_threads(); }
   bool has_xc() const { return ks_; }
   const dft::Functional& functional() const { return fun_; }  ///< only with has_xc()
   double exchange_full() const { return ax_; }

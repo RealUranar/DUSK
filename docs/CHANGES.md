@@ -5,6 +5,14 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-02
 
+- Analytic Hessians in about 0.2 to 0.4 of the time: all coupled-perturbed equations as one block (`cphf_block`), XC response and RI exchange from
+  occupied orbitals. RI Hessians that do not fit `memory_mb` run in batches, they were refused before. No crash when OpenMP gives fewer threads
+  than asked for. Tests: test_cphf_block, test_ri_hessian_batches, test_hessian. [hessian-rik-trah-cc]
+- RI exchange of long molecules with screening (SCF 0.6 to 0.8 of the time, compact ones unchanged); `spill_write_seconds` limits the time for
+  writing stored integrals. Test: test_jk. [hessian-rik-trah-cc]
+- `second_order=on`: 0.76 to 0.88 of the time; ROHF and ROKS with second-order steps can move by rounding (9e-11 Eh seen). Test: test_convergence. [hessian-rik-trah-cc]
+- CCSD and CCSD(T) keep `(ac|bd)` and `(ia|bc)` without permutational duplicates (#54): benzene def2-TZVP peak 22.8 -> 9.9 GB, larger molecules
+  stay off the disk. Tests: test_cc_closed_shell, test_cc_spin_blocked. [hessian-rik-trah-cc]
 - Named grids: `set_grids(opt, "DuskGrid1" | "DuskGrid2" | "DuskGrid3" | "DuskGridClassic")`, `dusk_cli grids=`. Nothing changes without a name.
   Table of errors and times in docs/user-guide.md "Named grids". Test: test_cli "cli: grids= ...". [dusk-grid]
 - H, H2+ and every other system with a spin without electrons crashed in the quasi-Newton steps since DUSK 66: the exchange of their model Hessian

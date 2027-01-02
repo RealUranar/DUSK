@@ -635,6 +635,15 @@ double FockModel::build(const std::vector<Matrix>& D, bool full, std::vector<Mat
   for (int s = 0; same && s < ns; ++s) same = D[s].a == Dbuilt_[s].a;
   const bool low = !same && low_precision_k && ax_ != 0 && jk->set_low_precision(true);
   const LowOff low_off{low ? jk : nullptr};
+  struct ScreenK {
+    JKBuilder *a, *b;
+    void set(bool on) const {
+      if (a) a->set_screened_exchange(on);
+      if (b) b->set_screened_exchange(on);
+    }
+    ~ScreenK() { set(false); }
+  } const screen{same ? nullptr : jk, same ? nullptr : jk_sr};
+  screen.set(true);
   const bool part = !same && occ_only_k && occ && !linear && ax_ != 0 && jk->set_occupied_only(true);
   struct OccOff {
     JKBuilder* jk;

@@ -40,7 +40,7 @@ void header() {
   for (auto n : kWall) std::printf(",t_%s", n);
   for (auto n : kIncl) std::printf(",i_%s", n);
   for (auto n : kCpu) std::printf(",c_%s", n + 7);
-  std::printf(",t_untimed,peak_ws_mb,peak_commit_mb\n");
+  std::printf(",t_untimed,peak_ws_mb,peak_commit_mb,t_ri_k_screened\n");  // last: scripts with the older header keep their columns
 }
 }  // namespace
 
@@ -141,7 +141,8 @@ int main(int argc, char** argv) {
       for (auto n : kWall) std::printf(",%.5f", T.wall(n)), timed += T.wall(n);
       for (auto n : kIncl) std::printf(",%.5f", T.incl(n));
       for (auto n : kCpu) std::printf(",%.5f", T.wall(n));
-      std::printf(",%.5f,%.1f,%.1f\n", total - timed, peak_ws, peak_commit);
+      timed += T.wall("ri_k_screened");
+      std::printf(",%.5f,%.1f,%.1f,%.5f\n", total - timed, peak_ws, peak_commit, T.wall("ri_k_screened"));
       std::fflush(stdout);
     }
   } catch (const std::exception& e) {

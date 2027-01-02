@@ -25,6 +25,15 @@ namespace {
 constexpr double kMB = 1048576.0;
 constexpr double kFitError = 1e-8;  // make_fitter: largest fit_error() of a Cholesky fit
 constexpr double kRankCut = 1e-13;  // relative eigenvalue of D below which a direction is dropped
+// RiExchangeOptions::threshold / Options::integral_threshold (default 1e-12). K is screened to this bound per element and
+// orbital; the error always lowers |E_x| and grows with the number of atoms (3e-12 Eh per atom with def2-SVP), so above
+// kKFunctions functions the bound falls as their number grows
+constexpr double kKThreshold = 10, kKFunctions = 1000;
+#if defined(DUSK_BITE_NO_BLAS)
+constexpr bool kBiteK = false;  // BITE's K would run on its scalar loops there, DUSK's runs on OpenBLAS
+#else
+constexpr bool kBiteK = true;
+#endif
 constexpr std::size_t kQSub = 512;  // columns of B gathered at a time per function (L2-sized buffer)
 
 bite::FitOptions fit_options(const Options& opt, double omega) {
@@ -393,7 +402,8 @@ RIBuilder::RIBuilder(const bite::Basis& basis, const bite::Basis& aux, const Opt
       budget_(std::max(0.0, 0.75 * opt.memory_mb * kMB - static_cast<double>(thread_bytes_))),
       temp_bytes_(static_cast<std::size_t>(std::min(opt.memory_mb / 4, 256.0) * kMB)), fitter_(make_fitter(aux, opt, omega)),
       sr_(sr), omega_sr_(omega_sr), scratch_dir_(opt.scratch_dir), meter_(opt.spill, opt.verbosity, "RI-K tensor B"),
-      verbosity_(opt.verbosity) {
+      rik_allowed_(kBiteK && !single && !sym && opt.reference != Reference::RestrictedOpen),
+      rik_threshold_(kKThreshold * opt.integral_threshold * std::min(1.0, kKFunctions / (double)basis.nbf())), verbosity_(opt.verbosity) {
   if (sr_ != 0 && sym) throw std::invalid_argument("RIBuilder: no short range in a builder of the unique auxiliary shells");
   if (sr_ != 0) short_range_metric(opt);
   Timer tm("ri_btensor");
@@ -687,17 +697,17 @@ std::vector<bite::ShellPair> RIBuilder::pairs() const {
   return out;
 }
 
-void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
+void RIBuilder::fitted_pairs(const Matrix& V, const Matrix& W, std::vector<double>& b) {
   const MklThreads guard(threads_);
-  const std::size_t n = basis_.nbf(), na = fitter_.naux(), r = W.cols;
+  const std::size_t n = basis_.nbf(), na = fitter_.naux(), l = V.cols, r = W.cols;
   const int nt = team(threads_);
   if (!sym_) fit_tensor();
-  b.assign(r * r * na, 0.0);
-  if (r == 0) return;
+  b.assign(l * r * na, 0.0);
+  if (l == 0 || r == 0) return;
   // B batch by batch (read from disk or recomputed, as for K), all Q at once: Z is n r naux doubles. A reduced builder
   // holds other columns than the gradient differentiates: the whole B is recomputed here as well
   if (!in_core() || sym_) {
-    std::vector<double> z(n * r * na, 0.0), t(r * r * na);
+    std::vector<double> z(n * r * na, 0.0);
     std::vector<std::vector<double>> work;
     double read_seconds = 0;
     std::size_t read_batches = 0;
@@ -714,22 +724,22 @@ void RIBuilder::fitted_pairs(const Matrix& W, std::vector<double>& b) {
       half_transform(buf_.data(), na, list[i].rows, 0, na, W.data(), r, r, z.data(), nt, work);
     }
     if (sym_) buf_ = {}, std::vector<double>().swap(xroot_);
-    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * na), (int)n, 1.0, W.data(), (int)r, z.data(),
-                (int)(r * na), 0.0, t.data(), (int)(r * na));
-    b = std::move(t);  // [i][j][Q], the layout of b
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)l, (int)(r * na), (int)n, 1.0, V.data(), (int)l, z.data(),
+                (int)(r * na), 0.0, b.data(), (int)(r * na));  // [i][j][Q], the layout of b
     return;
   }
-  // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu W(mu, i) Z[mu][j][q]
+  // Z[mu][j][q] for a block of Q as in exchange(), then b[i][j][q] = sum_mu V(mu, i) Z[mu][j][q]
   const std::size_t nq = std::clamp<std::size_t>(temp_bytes_ / (8 * n * r), 1, na);
-  std::vector<double> z(n * r * nq), t(r * r * nq);
+  std::vector<double> z(n * r * nq), t(l * r * nq);
   std::vector<std::vector<double>> work;
   for (std::size_t qb = 0; qb < na; qb += nq) {
     const std::size_t q = std::min(nq, na - qb);
     if (!B_.empty()) half_transform(B_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
     else half_transform(B32_.data(), na, batches_[0].rows, qb, q, W.data(), r, r, z.data(), nt, work, true);
-    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)r, (int)(r * q), (int)n, 1.0, W.data(), (int)r, z.data(),
+    cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)l, (int)(r * q), (int)n, 1.0, V.data(), (int)l, z.data(),
                 (int)(r * q), 0.0, t.data(), (int)(r * q));
-    for (std::size_t ij = 0; ij < r * r; ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
+#pragma omp parallel for schedule(static) num_threads(nt)
+    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)(l * r); ++ij) std::copy_n(t.data() + ij * q, q, b.data() + ij * na + qb);
   }
 }
 
@@ -818,6 +828,56 @@ void RIBuilder::coulomb(const std::vector<Matrix>& D, std::vector<Matrix>& J) {
   }
 }
 
+// K of the orbitals W by BITE's screened RI exchange; false (K as it was): nothing to screen, the loops of exchange()
+// are the faster way. After two refusals in a row the builder does not ask again (the guess orbitals may be less local
+// than the later ones; a refusal costs about as much as 1 % of a K build).
+bool RIBuilder::screened_exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K) {
+  if (!rik_allowed_ || B_.empty() || low_) return false;
+  const std::size_t n = basis_.nbf(), nt = (std::size_t)team(threads_);
+  if (!rik_) {
+    bite::RiExchangeOptions ro;
+    ro.nthreads = threads_;
+    ro.threshold = rik_threshold_;
+    // Z gets temp_bytes_ less the norms, the row table, the copies of W, the contiguous K of two densities and (few
+    // threads) the partial sums of K beyond the private K of the loops, which are released here
+    const std::size_t sums = 3 * nd + nt + (nd > 1 ? nd : 0), priv = nd * nt;
+    const std::size_t tables = B_.size() / 64 + 24 * batches_[0].nrow + 20 * n * W.cols + 8 * n * n * (sums - std::min(sums, priv));
+    ro.buffer_bytes = std::max<std::size_t>(temp_bytes_ - std::min(temp_bytes_, tables), 8u << 20);
+    rik_ = std::make_unique<bite::RiExchange>(basis_, fitter_, batches_[0].pairs, B_.data(), ro);
+    if (!rik_->can_screen()) {  // compact molecule
+      rik_.reset(), rik_allowed_ = false;
+      return false;
+    }
+  }
+  release_scratch();
+  std::vector<std::size_t> ncol(nd, 0);
+  std::vector<double> sign(W.cols);
+  for (const Seg& g : seg) {  // in the order of the spins
+    ncol[g.spin] += g.c1 - g.c0;
+    std::fill(sign.begin() + g.c0, sign.begin() + g.c1, g.sign);
+  }
+  std::vector<double> k(nd > 1 ? nd * n * n : 0);
+  Timer tm("ri_k_screened");
+  if (!rik_->exchange_if_screened(nd, ncol.data(), W.data(), nd > 1 ? k.data() : K[0].data(), sign.data())) {
+    if (++rik_refused_ == 2) rik_.reset(), rik_allowed_ = false;
+    else rik_->release_buffers();
+    return false;
+  }
+  rik_refused_ = 0;
+  for (std::size_t s = 0; nd > 1 && s < nd; ++s) std::copy_n(k.data() + s * n * n, n * n, K[s].data());
+  // operations per auxiliary function of this build and of exchange_occ() for the same orbitals
+  const double full = (double)(n * n * W.cols), half = 2.0 * (double)batches_[0].rows.row.size() * (double)W.cols;
+  double occ = half;
+  for (std::size_t s = 0; s < nd; ++s) occ += 4.0 * (double)(n * ncol[s] * ncol[s]);
+  rik_occ_ratio_ = (rik_->stats().half_fraction * half + rik_->stats().product_fraction * full) / occ;
+  return true;
+}
+
+bool RIBuilder::prefers_screened() const {
+  if (!screen_ || !rik_allowed_ || low_ || B_.empty()) return false;
+  return rik_occ_ratio_ < 1;  // 0: no screened build yet, the next one tells
+}
+
 // K[spin] = sum over segments sign * Z_seg Z_seg^T, Z[mu][i][Q] = sum_nu W[nu][i] B[mu nu][Q]
 void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
                          const Matrix* Wo) {
@@ -827,6 +887,9 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
   last_passes_ = 0;
   if (rtot == 0) return;
   fit_tensor();
+  if (screen_ && !Wo && screened_exchange(W, seg, nd, K)) return;
+  if (rik_) rik_->release_buffers();  // the loops run now: only one set of buffers at a time
+  drop_large_blocks();
   // per thread and density a private upper triangle of K, summed at the end (measured against one threaded dsyrk
   // per segment, sucrose def2-SVP: no difference at 8 threads, 1.2x faster at 24; docs\performance-rijk.md)
   kpriv_.resize((std::size_t)nt * nd * n * n);  // cleared by the threads in the first contract, not serially here
@@ -1000,16 +1063,28 @@ void RIBuilder::exchange(const Matrix& W, const std::vector<Seg>& seg, std::size
       for (std::size_t j = 0; j < i; ++j) k(i, j) = k(j, i);
 }
 
+void RIBuilder::release_scratch() {
+  z_ = std::vector<double>(), kpriv_ = std::vector<double>(), work_ = std::vector<std::vector<double>>();
+  zf_ = std::vector<float>(), kf_ = std::vector<float>(), workf_ = std::vector<std::vector<float>>();
+}
+
+void RIBuilder::drop_large_blocks() {
+  if (!in_core()) return;  // there Z has half the budget
+  if (sizeof(double) * z_.capacity() > temp_bytes_) z_ = std::vector<double>();
+  if (sizeof(float) * zf_.capacity() > temp_bytes_) zf_ = std::vector<float>();
+}
+
 template <class R>
 bool RIBuilder::exchange_occ(const Matrix& W, const std::vector<Seg>& seg, std::size_t nd, std::vector<Matrix>& K,
                              std::vector<R>& z, std::vector<std::vector<R>>& work) {
   const std::size_t n = basis_.nbf(), na = ncol_, q0 = q0_, rtot = W.cols;
   if (rtot == 0) return false;
   fit_tensor();
+  if (rik_) rik_->release_buffers();
   // up to 1 GB for Z where build_response's B Co fits the budget, whose place it takes: at 256 MB 1700 functions and 164
   // orbitals leave 120 Q per block, and the half transform took 73 s instead of 60
   const double zo = 8.0 * (double)n * (double)rtot * (double)(na - q0);
-  const bool room = 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_ + zo <= budget_;
+  const bool room = 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_ + zo + (rik_ ? (double)rik_->bytes() : 0.0) <= budget_;
   const std::size_t tb = room ? std::max<std::size_t>(temp_bytes_, (std::size_t)std::min(zo, 1024.0 * kMB)) : temp_bytes_;
   const std::size_t nq = std::clamp<std::size_t>(tb / (sizeof(R) * n * rtot), 1, na - q0);
   z.resize(n * rtot * nq);
@@ -1340,6 +1415,8 @@ bool RIBuilder::exchange_occupied(const std::vector<Matrix>& Co, const std::vect
   if (r == 0 || (!in_core() && 2 * zb > 0.75 * budget_)) return false;
   const MklThreads guard(threads_);
   // one block Z, that of the other builds in this precision
+  drop_large_blocks();
+  if (rik_) rik_->release_buffers();
   if (low) z_ = std::vector<double>();
   else zf_ = std::vector<float>();
   fit_tensor();
@@ -1348,6 +1425,86 @@ bool RIBuilder::exchange_occupied(const std::vector<Matrix>& Co, const std::vect
   const bool room = !in_core() || 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_ + zb <= budget_;
   if (!room) zv_ = std::vector<float>();
   exchange_columns<float>(Co, D, Y, V, room ? &zv_ : nullptr, zf_);
+  return true;
+}
+
+std::size_t RIBuilder::response_exchange_bytes(std::size_t columns) const {
+  if (response_options(columns)) return 0;        // in the place of the buffers of exchange()
+  return memory_bytes(columns) - memory_bytes();  // B Co, 0 where it does not fit
+}
+
+std::optional<bite::RiExchangeOptions> RIBuilder::response_options(std::size_t r) const {
+  if (!kBiteK || !response_bite_ || B_.empty()) return std::nullopt;
+  bite::RiExchangeOptions ro;
+  ro.nthreads = threads_;
+  ro.threshold = 0;
+  // its thread buffers are larger than those of exchange(): the half-transformed integrals get what they leave
+  const bite::RiExchange probe(basis_, fitter_, batches_[0].pairs, B_.data(), ro);
+  const std::size_t have = temp_bytes_ + thread_bytes_, take = (std::size_t)team(threads_) * probe.response_thread_bytes(r) + probe.bytes();
+  ro.buffer_bytes = have - std::min(have, take);
+  // the least it takes, whatever buffer_bytes says
+  if (16.0 * 8.0 * (double)(basis_.nbf() + r) * (double)r > (double)ro.buffer_bytes) return std::nullopt;
+  return ro;
+}
+
+bool RIBuilder::response_exchange_occ(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, std::vector<Matrix>& V) {
+  const std::size_t n = basis_.nbf(), ns = Co.size();
+  if (sym_ || !in_core() || ns == 0) return false;
+  if (Y.size() % ns != 0) throw std::invalid_argument("RIBuilder::response_exchange_occ: Y needs one matrix per spin and perturbation");
+  for (std::size_t t = 0; t < Y.size(); ++t)
+    if (Y[t].rows != n || Y[t].cols != Co[t % ns].cols || Co[t % ns].rows != n)
+      throw std::invalid_argument("RIBuilder::response_exchange_occ: Co and Y must both be nbf x nocc per spin");
+  std::size_t r = 0;
+  for (const Matrix& c : Co) r += c.cols;
+  if (r == 0) return false;
+  if (const auto ro = response_options(r)) {
+    Timer tm("ri_k_response");
+    const MklThreads guard(threads_);
+    release_response();
+    release_scratch();  // the buffers of exchange() and of the screened K go first
+    if (rik_) rik_->release_buffers();
+    fit_tensor();
+    const std::size_t np = Y.size() / ns;
+    const auto join = [&](const Matrix* c) {  // the spins side by side
+      Matrix w(n, r);
+      for (std::size_t s = 0, c0 = 0; s < ns; c0 += c[s++].cols)
+        for (std::size_t m = 0; m < n; ++m) std::copy_n(c[s].data() + m * c[s].cols, c[s].cols, w.data() + m * r + c0);
+      return w;
+    };
+    std::vector<Matrix> joined;
+    if (ns > 1)
+      for (std::size_t p = 0; p <= np; ++p) joined.push_back(join(p == 0 ? Co.data() : &Y[(p - 1) * ns]));
+    std::vector<std::size_t> ncol;
+    for (const Matrix& c : Co) ncol.push_back(c.cols);
+    std::vector<const double*> y;
+    for (std::size_t p = 0; p < np; ++p) y.push_back(ns > 1 ? joined[p + 1].data() : Y[p].data());
+    V.clear();
+    std::vector<double*> v;
+    for (std::size_t t = 0; t < Y.size(); ++t) V.emplace_back(n, ncol[t % ns]);
+    for (Matrix& m : V) v.push_back(m.data());
+    bite::RiExchange rik(basis_, fitter_, batches_[0].pairs, B_.data(), *ro);
+    rik.exchange_response(ns, ncol.data(), ns > 1 ? joined[0].data() : Co[0].data(), np, y.data(), v.data());
+    return true;
+  }
+  // the limit of build_response()
+  const double held = 8.0 * (double)B_.size() + 4.0 * (double)B32_.size() + (double)temp_bytes_;
+  if (held + 8.0 * (double)n * (double)r * (double)(ncol_ - q0_) > budget_) return false;
+  Timer tm("ri_k_response");
+  const MklThreads guard(threads_);
+  release_response();  // B Co of other products: its place is taken here
+  drop_large_blocks();
+  if (rik_) rik_->release_buffers();  // of the screened K of the last Fock build
+  zf_ = std::vector<float>();
+  fit_tensor();
+  std::vector<double> zo;
+  std::vector<Matrix> v;
+  V.clear();
+  for (std::size_t p = 0; p < Y.size(); p += ns) {
+    const std::vector<Matrix> y(Y.begin() + p, Y.begin() + p + ns);
+    exchange_columns<double>(Co, {}, &y, v, &zo, z_);
+    for (Matrix& m : v) V.push_back(std::move(m));
+  }
+  release_response();  // the orbitals exchange_columns() noted for zo
   return true;
 }
 
@@ -1365,7 +1522,8 @@ void RIBuilder::build_response(const std::vector<Matrix>& Co, const std::vector<
     return build(dD, J, K);
   }
   const MklThreads guard(threads_);
-  if (8 * z_.capacity() > temp_bytes_) z_ = std::vector<double>();  // exchange_occ's larger block
+  drop_large_blocks();
+  if (rik_) rik_->release_buffers();
   zf_ = std::vector<float>();
   fit_tensor();
   if (J) coulomb(dD, *J);

@@ -121,6 +121,25 @@ class XC {
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc, double secant = 0,
                 const std::vector<Matrix>* Co = nullptr, const std::vector<Matrix>* Y = nullptr, const std::vector<Matrix>* Cn = nullptr,
                 bool forward = false);
+  /// The kernel applied to many trial changes at one D, times the occupied orbitals (all the coupled-perturbed equations
+  /// need): VCo[t ns + s] = dVxc_s[dD_t] Co[s] (nbf x no_s) for dD_t[s] = Co[s] Y[t ns + s]^T + Y[t ns + s] Co[s]^T, Y nbf x
+  /// no_s, ns = D.size(). eps = 0: response()'s values up to rounding, from products with nbf x no_s matrices.
+  /// eps > 0 leaves every basis function g out of the grid blocks that together hold less than eps / scale[g] of its norm
+  /// on the grid (GGA, meta-GGA: with its gradient). With scale[g] = the root of (S^-1)_gg, the largest contribution of g to
+  /// a normalised orbital, what is left out of an MO matrix element is of the order eps max|U| for Y = C U. No strict bound:
+  /// the caller checks its result with eps = 0.
+  /// Returns false and leaves VCo alone where the kernel is a finite difference (analytic_kernel() false, VV10).
+  /// buffer_bytes bounds the accumulation buffers of a pass over the grid, which takes as many trials as fit, at least one
+  /// group of up to 16; nothing is kept between calls but the kernel and one number per function and block. A pass sets
+  /// every block up once, about the work of one or two trials. Independent of the thread count.
+  bool response_occ(const std::vector<Matrix>& D, const std::vector<Matrix>& Co, const std::vector<Matrix>& Y,
+                    std::vector<Matrix>& VCo, double eps = 0, const std::vector<double>& scale = {},
+                    double buffer_bytes = 256.0 * 1048576);
+  /// sum over the grid blocks of points x functions^2: half the products of response() for one trial and spin (LDA, GGA)
+  double grid_products() const;
+  /// response_occ with this many trials (nocc: sum over the spins) is estimated to be faster than response() for each of them;
+  /// false also where it does not apply.
+  bool response_occ_pays(std::size_t trials, std::size_t nocc, std::size_t ns, double eps, const std::vector<double>& scale) const;
   /// response(..., secant = 0) uses libxc's second derivatives: every component has them (libxc built with fxc) and
   /// no component needs the laplacian.
   bool analytic_kernel() const;

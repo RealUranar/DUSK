@@ -105,20 +105,30 @@ ClosedShellAmplitudes ccsd_closed_shell_amplitudes_blocks(const bite::Basis& bas
                                                           const CCOptions& opt, const std::vector<double>* central = nullptr,
                                                           bool want_density = false, const PoolBudget& budget = {});
 
-/// Bytes of memory_mb that closed-shell CCSD leaves for (ac|bd) (v^4 doubles) after an estimate of everything else it
-/// holds: the other integral blocks and about 30 o^2 v^2 of amplitudes, intermediates, DIIS history and the tape.
-/// (ac|bd) goes to disk when it needs more (unless Options::spill is Never). May be negative.
+/// Bytes closed-shell CCSD holds for (ac|bd) in memory on the per-block route: every value once, v^4/8 doubles and a
+/// little more.
+double ccsd_vvvv_bytes(std::size_t nv);
+/// The same for (ia|bc): packed in b <= c (o v^3 / 2 doubles) and the slices of one i its passes unpack (4 v^3).
+double ccsd_ovvv_bytes(std::size_t no, std::size_t nv);
+/// Bytes of memory_mb that closed-shell CCSD leaves for (ac|bd) after an estimate of everything else it holds: the
+/// other integral blocks ((ia|bc) packed) and about 30 o^2 v^2 of amplitudes, intermediates, DIIS history and the tape.
+/// (ac|bd) goes to disk when ccsd_vvvv_bytes is more (unless Options::spill is Never). May be negative.
 double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt);
-/// True when also (ia|bc) (o v^3, with its 2A - A form) does not fit what memory_mb leaves (and spill is not Never): it
+/// True when also (ia|bc) (ccsd_ovvv_bytes) does not fit what memory_mb leaves (and spill is not Never): it
 /// then goes to disk and is read in slices of i in the residual, the Lambda pass and (T).
 bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt);
-/// UHF CCSD (spin blocks): bytes of memory_mb left for <ab||cd> (aaaa, bbbb, abab: nv_a^4 + nv_b^4 + nv_a^2 nv_b^2
-/// doubles) after an estimate of the other blocks and the working set; when the per-block route is taken and <ab||cd>
-/// needs more, it is streamed from disk (unless spill is Never). May be negative.
+/// UHF CCSD (spin blocks): bytes of memory_mb left for (ac|bd) (ccsd_uhf_vvvv_bytes) after an estimate of the other blocks
+/// and the working set; when the per-block route is taken and it needs more, <ab||cd> is streamed from disk (unless spill
+/// is Never). May be negative.
 double ccsd_uhf_vvvv_budget(const std::size_t* no, const std::size_t* nv, const Options& opt);
+/// UHF: bytes of (ac|bd) in memory, every value once: (nv_a^4 + nv_b^4) / 8 + nv_a^2 nv_b^2 / 4 doubles and a little more.
+double ccsd_uhf_vvvv_bytes(const std::size_t* nv);
 /// UHF: true when also the blocks with one occupied index (ovvv, vovv, vvvo, about 1.5 O V^3 in spin orbitals) do not fit
-/// what memory_mb leaves (and spill is not Never): they are streamed too, and (T) reads its vovv from them after CCSD.
+/// what memory_mb leaves (and spill is not Never): they are streamed too, and (T) reads its vovv from them after CCSD. From
+/// (ia|bc) packed in memory where that fits (ccsd_uhf_ovvv_bytes), else from disk.
 bool ccsd_uhf_ovvv_on_disk(const std::size_t* no, const std::size_t* nv, const Options& opt);
+/// UHF: bytes of (ia|bc) of the four spin pairs packed in b <= c, about O V^3 / 8 doubles in spin orbitals.
+double ccsd_uhf_ovvv_bytes(const std::size_t* no, const std::size_t* nv);
 
 struct SpinOrbitalAmplitudes {
   std::vector<double> t1;  ///< [i][a]

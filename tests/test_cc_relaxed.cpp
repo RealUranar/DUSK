@@ -335,7 +335,7 @@ TEST_CASE("cc: UHF relaxed density on the spin blocks that exceeds memory_mb is 
   }
 }
 
-// AB4: with spill = Never nothing goes to disk, so the estimate also counts the packed (ac|bd) and 2 o v^3 more; spill Auto
+// AB4: with spill = Never nothing goes to disk, so the estimate also counts the packed (ac|bd) and (ia|bc); spill Auto
 // is unchanged, and cc() refuses with the larger need.
 TEST_CASE("cc: closed-shell relaxed density with spill = Never counts the in-memory integral blocks in its estimate") {
   const Molecule mol = water_mol();
@@ -345,11 +345,10 @@ TEST_CASE("cc: closed-shell relaxed density with spill = Never counts the in-mem
   REQUIRE(r.converged);
   for (const bool triples : {false, true}) {
     CAPTURE(triples);
-    const double v = 19, o = 5, np = 0.5 * v * (v + 1), nm = 0.5 * v * (v - 1);
     const double autob = ccrelax::closed_shell_relaxed_bytes(r.wfn.nmo, 5, 19, triples);
     const double never = ccrelax::closed_shell_relaxed_bytes(r.wfn.nmo, 5, 19, triples, true);
     CHECK(autob == ccrelax::closed_shell_relaxed_bytes(r.wfn.nmo, 5, 19, triples, false));
-    CHECK(never - autob == doctest::Approx(8 * (2 * o * v * v * v + np * np + nm * nm)));
+    CHECK(never - autob == doctest::Approx(ccdetail::ccsd_ovvv_bytes(5, 19) + ccdetail::ccsd_vvvv_bytes(19)));
     scf.options().scratch_dir = temp_dir().string();
     scf.options().memory_mb = 0.25;
     for (const Spill sp : {Spill::Auto, Spill::Never}) {

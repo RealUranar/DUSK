@@ -538,6 +538,11 @@ struct XC::Impl {
     return out;
   }
 
+  // XC::response_occ's screening: see occ_tails, which fills occ_tail for the scale of the call
+  std::vector<double> occ_scale;
+  std::vector<std::vector<float>> occ_tail;
+  void occ_tails(const std::vector<double>& scale);
+
   double nl_evaluate(const std::vector<Matrix>& D, std::vector<Matrix>& V, bool single);
   // VV10 pieces (see nl_evaluate): total density and its gradient at every point of the VV10 grid; the energy with
   // the potentials vr, vs per point, and with fr non-null eg[i] = dE/dw_i and fr[3 i + c] = the derivative of E with
@@ -1740,6 +1745,7 @@ void XC::hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std:
     blas::set_num_threads_local(saved);
   }
   ex.rethrow();
+  while (nt > 1 && accH[nt - 1].empty()) --nt;  // a smaller team than nt (nested call, OMP_THREAD_LIMIT, OMP_DYNAMIC)
   for (int t = 0; t < nt; ++t) {
     for (std::size_t i = 0; i < n3 * n3; ++i) H[i] += accH[t][i];
     for (std::size_t k = 0; k < n3; ++k)
@@ -2280,6 +2286,7 @@ void XC::hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matri
   }
   ex.rethrow();
   std::vector<Matrix>* const Vx[2] = {&Vxa, &Vxb};
+  while (nt > 1 && accH[nt - 1].empty()) --nt;  // a smaller team than nt, as in hessian()
   for (int t = 0; t < nt; ++t) {
     for (std::size_t i = 0; i < n3 * n3; ++i) H[i] += accH[t][i];
     for (int s = 0; s < 2; ++s)
@@ -2486,6 +2493,441 @@ void XC::response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, s
     for (int s = 0; s < ns; ++s)
       for (std::size_t i = 0; i < dV[s].a.size(); ++i) dV[s].a[i] += (Vp[s].a[i] - Vm[s].a[i]) / (2 * h);
   }
+}
+
+namespace {
+
+// The response kernel of one grid block at the reference density: grad rho, vsigma and libxc's packed second derivatives
+// (rho rho, rho sigma, sigma sigma; meta-GGA rho tau, sigma tau, tau tau), in the order XC::response keeps them
+struct KernelView {
+  const double *grad, *vsigma, *v2rr, *v2rs, *v2ss, *v2rt, *v2st, *v2tt;
+  KernelView(const double* k, std::size_t np, bool pol, bool mg) {
+    const auto next = [&](std::size_t per_point) {
+      const double* p = k;
+      k += per_point * np;
+      return p;
+    };
+    grad = next(pol ? 6 : 3), vsigma = next(pol ? 3 : 1), v2rr = next(pol ? 3 : 1), v2rs = next(pol ? 6 : 1), v2ss = next(pol ? 6 : 1);
+    v2rt = next(mg ? (pol ? 4 : 1) : 0), v2st = next(mg ? (pol ? 6 : 1) : 0), v2tt = next(mg ? (pol ? 3 : 1) : 0);
+  }
+};
+
+// First-order change of vrho_s (dvr[p][s]), of g_s = 2 vsigma_ss grad rho_s + vsigma_ab grad rho_other (gv[s][c][p]) and
+// of vtau_s (dvt[p][s], meta-GGA) for the density change drho[s][p], dgrad[s][c][p], dtau[s][p]: evaluate's terms
+void kernel_change(const KernelView& K, std::size_t np, bool pol, int deriv, bool mg, const double* drho, const double* dgrad,
+                   const double* dtau, std::vector<double>& dvr, std::vector<double>& gv, std::vector<double>& dvt) {
+  const std::size_t ns = pol ? 2 : 1;
+  const double *grad = K.grad, *vsigma = K.vsigma, *v2rr = K.v2rr, *v2rs = K.v2rs, *v2ss = K.v2ss, *v2rt = K.v2rt,
+               *v2st = K.v2st, *v2tt = K.v2tt;
+  dvr.assign(ns * np, 0.0), gv.assign(ns * 3 * np, 0.0), dvt.assign(mg ? ns * np : 0, 0.0);
+  static constexpr int sym[3][3] = {{0, 1, 2}, {1, 3, 4}, {2, 4, 5}};  // libxc's packed v2sigma2
+  for (std::size_t p = 0; p < np; ++p) {
+    auto gr = [&](const double* v, int s, int c) { return deriv ? v[(s * 3 + c) * np + p] : 0.0; };
+    auto gdot = [&](const double* a, int s, const double* b, int t) {
+      double v = 0;
+      for (int c = 0; c < 3; ++c) v += gr(a, s, c) * gr(b, t, c);
+      return v;
+    };
+    if (!pol) {
+      const double dr = drho[p], ds = 2 * gdot(grad, 0, dgrad, 0), dt = mg ? dtau[p] : 0.0;
+      dvr[p] = v2rr[p] * dr + v2rs[p] * ds + (mg ? v2rt[p] * dt : 0.0);
+      const double a = 2 * (v2rs[p] * dr + v2ss[p] * ds + (mg ? v2st[p] * dt : 0.0)), b = 2 * vsigma[p];
+      for (int c = 0; c < 3 * deriv; ++c) gv[c * np + p] = a * gr(grad, 0, c) + b * gr(dgrad, 0, c);
+      if (mg) dvt[p] = v2rt[p] * dr + v2st[p] * ds + v2tt[p] * dt;
+      continue;
+    }
+    const double dr[2] = {drho[p], drho[np + p]};
+    const double ds[3] = {2 * gdot(grad, 0, dgrad, 0), gdot(dgrad, 0, grad, 1) + gdot(grad, 0, dgrad, 1),
+                          2 * gdot(grad, 1, dgrad, 1)};
+    const double dt[2] = {mg ? dtau[p] : 0.0, mg ? dtau[np + p] : 0.0};
+    double dvs[3];
+    // v2rhotau[2 s + t] (rho_s, tau_t), v2sigmatau[2 q + t] (sigma_q, tau_t), v2tau2 packed like v2rho2
+    for (int s = 0; s < 2; ++s) {
+      double v = 0;
+      for (int t = 0; t < 2; ++t) v += v2rr[3 * p + s + t] * dr[t];
+      for (int q = 0; q < 3; ++q) v += v2rs[6 * p + 3 * s + q] * ds[q];
+      for (int t = 0; mg && t < 2; ++t) v += v2rt[4 * p + 2 * s + t] * dt[t];
+      dvr[p * 2 + s] = v;
+    }
+    for (int q = 0; q < 3; ++q) {
+      double v = 0;
+      for (int t = 0; t < 2; ++t) v += v2rs[6 * p + 3 * t + q] * dr[t];
+      for (int r = 0; r < 3; ++r) v += v2ss[6 * p + sym[q][r]] * ds[r];
+      for (int t = 0; mg && t < 2; ++t) v += v2st[6 * p + 2 * q + t] * dt[t];
+      dvs[q] = v;
+    }
+    for (int s = 0; mg && s < 2; ++s) {
+      double v = 0;
+      for (int t = 0; t < 2; ++t) v += v2rt[4 * p + 2 * t + s] * dr[t] + v2tt[3 * p + s + t] * dt[t];
+      for (int q = 0; q < 3; ++q) v += v2st[6 * p + 2 * q + s] * ds[q];
+      dvt[p * 2 + s] = v;
+    }
+    for (int s = 0; s < 2; ++s)
+      for (int c = 0; c < 3 * deriv; ++c)
+        gv[(s * 3 + c) * np + p] = 2 * dvs[2 * s] * gr(grad, s, c) + 2 * vsigma[3 * p + 2 * s] * gr(dgrad, s, c) +
+                                   dvs[1] * gr(grad, 1 - s, c) + vsigma[3 * p + 1] * gr(dgrad, 1 - s, c);
+  }
+}
+
+// row-major C = op(A) op(B) + beta C in either precision
+inline void gemm(bool ta, bool tb, std::size_t m, std::size_t n, std::size_t k, const double* a, std::size_t la, const double* b,
+                 std::size_t lb, double beta, double* c, std::size_t lc) {
+  cblas_dgemm(CblasRowMajor, ta ? CblasTrans : CblasNoTrans, tb ? CblasTrans : CblasNoTrans, (int)m, (int)n, (int)k, 1.0, a, (int)la,
+              b, (int)lb, beta, c, (int)lc);
+}
+inline void gemm(bool ta, bool tb, std::size_t m, std::size_t n, std::size_t k, const float* a, std::size_t la, const float* b,
+                 std::size_t lb, float beta, float* c, std::size_t lc) {
+  cblas_sgemm(CblasRowMajor, ta ? CblasTrans : CblasNoTrans, tb ? CblasTrans : CblasNoTrans, (int)m, (int)n, (int)k, 1.0f, a, (int)la,
+              b, (int)lb, beta, c, (int)lc);
+}
+
+// Trials per product of response_occ: powers of two (so that the groups, and with them the shapes of the products, do not depend on
+// how many trials a pass takes), at most kOccGroup, kOccColumns / nocc and, per block, kOccPoints / (points x functions).
+constexpr double kOccSingle = 1e-5;
+constexpr std::size_t kOccGroup = 16, kOccColumns = 512, kOccPoints = std::size_t(1) << 18;
+
+// One thread's work space, freed with the call: T and Z at most kOccPoints numbers each (one trial if it is larger), and a few times
+// the block's AO values.
+template <class R>
+struct OccScratch {
+  std::vector<R> ao, psi[2], Yr, T, eta, Z, A;
+  std::vector<double> Cb, drho, dgrad, dtau, dvr[kOccGroup], gv[kOccGroup], dvt[kOccGroup];
+  std::vector<std::size_t> sel;
+};
+
+// XC::response_occ on one block, in the precision R, for the trials Y[t ns + s], t < m, in groups of `group`. tail, eps: the
+// functions j with tail[j] <= eps are left out (tail null: none). rows: the functions kept (global indices, ascending; none: no
+// contribution); out[t][j][i]: the result for function rows[j] and the occupied orbitals i of both spins one after the other.
+//
+// psi_c = phi_c Co (c = 0 the value, 1..3 the gradient) is made once for all trials; per trial, with eta_c = phi_c Y:
+//   drho = 2 fac sum_i psi_0i eta_0i, dtau = fac sum_c sum_i psi_ci eta_ci,
+//   d grad_c rho = 2 fac sum_i (psi_ci eta_0i + psi_0i eta_ci), for a GGA the second part as sum_j T_j phi_cj, T = psi_0 Y^T,
+//   V Co = phi_0^T w (dvr psi_0 + sum_c dg_c psi_c) + sum_c phi_c^T w (dg_c psi_0 + dvt / 2 psi_c), for a GGA the dg_c psi_0
+//     part as Z^T psi_0, Z = w sum_c dg_c phi_c.
+// Flops: LDA 2, GGA 4, meta-GGA 8 times 2 np nb nocc, against 2, 2, 8 times 2 np nb^2 of densities() and potential().
+template <class R>
+void response_occ_block(const Block& B, const KernelView& K, const std::vector<Matrix>& Co, const Matrix* Y, std::size_t m,
+                        std::size_t group, double eps, const float* tail, bool mg, std::vector<std::size_t>& rows, AoVec& out,
+                        OccScratch<R>& S, std::array<double, 4>& cpu) {
+  auto &drho = S.drho, &dgrad = S.dgrad, &dtau = S.dtau;
+  auto &dvr = S.dvr, &gv = S.gv, &dvt = S.dvt;
+  auto& sel = S.sel;
+  const std::size_t np = B.np, ns = Co.size(), n4 = B.deriv ? 4 * np : np, eta_rows = mg ? n4 : np;
+  const bool pol = ns == 2, gga = B.deriv && !mg;
+  const auto c1 = clk::now();
+  sel.clear();
+  for (std::size_t j = 0; j < B.nb; ++j)
+    if (!tail || tail[j] > eps) sel.push_back(j), rows.push_back(B.bf[j]);
+  const std::size_t nb = sel.size();
+  if (nb == 0) return;
+  const auto need = [](std::vector<R>& v, std::size_t n) {
+    if (v.size() < n) v.resize(n);
+  };
+  need(S.ao, n4 * nb);
+  for (std::size_t q = 0; q < n4; ++q)
+    for (std::size_t j = 0; j < nb; ++j) S.ao[q * nb + j] = (R)B.ao[q * B.nb + sel[j]];
+  const R* ao = S.ao.data();
+  std::size_t no[2] = {0, 0};
+  for (std::size_t s = 0; s < ns; ++s) {
+    const std::size_t o = no[s] = Co[s].cols;
+    if (o == 0) continue;
+    need(S.Yr, nb * o), need(S.psi[s], n4 * o);
+    for (std::size_t j = 0; j < nb; ++j) std::copy_n(&Co[s].a[rows[j] * o], o, &S.Yr[j * o]);
+    gemm(false, false, n4, o, nb, ao, nb, S.Yr.data(), o, 0, S.psi[s].data(), o);
+  }
+  double tdens = secs(c1, clk::now()), tass = 0;
+  const std::size_t w = no[0] + no[1];
+  while (group > 1 && group * np * nb > kOccPoints) group /= 2;
+  const double fac = pol ? 1.0 : 2.0;
+  if (out.size() < m * nb * w) AoVec(m * nb * w).swap(out);
+  for (std::size_t m0 = 0; m0 < m; m0 += group) {
+    const std::size_t mt = std::min(group, m - m0);
+    const auto d0 = clk::now();
+    drho.assign(mt * ns * np, 0.0), dgrad.assign(mt * ns * 3 * np, 0.0), dtau.assign(mt * ns * np, 0.0);
+    for (std::size_t s = 0; s < ns; ++s) {
+      const std::size_t o = no[s];
+      if (o == 0) continue;
+      need(S.Yr, mt * nb * o);  // Yr[t][j][i]: the trials' rows of the block
+      for (std::size_t t = 0; t < mt; ++t)
+        for (std::size_t j = 0; j < nb; ++j) std::copy_n(&Y[(m0 + t) * ns + s].a[rows[j] * o], o, &S.Yr[(t * nb + j) * o]);
+      const R *Yr = S.Yr.data(), *ps = S.psi[s].data();
+      need(S.eta, eta_rows * o);
+      if (gga) need(S.T, np * mt * nb), gemm(false, true, np, mt * nb, o, ps, o, Yr, o, 0, S.T.data(), mt * nb);
+      for (std::size_t t = 0; t < mt; ++t) {
+        gemm(false, false, eta_rows, o, nb, ao, nb, Yr + t * nb * o, o, 0, S.eta.data(), o);
+        double *rh = &drho[(t * ns + s) * np], *g = &dgrad[(t * ns + s) * 3 * np], *ta_ = &dtau[(t * ns + s) * np];
+        for (std::size_t p = 0; p < np; ++p) {
+          const R *a0 = ps + p * o, *b0 = &S.eta[p * o];
+          R v = 0, gx = 0, gy = 0, gz = 0, ta = 0;
+          if (!B.deriv) {
+#pragma omp simd reduction(+ : v)
+            for (std::size_t i = 0; i < o; ++i) v += a0[i] * b0[i];
+          } else {
+            const R *ax = a0 + np * o, *ay = ax + np * o, *az = ay + np * o;
+            if (gga) {
+#pragma omp simd reduction(+ : v, gx, gy, gz)
+              for (std::size_t i = 0; i < o; ++i) v += a0[i] * b0[i], gx += ax[i] * b0[i], gy += ay[i] * b0[i], gz += az[i] * b0[i];
+            } else {
+              const R *bx = b0 + np * o, *by = bx + np * o, *bz = by + np * o;
+#pragma omp simd reduction(+ : v, gx, gy, gz, ta)
+              for (std::size_t i = 0; i < o; ++i)
+                v += a0[i] * b0[i], gx += ax[i] * b0[i] + a0[i] * bx[i], gy += ay[i] * b0[i] + a0[i] * by[i],
+                    gz += az[i] * b0[i] + a0[i] * bz[i], ta += ax[i] * bx[i] + ay[i] * by[i] + az[i] * bz[i];
+            }
+          }
+          rh[p] = 2 * fac * (double)v, g[p] = 2 * fac * (double)gx, g[np + p] = 2 * fac * (double)gy, g[2 * np + p] = 2 * fac * (double)gz;
+          ta_[p] = fac * (double)ta;
+        }
+      }
+      for (std::size_t p = 0; gga && p < np; ++p) {  // all trials at one point: phi's gradient rows stay in the first cache
+        const R *fx = ao + (np + p) * nb, *fy = fx + np * nb, *fz = fy + np * nb;
+        for (std::size_t t = 0; t < mt; ++t) {
+          const R* x = &S.T[(p * mt + t) * nb];
+          R gx = 0, gy = 0, gz = 0;
+#pragma omp simd reduction(+ : gx, gy, gz)
+          for (std::size_t j = 0; j < nb; ++j) gx += x[j] * fx[j], gy += x[j] * fy[j], gz += x[j] * fz[j];
+          double* g = &dgrad[(t * ns + s) * 3 * np + p];
+          g[0] += 2 * fac * (double)gx, g[np] += 2 * fac * (double)gy, g[2 * np] += 2 * fac * (double)gz;
+        }
+      }
+    }
+    const auto d1 = clk::now();
+    for (std::size_t t = 0; t < mt; ++t)
+      kernel_change(K, np, pol, B.deriv, mg, &drho[t * ns * np], &dgrad[t * ns * 3 * np], &dtau[t * ns * np], dvr[t], gv[t], dvt[t]);
+    for (std::size_t s = 0, off = 0; s < ns; off += no[s++]) {
+      const std::size_t o = no[s];
+      if (o == 0) continue;
+      const R* ps = S.psi[s].data();
+      need(S.A, mt * nb * o), need(S.eta, eta_rows * o);
+      if (gga) {
+        need(S.Z, np * mt * nb);
+        for (std::size_t p = 0; p < np; ++p) {
+          const R *fx = ao + (np + p) * nb, *fy = fx + np * nb, *fz = fy + np * nb;
+          for (std::size_t t = 0; t < mt; ++t) {
+            const double* g = &gv[t][s * 3 * np + p];
+            const R gx = (R)(B.w[p] * g[0]), gy = (R)(B.w[p] * g[np]), gz = (R)(B.w[p] * g[2 * np]);
+            R* z = &S.Z[(p * mt + t) * nb];
+#pragma omp simd
+            for (std::size_t j = 0; j < nb; ++j) z[j] = gx * fx[j] + gy * fy[j] + gz * fz[j];
+          }
+        }
+        gemm(true, false, mt * nb, o, np, S.Z.data(), mt * nb, ps, o, 0, S.A.data(), o);
+      }
+      for (std::size_t t = 0; t < mt; ++t) {
+        for (std::size_t p = 0; p < np; ++p) {
+          const double wp = B.w[p];
+          const R v = (R)(wp * dvr[t][p * ns + s]);
+          const R* a0 = ps + p * o;
+          R* q = &S.eta[p * o];
+          if (!B.deriv) {
+            for (std::size_t i = 0; i < o; ++i) q[i] = v * a0[i];
+            continue;
+          }
+          const double* g = &gv[t][s * 3 * np + p];
+          const R *ax = a0 + np * o, *ay = ax + np * o, *az = ay + np * o;
+          const R gx = (R)(wp * g[0]), gy = (R)(wp * g[np]), gz = (R)(wp * g[2 * np]);
+#pragma omp simd
+          for (std::size_t i = 0; i < o; ++i) q[i] = v * a0[i] + gx * ax[i] + gy * ay[i] + gz * az[i];
+          if (mg) {
+            const R h = (R)(0.5 * wp * dvt[t][p * ns + s]);
+            R *qx = q + np * o, *qy = qx + np * o, *qz = qy + np * o;
+#pragma omp simd
+            for (std::size_t i = 0; i < o; ++i) qx[i] = gx * a0[i] + h * ax[i], qy[i] = gy * a0[i] + h * ay[i], qz[i] = gz * a0[i] + h * az[i];
+          }
+        }
+        gemm(true, false, nb, o, eta_rows, ao, nb, S.eta.data(), o, gga ? 1 : 0, S.A.data() + t * nb * o, o);
+      }
+      for (std::size_t t = 0; t < mt; ++t)
+        for (std::size_t j = 0; j < nb; ++j) {
+          double* d = &out[((m0 + t) * nb + j) * w + off];
+          const R* a = &S.A[(t * nb + j) * o];
+          for (std::size_t i = 0; i < o; ++i) d[i] = a[i];
+        }
+    }
+    tdens += secs(d0, d1), tass += secs(d1, clk::now());
+  }
+  cpu[1] += tdens, cpu[3] += tass;
+}
+
+}  // namespace
+
+// occ_tail[k][j]: for function g = bfs[k][j], scale[g] times the norm that g has on block k and on all blocks where its norm is
+// smaller. Norm: root of sum_p w_p (phi^2 + |grad phi|^2), the gradient for GGA and meta-GGA only. Leaving g out wherever
+// occ_tail <= eps thus takes at most eps / scale[g] of its norm over the whole grid, however many blocks and points it is spread
+// over: a sum over the grid, so a finer grid or a more diffuse function does not weaken it.
+void XC::Impl::occ_tails(const std::vector<double>& scale) {
+  if (occ_scale == scale) return;
+  occ_scale.clear();
+  const std::size_t nblk = grid.nblocks(), n = basis.nbf();
+  std::vector<std::vector<float>> t(nblk);
+  OmpExceptions ex;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads > 0 ? threads : omp_get_max_threads())
+  for (std::ptrdiff_t kk = 0; kk < (std::ptrdiff_t)nblk; ++kk)
+    ex.run([&] {
+      thread_local std::vector<double> buf, sum;
+      const std::size_t k = (std::size_t)kk, np = grid.block[k + 1] - grid.block[k], nb = bfs[k].size();
+      if (nb == 0) return;
+      const double *ao_k = ao_block(k, buf), *w = &grid.w[grid.block[k]];
+      sum.assign(nb, 0.0);
+      for (std::size_t q = 0; q < (deriv ? 4 : 1) * np; ++q)
+#pragma omp simd
+        for (std::size_t j = 0; j < nb; ++j) sum[j] += std::abs(w[q % np]) * ao_k[q * nb + j] * ao_k[q * nb + j];
+      t[k].assign(sum.begin(), sum.begin() + nb);
+    });
+  ex.rethrow();
+  std::vector<std::vector<std::pair<float, std::pair<std::size_t, std::size_t>>>> of(n);  // per function: norm^2, block, index in it
+  for (std::size_t k = 0; k < nblk; ++k)
+    for (std::size_t j = 0; j < t[k].size(); ++j) of[bfs[k][j]].push_back({t[k][j], {k, j}});
+  for (std::size_t g = 0; g < n; ++g) {
+    std::sort(of[g].begin(), of[g].end());
+    double sum = 0;
+    for (const auto& [norm2, at] : of[g]) sum += norm2, t[at.first][at.second] = (float)(scale[g] * std::sqrt(sum));
+  }
+  occ_tail = std::move(t), occ_scale = scale;
+}
+
+double XC::grid_products() const {
+  double sum = 0;
+  for (std::size_t k = 0; k < impl_->grid.nblocks(); ++k)
+    sum += (double)(impl_->grid.block[k + 1] - impl_->grid.block[k]) * (double)impl_->bfs[k].size() * (double)impl_->bfs[k].size();
+  return sum;
+}
+
+// Products of a pass of response_occ (setting the blocks up counts as 1.5 trials) against those of response() per trial, from the
+// functions kept: 2 f np nb nocc against 2 np nb^2 per spin, f = 2 for a GGA, else 1 (measured on gly3, benzene and I2). Fewer than 8
+// trials (diatomics, the last right-hand sides) gain nothing that the check of the result does not cost again.
+bool XC::response_occ_pays(std::size_t trials, std::size_t nocc, std::size_t ns, double eps, const std::vector<double>& scale) const {
+  Impl& I = *impl_;
+  if (!analytic_kernel() || I.f.vv10_b != 0 || trials < 8) return false;
+  if (eps > 0) I.occ_tails(scale);
+  double occ = 0, full = 0;
+  for (std::size_t k = 0; k < I.grid.nblocks(); ++k) {
+    const double np = (double)(I.grid.block[k + 1] - I.grid.block[k]), nb = (double)I.bfs[k].size();
+    double kept = nb;
+    if (eps > 0) kept = (double)std::count_if(I.occ_tail[k].begin(), I.occ_tail[k].end(), [&](float t) { return t > eps; });
+    occ += np * kept * (double)nocc, full += np * nb * nb * (double)ns;
+  }
+  return (I.f.family == 1 ? 2 : 1) * occ * ((double)trials + 1.5) < (eps > 0 ? 0.85 : 1.0) * full * (double)trials;
+}
+
+// See the header. Structure as response(): the blocks of one chunk are computed in parallel, each into its own buffer, then
+// added to VCo in block order; the groups of trials (the shapes of the products) depend on neither the threads nor the passes.
+bool XC::response_occ(const std::vector<Matrix>& D, const std::vector<Matrix>& Co, const std::vector<Matrix>& Y,
+                      std::vector<Matrix>& VCo, double eps, const std::vector<double>& scale, double buffer_bytes) {
+  Impl& I = *impl_;
+  const std::size_t ns = D.size(), n = I.basis.nbf();
+  const auto refuse = [](const std::string& what) { throw std::invalid_argument("XC::response_occ: " + what); };
+  if ((ns != 1 && ns != 2) || Co.size() != ns || Y.size() % ns) refuse("one or two spins, the same number in D, Co and each trial of Y");
+  if (!(eps >= 0)) refuse("eps must be >= 0");
+  if (eps > 0 && scale.size() != n) refuse("scale must have one number per basis function");
+  for (std::size_t q = 0; q < Y.size(); ++q)
+    if (Co[q % ns].rows != n || Y[q].rows != n || Y[q].cols != Co[q % ns].cols) refuse("Co and Y must be nbf x nocc");
+  if (!analytic_kernel() || I.f.vv10_b != 0) return false;
+  VCo.clear();
+  for (const Matrix& y : Y) VCo.emplace_back(n, y.cols);
+  const std::size_t nt = Y.size() / ns, w = Co[0].cols + (ns == 2 ? Co[1].cols : 0);
+  if (nt == 0 || w == 0) return true;
+  const bool mg = I.f.family == 2;
+  const int threads = I.threads > 0 ? I.threads : omp_get_max_threads();
+  const Grid& G = I.grid;
+  const std::size_t nblk = G.nblocks();
+  std::size_t group = kOccGroup;
+  while (group > 1 && group * w > kOccColumns) group /= 2;
+  // blocks per chunk and trials per pass over the grid that keep the chunk's buffers within buffer_bytes: whole groups, at
+  // least one (then fewer blocks per thread, down to one)
+  std::size_t per_chunk = kChunkBlocksPerThread * (std::size_t)threads, batch = 0;
+  for (;; per_chunk /= 2) {
+    double largest = 1;
+    for (std::size_t c0 = 0; c0 < nblk; c0 += per_chunk) {
+      double b = 0;
+      for (std::size_t k = c0; k < std::min(nblk, c0 + per_chunk); ++k) b += 8.0 * (double)I.bfs[k].size() * (double)w;
+      largest = std::max(largest, b);
+    }
+    batch = (std::size_t)std::min(buffer_bytes / largest, (double)(nt + group)) / group * group;
+    if (batch >= group || per_chunk < 2 * (std::size_t)threads) break;
+  }
+  batch = std::max(batch, group);
+  if (batch < nt) {  // equal passes instead of a short last one
+    const std::size_t groups = (nt + group - 1) / group, passes = (groups * group + batch - 1) / batch;
+    batch = (groups + passes - 1) / passes * group;
+  }
+  // the kernel at D: response()'s own, built by it (with a zero change) if it has not run at this D
+  bool same = I.kern_D.size() == ns;
+  for (std::size_t s = 0; same && s < ns; ++s) same = I.kern_D[s].a == D[s].a;
+  for (std::size_t k = 0; same && k < nblk; ++k) same = I.bfs[k].empty() || !I.kern[k].empty();
+  if (!same) {
+    std::vector<Matrix> none;
+    response(D, std::vector<Matrix>(ns, Matrix(n, n)), none);
+  }
+  if (eps > 0) I.occ_tails(scale);
+  std::vector<std::array<double, 4>> cpu(threads, std::array<double, 4>{});
+  std::vector<AoVec> buf(std::min(per_chunk, nblk));
+  std::vector<std::vector<std::size_t>> rows(buf.size());  // the functions of each buffer
+  std::vector<std::size_t> order(nblk);                    // the largest blocks of a chunk first, as in over_blocks
+  for (std::size_t k = 0; k < nblk; ++k) order[k] = k;
+  for (std::size_t c0 = 0; c0 < nblk; c0 += per_chunk)
+    std::stable_sort(order.begin() + c0, order.begin() + std::min(nblk, c0 + per_chunk),
+                     [&](std::size_t a, std::size_t b) { return I.bfs[a].size() > I.bfs[b].size(); });
+  OmpExceptions ex;
+  blas::ThreadScope serial_blas(1);
+#pragma omp parallel num_threads(threads)
+  {
+    const int tid = omp_get_thread_num(), nth = omp_get_num_threads();
+    const int saved = blas::set_num_threads_local(1);
+    OccScratch<double> sd;
+    OccScratch<float> sf;
+    for (std::size_t t0 = 0; t0 < nt; t0 += batch) {
+      const std::size_t m = std::min(batch, nt - t0);
+      for (std::size_t c0 = 0; c0 < nblk; c0 += per_chunk) {
+        const std::size_t c1 = std::min(nblk, c0 + per_chunk);
+#pragma omp for schedule(dynamic, 1)
+        for (std::ptrdiff_t kk = (std::ptrdiff_t)c0; kk < (std::ptrdiff_t)c1; ++kk) {
+          const std::size_t k = order[kk], p0 = G.block[k], np = G.block[k + 1] - p0, nb = I.bfs[k].size();
+          rows[k - c0].clear();
+          if (nb == 0) continue;
+          ex.run([&] {
+            omp_fault_point(2);
+            thread_local std::vector<double> aobuf;
+            const auto a0 = clk::now();
+            const Block B{I.ao_block(k, aobuf), np, nb, I.bfs[k], &G.w[p0], I.deriv};
+            cpu[tid][0] += secs(a0, clk::now());
+            if (I.kern[k].size() == 1) return;  // no density here
+            const KernelView K(I.kern[k].data(), np, ns == 2, mg);
+            try {
+              if (eps >= kOccSingle)
+                response_occ_block<float>(B, K, Co, &Y[t0 * ns], m, group, eps, eps > 0 ? I.occ_tail[k].data() : nullptr, mg,
+                                          rows[k - c0], buf[k - c0], sf, cpu[tid]);
+              else
+                response_occ_block<double>(B, K, Co, &Y[t0 * ns], m, group, eps, eps > 0 ? I.occ_tail[k].data() : nullptr, mg,
+                                           rows[k - c0], buf[k - c0], sd, cpu[tid]);
+            } catch (...) {
+              rows[k - c0].clear();  // nothing to add from a block that ran out of memory
+              throw;
+            }
+          });
+        }
+        // this thread adds the global rows r with r % nth == tid
+        for (std::size_t j = 0; j < c1 - c0; ++j)
+          for (std::size_t i = 0; i < rows[j].size(); ++i) {
+            const std::size_t r = rows[j][i];
+            if (r % nth != (std::size_t)tid) continue;
+            for (std::size_t t = 0; t < m; ++t) {
+              const double* src = &buf[j][(t * rows[j].size() + i) * w];
+              for (std::size_t s = 0; s < ns; src += Co[s++].cols) {
+                double* dst = VCo[(t0 + t) * ns + s].a.data() + r * Co[s].cols;
+#pragma omp simd
+                for (std::size_t q = 0; q < Co[s].cols; ++q) dst[q] += src[q];
+              }
+            }
+          }
+#pragma omp barrier
+      }
+    }
+    blas::set_num_threads_local(saved);
+  }
+  ex.rethrow();
+  report_cpu(cpu);
+  return true;
 }
 
 // VV10 (Vydrov and Van Voorhis, J. Chem. Phys. 133, 244103 (2010)) on the non-local grid, with the total density:

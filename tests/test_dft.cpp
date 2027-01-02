@@ -1089,6 +1089,95 @@ TEST_CASE("dft: meta-GGA XC response from orbital factors equals the response of
   }
 }
 
+TEST_CASE("dft: XC response of many trials in occupied-orbital form equals the response of their density changes") {
+  const Molecule mol = water();
+  const auto basis = load_basis(mol, "def2-tzvp");
+  SCF scf(mol, basis, tight());
+  const Result r = scf.run();
+  REQUIRE(r.converged);
+  const Matrix& C = r.wfn.C[0];
+  const std::size_t n = C.rows, nt = 11;
+  std::vector<double> weight(n, 0.0);  // root of the diagonal of S^-1
+  for (std::size_t g = 0; g < n; ++g) {
+    for (std::size_t p = 0; p < C.cols; ++p) weight[g] += C(g, p) * C(g, p);
+    weight[g] = std::sqrt(weight[g]);
+  }
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> u(-1, 1);
+  for (const char* method : {"svwn", "pbe", "b3lyp", "tpss", "r2scan"}) {
+    CAPTURE(method);
+    dft::XC xc(mol, basis, method, 1, 1, 0), xc4(mol, basis, method, 1, 4, 1000);
+    for (std::size_t ns : {1, 2}) {
+      CAPTURE(ns);
+      std::vector<Matrix> D, Co, Y, dD(ns), dV, V, W;
+      for (std::size_t s = 0; s < ns; ++s) {
+        const std::size_t no = s == 0 ? 5 : 4;
+        Co.emplace_back(n, no);
+        for (std::size_t i = 0; i < n; ++i)
+          for (std::size_t j = 0; j < no; ++j) Co[s](i, j) = C(i, j);
+        D.push_back(la::gemm(Co[s], false, Co[s], true));
+      }
+      for (std::size_t t = 0; t < nt; ++t) {  // Y = C x random numbers up to 1; V in the MO basis
+        for (std::size_t s = 0; s < ns; ++s) {
+          Matrix x(C.cols, Co[s].cols);
+          for (double& v : x.a) v = u(rng);
+          Y.push_back(la::gemm(C, false, x, false));
+          const Matrix d = la::gemm(Co[s], false, Y.back(), true);
+          dD[s] = Matrix(n, n);
+          for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) dD[s](i, j) = d(i, j) + d(j, i);
+        }
+        xc.response(D, dD, dV);
+        for (std::size_t s = 0; s < ns; ++s) V.push_back(la::gemm(C, true, la::gemm(dV[s], false, Co[s], false), false));
+      }
+      double scale = 0;
+      for (const Matrix& v : V) scale = std::max(scale, la::maxabs(v));
+      CHECK(scale > 1e-3);
+      const auto deviation = [&](const std::vector<Matrix>& A) {
+        double d = 0;
+        for (std::size_t q = 0; q < V.size(); ++q) {
+          const Matrix a = la::gemm(C, true, A[q], false);
+          for (std::size_t i = 0; i < V[q].a.size(); ++i) d = std::max(d, std::abs(a.a[i] - V[q].a[i]));
+        }
+        return d;
+      };
+      double dev[4];
+      const double eps[4] = {0, 1e-10, 1e-8, 1e-6}, bound[4] = {1e-12 * scale, 1e-9, 1e-7, 1e-5};
+      for (int e = 0; e < 4; ++e) {
+        REQUIRE(xc.response_occ(D, Co, Y, W, eps[e], weight));
+        REQUIRE(W.size() == nt * ns);
+        dev[e] = deviation(W);
+        CHECK(dev[e] < bound[e]);
+        // the thread count, the kept AO values and the size of the buffers (one group of trials per pass) change no bit
+        std::vector<Matrix> W4;
+        for (double bytes : {256e6, 1.0}) {
+          REQUIRE(xc4.response_occ(D, Co, Y, W4, eps[e], weight, bytes));
+          for (std::size_t q = 0; q < W.size(); ++q) CHECK(W4[q].a == W[q].a);
+        }
+      }
+      MESSAGE(std::string(method) << ", " << ns << " spin(s): largest element " << scale << ", deviation at eps 0 / 1e-10 / 1e-8 / 1e-6: "
+                                  << dev[0] << " / " << dev[1] << " / " << dev[2] << " / " << dev[3]);
+    }
+  }
+  // no analytic kernel: left to response(); inconsistent arguments
+  std::vector<Matrix> W(1, Matrix(1, 1));
+  const Matrix o(n, 5);
+  CHECK_FALSE(dft::XC(mol, basis, "r2scan-l", 1, 1).response_occ({r.wfn.D[0]}, {o}, {o}, W));
+  CHECK_FALSE(dft::XC(mol, basis, "vv10", 1, 1).response_occ({r.wfn.D[0]}, {o}, {o}, W));
+  CHECK(W[0].rows == 1);
+  dft::XC xc(mol, basis, "pbe", 1, 1);
+  CHECK_THROWS_AS(xc.response_occ({r.wfn.D[0]}, {o}, {Matrix(n, 4)}, W), std::invalid_argument);
+  CHECK_THROWS_AS(xc.response_occ({r.wfn.D[0]}, {o, o}, {o, o}, W), std::invalid_argument);
+  CHECK_THROWS_AS(xc.response_occ({r.wfn.D[0]}, {o}, {o}, W, -1.0), std::invalid_argument);
+  CHECK_THROWS_AS(xc.response_occ({r.wfn.D[0]}, {o}, {o}, W, 1e-8), std::invalid_argument);  // no scale
+  // which route is estimated to be faster: many trials with few occupied orbitals, one trial, as many orbitals as functions
+  CHECK(xc.response_occ_pays(20, 5, 1, 0, {}));
+  CHECK_FALSE(xc.response_occ_pays(7, 5, 1, 0, {}));
+  CHECK_FALSE(xc.response_occ_pays(8, n / 2, 1, 0, {}));
+  CHECK_FALSE(xc.response_occ_pays(20, n, 1, 0, {}));
+  CHECK_FALSE(dft::XC(mol, basis, "r2scan-l", 1, 1).response_occ_pays(20, 5, 1, 0, {}));
+}
+
 // ---- VV10 non-local correlation and laplacian-dependent meta-GGAs ----
 
 namespace {

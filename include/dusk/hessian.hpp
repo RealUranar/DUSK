@@ -61,6 +61,12 @@ struct HessianResult {
   double asymmetry = 0;
   int evaluations = 0;         ///< 6N + 1 (hessian_analytic: 1)
   int cphf_iterations = 0;     ///< hessian_analytic: iterations of the coupled-perturbed equations (0 for hessian_fd)
+  int cphf_restarts = 0;       ///< hessian_analytic: how often the XC screening was tightened or dropped
+  bool cphf_block = false;     ///< hessian_analytic: solved by the block solver (HessianAnalyticOptions::cphf_block)
+  /// hessian_analytic: the largest element of the residuals of the coupled-perturbed equations, over all right-hand sides (0 for
+  /// hessian_fd). Block solver: the true one, with the response of the solution itself. Conjugate gradients (the fallback too): with the
+  /// sum of the responses of their steps, so that errors of those (integral_threshold) do not show.
+  double cphf_residual = 0;
   std::optional<Result> scf;   ///< SCF overloads: the SCF result at `molecule`
 };
 
@@ -101,6 +107,17 @@ struct HessianAnalyticOptions {
   /// 0: as many as fit 1/4 of Options::memory_mb (10 nbf^2 doubles each). The batches change only the screening
   /// maxima of the J/K builders: the Hessian agrees to rounding (water: < 1e-12 hartree/bohr^2).
   int cphf_batch = 0;
+  /// XC response of the coupled-perturbed equations from the occupied-orbital factors of the trials, with a screening; the residual
+  /// is checked at the end with nothing left out, and the iterations go on where it exceeds cphf_tolerance; a breakdown of the
+  /// iterations starts them again without the screening. Small molecules take the other route
+  /// (docs/hessian-analytic.md, "XC response of the CPHF"). false: from the nbf x nbf density changes, without that check.
+  bool cphf_xc_occupied = true;
+  /// Factor on the threshold of that screening (>= 0; 0: nothing is left out). Speed only: the check does not depend on it,
+  /// and a value so large that the iterations break down costs a second solution.
+  double cphf_xc_screening = 1;
+  /// All right-hand sides in one common subspace (fewer response products, and a check of the true residual at the end), with
+  /// the conjugate gradients per right-hand side as the fallback; false: only those. HessianResult::cphf_block tells which.
+  bool cphf_block = true;
 };
 
 /// Analytic Hessian of the SCF energy of `r` (restricted or unrestricted), the Result of scf's last run(): the second derivative at
@@ -122,17 +139,19 @@ struct HessianAnalyticOptions {
 /// fitted energy with the auxiliary functions moving, as SCF::gradient; the short-range exchange of a range-separated hybrid
 /// fitted in the erfc metric as in the SCF), with or without ECPs, in point charges (`point_charges`, held fixed: no derivatives
 /// with respect to their positions). Density fitting uses
-/// dense derivative tensors (6 nbf^2 naux doubles and 3N nocc^2 naux more) and nocc (nocc + 1) / 2 passes over the
-/// three-index second derivatives: small and medium molecules. Kohn-Sham: the grid points and weights move with the atoms
+/// dense derivative tensors (6 nbf^2 naux doubles and, with exact exchange, 3N nocc^2 naux more) when they fit
+/// memory_mb, else batches (below). Kohn-Sham: the grid points and weights move with the atoms
 /// (HessianAnalyticOptions::grid_response), so the Hessian is that of differences of SCF::gradient: Br2, alanine, benzene and CH2 within
 /// 0.01 cm^-1. With grid_response false it is pyscf's, off by up to 1000 cm^-1 for K to Kr (docs/hessian-analytic.md). The error follows the SCF's residual: water HF/def2-SVP against pyscf 3e-7 hartree/bohr^2 with the
 /// default Convergence, 2e-9 with Convergence::tight() (finite differences need tight() and more for 4e-7).
 /// Throws std::invalid_argument for everything SCF::gradient refuses (same conditions, messages start with
 /// "hessian_analytic:"; ROHF among them), VV10 functionals, a perturbation other than point_charges (Perturbation::nuclear_hessian false: electric_field, one-electron, callback) or Options::solvent with a non-zero strength, a linearly dependent auxiliary basis (also in the short-range erfc metric), options out of range, and derivative Fock matrices (3N nbf^2
-/// doubles per thread, at least one thread) beyond 3/4 of Options::memory_mb or the density-fitting tensors beyond 3/4 of what
-/// memory_mb leaves beside the SCF object's own memory; std::logic_error / std::runtime_error as SCF::gradient, and
+/// doubles per thread, at least one thread) beyond 3/4 of Options::memory_mb or density-fitted derivative integrals whose
+/// smallest batches exceed 3/4 of what memory_mb leaves beside the SCF object's own memory; std::logic_error / std::runtime_error as SCF::gradient, and
 /// std::runtime_error when the coupled-perturbed equations do not converge or the orbital Hessian is not positive
 /// definite (an unstable reference).
+/// Density fitting whose dense tensors do not fit runs the same sums in batches of auxiliary functions and occupied
+/// pairs, equal to rounding (docs/hessian-analytic.md, "Density fitting in batches").
 HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticOptions& ho = {});
 /// SCF(m, load_basis(m, basis), o) with load_ecp(m, basis), run(), then hessian_analytic(scf, r, ho).
 HessianResult hessian_analytic(const Molecule& m, const std::string& basis, const Options& o,

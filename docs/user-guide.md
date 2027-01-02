@@ -105,10 +105,11 @@ Frequently used fields:
 | `nl_grid_level` | 0 | grid of the VV10 double integral (section 4): 0 = two levels below `grid_level`, or 1..5 |
 | `linear_dependence` | 1e-7 | overlap eigenvalues below it are projected out (`nmo < nbf`). If the smallest kept one is below 1e-4 the density-change criteria are judged in the orthonormal basis; below 1e-6 (`Result::near_linear_dependence`, `smallest_overlap_eigenvalue`) a warning is printed at `verbosity` >= 1 as well (subsection below) |
 | `memory_mb` | 8000 | one budget for the SCF stage: J/K builders (stored integrals, RI tensor), XC grid cache, SCF matrices ("Memory of the SCF" below); post-HF methods have their own rules (section 8) |
+| `spill_write_seconds` | 0 (no limit) | stored integrals that do not fit `memory_mb` are written to a file in `scratch_dir`; if writing would take longer than this, the file is given up and the integrals are computed in every iteration. For computers with a slow disk |
 | `ri_single_precision` | false | RI tensor in single precision: half the memory, energy error about 1e-6 Eh (also switched on by the environment variable `DUSK_RI_SINGLE`) |
 | `ri_mixed_precision` | false | opt-in: RI-K (B in core) in single precision in the early DIIS iterations (previous commutator above max(3e-5, 30 x `convergence.commutator`), and the first iteration without start orbitals); also K of the Hessian products of second-order steps and of the stability analysis (`jk = RI` or `hessian_df`), which do not enter the converged result; later iterations, the energy, the orbital gradient, the convergence test, response properties and nuclear gradients are double precision. Whole SCF 3-12 % faster on sucrose/gly15 def2-SVP; the single-precision Fock matrices leave the DIIS subspace once a double-precision iteration lowers the commutator by less than a fifth; the energies of those iterations carry errors up to ~3e-5 Eh (`IterationInfo::low_precision`, ` sp` in the iteration printout). Iteration counts against off on 13 hard cases (tight): equal or fewer except stretched N2 RHF (11 vs 9) and FeCl4- UHF B3LYP (15 vs 14), hence still off by default |
 | `guess_rank_cut` | 1e-4 | `jk = RI`: K of the guess Fock matrix and of the first step length in single precision, the guess density cut to its eigenvalues above this fraction of the largest; only the start orbitals see it; 0: exact |
-| `ri_occ_k_from` | 0 (never) | `jk = RI`, B in core, from this many basis functions on: K of the DIIS iterations from its action on the occupied orbitals alone (occ-RI-K), a full K once at the end for the virtual orbitals; about 500 is a sensible value; only the guess where the run ends with quasi-Newton steps (`second_order = Auto` without perturbations), which need the virtual orbitals |
+| `ri_occ_k_from` | 0 (never) | `jk = RI`, B in core, from this many basis functions on: K of the DIIS iterations from its action on the occupied orbitals alone (occ-RI-K), a full K once at the end for the virtual orbitals; about 500 is a sensible value; only the guess where the run ends with quasi-Newton steps (`second_order = Auto` without perturbations), which need the virtual orbitals. In long molecules the screened K (below, "RI-K of long molecules") is used instead where it is the cheaper one |
 | `ri_rsh_one_tensor` | false | `jk = RI`, range-separated hybrids with exchange at short and long range (CAM-B3LYP, wB97X, wB97M-V; not HSE06, LC functionals): J and all exchange from one fitted tensor instead of two: half the K work and memory, and the options above act on all exchange. For molecules from 14 atoms on the energy moves by 1e-6 to 4e-5 Eh, within the size of the fitting error. Not for halides, hydrides or H2, also as counter-ions: up to 8e-4 Eh (Br-) and 1.3e-3 Eh (H-); gradient yes, analytic Hessian no |
 | `xc_coarse_level`, `xc_grid_switch`, `xc_grid_final` | 0 (off), 1e-3, 0 | Kohn-Sham, cold start: Vxc from the DFT grid of this lower level until the commutator falls below `xc_grid_switch`, then from `grid_level`. `xc_grid_final` > 0: between the two commutators the coarse Vxc plus the difference of the two grids at the density of the switch, `grid_level` below it (with commutator thresholds of 1e-6 and looser once, then again as a difference; 1e-5 with level 1 is what was measured). The converged energy is that of `grid_level`. Hessian products of the second-order solver use the coarse kernel above a commutator of 1e-3 |
 | `solvent` | off | implicit solvent (C-PCM, IEF-PCM, COSMO as pyscf's `solvent.PCM`): `solvent.name = "water"` or `solvent.eps`; section 7 and docs/pcm.md |
@@ -146,10 +147,6 @@ before, which is `DuskGridClassic`. Energies of different names do not compare.
 Error: total energy against ORCA 7 without density fitting, COSX and with DefGrid3, 64 molecules from H to Bi, def2-TZVP, median (largest). Density
 fitting is part of it: for PBE nothing else is left from `DuskGrid2` on. Time: 198 atoms, def2-SVP, 8 threads, mean of 3 runs. At that size
 `DuskGrid1` is off by 0.8 to 1.1 mEh from `DuskGrid3`, `DuskGrid2` by 0.1. Gradients with COSX need `cosx_grid` 2 or more (docs/cosx.md).
-
-Densities: X-ray form factors of up to 88 molecules, def2-TZVP, compared with the same strict ORCA run. Closer to it than ORCA 7 with its normal
-settings: HF / B3LYP / PBE `DuskGrid1` 73 of 82 / 72 / 70 of 88, `DuskGrid2` 73 / 84 / 86, `DuskGrid3` 81 / 87 / 87. Do not take `DuskGrid1` for densities of ionic
-molecules (MgF2 with PBE is 29 times worse than ORCA); with HF take `DuskGrid3` for them.
 
 #### Angular pruning and frequencies (2026-12-20)
 
@@ -755,6 +752,13 @@ AutoAux follows ORCA 6.1 and pyscf (same shells and exponents for H to Au in def
 "jk: AutoAux against pyscf ..."). With ECPs call it after `set_ecp`: `scf.molecule()` then carries the core electrons, and
 the highest occupied l of the valence decides the angular momenta, as in ORCA.
 
+### RI-K of long molecules (2027-01-02)
+
+With `jk = RI`, the tensor in memory and in double precision, the exchange of the SCF leaves out contributions below a limit where a molecule is
+long enough for that to save time (chains, peptides). Compact molecules take the same path as before, with the same bits, and so do ROHF,
+response densities and single precision. The limit follows `integral_threshold` and is tightened above 1000 basis functions. The energy moves
+by about 3e-12 Eh per atom.
+
 ### External J/K builder
 
 `SCF::set_jk_builder` replaces DUSK's J/K builders (Fock matrices and second-order Hessian products) by a host function, e.g. a GPU
@@ -1066,7 +1070,7 @@ spin-adapted equations with the integrals differentiable ((ac|bd) enters only as
 integrals with one general index (in memory or on disk, `MOBlock`, a few indices at a time), and the Z-vector from AO
 J/K builds (no MO integral array). Estimate, with o, v the active occupied and virtual spatial orbitals: 8 (5 o v^3 +
 60 o^2 v^2 + 4 o^3 v + 2 o^4) bytes plus a chunk of at most 256 MB, only what cannot go to disk; with `spill = Never` also the packed
-(ac|bd) and 2 o v^3 more (AB4: benzene def2-SVP relaxed CCSD 2657 MB instead of 1597) (CH3CHO def2-SVP 391,
+(ac|bd) and (ia|bc), about v^4/8 + o v^3/2 doubles (CH3CHO def2-SVP 391,
 benzene 1597, alanine 2182 MB), with the same rule (refused above twice `memory_mb`, test "cc: closed-shell relaxed
 density that exceeds memory_mb is refused before the CC iterations"). The CCSD part plans its blocks and pool within
 `memory_mb` less what the relaxed pass adds, and the heap is trimmed between the stages, so the peak stays within
@@ -1157,8 +1161,9 @@ on a loaded 32-core Windows machine, n = 5 interleaved pairs (`docs/performance.
 (114 functions) 2.4 times faster on 1 thread and 4.2 on 8; MP4 of the water dimer 2.3 and 6.4 (its triples now use all
 threads); closed-shell CCSD(T) with the density 1.5 to 2.2; UHF CCSD(T) with the density 1.3 to 2.1; MP3 1.1. With a
 small `Options::memory_mb` (integral blocks on disk or streamed) 1.05 to 1.5, since the disk passes did not change.
-The closed-shell ladder keeps (ac|bd) as its parts symmetric and antisymmetric in (c, d): half the memory of that
-block. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
+The ladder keeps (ac|bd) with every value once (an eighth of that block; alpha-beta a quarter; with enough `memory_mb` the
+unpacked halves of its two parts instead, a quarter, which saves the unpacking in each iteration) and unpacks its parts
+symmetric and antisymmetric in (c, d) in blocks. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
 kept for reuse until the call returns; `memory_mb` does not count them. The (T) part of the CCSD(T) density
 (`CCOptions::triples_density`) runs on as many threads as `memory_mb` leaves room for, each thread after the first
 holding a copy of the derivative tensors: with a `memory_mb` below what `cc()` already holds it runs on one thread
@@ -1974,8 +1979,8 @@ and unrestricted Kohn-Sham (LDA, GGA, meta-GGAs of tau such as TPSS, r2SCAN, M06
 range-separated hybrids) with exact
 four-index integrals (`jk` = Direct, Stored, or Auto without an auxiliary basis) or with density fitting (`SCF::set_aux_basis`:
 J and K fitted, the exact second derivative of the fitted energy as for the gradient - for a range-separated hybrid
-also of its short-range exchange, fitted in the erfc metric as in the SCF (2026-12-19, V8); dense derivative tensors,
-so small and medium molecules), with or without ECPs, in point charges (2026-12-19, Y8; see below); everything else (ROHF, laplacian meta-GGAs such as SCAN-L, VV10, solvent,
+also of its short-range exchange, fitted in the erfc metric as in the SCF (2026-12-19, V8); in batches
+when the derivative tensors do not fit `memory_mb`), with or without ECPs, in point charges (2026-12-19, Y8; see below); everything else (ROHF, laplacian meta-GGAs such as SCAN-L, VV10, solvent,
 other perturbations such as `electric_field`, and what the gradient refuses) throws `std::invalid_argument` - use `hessian_fd` there. **Kohn-Sham:
 the grid points and weights move with the atoms**, as in differences of SCF gradients, from which the frequencies differ by less than
 0.01 cm^-1 (docs/hessian-analytic.md, "Grid response"). `HessianAnalyticOptions::grid_response = false` holds the grid fixed as pyscf's
@@ -1988,10 +1993,12 @@ already differ by 3e-10). Cost: alanine/def2-SVP on 16 threads, HF 11 s against 
 `hessian_fd` (PBE 23 s against 132 s; HF with RI-JK 19 s against 25 s). `HessianAnalyticOptions`:
 `cphf_tolerance` (1e-9, largest residual element), `cphf_max_iterations` (60), `verbosity` (1: the time and, on Linux,
 the resident memory of every part), `cphf_batch` (0: right-hand sides per response call from `memory_mb`). `asymmetry` is
-here the asymmetry of the unsymmetrised analytic matrix (1e-10 when converged). Unrestricted (2026-12-19, U9): UHF
+here the asymmetry of the unsymmetrised analytic matrix; it shows only errors of the response products, not how well the SCF or the
+coupled-perturbed equations are converged (`cphf_residual`: the largest residual of the latter). Unrestricted (2026-12-19, U9): UHF
 against pyscf `hessian.uhf` / `df.hessian.uhf` <= 1e-9 (NH2, CH2 triplet, CH3, allyl; exact and RI-JK), UKS PBE and
 B3LYP against `hessian.uks` on the same grid <= 7e-10; alanine cation UHF/def2-SVP on 16 threads 43 s against 137 s for
-`hessian_fd` (RI-JK: 55 s against 69 s; frequencies within 0.004 cm^-1 of the FD ones). Point charges (2026-12-19, Y8):
+`hessian_fd` (RI-JK: 55 s against 69 s; frequencies within 0.004 cm^-1 of the FD ones). `cphf_block` (true): one subspace for all
+right-hand sides of the coupled-perturbed equations; false: conjugate gradients for each. Point charges (2026-12-19, Y8):
 `point_charges` with a non-zero strength is differentiated twice (RHF / UHF / RKS / UKS, exact and RI); the charges stay
 fixed in space, so the Hessian is over the 3N nuclear coordinates only (no derivatives with respect to the charge
 positions; `SCF::source_gradient` has their first derivative) and is not translationally invariant. Water and NH3 in
@@ -2073,7 +2080,7 @@ stderr. Library errors (an unknown functional, MP2 on a DFT reference, a gradien
 | `relativity` | `none` \| `x2c` (`none`): sfX2C-1e for all-electron bases (section 6); `light_speed` (137.03599967994) |
 | `grid` (3), `radial_points` (0 = from the level), `nl_grid` (0 = two below `grid`) | DFT grids |
 | `grid_pruning` | `on` \| `off` \| `core` \| `light` (`on`): `Options::grid_pruning` (section 3, "Angular pruning and frequencies", "Light grids") |
-| `memory_mb` (8000), `scratch_dir` (cwd), `threads` (0 = OpenMP default), `ri_single_precision` (false), `ri_mixed_precision` (false) | |
+| `memory_mb` (8000), `scratch_dir` (cwd), `spill_write_seconds` (0 = no limit), `threads` (0 = OpenMP default), `ri_single_precision` (false), `ri_mixed_precision` (false) | |
 | `solvent_name`, `solvent_eps` | name of `dusk::solvent_names()` (none), dielectric constant (0 = from the name) | implicit solvent (docs/pcm.md); either switches it on |
 | `solvent_model`, `solvent_points`, `solvent_radii_scale`, `solvent_probe_radius` | `cpcm` \| `iefpcm` \| `cosmo` (`cpcm`), 50 \| 110 \| 194 \| 302 \| 434 \| 1454 (302), factor on the Bondi radii (1.2), angstrom (0) | need `solvent_name` or `solvent_eps` |
 | `verbosity` | 0 (default): silent. The SCF prints to stdout, so with 1 or 2 give `out=` to keep the JSON apart |
@@ -2163,6 +2170,7 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 | `freq_cphf_max_iterations`, `freq_cphf_batch` | int >= 1 (60), int >= 0 (0) | `HessianAnalyticOptions::cphf_max_iterations`, `cphf_batch`; need `freq_method=analytic` |
 | `freq_step` | bohr (0.001) | `HessianOptions::step`; with `freq_method=analytic` only together with D3 |
 | `freq_temperature`, `freq_pressure` | K (298.15), Pa (101325) | of the thermochemistry |
+| `freq_cphf_block` | bool (true) | `HessianAnalyticOptions::cphf_block`: all right-hand sides in one subspace; false: conjugate gradients for each; needs `freq_method=analytic` |
 | `freq_symmetry` | `auto` or an integer >= 1 (auto) | rotational symmetry number; auto: from the geometry (2 for water, 3 for ammonia); before 2026-12-19 the default was 1 |
 | `freq_symmetry_tolerance` | bohr (0.01) | largest deviation of an atom from its symmetric image for auto |
 | `freq_qrrho` | true/false (false) | quasi-RRHO entropy (Grimme 2012) |
@@ -2264,7 +2272,7 @@ A UHF reference sets `open_shell` of the DF and local methods.
   optimised energy, D3 included), `energies`, `grms`, `gmax` (one per evaluation) and `final_geometry` (angstrom);
   every other entry belongs to the final geometry;
 - `frequencies` (`task=freq`, `opt+freq`): `method` (`fd` or `analytic`), `step`, `evaluations` (6N + 1, or 1),
-  `cphf_iterations` (analytic; else 0), `seconds` (wall time of the Hessian), `asymmetry` (largest |H_ij - H_ji| / 2
+  `cphf_iterations`, `cphf_residual` (analytic; else 0; the largest residual of the coupled-perturbed equations), `seconds` (wall time of the Hessian), `asymmetry` (largest |H_ij - H_ji| / 2
   before the symmetrisation), `energy` (the reference energy, D3 included), `linear`, `imaginary` (count), `frequencies` (cm^-1,
   imaginary ones negative; any imaginary one also prints a warning on stderr), `reduced_masses`, `masses` (amu), `thermo` (`temperature`, `pressure`, `symmetry_number`,
   `symmetry_detected`, `qrrho_entropy`, `qrrho_enthalpy`, `qrrho_freq0` (cm^-1), `qrrho_bav` (kg m^2), `rotational_constants` (GHz), `energy`, `zpe`, `e_trans`, `e_rot`, `e_vib`, `s_elec`, `s_trans`, `s_rot`, `s_vib`,

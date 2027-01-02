@@ -188,6 +188,7 @@ double r4r2(int Z) { return std::sqrt(0.5 * d4::r4_over_r2(Z) * std::sqrt(static
 D4Parameters d4_parameters(const std::string& functional) {
   std::string key = functional;
   std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (key == "b3lyp5") key = "b3lyp";  // ORCA's B3LYP; the D3 table has the same alias
   if (const D4Parameters* p = d4::find_functional(key)) return *p;
   throw std::invalid_argument("d4: no D4 parameters for functional '" + functional + "'");
 }

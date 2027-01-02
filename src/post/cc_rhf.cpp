@@ -1209,7 +1209,7 @@ ClosedShellAmplitudes closed_shell_solve(Tape& T, const Consts& c, const Vec& eo
   denominators(eo, ev, D1, D2);
   // the tape's buffer pool: half of what memory_mb leaves after the caller's holdings, the constants and denominators
   // and the residual's intermediates held at once
-  const double held = budget.held_bytes + held_extra + T.bytes() + c.ovvv_bytes + 8.0 * double(D1.size() + D2.size());
+  const double held = budget.held_bytes + held_extra + T.bytes() + c.vvvv_bytes + c.ovvv_bytes + 8.0 * double(D1.size() + D2.size());
   std::function<void(double)> planned;
   if (capped) planned = [&](double live) { tn::pool_budget(budget.memory_bytes, held + live); };
   Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt, want_density, diis_dir, planned);
@@ -1539,7 +1539,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt, ccrel
   const std::optional<std::string> diis_dir =
       ccdetail::ccsd_ovvv_on_disk(no, nv, copt) ? std::optional<std::string>(copt.scratch_dir) : std::nullopt;
   Amplitudes amp = solve_amplitudes(T, c, base, D1, D2, no, nv, opt, opt.density, diis_dir,
-                                    [&](double live) { tn::pool_budget(copt.memory_mb * 1048576.0, held + live); });
+                                    [&](double live) { tn::pool_budget(copt.memory_mb * 1048576.0, held + c.vvvv_bytes + live); });
   Tensor &t1 = amp.t1, &t2 = amp.t2;
   res.iterations = amp.iterations;
   res.e_ccsd_corr = amp.e;

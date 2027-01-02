@@ -108,7 +108,7 @@ struct HessianAnalyticOptions {
 /// the response products of dusk/response.hpp (preconditioned conjugate gradients, all right-hand sides at once).
 /// docs/hessian-analytic.md has the formulas, the BITE functions and what is covered. The result is used like that of
 /// hessian_fd (frequencies(), thermo()): `hessian` symmetrised, `asymmetry` the largest |H_ij - H_ji| / 2 before that (a
-/// measure of the SCF and CPHF convergence), `gradient` = SCF::gradient(r, false), evaluations = 1.
+/// measure of the SCF and CPHF convergence), `gradient` = SCF::gradient(r, grid_response), evaluations = 1.
 /// Covered: RHF, UHF and restricted / unrestricted Kohn-Sham (LDA, GGA, meta-GGA of tau such as
 /// TPSS, r2SCAN, M06-L; global and range-separated hybrids)
 /// and meta-GGAs of the laplacian (SCAN-L, r2SCAN-L, BR89) SEMI-NUMERICALLY, not analytically: bite has no fourth AO

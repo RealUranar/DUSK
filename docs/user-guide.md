@@ -140,7 +140,10 @@ before, bit for bit), `Core` (the two inner regions get the third region's rule)
 every shell). Energies hardly move (water PBE/def2-SVP, level 3: Core +4e-13 Eh, Off -1.0e-8 Eh); water points on
 levels 2 / 3 / 4: On 16704 / 32054 / 67372, Core 19404 / 42458 / 95672, Off 28396 / 57682 / 122616.
 
-It matters for the analytic Hessian, which holds the grid fixed (`hessian_analytic`, `freq_method=analytic`), against
+Since 2 January 2027 the grid moves with the atoms in the analytic Hessian as well, and the gaps of this section are gone (below 0.1 cm^-1).
+They remain with `grid_response = false`, for which the following was measured.
+
+It matters for an analytic Hessian that holds the grid fixed (`hessian_analytic`, `freq_method=analytic`, both with `grid_response=false`), against
 finite differences of gradients with grid response (`hessian_fd`, `freq_method=fd`). Largest |nu_analytic - nu_fd|,
 cm^-1, def2-SVP, `dusk_cli task=freq` (water and CH2 at the geometries of V9, `$D/logs/w2`; alanine at its own PBE /
 TPSS minimum, optimised on grid 5; wB97X with def2-universal-jkfit), levels 2 / 3 / 4 / 5 (level 5 has no pruning):
@@ -166,7 +169,7 @@ Cost, alanine/def2-SVP, analytic Hessian seconds on 16 threads (each method on o
 So the near-nucleus pruning is what an open-shell meta-GGA's analytic frequencies feel (CH2 triplet TPSS: 4-6x smaller
 gap with `Core` or `Off`), but not the gaps of a closed-shell molecule such as alanine, which come from the rest of the
 grid and fall with the level (PBE 0.66 cm^-1 at level 4, 0.01 at level 5; TPSS 2.1 at level 4 with `On`, 3.2 with `Core`). Hessian and frequency runs therefore keep
-`On`; `Core` / `Off` cost 1.05-1.6x / 1.25-1.9x the Hessian time. For analytic frequencies use grid 5 (every gap
+`On`; `Core` / `Off` cost 1.05-1.6x / 1.25-1.9x the Hessian time. For analytic frequencies on a fixed grid use grid 5 (every gap
 measured there <= 0.15 cm^-1) or, for GGAs, grid 4; for an open-shell meta-GGA below grid 5 add `grid_pruning=core`. `freq_method=fd`
 has no such gap (it differentiates the moving grid). Tests "dft: grid_pruning: ...", "hessian: grid_pruning Core and
 Off shrink the analytic / finite-difference frequency gap of the pruned grid (CH2 triplet TPSS, grid 3)" (at pyscf's
@@ -614,9 +617,8 @@ Semi-numerical Hessian (`hessian_analytic`, `task=freq freq_method=analytic`, `D
 a fixed density need the fourth. DUSK takes them from five-point differences (step 1e-4 bohr) of its analytic XC
 gradient and Kohn-Sham potential with one atom moved together with its shells and its grid points
 (`dft::XC::hessian_displaced`: 12 natom XC gradient and potential passes, each on a grid built for the displaced
-geometry); the CPHF kernel is the central difference of the potential that the second-order solver uses. Unlike the
-other functionals, whose analytic Hessian holds the grid fixed (section "Angular pruning and frequencies"), this one
-includes the grid response, so it is the second derivative that differences of SCF gradients approximate: held fixed,
+geometry); the CPHF kernel is the central difference of the potential that the second-order solver uses. As for the
+other functionals, the Hessian includes the grid response, so it is the second derivative that differences of SCF gradients approximate: held fixed,
 the grid put water r2SCAN-L / def2-SVP (grid 3) 34 cm^-1 off in the bend, with translation sums of 1.3 Eh/bohr^2.
 Against differences of DUSK's own SCF gradients (pyscf has no laplacian functionals), def2-SVP: grid 3 <= 4.8e-6
 Eh/bohr^2 and 0.012 cm^-1 (water BR89 and r2SCAN-L, CH2 triplet UKS r2SCAN-L), grids 4 and 5 (Core pruning) against 5-point differences <= 9.0e-6 (SCAN-L), 7.5e-6 (r2SCAN-L), 8.5e-8 (BR89) Eh/bohr^2 and <= 0.019 cm^-1 (water RKS, CH2 triplet UKS BR89 and r2SCAN-L). The step of the differences
@@ -1972,10 +1974,10 @@ keeps (the coupled-perturbed products go in batches, docs/hessian-analytic.md "M
 resident memory at `memory_mb` 300 / 1000 / 4000 0.70 / 1.42 / 3.45 GB (before 1.40 / 2.11 / 3.62 GB); PBE 0.98 / 1.62 / 4.26 GB (the
 RKS SCF itself keeps its grid cache, 0.67 / 0.93 GB at 300 / 1000). The Hessian equals the unbatched one to rounding.
 
-**Grid for Kohn-Sham Hessians.** Use `grid_level` 5 (also for `hessian_fd`'s comparison): the analytic Hessian holds the
+**Grid for Kohn-Sham Hessians with `grid_response = false`.** Use `grid_level` 5: the analytic Hessian then holds the
 grid fixed, and the frequencies of water PBE0/def2-SVP are 0.003 cm^-1 from the finite-difference ones at level 5 but 0.09 cm^-1
 at level 3, and in a scan of larger systems the analytic-minus-FD frequency gap at level 4 was not smaller than at level 3
-(cause not found), so use 5, not 4. This advice may change once the grid behaviour is understood.
+(cause not found), so use 5, not 4. With the default, `grid_response = true`, the grid of the SCF will do.
 `dusk::Frequencies` also carries `force_constants` (eigenvalues of the projected mass-weighted Hessian, hartree/(bohr^2 amu))
 and `n_external` (6, 5 for a linear molecule, 3 for an atom). The C interface has the finite-difference route only
 (`dusk_frequencies`); `dusk_cli task=freq freq_method=analytic` uses the analytic one (section 13).
@@ -2126,7 +2128,7 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 
 | key | values (default) | |
 |---|---|---|
-| `freq_method` | `fd` \| `analytic` (`fd`) | `fd`: `hessian_fd_scf`, 6N displaced gradients. `analytic`: `hessian_analytic` from the SCF of the run (RHF / UHF and LDA / GGA / meta-GGA / hybrid RKS / UKS, range-separated included; exact integrals or `aux_basis`; section 12); the Kohn-Sham grid is held fixed there, whatever `grid_response` says (laplacian meta-GGAs: semi-numerical, their XC second derivatives by finite differences with the grid moving with the atoms, section "Functionals of the laplacian") (use `grid=5` for frequencies: alanine wB97X 4.8 / 5.7 / 0.14 cm^-1 from `fd` at levels 3 / 4 / 5 (docs/hessian-analytic.md stage 8), alanine PBE at its minimum 16.5 / 0.66 / 0.01; meta-GGAs are more sensitive: CH2 triplet TPSS/STO-3G 16 / 17 / 0.002 cm^-1; `grid_pruning=core` cuts the open-shell meta-GGA gap 4-6x at levels 2-4 and leaves alanine's unchanged, section 3 "Angular pruning and frequencies"). D3 is added by differences of its own gradient. What it does not cover (`reference=rohf`, VV10, `solvent_name`, ...) ends with exit code 2 |
+| `freq_method` | `fd` \| `analytic` (`fd`) | `fd`: `hessian_fd_scf`, 6N displaced gradients. `analytic`: `hessian_analytic` from the SCF of the run (RHF / UHF and LDA / GGA / meta-GGA / hybrid RKS / UKS, range-separated included; exact integrals or `aux_basis`; section 12); the Kohn-Sham grid moves with the atoms unless `grid_response=false` (laplacian meta-GGAs: semi-numerical, their XC second derivatives by finite differences with the grid moving with the atoms, section "Functionals of the laplacian") (use `grid=5` for frequencies: alanine wB97X 4.8 / 5.7 / 0.14 cm^-1 from `fd` at levels 3 / 4 / 5 (docs/hessian-analytic.md stage 8), alanine PBE at its minimum 16.5 / 0.66 / 0.01; meta-GGAs are more sensitive: CH2 triplet TPSS/STO-3G 16 / 17 / 0.002 cm^-1; `grid_pruning=core` cuts the open-shell meta-GGA gap 4-6x at levels 2-4 and leaves alanine's unchanged, section 3 "Angular pruning and frequencies"). D3 is added by differences of its own gradient. What it does not cover (`reference=rohf`, VV10, `solvent_name`, ...) ends with exit code 2 |
 | `freq_cphf_grid` | 0 to 5 (0) | analytic: grid of the exchange-correlation kernel in the coupled-perturbed equations, 0: that of the SCF. `1` with `freq_cphf_tolerance=1e-6` takes a fifth of the time with a GGA, and frequencies move by up to 0.1 cm^-1 |
 | `freq_cphf_tolerance` | hartree (1e-9) | `HessianAnalyticOptions::cphf_tolerance`; needs `freq_method=analytic` |
 | `freq_cphf_max_iterations`, `freq_cphf_batch` | int >= 1 (60), int >= 0 (0) | `HessianAnalyticOptions::cphf_max_iterations`, `cphf_batch`; need `freq_method=analytic` |

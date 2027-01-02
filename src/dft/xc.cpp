@@ -1433,7 +1433,7 @@ void XC::hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std:
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("XC::hessian: " + what); };
   if (I.f.vv10_b != 0) refuse("VV10 has no analytic second derivatives here");
   if (grid_response || I.f.laplacian) {  // laplacian: no fourth AO derivatives in bite: differences of the analytic first derivatives (AG1)
-    hessian_displaced(mol, {D}, H, Vx, nullptr, I.f.laplacian ? 1e-4 : 1e-5, true);
+    hessian_displaced(mol, {D}, H, Vx, nullptr, I.f.laplacian ? 1e-4 : 4e-5, true);
     return;
   }
   // AO values to the third derivative: GGA (grad rho^xy on one function) and meta-GGA (tau^xy) need the same
@@ -1791,7 +1791,7 @@ void XC::hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, st
   // element is written by one task, so the result does not depend on the schedule
   const int nt = I.threads > 0 ? I.threads : omp_get_max_threads(), tasks = static_cast<int>(n3);
   const bool outer = grid_response && tasks >= nt;
-  const int npt = step < 5e-5 ? 2 : 4;  // the O(step^2) error of two points is 100 times smaller at 1e-5 than at 1e-4
+  const int npt = step < 5e-5 ? 2 : 4;  // the grid moves with the functions: two points at 4e-5 have no visible step error, and rounding / step is a quarter of that at 1e-5
   const auto moved = [&](std::size_t ky, int inner) {
     static constexpr double kOff[4] = {1, -1, 2, -2};
     std::vector<double> g[4];
@@ -1893,7 +1893,7 @@ void XC::hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matri
   const auto refuse = [](const std::string& what) { throw std::invalid_argument("XC::hessian_unrestricted: " + what); };
   if (I.f.vv10_b != 0) refuse("VV10 has no analytic second derivatives here");
   if (grid_response || I.f.laplacian) {  // as in hessian()
-    hessian_displaced(mol, {Da, Db}, H, Vxa, &Vxb, I.f.laplacian ? 1e-4 : 1e-5, true);
+    hessian_displaced(mol, {Da, Db}, H, Vxa, &Vxb, I.f.laplacian ? 1e-4 : 4e-5, true);
     return;
   }
   const int fam = I.f.family, order = std::min(fam + 2, 3), nc = bite::ao_ncomp(order);

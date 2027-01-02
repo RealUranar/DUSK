@@ -214,7 +214,7 @@ struct Options {
   /// Angular pruning of the DFT grid at levels 1-4 (level 5 is never pruned). On (default, the grid of before): the
   /// Lebedev rules of the two regions nearest the nucleus are 50 / 110 points at every level; Core: those regions get
   /// the rule of the third region (alanine 1.2-1.5x the points of On at levels 2-4); Off: the level's largest rule
-  /// everywhere (1.7-1.9x). Core or Off shrink the gap between analytic (fixed-grid) and finite-difference
+  /// everywhere (1.7-1.9x). Core or Off shrink the gap between analytic frequencies on a fixed grid (grid_response = false) and finite-difference
   /// (grid-response) frequencies of an open-shell meta-GGA (CH2 triplet TPSS 10-14 -> 2-3 cm^-1 at levels 2-4), not that
   /// of closed-shell molecules (alanine PBE / TPSS: the same gap with all three); docs/user-guide.md "Angular pruning and
   /// frequencies". Not applied to the VV10 or COSX grids.

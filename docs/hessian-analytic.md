@@ -21,7 +21,7 @@ HessianResult hessian_analytic(const Molecule& m, const std::string& basis, cons
 ```
 
 `HessianResult`: `hessian` symmetrised, `asymmetry` = largest |H_ij - H_ji| / 2 before that (here a measure of the
-CPHF and SCF convergence, not of a difference step), `gradient` = `SCF::gradient(r, false)` for DFT (fixed grid, as the
+CPHF and SCF convergence, not of a difference step), `gradient` = `SCF::gradient(r, grid_response)` for DFT (as the
 Hessian) and `SCF::gradient(r)` for HF, `evaluations` = 1, `scf` = r.
 
 ## Formulas (closed shell; P = 2 C_o C_o^T the total density, W = 2 C_o eps_o C_o^T; x, y = two of the 3N coordinates)
@@ -168,7 +168,7 @@ gradient part of V^x and the pair part of tau^xy). VV10 stays refused.
 second derivative is large. 64 molecules from H to Bi (PBE0/def2-TZVP, grid level 3) against differences of gradients: the largest error
 of a frequency per molecule was 86 cm^-1 on average; 1007 in Br2 (673i instead of 334), 727 in As4, 271 in ZnCl2, 100 in TlCl3, 22 in
 PtCl4 2-, up to 4 in organic molecules. So the points and weights move with the atoms now (`HessianAnalyticOptions::grid_response`, on):
-E_xc^xy and V_xc^x come from `XC::hessian_displaced` as for the meta-GGAs of the laplacian, here with two points at +-1e-5 bohr (the
+E_xc^xy and V_xc^x come from `XC::hessian_displaced` as for the meta-GGAs of the laplacian, here with two points at +-4e-5 bohr (the
 five-point formula at 1e-4 gives the same to 1e-4 cm^-1 and takes twice as long), every coordinate a task of its own.
 
 | cm^-1, largest difference to differences of gradients | grid fixed | grid response |

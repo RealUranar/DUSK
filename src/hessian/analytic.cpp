@@ -727,7 +727,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     }
     for (std::size_t s = 1; s < ns; ++s) Fx[s] = Fx[0];  // h^x is the same for both spins
     lap("one-electron first deriv.");
-    if (dft::XC* xc = model.xc()) {  // E_xc^xy and V_xc^x at fixed density, the grid held fixed
+    if (dft::XC* xc = model.xc()) {  // E_xc^xy and V_xc^x at fixed density, the grid moving with the atoms or held fixed (ho.grid_response)
       const double per_thread = 8.0 * (static_cast<double>(ns * n3 + 3 * ns) * static_cast<double>(nn) + static_cast<double>(n3 * n3));
       const double b = per_thread <= limit ? std::max(budget, per_thread) : budget;
       if (unr) xc->hessian_unrestricted(mol, r.wfn.D[0], r.wfn.D[1], b, H, Fx[0], Fx[1], ho.grid_response);
@@ -894,7 +894,7 @@ HessianResult hessian_analytic(SCF& scf, const Result& r, const HessianAnalyticO
     }
   out.molecule = mol;
   out.energy = r.energy;
-  out.gradient = scf.gradient(r, false);
+  out.gradient = scf.gradient(r, ho.grid_response);
   out.hessian = std::move(Hm);
   out.evaluations = 1;
   out.cphf_iterations = iterations;

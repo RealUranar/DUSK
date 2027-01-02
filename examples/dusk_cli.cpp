@@ -550,6 +550,7 @@ int run(Keys& K) {
   for (const char* k : {"freq_cphf_max_iterations", "freq_cphf_batch", "freq_cphf_grid"})
     if (K.kv.count(k) && !freq_analytic) fail(std::string("'") + k + "' needs freq_method=analytic");
   hao.verbosity = o.verbosity;
+  hao.grid_response = grid_response;
   if (!(hao.cphf_tolerance > 0)) fail("freq_cphf_tolerance must be > 0");
   if (K.kv.count("freq_cphf_tolerance") && !freq_analytic) fail("'freq_cphf_tolerance' needs freq_method=analytic");
   if (K.kv.count("freq_step") && freq_analytic && dispersion != "d3bj" && dispersion != "d3zero")

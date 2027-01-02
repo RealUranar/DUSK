@@ -4,6 +4,17 @@ Postponed work with a date and an owner. Longer-term open work is the list in `d
 Since 2026-11-30 every open item of this file and of that list is also a GitHub issue (RealUranar/DUSK #3 to #35;
 NoSpherA2's features are #3 to #11): close the issue when an item is done.
 
+## A flat transition state is not found from itself (2027-01-02, no owner)
+
+`task=saddle` gives up although it starts on the transition state, when that is flat and the soft motions of two molecules lie beside it. The water dimer with a mirror plane is one in
+B3LYP-D4/def2-SVP: one imaginary frequency, 88 cm^-1, 0.4 kcal/mol above the minimum. Both ways uphill end "no transition state near its top" after 81 evaluations, exit code 1:
+
+    K="method=b3lyp dispersion=d4 basis=def2-svp aux_basis=def2-universal-jkfit convergence=tight freq_method=analytic"
+    dusk_cli xyz=tests/ref/geom/water_dimer.xyz task=opt+freq opt_convergence=tight $K opt_xyz=flat.xyz out=a.json    # a transition state
+    dusk_cli xyz=flat.xyz task=saddle+freq path_workers=4 $K out=b.json                                               # NOT FOUND
+
+Expected: that transition state and the two minima beside it (src/opt/path.cpp).
+
 ## Memory limit without failures (Lukas, 2026-12-02; branch `claude/memory-limits-9fa714` did the first part)
 
 Rule: `memory_mb` never makes a run fail; data that does not fit goes to disk (`scratch_dir`) when reading it back is

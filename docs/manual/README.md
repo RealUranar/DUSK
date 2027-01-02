@@ -7,6 +7,7 @@ know what a functional and a basis set are, nothing more.
 - **New here?** [Getting started](01-getting-started.md) takes you to your first energy.
 - **You have a task:** [I want to ...](i-want-to.md) leads from the task to the keys and the page.
 - **You have a key:** [All keys](keys.md) has every setting with its default, from A to Z.
+- **You are curious:** [Why is DUSK fast?](why-dusk-is-fast.md) explains what it does differently, and where it is not faster.
 
 After the first page each page stands on its own.
 

@@ -92,6 +92,10 @@ struct HessianAnalyticOptions {
   /// the Hessian stays on that. docs/hessian-analytic.md, "Grid of the response", has the errors
   int cphf_grid_level = 0;
   int cphf_max_iterations = 60;  ///< >= 1; std::runtime_error when reached
+  /// Kohn-Sham: the grid points and weights move with the atoms, as in the energy. The exchange-correlation part then comes from
+  /// differences of its analytic first derivatives (12 natom passes). false: the grid is held fixed (pyscf's Hessian), which is
+  /// wrong where tight functions move against their atom's points (As to Kr, 3d metals, K, Ca)
+  bool grid_response = true;
   int verbosity = 0;             ///< 1: one line per CPHF iteration, the time and (Linux) the resident memory of every part on stdout
   /// Right-hand sides per call of the response products (CPHF trials, both spins of one coordinate count once), >= 0;
   /// 0: as many as fit 1/4 of Options::memory_mb (10 nbf^2 doubles each). The batches change only the screening
@@ -104,7 +108,7 @@ struct HessianAnalyticOptions {
 /// the response products of dusk/response.hpp (preconditioned conjugate gradients, all right-hand sides at once).
 /// docs/hessian-analytic.md has the formulas, the BITE functions and what is covered. The result is used like that of
 /// hessian_fd (frequencies(), thermo()): `hessian` symmetrised, `asymmetry` the largest |H_ij - H_ji| / 2 before that (a
-/// measure of the SCF and CPHF convergence), `gradient` = SCF::gradient(r, false), evaluations = 1.
+/// measure of the SCF and CPHF convergence), `gradient` = SCF::gradient(r, grid_response), evaluations = 1.
 /// Covered: RHF, UHF and restricted / unrestricted Kohn-Sham (LDA, GGA, meta-GGA of tau such as
 /// TPSS, r2SCAN, M06-L; global and range-separated hybrids)
 /// and meta-GGAs of the laplacian (SCAN-L, r2SCAN-L, BR89) SEMI-NUMERICALLY, not analytically: bite has no fourth AO
@@ -119,11 +123,9 @@ struct HessianAnalyticOptions {
 /// fitted in the erfc metric as in the SCF), with or without ECPs, in point charges (`point_charges`, held fixed: no derivatives
 /// with respect to their positions). Density fitting uses
 /// dense derivative tensors (6 nbf^2 naux doubles and 3N nocc^2 naux more) and nocc (nocc + 1) / 2 passes over the
-/// three-index second derivatives: small and medium molecules. Kohn-Sham: the grid is held fixed (weights and points
-/// do not move with the atoms, as pyscf's Hessian and SCF::gradient(r, false)), so the Hessian carries the grid's
-/// error of the second derivative and is not translationally invariant: water PBE0/def2-SVP against the finite
-/// differences of gradients with grid response 2.9e-4 hartree/bohr^2 and 0.09 cm^-1 at grid_level 3, 5e-7 and
-/// 0.003 cm^-1 at level 5 (frequencies() projects translations and rotations out). The error follows the SCF's residual: water HF/def2-SVP against pyscf 3e-7 hartree/bohr^2 with the
+/// three-index second derivatives: small and medium molecules. Kohn-Sham: the grid points and weights move with the atoms
+/// (HessianAnalyticOptions::grid_response), so the Hessian is that of differences of SCF::gradient: Br2, alanine, benzene and CH2 within
+/// 0.01 cm^-1. With grid_response false it is pyscf's, off by up to 1000 cm^-1 for K to Kr (docs/hessian-analytic.md). The error follows the SCF's residual: water HF/def2-SVP against pyscf 3e-7 hartree/bohr^2 with the
 /// default Convergence, 2e-9 with Convergence::tight() (finite differences need tight() and more for 4e-7).
 /// Throws std::invalid_argument for everything SCF::gradient refuses (same conditions, messages start with
 /// "hessian_analytic:"; ROHF among them), VV10 functionals, a perturbation other than point_charges (Perturbation::nuclear_hessian false: electric_field, one-electron, callback) or Options::solvent with a non-zero strength, a linearly dependent auxiliary basis (also in the short-range erfc metric), options out of range, and derivative Fock matrices (3N nbf^2

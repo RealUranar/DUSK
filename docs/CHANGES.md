@@ -16,6 +16,11 @@ covers it. Commits and branches in brackets.
   HF of five molecules equal to pyscf 2.11 within 1e-9 Eh. Tests: test_ecp "ecp: HF/def2-qzvpp against pyscf ...", "ecp: every element ...".
   [def2-qzvpp]
 - K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
+- Analytic DFT Hessians include the response of the integration grid (`HessianAnalyticOptions::grid_response`, on). With the grid held
+  fixed they were wrong for K to Kr and for soft modes at heavier atoms: Br2 had 673i instead of 334 cm^-1 (PBE0/def2-TZVP). This
+  reaches `task=freq`, `ts`, `saddle`, `path` and `explore`, and the C API. HF unchanged. An analytic DFT Hessian takes longer now
+  (alanine PBE/def2-SVP 39 s instead of 24 s; by differences 62 s). docs/hessian-analytic.md, "Grid response". Test: test_hessian
+  "hessian: analytic DFT Hessian where tight functions move ...". [dft-hessian-grid]
 - `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
 - Range-separated hybrids with COSX: both ranges of K in one pass, with the coarse grid, stored potentials and single precision of
   the other hybrids (before: the short range in double precision on the final grid in every iteration). Sucrose wB97X/def2-SVP

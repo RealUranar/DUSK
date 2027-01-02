@@ -635,9 +635,17 @@ DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOp
   const dft::Functional f = dft::parse_functional(method);
   DoubleHybridResult res;
   res.frozen_core = opt.frozen_core;
-  if (res.frozen_core < 0) res.frozen_core = chemical_core(scf.molecule());
+  Result sorted;  // used where the lowest orbitals are not the core
+  const Result* ref = &r;
+  if (res.frozen_core < 0) {
+    res.frozen_core = chemical_core(scf.molecule());
+    if (r.converged && !r.wfn.restricted_open) {
+      Wavefunction w = r.wfn;
+      if (core_first(scf, w)) sorted = r, sorted.wfn = std::move(w), ref = &sorted;
+    }
+  }
   const MP2Result x = mp2_weighted(
-      scf, r, {.frozen_core = res.frozen_core, .relaxed = opt.relaxed_density, .density = opt.relaxed_density, .aux_basis = opt.aux_basis},
+      scf, *ref, {.frozen_core = res.frozen_core, .relaxed = opt.relaxed_density, .density = opt.relaxed_density, .aux_basis = opt.aux_basis},
       {f.pt2_ss, f.pt2_os});
   res.e_mp2_os = x.e_opposite_spin, res.e_mp2_ss = x.e_same_spin;
   res.D_relaxed = x.D_relaxed;

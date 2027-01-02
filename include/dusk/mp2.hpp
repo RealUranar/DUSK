@@ -75,7 +75,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& options = {});
 struct DoubleHybridOptions {
   /// RI basis of the MP2 part (e.g. "def2-svp-rifit", the def2/C sets); nullptr: exact four-index integrals
   const bite::Basis* aux_basis = nullptr;
-  /// frozen core orbitals per spin; -1: chemical_core(scf.molecule()) (ECP cores taken into account)
+  /// frozen core orbitals per spin; -1: chemical_core(scf.molecule()) (ECP cores taken into account), put first by core_first
   int frozen_core = -1;
   /// also the relaxed one-particle density DoubleHybridResult::D_relaxed (an MP2 Lagrangian and a KS Z-vector solve:
   /// about the cost of a relaxed MP2 density, mp2 with relaxed = true); the energies are those without it

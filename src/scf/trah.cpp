@@ -195,16 +195,17 @@ constexpr std::size_t kPanel = 512;
 // V_j <- sum_k V_(keep[k]) T(k, j), the other vectors dropped; in panels, so in place. Cut independently of the threads
 void combine(std::vector<Vec>& V, const std::vector<std::size_t>& keep, const Matrix& T, int threads) {
   const std::size_t m = T.rows, c = T.cols, n = c ? V[0].size() : 0;
+  const blas::Aligned space(threads * (m + c) * kPanel);  // here, not in the region: an exception must not leave it
 #pragma omp parallel num_threads(threads) if (n * m > 50000)
   {
     blas::ThreadScope serial_blas(1);
-    blas::Aligned in(m * kPanel), out(c * kPanel);
+    double *in = space.p + omp_get_thread_num() * (m + c) * kPanel, *out = in + m * kPanel;
 #pragma omp for schedule(static)
     for (std::size_t at = 0; at < n; at += kPanel) {
       const std::size_t len = std::min(kPanel, n - at);
-      for (std::size_t k = 0; k < m; ++k) std::copy_n(V[keep[k]].data() + at, len, in.p + k * len);
-      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)c, (int)len, (int)m, 1.0, T.data(), (int)c, in.p, (int)len, 0.0, out.p, (int)len);
-      for (std::size_t j = 0; j < c; ++j) std::copy_n(out.p + j * len, len, V[keep[j]].data() + at);
+      for (std::size_t k = 0; k < m; ++k) std::copy_n(V[keep[k]].data() + at, len, in + k * len);
+      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)c, (int)len, (int)m, 1.0, T.data(), (int)c, in, (int)len, 0.0, out, (int)len);
+      for (std::size_t j = 0; j < c; ++j) std::copy_n(out + j * len, len, V[keep[j]].data() + at);
     }
   }
   for (std::size_t j = 0; j < c; ++j)
@@ -215,18 +216,18 @@ void combine(std::vector<Vec>& V, const std::vector<std::size_t>& keep, const Ma
 // Upper triangle of V_i . V_j. Summed in a fixed number of parts: the same bits with any number of threads
 Matrix gram(const std::vector<Vec>& V, int threads) {
   const std::size_t n = V[0].size(), m = V.size(), panels = (n + kPanel - 1) / kPanel, parts = std::min<std::size_t>(panels, 64);
-  std::vector<Matrix> G(parts);
+  std::vector<Matrix> G(parts, Matrix(m, m));
+  const blas::Aligned space(threads * m * kPanel);
 #pragma omp parallel num_threads(threads) if (n * m > 50000)
   {
     blas::ThreadScope serial_blas(1);
-    blas::Aligned in(m * kPanel);
+    double* in = space.p + omp_get_thread_num() * m * kPanel;
 #pragma omp for schedule(static)
     for (std::size_t q = 0; q < parts; ++q) {
-      G[q] = Matrix(m, m);
       for (std::size_t at = q * panels / parts * kPanel; at < std::min(n, (q + 1) * panels / parts * kPanel); at += kPanel) {
         const std::size_t len = std::min(kPanel, n - at);
-        for (std::size_t k = 0; k < m; ++k) std::copy_n(V[k].data() + at, len, in.p + k * len);
-        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (int)m, (int)len, 1.0, in.p, (int)len, 1.0, G[q].data(), (int)m);
+        for (std::size_t k = 0; k < m; ++k) std::copy_n(V[k].data() + at, len, in + k * len);
+        cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, (int)m, (int)len, 1.0, in, (int)len, 1.0, G[q].data(), (int)m);
       }
     }
   }

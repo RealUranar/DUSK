@@ -258,6 +258,33 @@ TEST_CASE("scan: without relaxation one side turns as a whole, an inversion keep
   }
 }
 
+TEST_CASE("scan: without relaxation two molecules move as rigid bodies (water dimer: O-O, H-O, O-H...O, H-O-H...O)") {
+  using namespace dusk;
+  const Molecule m = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water_dimer.xyz");
+  const auto energy = [](const Molecule& a) { return EnergyGradient{0, Matrix(a.atoms.size(), 3)}; };
+  const auto distance = [](const Molecule& a, int i, int j) {
+    return std::hypot(a.atoms[i].position[0] - a.atoms[j].position[0], a.atoms[i].position[1] - a.atoms[j].position[1], a.atoms[i].position[2] - a.atoms[j].position[2]);
+  };
+  std::vector<double> x;
+  for (const auto& a : m.atoms) x.insert(x.end(), a.position.begin(), a.position.end());
+  for (const std::vector<int>& atoms : {std::vector<int>{0, 3}, {2, 3}, {3, 0}, {1, 0, 3}, {0, 3, 4}, {1, 0, 3, 4}}) {
+    RelaxedScanOptions so;
+    so.atoms = atoms, so.relax = false, so.points = 5;
+    so.from = atoms.size() == 2 ? 4.5 : 1.2, so.to = atoms.size() == 2 ? 12 : 2.4;
+    const RelaxedScan r = relaxed_scan(m, energy, so);
+    REQUIRE(r.points.size() == 5);
+    for (const RelaxedPoint& p : r.points) {
+      std::vector<double> y;
+      for (const auto& a : p.molecule.atoms) y.insert(y.end(), a.position.begin(), a.position.end());
+      const opt::Ic ic = opt::coordinate(atoms, x);
+      CHECK(std::abs(opt::ic_difference(ic, opt::ic_value(ic, y), p.value)) < 1e-9);
+      for (int i = 0; i < 6; ++i)
+        for (int j = 0; j < i; ++j)
+          if (i / 3 == j / 3) CHECK(std::abs(distance(p.molecule, i, j) - distance(m, i, j)) < 1e-9);
+    }
+  }
+}
+
 TEST_CASE("scan: the torsion of hydrogen peroxide, minimum and barriers against free minimisations; force is the derivative") {
   const std::vector<int> Z = {1, 8, 8, 1};
   const dusk::Molecule m = molecule(Z, {0.9, 0.3, 0.1, 0, 0, 0, 0, 0, 1.4, -0.2, 0.9, 1.6});

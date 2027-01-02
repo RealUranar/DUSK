@@ -18,6 +18,8 @@ covers it. Commits and branches in brackets.
   Test: test_cli "task=saddle+freq writes ...". [cli-summary]
 - A search for paths or transition states that finds nothing at all ended with "path_json: an empty result" and no JSON if `path_files` was set; now as without it: exit code 1,
   `connected` false and the reason in `message`. Test: test_cli "a search that finds nothing ...". [cli-summary]
+- Correction: `scan_relax = false` between two molecules. They move as rigid bodies now; before, a hydrogen bond counted as a bond to keep, and the scan was refused with "without
+  relaxation the bond lengths cannot be kept at every value". Scans within one molecule are unchanged. Test: test_path "scan: without relaxation two molecules move ...". [rigid-molecules]
 - New feature: `dispersion = d4` with `method = b3lyp5` (ORCA's B3LYP) takes the parameters of `b3lyp`, as D3 does; before it was refused. Test: test_d4 "d4: published parameters ...". [d4-b3lyp5]
 - New feature: key `freq_molden = file` for `task=freq` and `opt+freq`: the vibrations for viewers that show the motion, as `path_files` writes them for a search; checked before the run; C++: `dusk::write_molden(file, molecule, frequencies)`. With an
   imaginary frequency the summary points to it. Test: test_cli "freq_molden ...". [freq-molden]

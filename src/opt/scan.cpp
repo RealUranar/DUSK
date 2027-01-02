@@ -29,9 +29,20 @@ RelaxedScan relaxed_scan(const Molecule& start, const EnergyGradientFunction& f,
     // the bonds that keep their lengths where with_value has no part to move as a whole
     std::vector<opt::Ic> kept{ic};
     for (const opt::Ic& b : opt::build_internals(Z, x0))
-      if (b.type == opt::IcType::Bond && !(ic.type == opt::IcType::Bond && ((b.a == ic.a && b.b == ic.b) || (b.a == ic.b && b.b == ic.a)))) kept.push_back(b);
+      if (b.type == opt::IcType::Bond && opt::bonded(Z, x0, b.a, b.b) && !(ic.type == opt::IcType::Bond && ((b.a == ic.a && b.b == ic.b) || (b.a == ic.b && b.b == ic.a)))) kept.push_back(b);
+    // between two molecules the one of the last atom moves, or that of the first, if this leaves both as they are
+    opt::Ic turn = ic;
+    std::vector<char> moves;
+    const std::vector<int> molecule = opt::molecules(Z, x0);
+    std::vector<int> a = so.atoms;
+    for (int side = 0; side < 2 && moves.empty(); ++side, std::reverse(a.begin(), a.end())) {
+      const auto in = [&](std::size_t k) { return molecule[(std::size_t)a[k]] == molecule[(std::size_t)a.back()]; };
+      if (in(0) || (a.size() == 3 && in(1)) || (a.size() == 4 && in(1) && in(2))) continue;
+      turn = opt::coordinate(a, x0);
+      for (int m : molecule) moves.push_back(m == molecule[(std::size_t)a.back()]);
+    }
     const auto at = [&](double value) {
-      std::vector<double> y = opt::with_value(ic, value, Z, x0);
+      std::vector<double> y = opt::with_value(turn, value, Z, x0, moves);
       std::vector<double> row(y.size());
       for (int it = 0; it < 5000; ++it) {  // one condition after the other, each by the shortest step
         double most = 0;

@@ -60,6 +60,10 @@ double rho(const std::vector<int>& Z, const std::vector<double>& x, int i, int j
 // Pyykko-Atsumi, the EEQ table; 1.5 angstrom beyond it
 double covalent_radius(int Z) { return (Z >= 1 && Z <= eeq::kMaxZ ? eeq::param(Z).rcov : 1.5) * kBohrPerAngstrom; }
 
+bool bonded(const std::vector<int>& Z, const std::vector<double>& x, int i, int j) {
+  return norm(sub(at(x, i), at(x, j))) < 1.3 * (covalent_radius(Z[i]) + covalent_radius(Z[j]));
+}
+
 double ic_value(const Ic& ic, const std::vector<double>& x) {
   switch (ic.type) {
     case IcType::Bond: return norm(sub(at(x, ic.a), at(x, ic.b)));
@@ -115,6 +119,16 @@ double ic_difference(const Ic& ic, double q1, double q0) {
   return d;
 }
 
+std::vector<int> molecules(const std::vector<int>& Z, const std::vector<double>& x) {
+  const int n = static_cast<int>(Z.size());
+  std::vector<int> m(Z.size());
+  std::iota(m.begin(), m.end(), 0);
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < i; ++j)
+      if (m[i] != m[j] && bonded(Z, x, i, j)) std::replace(m.begin(), m.end(), int(m[i]), int(m[j]));
+  return m;
+}
+
 std::vector<Ic> build_internals(const std::vector<int>& Z, const std::vector<double>& x) {
   const int n = static_cast<int>(Z.size());
   auto dist = [&](int i, int j) { return norm(sub(at(x, i), at(x, j))); };
@@ -131,7 +145,7 @@ std::vector<Ic> build_internals(const std::vector<int>& Z, const std::vector<dou
   };
   for (int i = 0; i < n; ++i)
     for (int j = i + 1; j < n; ++j)
-      if (dist(i, j) < 1.3 * (covalent_radius(Z[i]) + covalent_radius(Z[j]))) bond(i, j);
+      if (bonded(Z, x, i, j)) bond(i, j);
   for (;;) {  // join fragments by their shortest inter-fragment distance
     int bi = -1, bj = -1;
     double best = 0;
@@ -266,14 +280,14 @@ Ic coordinate(const std::vector<int>& atoms, const std::vector<double>& x) {
   return {n == 2 ? IcType::Bond : n == 3 ? IcType::Angle : IcType::Dihedral, atoms[0], atoms[1], n > 2 ? atoms[2] : 0, n > 3 ? atoms[3] : 0};
 }
 
-std::vector<double> with_value(const Ic& ic, double value, const std::vector<int>& Z, std::vector<double> x) {
+std::vector<double> with_value(const Ic& ic, double value, const std::vector<int>& Z, std::vector<double> x, std::vector<char> moves) {
   // the atoms that move: beyond the last bond of a bond or an angle, beyond the middle one of a dihedral
   const int from = ic.type == IcType::Bond ? ic.a : ic.type == IcType::Angle ? ic.b : ic.b;
   const int to = ic.type == IcType::Bond ? ic.b : ic.c;
   const std::vector<Ic> all = build_internals(Z, x);
-  std::vector<char> moves(Z.size(), 0);
-  std::vector<int> next{to};
-  moves[(std::size_t)to] = 1;
+  const bool given = !moves.empty();
+  std::vector<int> next;
+  if (!given) moves.assign(Z.size(), 0), moves[(std::size_t)to] = 1, next.push_back(to);
   while (!next.empty()) {
     const int i = next.back();
     next.pop_back();
@@ -284,7 +298,7 @@ std::vector<double> with_value(const Ic& ic, double value, const std::vector<int
       moves[(std::size_t)j] = 1, next.push_back(j);
     }
   }
-  const bool ring = moves[(std::size_t)from] || (ic.type == IcType::Angle && moves[(std::size_t)ic.a]) || (ic.type == IcType::Dihedral && (moves[(std::size_t)ic.a] || !moves[(std::size_t)ic.d]));
+  const bool ring = !given && (moves[(std::size_t)from] || (ic.type == IcType::Angle && moves[(std::size_t)ic.a]) || (ic.type == IcType::Dihedral && (moves[(std::size_t)ic.a] || !moves[(std::size_t)ic.d])));
   for (int it = 0; it < 50; ++it) {
     const double d = ic_difference(ic, value, ic_value(ic, x));
     if (std::abs(d) < 1e-12) break;

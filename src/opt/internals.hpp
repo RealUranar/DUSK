@@ -23,7 +23,11 @@ void ic_derivative(const Ic& ic, const std::vector<double>& x, double* row);
 /// Difference of two values of `ic`: dihedrals wrapped into (-pi, pi].
 double ic_difference(const Ic& ic, double q1, double q0);
 
-/// Bonds (1.3 x the sum of covalent radii; fragments joined by their shortest distance), angles below 175 degrees,
+/// Whether two atoms are bonded: closer than 1.3 x the sum of their covalent radii
+bool bonded(const std::vector<int>& Z, const std::vector<double>& x, int i, int j);
+/// The molecule of every atom: the same number for atoms that bonds connect
+std::vector<int> molecules(const std::vector<int>& Z, const std::vector<double>& x);
+/// Bonds (`bonded`; fragments joined by their shortest distance), angles below 175 degrees,
 /// dihedrals about every bond (outer angles below 175 degrees), out-of-plane at every atom with three neighbours.
 std::vector<Ic> build_internals(const std::vector<int>& Z, const std::vector<double>& x);
 /// All values.
@@ -42,8 +46,8 @@ double largest_angle(const std::vector<Ic>& ics, const std::vector<double>& x);
 /// atom that is not in the molecule or appears twice, and an angle, also one inside a dihedral, above 175 degrees at x.
 Ic coordinate(const std::vector<int>& atoms, const std::vector<double>& x);
 /// x with ic at `value`: the part of the molecule on the far side of its last bond moves as a whole; in a ring, where there is
-/// no such part, all atoms of the coordinate move a little.
-std::vector<double> with_value(const Ic& ic, double value, const std::vector<int>& Z, std::vector<double> x);
+/// no such part, all atoms of the coordinate move a little. `moves`: the atoms to move instead, 1 for every one.
+std::vector<double> with_value(const Ic& ic, double value, const std::vector<int>& Z, std::vector<double> x, std::vector<char> moves = {});
 /// Covalent radius in bohr that the bonds are made of
 double covalent_radius(int Z);
 /// Orthonormal overall translations and rotations of x (3N)

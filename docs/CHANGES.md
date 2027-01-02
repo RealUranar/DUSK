@@ -31,6 +31,10 @@ covers it. Commits and branches in brackets.
 - `method` knows the usual names of many more functionals (M06-2X, M06, M06-L, CAM-B3LYP, HSE06, BP86, TPSSh, r2SCAN0, PW6B95, ...); case, `-` and
   `_` do not matter, also for the D3 parameters. The message for an unknown name lists them. Test: test_dft "functional names mean what
   pyscf 2.11 means by them". [functional-names]
+- D4 has a nuclear gradient: `d4_dispersion(mol, params, charge, true).gradient`, two- and three-body terms with the response of the coordination
+  numbers and of the EEQ charges (`eeq_add_gradient`, one linear solve). `dusk_cli dispersion=d4` now works with `gradient`, `task=opt`, `freq`
+  (by differences of this gradient, as D3), `scan` and the searches for paths and transition states. Energies unchanged. Test: test_d4
+  "d4: gradient against central finite differences" (2e-13 Eh/bohr). [d4-gradient]
 
 ## 2026-12-31
 

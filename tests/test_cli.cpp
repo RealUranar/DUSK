@@ -40,7 +40,7 @@ std::string geom_water() { return std::string(DUSK_TEST_DIR) + "/ref/geom/water.
 
 struct Run {
   int exit = -1;
-  std::string json;
+  std::string json, screen;
 };
 
 // runs dusk_cli with the given arguments (each quoted) and returns the exit code and the JSON it wrote
@@ -59,10 +59,10 @@ Run cli(const std::vector<std::string>& args, const std::string& tag) {
 #endif
   Run r;
   r.exit = st;
-  std::ifstream f(out);
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  r.json = ss.str();
+  std::ostringstream json, screen;
+  json << std::ifstream(out).rdbuf();
+  screen << std::ifstream(temp_dir() / "stdout.txt").rdbuf();
+  r.json = json.str(), r.screen = screen.str();
   return r;
 }
 
@@ -314,7 +314,7 @@ TEST_CASE("cli: task=freq and task=opt+freq give dusk::hessian_fd's frequencies 
   }
 }
 
-TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3)") {
+TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3, D4)") {
   const Molecule w = read_xyz(geom_water());
   Options o = tight();
   o.threads = 1;
@@ -342,24 +342,26 @@ TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies 
   CHECK(cf.json.find("\"method\": \"fd\"") != std::string::npos);
   const std::vector<double> nuf = numbers(cf.json, "\"imaginary\"", "frequencies", 3);
   for (int k = 0; k < 3; ++k) CHECK(std::abs(nu[k] - nuf[k]) < 0.1);
-  // PBE-D3(BJ): the D3 Hessian is added by differences of its gradient; the Kohn-Sham part holds the grid fixed
+  // PBE-D3(BJ), PBE-D4: that Hessian is added by differences of its gradient; the Kohn-Sham part holds the grid fixed
   double dmax = 0;
-  {
+  for (const char* dispersion : {"dispersion=d3bj", "dispersion=d4"}) {
     auto a = base("pbe", "sto-3g");
     a.push_back("task=freq");
-    a.push_back("dispersion=d3bj");
+    a.push_back(dispersion);
     a.push_back("grid=4");
     auto b = a;
     a.push_back("freq_method=analytic");
-    a.push_back("freq_step=0.002");  // allowed with D3
+    a.push_back("freq_step=0.002");  // allowed with a dispersion correction
+    a.push_back("verbosity=1");
     const Run ca = cli(a, "freqand3"), cb = cli(b, "freqfdd3");
     CHECK(ca.exit == 0);
     CHECK(cb.exit == 0);
+    CHECK(ca.screen.find("hessian: reference E") == std::string::npos);  // would be the dispersion energy alone
     const std::vector<double> na = numbers(ca.json, "\"imaginary\"", "frequencies", 3), nb = numbers(cb.json, "\"imaginary\"", "frequencies", 3);
     for (int k = 0; k < 3; ++k) dmax = std::max(dmax, std::abs(na[k] - nb[k]));
     CHECK(std::abs(numbers(ca.json, "\"frequencies\"", "energy", 1)[0] - numbers(cb.json, "\"frequencies\"", "energy", 1)[0]) < 1e-9);
   }
-  MESSAGE("PBE-D3(BJ)/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
+  MESSAGE("PBE-D3(BJ) and PBE-D4/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
   CHECK(dmax < 0.5);
   // refused: the keys of the other method, and what hessian_analytic refuses (an ROHF reference)
   for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_max_iterations=5"}) {

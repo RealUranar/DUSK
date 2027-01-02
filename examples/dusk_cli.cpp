@@ -552,8 +552,8 @@ int run(Keys& K) {
   hao.verbosity = o.verbosity;
   if (!(hao.cphf_tolerance > 0)) fail("freq_cphf_tolerance must be > 0");
   if (K.kv.count("freq_cphf_tolerance") && !freq_analytic) fail("'freq_cphf_tolerance' needs freq_method=analytic");
-  if (K.kv.count("freq_step") && freq_analytic && dispersion != "d3bj" && dispersion != "d3zero")
-    fail("'freq_step' is the finite-difference step: it needs freq_method=fd (or D3, whose Hessian is always by differences)");
+  if (K.kv.count("freq_step") && freq_analytic && dispersion == "none")
+    fail("'freq_step' is the finite-difference step: it needs freq_method=fd (or dispersion=, whose Hessian is always by differences)");
   // finite differences of gradients need tightly converged SCFs (docs/hessian.md, step study): unless the convergence
   // is given, tight with the commutator and the density converged 100x further; the analytic Hessian needs tight only
   if (want_freq && !searches && !K.kv.count("convergence") &&
@@ -1045,7 +1045,8 @@ int run(Keys& K) {
     dusk::HessianResult h;
     if (freq_analytic) {
       h = dusk::hessian_analytic(scf, r, hao);
-      if (add) {  // D3: central differences of its analytic gradient (no SCF)
+      if (add) {  // D3, D4: central differences of the analytic gradient (no SCF), silent: its lines would show the dispersion energy alone
+        ho.verbosity = 0;
         const dusk::HessianResult d = dusk::hessian_fd(mol, add, ho);
         h.energy += d.energy;
         for (std::size_t k = 0; k < h.gradient.a.size(); ++k) h.gradient.a[k] += d.gradient.a[k];

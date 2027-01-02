@@ -464,7 +464,8 @@ int run(Keys& K) {
   const bool scan_saddle = K.b("scan_saddle", false);  // on from the highest point of the scan to the transition state
   const bool want_ts = task == "ts" || task == "ts+freq" || want_explore, want_saddle = want_ts || task == "saddle" || task == "saddle+freq", searches = want_path || want_saddle || scan_saddle;
   const bool moves = optimise || want_path || want_scan || want_saddle;
-  const std::string xyz_end = K.s("xyz_end"), path_xyz = K.s("path_xyz"), path_saddles = K.s("path_saddles"), path_points = K.s("path_points"), path_start = K.s("path_start"), path_files = K.s("path_files");
+  const std::string xyz_end = K.s("xyz_end"), path_xyz = K.s("path_xyz"), path_saddles = K.s("path_saddles"), path_points = K.s("path_points"), path_start = K.s("path_start");
+  std::string path_files = K.s("path_files");  // empty again if nothing was found
   dusk::PathOptions po;
   po.images = K.i("path_images", po.images), po.workers = K.i("path_workers", po.workers), po.explore = K.i("path_explore", po.explore);
   po.detour = K.d("path_detour", po.detour), po.seed = (unsigned)K.i("path_seed", (int)po.seed);
@@ -912,6 +913,7 @@ int run(Keys& K) {
     const dusk::PathResult r = want_explore ? dusk::explore_scf(mol, xyz_end.empty() ? std::optional<dusk::Molecule>() : mol_end, build, ex, po, add)
                                : want_path  ? dusk::find_path_scf(mol, mol_end, build, po, add)
                                             : dusk::find_saddles_scf(mol, build, ss, po, add);
+    if (r.minima.empty() && r.saddles.empty()) path_files.clear();
     if (!path_files.empty())
       dusk::write_path_files(path_files, r, {task, o.method, basis_name, std::chrono::duration<double>(std::chrono::steady_clock::now() - search_t0).count()});
     o = all;

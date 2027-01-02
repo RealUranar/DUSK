@@ -10,6 +10,8 @@ covers it. Commits and branches in brackets.
   dispersion included, or that of the last method of `post=`; `energy` is unchanged. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
 - `task=path+freq`, `saddle+freq`, `ts+freq` and `explore`: the JSON holds the vibrations and free energies of every minimum and transition state; before, only the files of `path_files` did.
   Test: test_cli "task=saddle+freq writes ...". [cli-summary]
+- A search for paths or transition states that finds nothing at all ended with "path_json: an empty result" and no JSON if `path_files` was set; now as without it: exit code 1,
+  `connected` false and the reason in `message`. Test: test_cli "a search that finds nothing ...". [cli-summary]
 - `Options::verbosity` is 0 by default, in C and Python too: the library prints nothing unless asked for. **A program that relied on the lines of the SCF iterations sets it to 1.**
   Test: test_capi "nothing is printed unless asked for". [cli-summary]
 - `verbosity=1` with D3 or D4 and `freq_method=analytic` no longer prints the finite-difference lines of the dispersion energy, which read like the energy of the molecule;

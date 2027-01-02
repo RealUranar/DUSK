@@ -331,6 +331,14 @@ TEST_CASE("cli: task=saddle+freq writes the vibrations of the transition state a
   }
 }
 
+TEST_CASE("cli: a search that finds nothing says so in the JSON and on the screen, path_files or not") {
+  const Run c = cli({"xyz=" + geom_water(), "basis=sto-3g", "task=saddle", "path_max_evaluations=2", "path_files=" + (temp_dir() / "nothing").string()}, "nothing");
+  CHECK(c.exit == 1);
+  CHECK(c.json.find("\"message\": \"limit of evaluations or minima reached\"") != std::string::npos);
+  CHECK(c.screen.find("NOT FOUND: limit of evaluations") != std::string::npos);
+  CHECK(c.screen.find("nothing.*") == std::string::npos);
+}
+
 TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies (HF; PBE with D3, D4)") {
   const Molecule w = read_xyz(geom_water());
   Options o = tight();

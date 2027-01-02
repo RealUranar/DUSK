@@ -13,7 +13,7 @@ covers it. Commits and branches in brackets.
   Tests: test_cli "frozen_core = auto ...", test_mp2 "core_first ...", test_dh "the automatic frozen core ...". [frozen-core-auto]
 - `dusk_cli`: with `out=` a run ends with a summary on the screen (method, convergence, total energy, dipole moment, HOMO and LUMO, vibrations, barrier, files written) whose last
   line says how it went, e.g. "finished normally: this is a minimum". Without `out=` the screen has the JSON alone, as before. New JSON entry `total_energy`: always the energy to use,
-  dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
+  dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO, and an optimisation with `post=` says that the structure is that of the SCF. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
 - `task=path+freq`, `saddle+freq`, `ts+freq` and `explore`: the JSON holds the vibrations and free energies of every minimum and transition state; before, only the files of `path_files` did.
   Test: test_cli "task=saddle+freq writes ...". [cli-summary]
 - A search for paths or transition states that finds nothing at all ended with "path_json: an empty result" and no JSON if `path_files` was set; now as without it: exit code 1,

@@ -724,6 +724,7 @@ TEST_CASE("cli: with out= the screen has a summary that ends with one clear line
   shows("HOMO and LUMO", 27.211386 * numbers(c.json, "\"scf\"", "alpha", 5)[4], 0.01);
   screen({water}, 0, "finished normally");
   screen({water, "task=opt"}, 0, "finished normally: the structure is optimised");
+  screen({water, "task=opt", "post=mp2"}, 0, "finished normally: the structure is optimised with hf, not with mp2");
   screen({water, "task=freq"}, 0, "finished, but the structure is not optimised: the frequencies mean little (task=opt+freq)");
   screen({"xyz=" + flat, "task=opt+freq"}, 0, "finished normally: this is not a minimum but a transition state (one imaginary frequency)");
   screen({water, "max_iterations=2"}, 1, "NOT CONVERGED: the SCF stopped after 2 iterations, do not use these numbers");

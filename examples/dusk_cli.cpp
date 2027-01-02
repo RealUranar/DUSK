@@ -776,7 +776,7 @@ int run(Keys& K) {
                                     : dusk::optimize_scf(mol, build, oo, add);
     opt_converged = opt.converged, opt_energy = opt.energy;
     say("optimisation", "%s after %d steps", opt.converged ? "converged" : "NOT converged", opt.evaluations);
-    optimised = opt.converged ? "finished normally: the structure is optimised" : "NOT CONVERGED: the optimisation stopped before the forces were gone (" + opt.message + ")";
+    optimised = opt.converged ? "finished normally: the structure is optimised" + (post.empty() ? "" : " with " + o.method + ", not with " + post.back()) : "NOT CONVERGED: the optimisation stopped before the forces were gone (" + opt.message + ")";
     mol = opt.molecule;
     if (opt.scf) opt_wfn = opt.scf->wfn;
     std::vector<double> e, gr, gm;

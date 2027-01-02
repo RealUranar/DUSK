@@ -680,7 +680,7 @@ int dusk_frequencies(dusk_scf* scf, const dusk_freq_options* freq, dusk_freq_res
     if (c.method == DUSK_FREQ_ANALYTIC) {
       dusk::HessianAnalyticOptions hao;
       hao.cphf_tolerance = c.cphf_tolerance, hao.cphf_max_iterations = c.cphf_max_iterations;
-      hao.cphf_batch = c.cphf_batch, hao.verbosity = c.verbosity;
+      hao.cphf_batch = c.cphf_batch, hao.verbosity = c.verbosity, hao.grid_response = c.grid_response != 0;
       hr = dusk::hessian_analytic(*h.scf, result_of(h), hao);  // the handle's geometry and last run
     } else {
       hr = dusk::hessian_fd_scf(m0, [&](const dusk::Molecule& m) { return scf_at(h, m); }, ho);

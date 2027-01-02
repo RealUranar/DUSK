@@ -717,6 +717,7 @@ double triples_energy(const TriplesSlices& sl, const Tensor& t1, const Tensor& t
     grad->fvv = std::move(a0.fvv);
     for (std::size_t th = 1; th < acc.size(); ++th) {
       const Acc& a = acc[th];
+      if (a.eo.empty()) continue;  // a smaller team than nt (nested call, OMP_THREAD_LIMIT, OMP_DYNAMIC)
       add(grad->t1, a.t1), add(grad->t2, a.t2), add(grad->fov, a.fov);
       for (std::size_t m = 0; m < o; ++m) grad->eo[m] += a.eo[m];
       for (std::size_t m = 0; m < v; ++m) grad->ev[m] += a.ev[m];

@@ -121,6 +121,25 @@ class XC {
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dVxc, double secant = 0,
                 const std::vector<Matrix>* Co = nullptr, const std::vector<Matrix>* Y = nullptr, const std::vector<Matrix>* Cn = nullptr,
                 bool forward = false);
+  /// The kernel applied to many trial changes at one D, times the occupied orbitals (all the coupled-perturbed equations
+  /// need): VCo[t ns + s] = dVxc_s[dD_t] Co[s] (nbf x no_s) for dD_t[s] = Co[s] Y[t ns + s]^T + Y[t ns + s] Co[s]^T, Y nbf x
+  /// no_s, ns = D.size(). eps = 0: response()'s values up to rounding, from products with nbf x no_s matrices.
+  /// eps > 0 leaves every basis function g out of the grid blocks that together hold less than eps / scale[g] of its norm
+  /// on the grid (GGA, meta-GGA: with its gradient). With scale[g] = the root of (S^-1)_gg, the largest contribution of g to
+  /// a normalised orbital, what is left out of an MO matrix element is of the order eps max|U| for Y = C U. No strict bound:
+  /// the caller checks its result with eps = 0.
+  /// Returns false and leaves VCo alone where the kernel is a finite difference (analytic_kernel() false, VV10).
+  /// buffer_bytes bounds the accumulation buffers of a pass over the grid, which takes as many trials as fit, at least one
+  /// group of up to 16; nothing is kept between calls but the kernel and one number per function and block. A pass sets
+  /// every block up once, about the work of one or two trials. Independent of the thread count.
+  bool response_occ(const std::vector<Matrix>& D, const std::vector<Matrix>& Co, const std::vector<Matrix>& Y,
+                    std::vector<Matrix>& VCo, double eps = 0, const std::vector<double>& scale = {},
+                    double buffer_bytes = 256.0 * 1048576);
+  /// sum over the grid blocks of points x functions^2: half the products of response() for one trial and spin (LDA, GGA)
+  double grid_products() const;
+  /// response_occ with this many trials (nocc: sum over the spins) is estimated to be faster than response() for each of them;
+  /// false also where it does not apply.
+  bool response_occ_pays(std::size_t trials, std::size_t nocc, std::size_t ns, double eps, const std::vector<double>& scale) const;
   /// response(..., secant = 0) uses libxc's second derivatives: every component has them (libxc built with fxc) and
   /// no component needs the laplacian.
   bool analytic_kernel() const;
@@ -144,21 +163,21 @@ class XC {
   /// budget_bytes, so the sums are not bit-identical between thread counts (rounding only). Throws
   /// std::invalid_argument for VV10, a functional without fxc in libxc, shells without atom indices, sizes
   /// that do not match, and when one thread's matrices exceed budget_bytes.
-  void hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx);
+  void hessian(const Molecule& mol, const Matrix& D, double budget_bytes, std::vector<double>& H, std::vector<Matrix>& Vx, bool grid_response = false);
   /// hessian() for an unrestricted (spin-polarised) density: Da, Db the spin densities, Vxa / Vxb the derivatives of the
   /// alpha / beta Vxc (as evaluate returns them for two densities). libxc's polarised second derivatives; per thread
   /// 2 x 3 natom + 6 matrices of nbf^2 doubles. Throws as hessian().
   void hessian_unrestricted(const Molecule& mol, const Matrix& Da, const Matrix& Db, double budget_bytes, std::vector<double>& H,
-                            std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb);
+                            std::vector<Matrix>& Vxa, std::vector<Matrix>& Vxb, bool grid_response = false);
   /// The quantities of hessian() (one alpha density in D) or hessian_unrestricted() (D = alpha, beta; Vxb then given),
-  /// same convention, as five-point central differences of analytic first derivatives with the shells of one atom moved
-  /// by +-step and +-2 step bohr along one axis (12 natom passes of gradient and evaluate). grid_response false: the grid
+  /// same convention, as central differences of analytic first derivatives with the shells of one atom moved along one
+  /// axis: five-point, by +-step and +-2 step bohr (12 natom passes of gradient and evaluate), two-point for step < 5e-5. grid_response false: the grid
   /// held fixed as in hessian() (gradient(mol, D, false), evaluate(D); the AO cache is not used meanwhile and one full
   /// evaluate at D follows, so an incremental evaluate goes on from D). true: the atom moves with its grid points, each
   /// displaced geometry gets its own XC object and grid (gradient(.., true)): the derivatives of the moving quadrature,
   /// which differences of SCF gradients see; this object is not changed. H symmetrised; error O(step^4) plus
-  /// rounding / step. hessian() and hessian_unrestricted() take grid_response true at step 1e-4 for the laplacian
-  /// meta-GGAs (their fixed-density second derivatives need fourth AO derivatives, which bite does not evaluate, and the
+  /// rounding / step. hessian() and hessian_unrestricted() call this with grid_response true: with two points at
+  /// +-4e-5 if their own grid_response is true, and always, at step 1e-4, for the laplacian meta-GGAs (their fixed-density second derivatives need fourth AO derivatives, which bite does not evaluate, and the
   /// fixed grid is far off for them: docs/hessian-analytic.md). Any functional without VV10 is accepted. Throws
   /// std::invalid_argument for VV10, shells without atom indices and sizes that do not match.
   void hessian_displaced(const Molecule& mol, const std::vector<Matrix>& D, std::vector<double>& H, std::vector<Matrix>& Vxa,

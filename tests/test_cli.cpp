@@ -362,7 +362,7 @@ TEST_CASE("cli: freq_method=analytic gives dusk::hessian_analytic's frequencies 
   MESSAGE("PBE-D3(BJ)/STO-3G water, grid 4: analytic and finite-difference frequencies differ by " << dmax << " cm^-1");
   CHECK(dmax < 0.5);
   // refused: the keys of the other method, and what hessian_analytic refuses (an ROHF reference)
-  for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_max_iterations=5"}) {
+  for (const char* bad : {"freq_cphf_tolerance=1e-8", "freq_method=numeric", "freq_cphf_batch=0", "freq_cphf_block=false", "freq_cphf_max_iterations=5"}) {
     auto a = base("hf", "sto-3g");
     a.push_back("task=freq");
     a.push_back(bad);
@@ -421,9 +421,42 @@ TEST_CASE("cli: grid_pruning=on|off|core reaches the grid (on, the default, is t
   for (int k = 0; k < 3; ++k) d = std::max(d, std::abs(nu[1][k] - nu[3][k]));
   MESSAGE("water PBE/STO-3G grid 3: analytic frequencies on the pruned and the core-refined grid differ by " << d << " cm^-1");
   CHECK(d > 1e-6);  // measured 1.3e-5: the key reached the grid
+  auto light = base("pbe", "sto-3g");
+  light.push_back("grid_pruning=light");
+  Options o = tight();
+  o.method = "pbe", o.threads = 1, o.grid_pruning = GridPruning::Light;
+  const Molecule w = read_xyz(geom_water());
+  CHECK(std::abs(SCF(w, load_basis(w, "sto-3g"), o).run().energy - energy(cli(light, "prunelight"))) < 1e-10);
   auto bad = base("pbe", "sto-3g");
   bad.push_back("grid_pruning=maybe");
   CHECK(cli(bad, "prunebad").exit == 2);
+}
+
+TEST_CASE("cli: grids= sets DFT grid, pruning and COSX grid together; single keys go on from there") {
+  auto energy = [](const Run& r) { return numbers(r.json, "\"scf\"", "energy", 1)[0]; };
+  auto e = [&](std::vector<std::string> keys, const char* name) {
+    auto a = base("pbe", "sto-3g");
+    a.insert(a.end(), keys.begin(), keys.end());
+    const Run r = cli(a, name);
+    REQUIRE(r.exit == 0);
+    return energy(r);
+  };
+  const double one = e({"grids=DuskGrid1"}, "grids1"), two = e({"grids=duskgrid2"}, "grids2"), three = e({"grids=DuskGrid3"}, "grids3");
+  CHECK(one == e({"grid=1", "grid_pruning=light"}, "grids1k"));
+  CHECK(two == e({"grid=3", "grid_pruning=light"}, "grids2k"));
+  CHECK(three == e({"grid=4", "grid_pruning=light"}, "grids3k"));
+  CHECK(e({"grids=DuskGridClassic"}, "gridsc") == e({}, "gridsd"));
+  CHECK(e({"grids=DuskGrid1", "grid=3"}, "grids1g") == two);
+  CHECK(one != two);
+  Options o;
+  set_grids(o, "DuskGrid3");
+  CHECK(o.cosx_grid_level == 3);
+  set_grids(o, "DuskGridClassic");
+  CHECK((o.grid_level == Options().grid_level && o.cosx_grid_level == Options().cosx_grid_level && o.grid_pruning == Options().grid_pruning));
+  CHECK_THROWS_WITH_AS(set_grids(o, "DefGrid2"), doctest::Contains("DuskGrid2"), std::invalid_argument);
+  auto bad = base("pbe", "sto-3g");
+  bad.push_back("grids=fine");
+  CHECK(cli(bad, "gridsbad").exit == 2);
 }
 
 TEST_CASE("cli: an ECP (HI, def2-SVP: ecp = auto) and VV10 (wB97X-V water) equal the C++ API in energy and gradient (<= 1e-12)") {

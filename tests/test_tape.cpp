@@ -289,11 +289,16 @@ TEST_CASE("cc: the tape pool stays within memory_mb") {
     };
     const double e_free = energy();
     const tn::PoolStats free = tn::pool_stats();
-    const double held = scf.options().memory_mb * 1048576.0 - 2 * free.cap_min;  // pool_budget's held_bytes
-    scf.options().memory_mb = (held + free.peak) / 1048576.0;
-    scf.options().spill = Spill::Never;
-    const double e_capped = energy();
-    const tn::PoolStats capped = tn::pool_stats();
+    // twice, since with a small memory_mb cc() holds smaller forms of its integral blocks: held from the small run itself
+    double e_capped = 0;
+    tn::PoolStats capped = free;
+    for (int pass = 0; pass < 2; ++pass) {
+      const double held = scf.options().memory_mb * 1048576.0 - 2 * capped.cap_min;  // pool_budget's held_bytes
+      scf.options().memory_mb = (held + free.peak) / 1048576.0;
+      scf.options().spill = Spill::Never;
+      e_capped = energy();
+      capped = tn::pool_stats();
+    }
     std::printf("cc PRINT tape pool, %s: default memory_mb peak %.2f MB (cap %.0f MB); memory_mb %.2f: peak %.2f MB, cap %.2f MB; "
                 "energy diff %.2e\n", k.name, free.peak / 1048576.0, free.cap_min / 1048576.0, scf.options().memory_mb,
                 capped.peak / 1048576.0, capped.cap_min / 1048576.0, e_capped - e_free);

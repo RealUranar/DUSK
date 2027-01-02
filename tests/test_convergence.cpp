@@ -13,6 +13,7 @@ static int unsetenv(const char* n) { return _putenv_s(n, ""); }
 #include <unistd.h>
 #endif
 #include <limits>
+#include <numbers>
 #include <random>
 #include <sstream>
 #include <string>
@@ -170,6 +171,41 @@ std::pair<double, double> model_quality(const Molecule& mol, Options o) {
   return {q[0], q[1]};
 }
 
+Molecule benzene() {
+  const double R = 1.397, RH = 2.481, pi = std::numbers::pi;
+  std::vector<std::pair<int, std::array<double, 3>>> a;
+  for (int k = 0; k < 6; ++k) a.push_back({6, {R * std::cos(pi * k / 3), R * std::sin(pi * k / 3), 0}});
+  for (int k = 0; k < 6; ++k) a.push_back({1, {RH * std::cos(pi * k / 3), RH * std::sin(pi * k / 3), 0}});
+  return make_mol(a);
+}
+
+// The preconditioner's memory of Trah: Gram-Schmidt one vector at a time, newest first, two passes, a vector that keeps
+// less than half its norm dropped. Returns the numbers of the vectors kept.
+std::vector<std::size_t> gram_schmidt(std::vector<std::vector<double>>& Q, std::vector<std::vector<double>>& W) {
+  auto dot = [](const std::vector<double>& a, const std::vector<double>& b) {
+    double s = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
+    return s;
+  };
+  std::vector<std::size_t> kept;
+  std::vector<std::vector<double>> P, X;
+  for (std::size_t k = 0; k < Q.size() && P.size() < 40; ++k) {
+    std::vector<double> b = Q[k], w = W[k];
+    const double n0 = std::sqrt(dot(b, b));
+    for (int pass = 0; pass < 2; ++pass)
+      for (std::size_t l = 0; l < P.size(); ++l) {
+        const double c = dot(P[l], b);
+        for (std::size_t i = 0; i < b.size(); ++i) b[i] -= c * P[l][i], w[i] -= c * X[l][i];
+      }
+    const double nb = std::sqrt(dot(b, b));
+    if (!(nb > 0.5 * n0) || nb < 1e-12) continue;
+    for (std::size_t i = 0; i < b.size(); ++i) b[i] /= nb, w[i] /= nb;
+    kept.push_back(k), P.push_back(b), X.push_back(w);
+  }
+  Q = P, W = X;
+  return kept;
+}
+
 struct Run {
   Result r;
   int builds, rejected, check;
@@ -194,6 +230,66 @@ Molecule stretched_water() {
 }
 
 }  // namespace
+
+TEST_CASE("convergence: the vectors TRAH remembers are orthonormalised together as one by one") {
+  const Molecule mol = benzene();
+  const auto basis = load_basis(mol, "def2-svp");
+  std::vector<Trah::Memory> serial;
+  for (int threads : {1, 3}) {
+    Options o = tight();
+    o.threads = threads;
+    SCF scf(mol, basis, o);
+    const std::vector<Term> none;
+    FockModel model(mol, basis, nullptr, o, scf.core_hamiltonian(), none, false);
+    const Matrix S = scf.overlap(), X = la::orthogonalizer(S, 1e-8);
+    std::vector<double> eps;
+    std::vector<Matrix> C(1), D, F{scf.core_hamiltonian()};
+    la::solve_fock(F[0], X, eps, C[0]);
+    const int nocc = 21;
+    D.push_back(occupied(C[0], nocc));
+    const std::size_t n = nocc * (C[0].cols - nocc);
+    for (int kind = 0; kind < 5; ++kind) {
+      CAPTURE(kind);
+      std::mt19937 rng(kind + 1);
+      std::normal_distribution<double> gauss;
+      std::vector<std::vector<double>> Q(60, std::vector<double>(n)), W;
+      for (std::size_t k = 0; k < Q.size(); ++k) {
+        for (double& x : Q[k]) x = gauss(rng);
+        if (kind > 0 && k >= 8 && k % 2)  // nearly dependent on two before, by 1e-3 ... 1e-15
+          for (std::size_t i = 0; i < n; ++i) Q[k][i] = Q[k - 3][i] - 0.7 * Q[k - 7][i] + std::pow(10.0, -3.0 * kind) * Q[k][i];
+        if (kind == 2)  // all with a large common part, and of very different lengths
+          for (std::size_t i = 0; i < n; ++i) Q[k][i] = (Q[k][i] + 0.9 * Q[0][i]) * std::pow(10.0, (int)(k % 7) - 3);
+        if (kind == 3 && k == 20) std::fill(Q[k].begin(), Q[k].end(), 0.0);
+      }
+      for (const auto& q : Q) {
+        W.push_back(q);
+        for (std::size_t i = 0; i < n; ++i) W.back()[i] = (1.0 + i % 10) * q[(i + 1) % n];
+      }
+      Trah trah(model, {nocc}, 1e-5, &S);
+      trah.recall({Q, W, C});  // the same orbitals: kept as they are up to rounding, then orthonormalised
+      trah.set_reference(C, D, F);
+      const Trah::Memory m = trah.memory();
+      const auto kept = gram_schmidt(Q, W);
+      REQUIRE(m.Q.size() == kept.size());
+      REQUIRE(m.W.size() == kept.size());
+      double orth = 0, dq = 0, dw = 0;
+      for (std::size_t k = 0; k < m.Q.size(); ++k) {
+        for (std::size_t l = 0; l <= k; ++l) {
+          double s = 0;
+          for (std::size_t i = 0; i < n; ++i) s += m.Q[k][i] * m.Q[l][i];
+          orth = std::max(orth, std::abs(s - (k == l)));
+        }
+        for (std::size_t i = 0; i < n; ++i) dq = std::max(dq, std::abs(m.Q[k][i] - Q[k][i])), dw = std::max(dw, std::abs(m.W[k][i] - W[k][i]));
+      }
+      MESSAGE("set ", kind, ", ", threads, " threads: kept ", m.Q.size(), ", orthonormal to ", orth, ", against one by one ", dq, " and ", dw);
+      CHECK(orth < 1e-13);
+      CHECK(dq < 1e-11);
+      CHECK(dw < 1e-10);
+      if (threads == 1) serial.push_back(m);
+      else CHECK((m.Q == serial[kind].Q && m.W == serial[kind].W));  // the same bits
+    }
+  }
+}
 
 TEST_CASE("convergence: Hessian-vector product against finite differences of the orbital gradient") {
   const Molecule w = water();

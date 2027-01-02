@@ -2794,7 +2794,7 @@ Engine scf_engine(const SCFFactory& make, const PathOptions& po, const EnergyGra
     HessianResult h;
     try {
       HessianAnalyticOptions ho;
-      ho.cphf_tolerance = tolerance, ho.cphf_grid_level = 1;  // 0.1 cm^-1 at a fifth of the time
+      ho.cphf_tolerance = tolerance, ho.cphf_grid_level = 1, ho.grid_response = response;  // 0.1 cm^-1 at a fifth of the time
       h = hessian_analytic(scf, r, ho);
     } catch (const std::invalid_argument&) {  // a method without one
       HessianOptions ho;

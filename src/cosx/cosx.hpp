@@ -87,11 +87,11 @@ class CosxBuilder final : public JKBuilder {
   const std::vector<double>& points() const { return xyz_; }  ///< 3 per point
   const std::vector<double>& weights() const { return w_; }
 
-  /// The DFT grid the points came from (make_cosx): dft::make_grid(mol, level, threads, radial) gave `full` points,
+  /// The DFT grid the points came from (make_cosx): dft::make_grid(mol, level, threads, radial, pruning) gave `full` points,
   /// `kept` are the indices of this builder's points in it (after pruning, ascending) and `atom` the atom of each point.
   /// Needed for the grid response of gradient(). multiplicity: the argument of make_grid.
   void set_grid_origin(int level, int radial, std::size_t full, std::vector<std::size_t> kept, std::vector<int> atom,
-                       std::vector<double> multiplicity = {});
+                       std::vector<double> multiplicity = {}, GridPruning pruning = GridPruning::On);
 
   /// g (natom x 3) += f d/dR sum_s Tr(D_s K[D_s]) for symmetric D_s (the converged densities), K of THIS builder's points
   /// (the final grid of a schedule; the coarse builder is never used), docs/cosx.md "Gradient". grid_response: the points
@@ -138,6 +138,7 @@ class CosxBuilder final : public JKBuilder {
   std::size_t store_bytes_ = 0;  ///< for store_, one per batch of points
   mutable std::vector<std::unique_ptr<bite::PointPotentialStore>> store_;
   int origin_level_ = 0, origin_radial_ = 0;  // set_grid_origin (level 0: none)
+  GridPruning origin_pruning_ = GridPruning::On;
   std::size_t origin_full_ = 0;
   std::vector<std::size_t> kept_;
   std::vector<int> atom_;

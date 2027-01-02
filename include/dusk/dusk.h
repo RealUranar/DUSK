@@ -349,8 +349,8 @@ typedef struct dusk_freq_options {      /* dusk::HessianOptions and the argument
   int reserved2;                        /* padding, ignored */
 } dusk_freq_options;
 enum { DUSK_FREQ_FD = 0,                /* dusk::hessian_fd_scf: 6 natom + 1 SCFs */
-       DUSK_FREQ_ANALYTIC = 1 };        /* dusk::hessian_analytic on the handle's last run (dusk_run first); the step and
-                                           grid_response are not used (the Kohn-Sham grid is held fixed; laplacian meta-GGAs:
+       DUSK_FREQ_ANALYTIC = 1 };        /* dusk::hessian_analytic on the handle's last run (dusk_run first); the step is
+                                           not used, grid_response 0 holds the Kohn-Sham grid fixed (laplacian meta-GGAs:
                                            semi-numerical, XC part by finite differences with the grid moving,
                                            dusk/hessian.hpp); refusals as the library's */
 enum { DUSK_QRRHO_ENTROPY = 1,          /* Grimme 2012 entropy (ThermoOptions::qrrho_entropy) */

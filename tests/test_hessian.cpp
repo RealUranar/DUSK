@@ -1,10 +1,13 @@
 // Finite-difference and analytic Hessians, harmonic frequencies and RRHO thermochemistry (dusk/hessian.hpp) against pyscf's analytic
 // Hessian and pyscf.hessian.thermo (tests/ref/hessian_pyscf.inc, tools/gen_hessian_refs.py); rotational symmetry
 // numbers and quasi-RRHO against pyscf (tests/ref/thermo_pyscf.inc, tools/gen_thermo_refs.py).
+#include <omp.h>
+
 #include "doctest.h"
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +16,7 @@
 #include "dusk/ecp.hpp"
 #include "dusk/hessian.hpp"
 #include "dusk/perturbation.hpp"
+#include "hessian/ri_exchange.hpp"
 
 namespace {
 
@@ -157,7 +161,9 @@ dusk::HessianResult check_analytic(const char* id, double tol, const dusk::Optio
   const HessRef& r = ref(id);
   dusk::SCF scf = make_scf_of(r, molecule(r), o);
   const dusk::Result res = scf.run();
-  const dusk::HessianResult h = dusk::hessian_analytic(scf, res);
+  dusk::HessianAnalyticOptions ho;
+  ho.grid_response = false;  // pyscf's is the Hessian of the fixed grid as it is
+  const dusk::HessianResult h = dusk::hessian_analytic(scf, res, ho);
   compare_analytic(r, h, tol);
   return h;
 }
@@ -350,6 +356,20 @@ TEST_CASE("hessian: analytic UHF Hessian against pyscf (NH2, CH2 triplet, CH3, a
                          "allyl_svp_uhf_ri"}) {
     const dusk::HessianResult h = check_analytic(id, 1e-7, scf_options(ref(id)));
     check_analysis(ref(id), h.hessian, h.energy, 0.01, 1e-7, 1e-9);
+  }
+}
+
+TEST_CASE("hessian: analytic Hessian with a conjugate gradient iteration per right-hand side (cphf_block = false) against pyscf") {
+  dusk::HessianAnalyticOptions ho;
+  ho.cphf_block = false;  // the fallback of the block solver, which all other cases use
+  ho.grid_response = false;  // pyscf's is the Hessian of the fixed grid
+  for (const char* id : {"water_svp_hf", "co2_svp_hf_ri", "ch2_svp_uhf", "water_svp_b3lyp"}) {
+    const HessRef& r = ref(id);
+    const dusk::Molecule m = molecule(r);
+    dusk::SCF scf = make_scf_of(r, m, scf_options(r));
+    const dusk::HessianResult h = dusk::hessian_analytic(scf, scf.run(), ho);
+    CHECK(!h.cphf_block);
+    compare_analytic(r, h, r.grid_level == 0 ? 1e-7 : 1e-6);
   }
 }
 
@@ -549,6 +569,47 @@ TEST_CASE("hessian: unrestricted analytic Hessian of a closed shell equals the r
   }
 }
 
+TEST_CASE("hessian: RI exchange second derivatives, one dense weight equals the loop over occupied pairs (1/r and erfc; one and two spins)") {
+  // both routes sum the same terms; random orbitals and random c^ij = c^ji, so no symmetry of a real wavefunction hides an
+  // index error. Molecule without symmetry, d functions, 1 to 9 occupied orbitals per spin
+  const dusk::Molecule m = testing_dusk::make_mol({{8, {0.1, -0.2, 0.3}}, {1, {0.9, 0.3, -0.1}}, {6, {-0.8, 0.7, -0.6}}});
+  const bite::Basis basis = dusk::load_basis(m, "def2-svp"), aux = dusk::load_basis(m, "def2-universal-jkfit");
+  const std::size_t n = basis.nbf(), na = aux.nbf(), n3 = 3 * m.atoms.size();
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  for (const std::vector<std::size_t>& nocc : {std::vector<std::size_t>{9}, {5, 3}, {4, 0}, {1}}) {
+    std::vector<dusk::Matrix> Co;
+    std::vector<std::vector<double>> c;
+    for (const std::size_t no : nocc) {
+      Co.emplace_back(n, no);
+      for (double& x : Co.back().a) x = 0.3 * u(rng);
+      c.emplace_back(no * no * na);
+      for (std::size_t i = 0; i < no; ++i)
+        for (std::size_t j = 0; j <= i; ++j)
+          for (std::size_t p = 0; p < na; ++p) c.back()[(i * no + j) * na + p] = c.back()[(j * no + i) * na + p] = 0.1 * u(rng);
+    }
+    std::vector<dusk::RIExchangeOrbitals> orbs;
+    for (std::size_t s = 0; s < nocc.size(); ++s) orbs.push_back({&Co[s], c[s].data()});
+    for (const double omega : {0.0, -0.3}) {
+      bite::ExecOptions e;
+      e.omega = omega;
+      e.screening.threshold = 0;  // the routes skip different triples: compare the sums themselves
+      dusk::Matrix H[3] = {dusk::Matrix(n3, n3), dusk::Matrix(n3, n3), dusk::Matrix(n3, n3)};
+      const dusk::RIExchangeRoute routes[3] = {dusk::RIExchangeRoute::PerPair, dusk::RIExchangeRoute::Dense, dusk::RIExchangeRoute::Auto};
+      for (int k = 0; k < 3; ++k)
+        dusk::add_ri_exchange_second_derivatives(basis, aux, orbs, 0.4, static_cast<int>(m.atoms.size()), e, routes[k], H[k].a);
+      double big = 0;
+      for (const double x : H[0].a) big = std::max(big, std::abs(x));
+      const double d = max_diff(H[0], H[1]);
+      MESSAGE("nocc " << nocc[0] << " + " << (nocc.size() > 1 ? nocc[1] : 0) << ", omega " << omega << ": max |H_dense - H_pairs| = " << d
+                      << ", max |H| = " << big);
+      CHECK(big > 0.01);
+      CHECK(d < 1e-11 * std::max(1.0, big));
+      CHECK(max_diff(H[2], H[nocc[0] >= 4 ? 1 : 0]) < 1e-13 * std::max(1.0, big));
+    }
+  }
+}
+
 TEST_CASE("slow-hessian: analytic UKS PBE Hessians at grid level 5 against pyscf and finite differences (CH2 triplet, NH2)") {
   // the S6 references (pyscf keeps its points of weight < 1e-15 there: about 3e-7 at level 5, as for RKS), and DUSK's
   // finite differences of gradients with grid response (the fixed-grid error of the analytic Hessian)
@@ -661,7 +722,9 @@ TEST_CASE("hessian: analytic Hessian with a point charge 0.5 Angstrom from an at
     const dusk::Result res = scf.run(), res0 = scf0.run();
     REQUIRE(res.converged);
     REQUIRE(res0.converged);
-    const dusk::HessianResult a = dusk::hessian_analytic(scf, res), a0 = dusk::hessian_analytic(scf0, res0);
+    dusk::HessianAnalyticOptions raw;
+    raw.grid_response = false;  // faster; the error of the fixed grid cancels in H(q) - H(0)
+    const dusk::HessianResult a = dusk::hessian_analytic(scf, res, raw), a0 = dusk::hessian_analytic(scf0, res0, raw);
     const double steps[] = {5e-4, 1e-3, 2e-3};
     dusk::Matrix f[3];
     for (int k = 0; k < 3; ++k) {
@@ -804,6 +867,27 @@ TEST_CASE("slow-hessian: analytic (fixed grid) and finite-difference (grid respo
 // analytic Hessian leaves out; for this open-shell meta-GGA finer rules there (Core) or none pruned (Off) bring the
 // analytic and finite-difference frequencies closer (docs/user-guide.md "Angular pruning and frequencies"; alanine's
 // gaps do not depend on the pruning).
+TEST_CASE("hessian: analytic DFT Hessian where tight functions move against a fixed grid (Br2 PBE/def2-TZVP)") {
+  // on a fixed grid the stretching mode is 794i cm^-1; experiment 325
+  dusk::Molecule m;
+  m.atoms = {{35, {0, 0, 0}}, {35, {0, 0, 2.2813 / 0.529177210903}}};
+  dusk::Options o;
+  o.method = "pbe";
+  o.verbosity = 0;
+  o.convergence = dusk::Convergence::tight();
+  const dusk::HessianResult a = dusk::hessian_analytic(m, "def2-tzvp", o), f = dusk::hessian_fd(m, "def2-tzvp", o);
+  dusk::HessianAnalyticOptions raw;
+  raw.grid_response = false;
+  const dusk::HessianResult b = dusk::hessian_analytic(m, "def2-tzvp", o, raw);
+  const double wa = dusk::frequencies(m, a.hessian).frequencies.back(), wf = dusk::frequencies(m, f.hessian).frequencies.back(),
+               wb = dusk::frequencies(m, b.hessian).frequencies.front();
+  MESSAGE("Br2: analytic " << wa << ", differences " << wf << ", fixed grid as it is " << wb << " cm^-1");
+  CHECK(std::abs(wa - wf) < 0.1);
+  CHECK(wb < -500);
+  for (int x = 0; x < 3; ++x)
+    for (int y = 0; y < 3; ++y) CHECK(std::abs(a.hessian(x, y) + a.hessian(x, 3 + y)) < 3e-7);  // rounding of the gradient over the step of the grid difference (1e-5)
+}
+
 TEST_CASE("hessian: grid_pruning Core and Off shrink the analytic / finite-difference frequency gap of the pruned grid (CH2 triplet TPSS, grid 3)") {
   const HessRef& r = ref("ch2_g3_svp_utpss");
   const dusk::Molecule m = molecule(r);
@@ -815,16 +899,19 @@ TEST_CASE("hessian: grid_pruning Core and Off shrink the analytic / finite-diffe
     return dn;
   };
   REQUIRE(o.grid_pruning == dusk::GridPruning::On);
+  dusk::HessianAnalyticOptions fixed;
+  fixed.grid_response = false;
   o.grid_pruning = dusk::GridPruning::Core;
-  const dusk::HessianResult a_core = dusk::hessian_analytic(m, "def2-svp", o), f_core = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_core = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_core = dusk::hessian_fd(m, "def2-svp", o);
   CHECK(f_core.energy == a_core.energy);
   o.grid_pruning = dusk::GridPruning::On;
-  const dusk::HessianResult a_on = dusk::hessian_analytic(m, "def2-svp", o), f_on = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_on = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_on = dusk::hessian_fd(m, "def2-svp", o);
   o.grid_pruning = dusk::GridPruning::Off;
-  const dusk::HessianResult a_off = dusk::hessian_analytic(m, "def2-svp", o), f_off = dusk::hessian_fd(m, "def2-svp", o);
+  const dusk::HessianResult a_off = dusk::hessian_analytic(m, "def2-svp", o, fixed), f_off = dusk::hessian_fd(m, "def2-svp", o);
   const double g_on = gap(a_on, f_on), g_core = gap(a_core, f_core), g_off = gap(a_off, f_off);
   MESSAGE("CH2 triplet TPSS/def2-SVP grid 3: analytic - finite-difference frequencies, pruned " << g_on << " cm^-1, core "
           << g_core << ", unpruned " << g_off << "; E(core) - E(pruned) " << a_core.energy - a_on.energy << " Eh");
+  CHECK(gap(dusk::hessian_analytic(m, "def2-svp", o), f_off) < 0.01);  // with the grid response
   CHECK(g_on > 5);     // measured 6.57 cm^-1 (CLI runs at another geometry: 14.5 at grid 3, docs/user-guide.md)
   CHECK(g_core < 4.5);  // measured 3.91
   CHECK(g_off < 3.5);   // measured 2.92
@@ -941,6 +1028,34 @@ TEST_CASE("hessian: analytic CPHF converges with integral-direct J/K at a loose 
   CHECK(a.hessian.a == b.hessian.a);
 }
 
+TEST_CASE("hessian: analytic Hessian called inside a parallel region (team of one thread, four requested)") {
+  // the per-thread sums are sized for Options::threads; the threads that the inner region does not get leave theirs empty
+  // (it was a segmentation fault). Restricted and unrestricted XC, exact J and K. Tolerance fixed before the run
+  for (const bool open : {false, true}) {
+    const dusk::Molecule m = open ? molecule(ref("nh2_svp_uhf")) : testing_dusk::water();
+    dusk::Options o = testing_dusk::tight(open);
+    o.method = open ? "b3lyp" : "pbe", o.grid_level = 1, o.threads = 4;
+    dusk::SCF scf(m, dusk::load_basis(m, "def2-svp"), o);
+    const dusk::Result r = scf.run();
+    const dusk::HessianResult a = dusk::hessian_analytic(scf, r);
+    dusk::HessianResult b;
+    std::string error;
+    const int levels = omp_get_max_active_levels();
+    omp_set_max_active_levels(1);
+#pragma omp parallel num_threads(2)
+#pragma omp master
+    try {
+      b = dusk::hessian_analytic(scf, r);
+    } catch (const std::exception& e) {
+      error = e.what();
+    }
+    omp_set_max_active_levels(levels);
+    REQUIRE(error == "");
+    MESSAGE(o.method << ": max |dH| inside a parallel region = " << max_diff(a.hessian, b.hessian));
+    CHECK(max_diff(a.hessian, b.hessian) < 1e-10);
+  }
+}
+
 TEST_CASE("hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hessian; refusals name the Hessian") {
   // U11: the right-hand sides go through the response products in batches that fit 1/4 of memory_mb
   // (HessianAnalyticOptions::cphf_batch forces the size); only the J/K screening maxima of a call change
@@ -987,6 +1102,69 @@ TEST_CASE("hessian: analytic CPHF in batches (memory_mb) gives the unbatched Hes
   }
 }
 
+TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors against the full density changes (diffuse basis, fine grid, small batches, fallback)") {
+  struct Case {
+    const char *method, *basis;
+    bool open;
+    int grid, batch;
+    double screening;  // HessianAnalyticOptions::cphf_xc_screening
+    int restarts;      // at least
+    int kernel = 0;    // HessianAnalyticOptions::cphf_grid_level
+  };
+  for (const Case c : {Case{"svwn", "def2-svpd", false, 5, 0, 1, 0}, Case{"b3lyp", "def2-tzvp", false, 5, 0, 1, 0},
+                       Case{"r2scan", "def2-svpd", true, 5, 0, 1, 0},
+                       // diffuse functions; the coarse grid is little work and takes the full density changes, the fine ones do not
+                       Case{"pbe", "def2-svpd", false, 2, 0, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 1, 0},
+                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0},
+                       // one trial per J/K batch; nothing left out
+                       Case{"pbe", "def2-svpd", false, 5, 1, 1, 0}, Case{"pbe", "def2-svpd", false, 5, 0, 0, 0},
+                       // a screening far too loose: the check finds it and the iterations go on
+                       Case{"pbe", "def2-svpd", false, 5, 0, 1e4, 1}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1e3, 1},
+                       // so loose that the CG itself breaks down: solved again without a screening
+                       Case{"b3lyp", "def2-svpd", true, 5, 0, 1e5, 1}, Case{"pbe", "def2-svpd", false, 5, 0, 1e9, 1},
+                       // the kernel from a coarser grid
+                       Case{"pbe", "def2-svpd", false, 5, 0, 1, 0, 4}, Case{"b3lyp", "def2-svpd", true, 5, 0, 1, 0, 4},
+                       Case{"tpss", "def2-svpd", true, 5, 0, 1, 0, 4}}) {
+    const dusk::Molecule m = c.open ? molecule(ref("ch2_svp_uhf")) : testing_dusk::water();
+    dusk::Options o = testing_dusk::tight();
+    o.method = c.method, o.grid_level = c.grid;
+    if (c.open) o.reference = dusk::Reference::Unrestricted;
+    dusk::SCF scf(m, dusk::load_basis(m, c.basis), o);
+    scf.set_aux_basis(dusk::load_basis(m, "def2-universal-jkfit"));
+    const dusk::Result r = scf.run();
+    dusk::HessianAnalyticOptions ho;
+    ho.cphf_tolerance = 1e-9, ho.cphf_batch = c.batch, ho.cphf_xc_screening = c.screening;
+    ho.cphf_grid_level = c.kernel;
+    ho.cphf_block = false;  // the conjugate gradients first
+    const dusk::HessianResult occ = dusk::hessian_analytic(scf, r, ho);
+    ho.cphf_block = true;  // the block solver tightens the screening itself, up to none
+    const dusk::HessianResult block = dusk::hessian_analytic(scf, r, ho);
+    ho.cphf_block = false;
+    ho.cphf_xc_occupied = false;
+    const dusk::HessianResult full = dusk::hessian_analytic(scf, r, ho);
+    const double d = max_diff(occ.hessian, full.hessian);
+    const std::string name = std::string(c.method) + "/" + c.basis + (c.open ? " UKS CH2" : " RKS water") + ", grid " + std::to_string(c.grid) + ", kernel " + std::to_string(c.kernel);
+    MESSAGE(name << ", batch " << c.batch << ", screening " << c.screening << ": max |dH| = " << d << ", iterations " << occ.cphf_iterations
+                 << " / " << full.cphf_iterations << ", restarts " << occ.cphf_restarts);
+    CHECK(d < (c.screening <= 1 ? 1e-10 : 1e-9));
+    if (c.screening == 0 || c.screening >= 1e5) {  // the last solution is the exact one, with its number of iterations
+      CHECK(d < 1e-12);
+      CHECK(occ.cphf_iterations == full.cphf_iterations);
+    }
+    CHECK(occ.cphf_restarts >= c.restarts);
+    CHECK(full.cphf_restarts == 0);
+    // The error of `full` itself (linear in its residual) is about 1e-10, that of the block solver far less: a tight reference
+    ho.cphf_tolerance = 1e-12;
+    const dusk::HessianResult tight = dusk::hessian_analytic(scf, r, ho);
+    const double e = max_diff(block.hessian, tight.hessian);
+    MESSAGE("against 1e-12: block solver max |dH| = " << e << ", conjugate gradients " << max_diff(full.hessian, tight.hessian) << "; rounds "
+                                                      << block.cphf_iterations << ", restarts " << block.cphf_restarts);
+    CHECK(block.cphf_block);
+    CHECK(e < (c.screening <= 1 ? 1e-10 : 1e-9));
+    CHECK(block.cphf_restarts >= c.restarts);
+  }
+}
+
 TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
   const dusk::Molecule m = testing_dusk::water();
   dusk::Options o = testing_dusk::tight();
@@ -1001,7 +1179,7 @@ TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
     CHECK_THROWS_AS(dusk::hessian_analytic(scf, r, ho), std::invalid_argument);
     ho.cphf_max_iterations = 2;  // not enough
     CHECK_THROWS_AS(dusk::hessian_analytic(scf, r, ho), std::runtime_error);
-    // a loose CPHF tolerance shows in the asymmetry and the error, the default does not
+    // a loose CPHF tolerance shows in cphf_residual, not in the asymmetry (that sees only errors of the response products)
     ho = {};
     const dusk::HessianResult tight = dusk::hessian_analytic(scf, r, ho);
     ho.cphf_tolerance = 1e-4;
@@ -1010,6 +1188,9 @@ TEST_CASE("hessian: analytic Hessian, what is refused and the options") {
                << "; CPHF 1e-4 " << loose.cphf_iterations << " iterations, asymmetry " << loose.asymmetry
                << ", max |dH| = " << max_diff(tight.hessian, loose.hessian));
     CHECK(loose.cphf_iterations < tight.cphf_iterations);
+    CHECK(tight.cphf_residual < 1e-9);
+    CHECK(loose.cphf_residual < 1e-4);
+    CHECK(loose.cphf_residual > 1e-9);
     CHECK(max_diff(tight.hessian, loose.hessian) < 1e-4);
     // another object's Result
     dusk::SCF other(m, dusk::load_basis(m, "def2-svp"), o);

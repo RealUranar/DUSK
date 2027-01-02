@@ -90,8 +90,9 @@ std::unique_ptr<SCF> make_scf(const System& s, const Molecule& m, const Options&
 
 // SCF::gradient with COSX (grid response) against the five-point difference of the COSX energy along one direction;
 // the exact-K gradient and the gradient without grid response for the record. Returns |analytic - FD|.
-double check_scf(const System& s, const std::string& method, bool ri = false) {
-  const Options o = cosx_options(s.uhf, method);
+double check_scf(const System& s, const std::string& method, bool ri = false, GridPruning pruning = GridPruning::On) {
+  Options o = cosx_options(s.uhf, method);
+  o.grid_pruning = pruning;
   auto scf = make_scf(s, s.mol, o, ri);
   const Result r = scf->run();
   REQUIRE(r.converged);
@@ -176,6 +177,7 @@ TEST_CASE("cosx: gradient against finite differences (water HF and B3LYP, CH3 UH
   check_scf({"water", water(), false, false}, "hf");
   check_scf({"water", water(), false, false}, "b3lyp");
   check_scf({"CH3", methyl(), true, false}, "hf");
+  check_scf({"CH3", methyl(), true, false}, "b3lyp", false, GridPruning::Light);
 }
 
 TEST_CASE("slow-cosx: gradient against finite differences (HI with ECP HF and B3LYP, CH3 UKS-B3LYP, wB97X, RI-J)") {

@@ -476,13 +476,10 @@ double closed_shell_relaxed_bytes(std::size_t nmo, std::size_t o, std::size_t v,
   // def2-SVP at memory_mb = the estimate without it peaked 0.48 GB above it, review of AA4), (ia|jb), (ia|jk), the
   // (ia|jk) copy they are turned from, Fock blocks
   if (triples_density) d += O * V * V * V + kClosedShellTriplesOOVV * O * O * V * V + 2 * O * O * O * V + O * V + O * O + V * V;
-  // spill = Never: the blocks that would go to disk stay on the tape through the pass: (ia|bc) and the solver's W(ia|bc)
-  // (2 o v^3) and the packed (ac|bd) (as vvvv_packed_bytes in cc_rhf.cpp). Measured (benzene, alanine def2-SVP, AB4): the
-  // peak is that of Auto plus these, whatever memory_mb.
-  if (spill_never) {
-    const double np = 0.5 * V * (V + 1), nm = 0.5 * V * (V - 1);
-    d += 2 * O * V * V * V + np * np + nm * nm;
-  }
+  // spill = Never: the blocks that would go to disk stay in memory through the pass: (ia|bc) packed, with the slices its
+  // passes unpack, and the unique (ac|bd) (the all-MO route, which keeps (ia|bc) twice whole, is only taken where far
+  // more than that fits)
+  if (spill_never) d += (ccdetail::ccsd_ovvv_bytes(o, v) + ccdetail::ccsd_vvvv_bytes(v)) / 8;
   return 8.0 * d + closed_shell_w_chunk_bytes(nmo, o + v);
 }
 

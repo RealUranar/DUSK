@@ -1082,7 +1082,7 @@ int run(Keys& K) {
   if (opt_wfn) scf.set_guess(*opt_wfn);
 
   // ---- SCF ----
-  const dusk::Result r = scf.run();
+  dusk::Result r = scf.run();
   const dusk::Molecule& m = scf.molecule();  // with the ECP cores
   if (!symmetry_ops.empty()) {
     std::fprintf(stderr, "dusk_cli: symmetry: order %d used in the SCF\n", r.symmetry_order);
@@ -1291,7 +1291,8 @@ int run(Keys& K) {
   if (!post.empty()) {
     if (auto_core && frozen_core >= std::min(r.wfn.nalpha, r.wfn.nbeta) && std::min(r.wfn.nalpha, r.wfn.nbeta) > 0)
       fail("frozen_core=auto leaves no electrons to correlate (" + std::to_string(frozen_core) + " core orbitals): set frozen_core=0");
-    say("frozen core", "%d orbital%s%s", frozen_core, frozen_core == 1 ? "" : "s", auto_core ? "" : " (as given)");
+    const bool moved = auto_core && r.converged && dusk::core_first(scf, r.wfn);  // the lowest orbitals are not always the core (Zn 3s below Si 2p)
+    say("frozen core", "%d orbital%s%s", frozen_core, frozen_core == 1 ? "" : "s", !auto_core ? " (as given: the lowest)" : moved ? " (not the lowest: the core of each element)" : "");
   }
   for (const auto& t : post) {
     Obj p;

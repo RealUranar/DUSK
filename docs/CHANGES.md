@@ -5,6 +5,8 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-02
 
+- Named grids: `set_grids(opt, "DuskGrid1" | "DuskGrid2" | "DuskGrid3" | "DuskGridClassic")`, `dusk_cli grids=`. Nothing changes without a name.
+  Table of errors and times in docs/user-guide.md "Named grids". Test: test_cli "cli: grids= ...". [dusk-grid]
 - Three cases in which the quasi-Newton steps of a COSX run stopped for no good reason. (1) CsF B3LYP/def2-TZVP did not converge in 54 iterations,
   now 18: a rise of the energy up to 3e-7 Eh is the error of the fitted exchange and no longer a bad step. Test: test_cosx "the solver does not
   take back steps ...". (2) 476 atoms HF/def2-SVP gave up after 13 iterations and went on in second order for hours, now 14 iterations: the

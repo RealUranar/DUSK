@@ -130,6 +130,23 @@ Solver and convergence options that NoSpherA2 sets (details and the NoSpherA2 ke
 For SCAN, set `grid_radial_points` to 300 to 400: level 5's 150 radial points leave 2.3e-5 Eh on water, 400 points are within
 1e-8 Eh of pyscf's converged grid (r2SCAN and the GGAs do not need it).
 
+#### Named grids
+
+`dusk::set_grids(opt, "DuskGrid2")`, `dusk_cli grids=DuskGrid2`: the DFT grid, its pruning and the COSX grid in one word, as ORCA's DefGrid
+(other grids, so other numbers). Keys given besides it (`grid`, `grid_pruning`, `cosx_grid`, `radial_points`) go on from there. Without a name everything is as
+before, which is `DuskGridClassic`. Energies of different names do not compare.
+
+| | for | DFT grid | COSX grid | error HF / B3LYP / PBE, mEh | time B3LYP / PBE |
+| --- | --- | --- | --- | --- | --- |
+| `DuskGrid1` | rough work, first steps | 1, light | 1, light | 0.05 (0.7) / 0.07 (0.5) / 0.08 (0.8) | 96 / 40 s |
+| `DuskGrid2` | everything | 3, light | 1, light | 0.05 (0.7) / 0.04 (0.2) / 0.04 (0.3) | 107 / 42 s |
+| `DuskGrid3` | final energies, HF and hybrids | 4 | 3, light | 0.04 (0.1) / 0.04 (0.2) / 0.03 (0.3) | 230 / 50 s |
+| `DuskGridClassic` | repeating older energies | 3 | 1 | 0.11 (2.2) / 0.05 (0.4) / 0.04 (0.3) | 129 / 47 s |
+
+Error: total energy against ORCA 7 without density fitting, COSX and with DefGrid3, 64 molecules from H to Bi, def2-TZVP, median (largest). Density
+fitting is part of it: for PBE nothing else is left from `DuskGrid2` on. Time: 198 atoms, def2-SVP, 8 threads, mean of 3 runs. At that size
+`DuskGrid1` is off by 0.8 to 1.1 mEh from `DuskGrid3`, `DuskGrid2` by 0.1. Gradients with COSX need `cosx_grid` 2 or more (docs/cosx.md).
+
 #### Angular pruning and frequencies (2026-12-20)
 
 Levels 1-4 prune the Lebedev rules by distance from each nucleus: the two regions nearest it (below 0.5 Bragg radii,

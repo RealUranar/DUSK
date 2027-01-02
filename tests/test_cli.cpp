@@ -432,6 +432,33 @@ TEST_CASE("cli: grid_pruning=on|off|core reaches the grid (on, the default, is t
   CHECK(cli(bad, "prunebad").exit == 2);
 }
 
+TEST_CASE("cli: grids= sets DFT grid, pruning and COSX grid together; single keys go on from there") {
+  auto energy = [](const Run& r) { return numbers(r.json, "\"scf\"", "energy", 1)[0]; };
+  auto e = [&](std::vector<std::string> keys, const char* name) {
+    auto a = base("pbe", "sto-3g");
+    a.insert(a.end(), keys.begin(), keys.end());
+    const Run r = cli(a, name);
+    REQUIRE(r.exit == 0);
+    return energy(r);
+  };
+  const double one = e({"grids=DuskGrid1"}, "grids1"), two = e({"grids=duskgrid2"}, "grids2"), three = e({"grids=DuskGrid3"}, "grids3");
+  CHECK(one == e({"grid=1", "grid_pruning=light"}, "grids1k"));
+  CHECK(two == e({"grid=3", "grid_pruning=light"}, "grids2k"));
+  CHECK(three == e({"grid=4", "grid_pruning=light"}, "grids3k"));
+  CHECK(e({"grids=DuskGridClassic"}, "gridsc") == e({}, "gridsd"));
+  CHECK(e({"grids=DuskGrid1", "grid=3"}, "grids1g") == two);
+  CHECK(one != two);
+  Options o;
+  set_grids(o, "DuskGrid3");
+  CHECK(o.cosx_grid_level == 3);
+  set_grids(o, "DuskGridClassic");
+  CHECK((o.grid_level == Options().grid_level && o.cosx_grid_level == Options().cosx_grid_level && o.grid_pruning == Options().grid_pruning));
+  CHECK_THROWS_WITH_AS(set_grids(o, "DefGrid2"), doctest::Contains("DuskGrid2"), std::invalid_argument);
+  auto bad = base("pbe", "sto-3g");
+  bad.push_back("grids=fine");
+  CHECK(cli(bad, "gridsbad").exit == 2);
+}
+
 TEST_CASE("cli: an ECP (HI, def2-SVP: ecp = auto) and VV10 (wB97X-V water) equal the C++ API in energy and gradient (<= 1e-12)") {
   struct Case {
     const char* name;

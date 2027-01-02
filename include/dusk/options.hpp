@@ -1,6 +1,8 @@
 // dusk - user options. Every field has a working default; a default-constructed Options runs RHF.
 #pragma once
 
+#include <cctype>
+#include <stdexcept>
 #include <string>
 
 namespace dusk {
@@ -294,5 +296,18 @@ struct Options {
   int threads = 0;                 ///< 0 = OpenMP default
   int verbosity = 1;               ///< 0 silent, 1 one line per iteration, 2 timings
 };
+
+/// The DFT grid, its pruning and the COSX grid together by name (case does not matter): "DuskGrid1" (quick, for rough work), "DuskGrid2"
+/// (the one to use), "DuskGrid3" (final energies, HF and hybrids above all) or "DuskGridClassic" (the defaults above, to repeat older
+/// energies). Energies of different names do not compare. Times and errors: docs/user-guide.md "Named grids".
+inline void set_grids(Options& o, const std::string& name) {
+  std::string n;
+  for (char c : name) n += (char)std::tolower((unsigned char)c);
+  const int k = n == "duskgridclassic" ? 0 : n == "duskgrid1" ? 1 : n == "duskgrid2" ? 2 : n == "duskgrid3" ? 3 : -1;
+  if (k < 0) throw std::invalid_argument("unknown grids '" + name + "': DuskGrid1, DuskGrid2, DuskGrid3 or DuskGridClassic");
+  constexpr int dft[] = {3, 1, 3, 4}, cosx[] = {1, 1, 1, 3};
+  o.grid_level = dft[k], o.cosx_grid_level = cosx[k], o.grid_radial_points = 0;
+  o.grid_pruning = k ? GridPruning::Light : GridPruning::On;
+}
 
 }  // namespace dusk

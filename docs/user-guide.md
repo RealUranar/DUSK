@@ -1043,7 +1043,7 @@ spin-adapted equations with the integrals differentiable ((ac|bd) enters only as
 integrals with one general index (in memory or on disk, `MOBlock`, a few indices at a time), and the Z-vector from AO
 J/K builds (no MO integral array). Estimate, with o, v the active occupied and virtual spatial orbitals: 8 (5 o v^3 +
 60 o^2 v^2 + 4 o^3 v + 2 o^4) bytes plus a chunk of at most 256 MB, only what cannot go to disk; with `spill = Never` also the packed
-(ac|bd) and 2 o v^3 more (AB4: benzene def2-SVP relaxed CCSD 2657 MB instead of 1597) (CH3CHO def2-SVP 391,
+(ac|bd) and (ia|bc), about v^4/8 + o v^3/2 doubles (CH3CHO def2-SVP 391,
 benzene 1597, alanine 2182 MB), with the same rule (refused above twice `memory_mb`, test "cc: closed-shell relaxed
 density that exceeds memory_mb is refused before the CC iterations"). The CCSD part plans its blocks and pool within
 `memory_mb` less what the relaxed pass adds, and the heap is trimmed between the stages, so the peak stays within
@@ -1134,8 +1134,9 @@ on a loaded 32-core Windows machine, n = 5 interleaved pairs (`docs/performance.
 (114 functions) 2.4 times faster on 1 thread and 4.2 on 8; MP4 of the water dimer 2.3 and 6.4 (its triples now use all
 threads); closed-shell CCSD(T) with the density 1.5 to 2.2; UHF CCSD(T) with the density 1.3 to 2.1; MP3 1.1. With a
 small `Options::memory_mb` (integral blocks on disk or streamed) 1.05 to 1.5, since the disk passes did not change.
-The closed-shell ladder keeps (ac|bd) as its parts symmetric and antisymmetric in (c, d): half the memory of that
-block. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
+The ladder keeps (ac|bd) with every value once (an eighth of that block; alpha-beta a quarter; with enough `memory_mb` the
+unpacked halves of its two parts instead, a quarter, which saves the unpacking in each iteration) and unpacks its parts
+symmetric and antisymmetric in (c, d) in blocks. Some runs peak higher than before (benzene CCSD(T) 3.0 -> 3.4 GB): tensors freed during `cc()` and `mpn()` are
 kept for reuse until the call returns; `memory_mb` does not count them. The (T) part of the CCSD(T) density
 (`CCOptions::triples_density`) runs on as many threads as `memory_mb` leaves room for, each thread after the first
 holding a copy of the derivative tensors: with a `memory_mb` below what `cc()` already holds it runs on one thread

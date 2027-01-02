@@ -33,6 +33,7 @@
 #include "core/omp_exceptions.hpp"
 #include "core/timer.hpp"
 #include "post/cc_internal.hpp"
+#include "post/cc_ladder.hpp"
 #include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
@@ -40,6 +41,7 @@
 namespace dusk {
 namespace {
 
+using namespace ladder;
 using tn::Streamed;
 using tn::Tape;
 using tn::Tensor;
@@ -53,13 +55,14 @@ struct Consts {  // tape variables of the constants
   std::function<Tensor(const Tensor&)> vvvv;  // X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd (symmetric: its own adjoint)
   int voov, vovo, src;               // [a][k][i][c] = (ai|kc), [a][k][c][i] = (ki|ac), [i][j][a][b] = (ia|jb)
   int wovov, wovvv, wovoo;           // 2 (kc|ld) - (kd|lc), [k][d][a][c] = 2 (kd|ac) - (kc|ad), [l][c][k][i] = 2 (lc|ki) - (kc|li)
-  // ovvv on disk: the two leaves above are streamed (Tape::stream_leaf), read in slices of their first (occupied) index
+  // ovvv packed in memory or on disk: the two leaves above are streamed (Tape::stream_leaf), made in slices of their
+  // first (occupied) index
   std::shared_ptr<const Streamed> s_ovvv;
   // relaxed density (relaxed_pieces): called in the reverse pass with dL/d(vvvv applied to tau) and tau, the two
   // factors of dL/d(ac|bd), which is never formed
   std::function<void(const Tensor& g, const Tensor& tau)> vvvv_grad;
-  // bytes of (ac|bd) packed in memory (vvvv_packed; not a tape variable, so not in Tape::bytes()); 0 as rows or on disk
-  double vvvv_bytes = 0;
+  // bytes of (ac|bd) and of the packed (ia|bc) in memory (no tape variables, so not in Tape::bytes()); 0 as rows or on disk
+  double vvvv_bytes = 0, ovvv_bytes = 0;
 };
 struct Res {
   int E, Om1, Om2;
@@ -747,15 +750,16 @@ namespace {
 // The tape constants from the integral blocks: block("ovvo") etc. gives (pq|rs) with p, q, r, s in the active occupied
 // ('o', no of them) or virtual ('v', nv) orbitals as a tensor [p][q][r][s]; vvvv applies (ac|bd) (see Consts). foo
 // (no x no) and fvv (nv x nv) are the Fock blocks, f_ov is zero.
-// ovvv_disk: (ia|bc) rows of i on disk (then block("ovvv") is not called), read `batch` rows at a time.
+// s_ovvv: (ia|bc) in slices of i, not held whole (then block("ovvv") is not called).
 Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, std::function<Tensor(const Tensor&)> vvvv,
-                      std::size_t no, std::size_t nv, Tensor foo, Tensor fvv, std::shared_ptr<MOBlock> ovvv_disk = nullptr,
-                      std::size_t batch = 1) {
+                      std::size_t no, std::size_t nv, Tensor foo, Tensor fvv, std::shared_ptr<const Streamed> s_ovvv = nullptr) {
   Consts c;
   // 2 A - A with two axes swapped
   auto two_minus = [](const Tensor& A, const char* from, const char* to) {
     Tensor X = tn::permute(A, from, to);
-    for (std::size_t m = 0; m < X.d.size(); ++m) X.d[m] = 2 * A.d[m] - X.d[m];
+    const std::ptrdiff_t n = (std::ptrdiff_t)X.d.size();  // threaded: made again for every slice of a streamed (ia|bc)
+#pragma omp parallel for schedule(static) if (n >= 262144)
+    for (std::ptrdiff_t m = 0; m < n; ++m) X.d[m] = 2 * A.d[m] - X.d[m];
     return X;
   };
   c.foo = T.leaf(std::move(foo));
@@ -765,16 +769,11 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
   {
     const Tensor ovov = block("ovov"), oovv = block("oovv"), ovvo = block("ovvo"), ovoo = block("ovoo");
     c.wovov = T.leaf(two_minus(ovov, "kdlc", "kcld"), false);
-    if (ovvv_disk) {  // both read in slices of k; wovvv made per slice
-      auto rows = [ovvv_disk, nv](std::size_t k0, std::size_t nk) {
-        Tensor t = tn::make({nk, nv, nv, nv});
-        std::copy_n(ovvv_disk->rows_at(k0, nk), t.d.size(), t.d.begin());
-        return t;
-      };
-      c.s_ovvv = std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, rows, batch, nullptr, {}});
-      c.ovvv = T.stream_leaf(c.s_ovvv);
+    if (s_ovvv) {  // both in slices of k; wovvv made per slice
+      c.s_ovvv = s_ovvv;
+      c.ovvv = T.stream_leaf(s_ovvv);
       c.wovvv = T.stream_leaf(std::make_shared<const Streamed>(Streamed{
-          {no, nv, nv, nv}, {}, batch, c.s_ovvv, [two_minus](const Tensor& s) { return two_minus(s, "kcad", "kdac"); }}));
+          s_ovvv->dim, {}, s_ovvv->batch, s_ovvv, [two_minus](const Tensor& s) { return two_minus(s, "kcad", "kdac"); }}));
     } else {
       const Tensor ovvv = block("ovvv");
       c.wovvv = T.leaf(two_minus(ovvv, "kcad", "kdac"), false);
@@ -790,133 +789,6 @@ Consts load_constants(Tape& T, const std::function<Tensor(const char*)>& block, 
   c.oooo = T.leaf(tn::permute(block("oooo"), "kilj", "klij"), false);
   c.vvvv = std::move(vvvv);
   return c;
-}
-
-// X [i][j][c][d] -> sum_cd (ac|bd) X_ijcd from the block g = (ac|bd) as [a][c][b][d] (v^4), kept as its parts symmetric
-// and antisymmetric in (c, d), which are the same in (a, b):
-//   S[a<=b][c<=d] = ((ac|bd) + (ad|bc)) / 2 (c < d), (ac|bc) (c = d);   A[a<b][c<d] = ((ac|bd) - (ad|bc)) / 2,
-//   out_ab = sum_{c<=d} S x+_cd + sum_{c<d} A x-_cd, x+_cd = x_cd + x_dc (x_cc for c = d), x-_cd = x_cd - x_dc,
-// so that out_ba = (S part) - (A part). Half the memory and half the flops of the one dgemm with the whole block
-// (benchmark 2026-12-05: that dgemm was the largest single cost of the CCSD iterations).
-// bytes vvvv_packed holds for v virtual orbitals: its symmetric and antisymmetric parts in the pairs (c, d)
-double vvvv_packed_bytes(std::size_t v) {
-  const double np = 0.5 * double(v) * double(v + 1), nm = 0.5 * double(v) * double(v - 1);
-  return 8.0 * (np * np + nm * nm);
-}
-
-struct PackedVvvv {
-  std::size_t v, np, nm;
-  std::vector<std::pair<std::size_t, std::size_t>> p, m;  // the pairs c <= d and c < d
-  Vec S, A;  // all rows, or those of the last load()
-  std::size_t batch;  // virtuals a per load()
-  std::shared_ptr<ScratchFile> fs, fa;  // S and A on disk
-  std::shared_ptr<MOBlock> rows;        // or made again from the rows of (ac|bd) at every load()
-
-  PackedVvvv(std::size_t nv, std::size_t nb) : v(nv), batch(nb) {
-    for (std::size_t c = 0; c < v; ++c)
-      for (std::size_t d = c; d < v; ++d) {
-        p.emplace_back(c, d);
-        if (d > c) m.emplace_back(c, d);
-      }
-    np = p.size(), nm = m.size();
-  }
-  // the first pair (a, b) of a in p and in m
-  std::size_t p0(std::size_t a) const { return a * v - a * (a - 1) / 2; }
-  std::size_t m0(std::size_t a) const { return p0(a) - a; }
-  // S and A of the pairs with a0 <= a < a0 + na from g = (ac|bd) [a - a0][c][b][d]
-  void make(const double* g, std::size_t a0, std::size_t na) {
-    auto G = [&](std::size_t a, std::size_t c, std::size_t b, std::size_t d) { return g[(((a - a0) * v + c) * v + b) * v + d]; };
-    const std::size_t ps = p0(a0), pn = p0(a0 + na) - ps, ms = m0(a0), mn = m0(a0 + na) - ms;
-    S.resize(pn * np), A.resize(mn * nm);
-    OmpExceptions exs;
-#pragma omp parallel for schedule(static)
-    for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)pn; ++x) exs.run([&] {
-      omp_fault_point(12);
-      const auto [a, b] = p[ps + x];
-      for (std::size_t y = 0; y < np; ++y) {
-        const auto [c, d] = p[y];
-        S[x * np + y] = c == d ? G(a, c, b, c) : 0.5 * (G(a, c, b, d) + G(a, d, b, c));
-      }
-    });
-    exs.rethrow();
-    OmpExceptions exm;
-#pragma omp parallel for schedule(static)
-    for (std::ptrdiff_t x = 0; x < (std::ptrdiff_t)mn; ++x) exm.run([&] {
-      omp_fault_point(12);
-      const auto [a, b] = m[ms + x];
-      for (std::size_t y = 0; y < nm; ++y) {
-        const auto [c, d] = m[y];
-        A[x * nm + y] = 0.5 * (G(a, c, b, d) - G(a, d, b, c));
-      }
-    });
-    exm.rethrow();
-  }
-  void load(std::size_t a0, std::size_t na) {
-    if (!fs && !rows) return;
-    if (!fs) return make(rows->rows_at(a0, na), a0, na);
-    S.resize((p0(a0 + na) - p0(a0)) * np), A.resize((m0(a0 + na) - m0(a0)) * nm);
-    fs->read(p0(a0) * np, S.data(), S.size());
-    if (!A.empty()) fa->read(m0(a0) * nm, A.data(), A.size());
-  }
-};
-
-std::function<Tensor(const Tensor&)> apply_packed(std::shared_ptr<PackedVvvv> P) {
-  return [P](const Tensor& x) {
-    Timer tm("cc_vvvv");
-    const std::size_t v = P->v, np = P->np, nm = P->nm, vv = v * v, oo = x.d.size() / vv;
-    std::vector<double> xp = tn::take(oo * np, false), xm = tn::take(oo * nm, false);
-    OmpExceptions ex1;
-#pragma omp parallel for schedule(static) if (oo * vv >= 262144)
-    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)oo; ++ij) ex1.run([&] {
-      omp_fault_point(13);
-      const double* r = x.d.data() + ij * vv;
-      for (std::size_t q = 0; q < np; ++q) {
-        const auto [c, d] = P->p[q];
-        xp[ij * np + q] = c == d ? r[c * v + c] : r[c * v + d] + r[d * v + c];
-      }
-      for (std::size_t q = 0; q < nm; ++q) {
-        const auto [c, d] = P->m[q];
-        xm[ij * nm + q] = r[c * v + d] - r[d * v + c];
-      }
-    });
-    ex1.rethrow();
-    std::vector<double> yp = tn::take(oo * np, false), ym = tn::take(oo * nm, false);
-    for (std::size_t a0 = 0; oo > 0 && a0 < v; a0 += P->batch) {
-      const std::size_t na = std::min(P->batch, v - a0), ps = P->p0(a0), pn = P->p0(a0 + na) - ps, ms = P->m0(a0), mn = P->m0(a0 + na) - ms;
-      P->load(a0, na);
-      cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)pn, (int)np, 1.0, xp.data(), (int)np, P->S.data(), (int)np,
-                  0.0, yp.data() + ps, (int)np);
-      if (mn > 0)
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasTrans, (int)oo, (int)mn, (int)nm, 1.0, xm.data(), (int)nm, P->A.data(), (int)nm,
-                    0.0, ym.data() + ms, (int)nm);
-    }
-    if (P->fs || P->rows) P->S = Vec(), P->A = Vec();
-    Tensor out{x.dim, tn::take(x.d.size(), false)};
-    OmpExceptions ex2;
-#pragma omp parallel for schedule(static) if (oo * vv >= 262144)
-    for (std::ptrdiff_t ij = 0; ij < (std::ptrdiff_t)oo; ++ij) ex2.run([&] {
-      omp_fault_point(13);
-      double* r = out.d.data() + ij * vv;
-      for (std::size_t q = 0; q < np; ++q) {
-        const auto [a, b] = P->p[q];
-        r[a * v + b] = r[b * v + a] = yp[ij * np + q];
-      }
-      for (std::size_t q = 0; q < nm; ++q) {
-        const auto [a, b] = P->m[q];
-        r[a * v + b] += ym[ij * nm + q];
-        r[b * v + a] -= ym[ij * nm + q];
-      }
-    });
-    ex2.rethrow();
-    tn::give(std::move(xp)), tn::give(std::move(xm)), tn::give(std::move(yp)), tn::give(std::move(ym));
-    return out;
-  };
-}
-
-std::function<Tensor(const Tensor&)> vvvv_packed(const Tensor& g, std::size_t v) {
-  auto P = std::make_shared<PackedVvvv>(v, std::max<std::size_t>(v, 1));
-  P->make(g.d.data(), 0, v);
-  return apply_packed(std::move(P));
 }
 
 // The same from all (pq|rs) over n orbitals (row-major n^4): active occupied orbitals off_o .. off_o+no-1, virtual
@@ -936,30 +808,57 @@ Consts load_constants(Tape& T, const Vec& g, std::size_t n, std::size_t off_o, s
         }
     return t;
   };
-  Consts c = load_constants(T, block, vvvv_packed(block("vvvv"), nv), no, nv, std::move(foo), std::move(fvv));
-  c.vvvv_bytes = vvvv_packed_bytes(nv);
+  auto U = std::make_shared<UniqueVvvv>(nv);
+  U->fill([&](std::size_t p, std::size_t q) { return &g[(((off_v + p) * n + off_v + q) * n + off_v) * n + off_v]; }, n);
+  Consts c = load_constants(T, block, unique_map(std::move(U), true), no, nv, std::move(foo), std::move(fvv));
+  c.vvvv_bytes = ladder::kept_bytes(nv);
   return c;
 }
 
-// The same map from the rows of B = (ac|bd) [a][c][b][d] (in memory or on disk), in batches of a within budget_bytes. S and
-// A go to scratch files of their own once (half of B's v^4 doubles, read back per application); no room for them: made
-// from B's rows on every application.
-std::function<Tensor(const Tensor&)> vvvv_from_rows(std::shared_ptr<MOBlock> B, std::size_t nv, double budget_bytes,
-                                                   const std::string& scratch_dir) {
-  auto P = std::make_shared<PackedVvvv>(nv, B->batch(budget_bytes));
-  try {
-    const std::size_t bs = P->np * P->np * sizeof(double), ba = P->nm * P->nm * sizeof(double);
-    require_free_space(scratch_dir, bs + ba);
-    P->fs = std::make_shared<ScratchFile>(scratch_dir, bs), P->fa = std::make_shared<ScratchFile>(scratch_dir, ba);
-    for (std::size_t a0 = 0; a0 < nv; a0 += P->batch) {
-      P->make(B->rows_at(a0, std::min(P->batch, nv - a0)), a0, std::min(P->batch, nv - a0));
-      P->fs->append(P->S.data(), P->S.size()), P->fa->append(P->A.data(), P->A.size());
+// (ia|bc) packed in memory: [i][a][b <= c], the pairs in the order tri(c) + b; o v^3 / 2 doubles
+double ovvv_packed_bytes(std::size_t no, std::size_t nv) {
+  return 8 * static_cast<double>(no) * static_cast<double>(nv) * static_cast<double>(tri(nv));
+}
+// what a pass through the packed (ia|bc) holds per row i, in v^3: the row, its 2A - A form and the products' permuted copies
+constexpr double kOvvvSlices = 4;
+
+std::shared_ptr<const Streamed> ovvv_stream(std::shared_ptr<const Vec> packed, std::size_t no, std::size_t nv, std::size_t batch) {
+  auto slices = [packed = std::move(packed), nv](std::size_t k0, std::size_t nk) {
+    Tensor t{{nk, nv, nv, nv}, tn::take(nk * nv * nv * nv, false)};
+    const std::size_t np = tri(nv);
+#pragma omp parallel for schedule(static)
+    for (std::ptrdiff_t ka = 0; ka < (std::ptrdiff_t)(nk * nv); ++ka) {
+      unpack_pairs(packed->data() + (k0 * nv + (std::size_t)ka) * np, nv, t.d.data() + (std::size_t)ka * nv * nv, nv);
     }
-  } catch (const std::runtime_error&) {
-    P->fs.reset(), P->fa.reset(), P->rows = std::move(B);
+    return t;
+  };
+  return std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, slices, batch, nullptr, {}});
+}
+
+// (ij|ab) and, where asked for, the packed (ia|bc) and the unique (ac|bd) from one half transform (half_packed)
+struct VVBlocks {
+  Tensor oovv;
+  std::shared_ptr<Vec> ovvv;
+  std::shared_ptr<UniqueVvvv> vvvv;
+};
+VVBlocks vv_blocks(const MOSource& source, const Matrix& Co, const Matrix& Cv, const Matrix& Ca, bool ovvv, bool vvvv, double stage_bytes) {
+  const std::size_t no = Co.cols, nv = Cv.cols, np = tri(nv);
+  VVBlocks out;
+  Vec oo(no * no * np, 0.0);  // [i][j][a <= b]
+  if (ovvv) out.ovvv = std::make_shared<Vec>(no * nv * np, 0.0);
+  std::vector<HalfTarget> to(no);
+  for (std::size_t i = 0; i < no; ++i) {
+    to[i] = {nv, {{&Co, no, oo.data() + i * no * np}}};
+    if (ovvv) to[i].to.push_back({&Cv, nv, out.ovvv->data() + i * nv * np});
   }
-  P->S = Vec(), P->A = Vec();
-  return apply_packed(std::move(P));
+  if (vvvv) {
+    out.vvvv = std::make_shared<UniqueVvvv>(nv);
+    for (const HalfTarget& t : out.vvvv->targets(Cv)) to.push_back(t);
+  }
+  half_packed(source, vvvv ? Ca : Co, Cv, to, stage_bytes);
+  out.oovv = tn::make({no, no, nv, nv});
+  for (std::size_t ij = 0; ij < no * no; ++ij) unpack_pairs(oo.data() + ij * np, nv, out.oovv.d.data() + ij * nv * nv, nv);
+  return out;
 }
 
 // Jacobi denominators from the diagonal orbital energies eo (no) and ev (nv).
@@ -1112,8 +1011,8 @@ Matrix density_from_gradients(const Tape& T, const Consts& c, std::size_t no, st
 }
 
 // The per-block route of the constants: the blocks with active occupied columns Co and virtual columns Cv (of `basis`)
-// straight from the AO tensor or bite::mo_eri, never all (no + nv)^4; (ac|bd) and (ia|bc) in memory when they fit what
-// opt.memory_mb leaves, else on disk (MOBlock), applied in rows / slices. `given`: the source of the in-memory blocks
+// straight from the AO tensor or bite, never all (no + nv)^4; (ac|bd) and (ia|bc) packed in memory when they fit what
+// opt.memory_mb leaves, else on disk (MOBlock), applied in blocks / slices. `given`: the source of the in-memory blocks
 // (null: one of its own, kept while the blocks are made). read_buffers: bytes the blocks on disk may take for their
 // read buffers. foo, fvv as load_constants.
 Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, const MOSource* given, const Matrix& Co,
@@ -1122,18 +1021,24 @@ Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, co
   const double nb = static_cast<double>(basis.nbf());
   const double o = static_cast<double>(no), v = static_cast<double>(nv);
   const bool ovvv_disk = ccdetail::ccsd_ovvv_on_disk(no, nv, opt);
-  const double others = 8 * ((ovvv_disk ? 0 : 2 * o * v * v * v) + 7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
-  const double vvvv_bytes = 8 * v * v * v * v;
+  const double vvvv_bytes = UniqueVvvv::bytes(nv);
+  // with room for both forms of (ac|bd) the ladder keeps its blocks instead of the unique values
+  const bool keep = !ovvv_disk && vvvv_bytes + ladder::kept_bytes(nv) <= ccdetail::ccsd_vvvv_budget(no, nv, opt);
+  const double ladder_bytes = keep ? ladder::kept_bytes(nv) : vvvv_bytes;
+  // (ia|bc) and its 2A - A form whole on the tape while they fit beside (ac|bd) and the packed (ia|bc) they are made from:
+  // the residual's products with it are then a little faster than from slices
+  const bool ovvv_dense = !ovvv_disk && 16 * o * v * v * v + ovvv_packed_bytes(no, nv) + ladder_bytes <=
+                                            ccdetail::ccsd_vvvv_budget(no, nv, opt) + ccdetail::ccsd_ovvv_bytes(no, nv);
+  const double ovvv_bytes = ovvv_disk ? 0 : ovvv_dense ? 16 * o * v * v * v : ccdetail::ccsd_ovvv_bytes(no, nv);
+  const double others = ovvv_bytes + 8 * (7 * o * o * v * v + o * o * o * o + 2 * o * o * o * v);
   // with ovvv on disk the whole rest is the disk budget (read buffers of both)
-  const double vvvv_budget = ovvv_disk ? std::max(0.0, ccdetail::ccsd_vvvv_budget(no, nv, opt) + 16 * o * v * v * v) / 2
+  const double vvvv_budget = ovvv_disk ? std::max(0.0, ccdetail::ccsd_vvvv_budget(no, nv, opt) + ccdetail::ccsd_ovvv_bytes(no, nv)) / 2
                                        : ccdetail::ccsd_vvvv_budget(no, nv, opt);
   const bool vvvv_in_memory = vvvv_bytes <= vvvv_budget || opt.spill == Spill::Never;
   read_buffers = 0;
   if (!vvvv_in_memory || ovvv_disk) read_buffers = std::max(vvvv_budget, 0.0);
-  std::shared_ptr<MOBlock> ovvv_block;
-  std::size_t ovvv_batch = 1;
   std::optional<MOSource> own;
-  if (!given) own.emplace(basis, opt, others + (vvvv_in_memory ? vvvv_bytes : 0.0));
+  if (!given) own.emplace(basis, opt, others + (vvvv_in_memory ? ladder_bytes : 0.0));
   const MOSource& source = given ? *given : *own;
   Matrix Ca(Co.rows, no + nv);  // all active orbitals, occupied first
   for (std::size_t r = 0; r < Ca.rows; ++r) {
@@ -1145,14 +1050,13 @@ Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, co
   auto len = [&](char t) { return t == 'o' ? no : t == 'v' ? nv : no + nv; };
   auto bytes = [&](const std::string& b) { return 8.0 * len(b[0]) * len(b[1]) * len(b[2]) * len(b[3]); };
   std::map<std::string, Tensor> made;  // the blocks for load_constants, each handed out once
-  double held = 0;                      // bytes of the blocks made so far (packed (ac|bd) included)
-  const double steady = others + (vvvv_in_memory ? vvvv_bytes : 0.0) + 8 * 30 * o * o * v * v;
+  double held = 0;                      // bytes of the blocks made so far
+  const double steady = others + (vvvv_in_memory ? ladder_bytes : 0.0) + 8 * 30 * o * o * v * v;
   // Several blocks from ONE integral pass (bite::mo_eri or one transform of the AO tensor) over the union of their
   // columns, `pass` (e.g. "oaoa" for ovov, ovoo, oooo): one pass instead of one per block. Each block is cut from
   // the result, the largest last and in place (a block's elements only move down). While the pass and the cut, with
-  // what is held and `extra` (bytes added right after: the packed (ac|bd)), fit memory_mb or stay below the iterations'
-  // own need (`steady`: the blocks and the working set of the budget above); else one pass per block.
-  auto grouped = [&](std::string pass, std::vector<std::string> names, double extra) {
+  // what is held, fit memory_mb or stay below the iterations' own need (`steady`: the blocks and the working set of the budget above); else one pass per block.
+  auto grouped = [&](std::string pass, std::vector<std::string> names) {
     std::sort(names.begin(), names.end(), [&](const std::string& x, const std::string& y) { return bytes(x) < bytes(y); });
     double sum = 0;
     for (const std::string& b : names) sum += bytes(b);
@@ -1160,7 +1064,7 @@ Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, co
     // bite::mo_eri's row buffers about half its output; the AO route keeps the tensor, and transform_eri the
     // result and its transpose
     const double pass_peak = source.ao_route() ? 3 * nbf4 + 2 * all : 1.5 * all;
-    const double need = held + std::max(pass_peak, all + sum - bytes(names.back()) + extra);
+    const double need = held + std::max(pass_peak, all + sum - bytes(names.back()));
     if (names.size() > 1 && need > std::max(opt.memory_mb * 1048576.0, steady)) {
       for (const std::string& b : names) {
         std::vector<double> g = source(mat(b[0]), mat(b[1]), mat(b[2]), mat(b[3]));
@@ -1207,35 +1111,32 @@ Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, co
     made.erase(it);
     return t;
   };
-  // The blocks with (C3 C4) = (v v): oovv always in memory; (ia|bc) and (ac|bd) in memory or as rows (MOBlock), the
-  // rows in memory when they fit (cut from the pass too) or on disk. Those in memory from one pass, those on disk from
-  // one half-transform pass (MOBlock::on_disk), which then also makes oovv when it is the only one left in memory.
-  const bool ovvv_rows_fit = ovvv_disk && MOBlock::fits(8 * o * v * v * v, vvvv_budget, opt);
-  const bool vvvv_rows_fit = !vvvv_in_memory && MOBlock::fits(vvvv_bytes, vvvv_budget, opt);
-  std::vector<std::string> in_memory = {"oovv"}, to_disk;
-  (!ovvv_disk || ovvv_rows_fit ? in_memory : to_disk).push_back("ovvv");
-  (vvvv_in_memory || vvvv_rows_fit ? in_memory : to_disk).push_back("vvvv");
-  if (!to_disk.empty() && in_memory.size() == 1) to_disk.insert(to_disk.begin(), "oovv"), in_memory.clear();
-  if (!in_memory.empty()) {
-    std::string pass = "  vv";
-    for (int x = 0; x < 2; ++x) {
-      bool has_o = false, has_v = false;
-      for (const std::string& b : in_memory) has_o |= b[x] == 'o', has_v |= b[x] == 'v';
-      pass[x] = has_o && has_v ? 'a' : has_o ? 'o' : 'v';
-    }
-    const bool packs = vvvv_in_memory && std::find(in_memory.begin(), in_memory.end(), "vvvv") != in_memory.end();
-    grouped(pass, in_memory, packs ? vvvv_bytes : 0.0);
-  }
-  // in memory: packed by the symmetry in (c, d) (vvvv_packed); as rows: row by row
+  // The blocks with (C3 C4) = (v v): oovv always in memory, (ia|bc) and (ac|bd) packed in memory or as rows on disk
+  // (MOBlock). Those in memory from one half transform (vv_blocks), those on disk from another (MOBlock::on_disk), which
+  // then also makes oovv when it is the only one left in memory.
   std::function<Tensor(const Tensor&)> vvvv;
-  std::shared_ptr<MOBlock> vvvv_rows;
-  if (vvvv_in_memory) {
-    vvvv = vvvv_packed(take("vvvv"), nv);
-  } else if (vvvv_rows_fit) {
-    vvvv_rows = std::make_shared<MOBlock>(nv, nv * nv * nv, take("vvvv").d);
+  std::shared_ptr<const Streamed> s_ovvv;
+  if (vvvv_in_memory || !ovvv_disk) {
+    const double packed = (ovvv_disk ? 0 : ovvv_packed_bytes(no, nv)) + (vvvv_in_memory ? vvvv_bytes : 0) + 8 * 2 * o * o * v * v;
+    const double ao = source.ao_route() ? 8 * nb * nb * nb * nb : 0;
+    VVBlocks B = vv_blocks(source, Co, Cv, Ca, !ovvv_disk, vvvv_in_memory, std::max(opt.memory_mb * 1048576.0, steady) - packed - ao);
+    made["oovv"] = std::move(B.oovv);
+    held = packed - 8 * o * o * v * v;  // without the packed copy of oovv
+    if (vvvv_in_memory) vvvv = unique_map(std::move(B.vvvv), keep), held += ladder_bytes - vvvv_bytes;
+    if (ovvv_dense) {
+      made["ovvv"] = tn::read(*ovvv_stream(std::move(B.ovvv), no, nv, 1), 0, no);
+      held += 8 * o * v * v * v - ovvv_packed_bytes(no, nv);
+    } else if (!ovvv_disk) {  // slices of as many rows as the estimate has room for, at most an eighth of them (none kept between passes)
+      const double room = vvvv_budget - (vvvv_in_memory ? ladder_bytes : 0);
+      const std::size_t more = static_cast<std::size_t>(std::max(room, 0.0) / (8 * kOvvvSlices * v * v * v));
+      s_ovvv = ovvv_stream(std::move(B.ovvv), no, nv, std::clamp<std::size_t>(1 + more, 1, std::max<std::size_t>(no / 8, 1)));
+    }
   }
-  if (ovvv_rows_fit) ovvv_block = std::make_shared<MOBlock>(no, nv * nv * nv, take("ovvv").d);
-  if (!to_disk.empty()) {
+  std::vector<std::string> to_disk;
+  if (!made.count("oovv")) to_disk.push_back("oovv");
+  if (ovvv_disk) to_disk.push_back("ovvv");
+  if (!vvvv_in_memory) to_disk.push_back("vvvv");
+  if (!vvvv_in_memory || ovvv_disk) {
     std::vector<std::array<const Matrix*, 2>> c12;
     for (const std::string& b : to_disk) c12.push_back({&mat(b[0]), &mat(b[1])});
     std::vector<MOBlock> blocks = MOBlock::on_disk(basis, opt, vvvv_budget, c12, Cv, Cv);
@@ -1246,20 +1147,23 @@ Consts block_constants(Tape& T, const bite::Basis& basis, const Options& opt, co
         std::copy_n(B->rows_at(0, no), t.d.size(), t.d.begin());
         made["oovv"] = std::move(t);
       } else if (to_disk[k] == "ovvv") {
-        ovvv_block = std::move(B);
+        auto rows = [B, nv](std::size_t k0, std::size_t nk) {
+          Tensor t = tn::make({nk, nv, nv, nv});
+          std::copy_n(B->rows_at(k0, nk), t.d.size(), t.d.begin());
+          return t;
+        };
+        s_ovvv = std::make_shared<const Streamed>(Streamed{{no, nv, nv, nv}, rows, B->batch(vvvv_budget / 3), nullptr, {}});
       } else {
-        vvvv_rows = std::move(B);
+        vvvv = rows_map(std::move(B), nv, std::max(vvvv_budget, 0.0), opt.scratch_dir);
       }
     }
   }
-  if (vvvv_rows) vvvv = vvvv_from_rows(vvvv_rows, nv, std::max(vvvv_budget, 0.0), opt.scratch_dir);
   // (C1 C3) = (o o): ovov, ovoo and oooo from one pass; ovvo is ovov with its last pair swapped, (ia|bj) = (ia|jb)
-  grouped("oaoa", {"ovov", "ovoo", "oooo"}, 0.0);
+  grouped("oaoa", {"ovov", "ovoo", "oooo"});
   made["ovvo"] = tn::permute(made.at("ovov"), "iajb", "iabj");
-  if (ovvv_disk) ovvv_batch = ovvv_block->batch(vvvv_budget / 3);
-  Consts c = load_constants(T, [&](const char* b) { return take(b); }, std::move(vvvv), no, nv, std::move(foo), std::move(fvv),
-                            ovvv_block, ovvv_batch);
-  if (vvvv_in_memory) c.vvvv_bytes = vvvv_packed_bytes(nv);
+  Consts c = load_constants(T, [&](const char* b) { return take(b); }, std::move(vvvv), no, nv, std::move(foo), std::move(fvv), s_ovvv);
+  if (vvvv_in_memory) c.vvvv_bytes = ladder_bytes;
+  if (!ovvv_disk && !ovvv_dense) c.ovvv_bytes = ovvv_bytes;
   return c;
 }
 
@@ -1275,14 +1179,19 @@ double ccsd_base_budget(std::size_t no, std::size_t nv, const Options& opt) {
 }
 }  // namespace
 
+double ccsd_vvvv_bytes(std::size_t nv) { return UniqueVvvv::bytes(nv); }
+
+double ccsd_ovvv_bytes(std::size_t no, std::size_t nv) {
+  const double v = static_cast<double>(nv);
+  return ovvv_packed_bytes(no, nv) + 8 * kOvvvSlices * v * v * v;
+}
+
 double ccsd_vvvv_budget(std::size_t no, std::size_t nv, const Options& opt) {
-  const double o = static_cast<double>(no), v = static_cast<double>(nv);
-  return ccsd_base_budget(no, nv, opt) - 16 * o * v * v * v;  // less ovvv and wovvv
+  return ccsd_base_budget(no, nv, opt) - ccsd_ovvv_bytes(no, nv);
 }
 
 bool ccsd_ovvv_on_disk(std::size_t no, std::size_t nv, const Options& opt) {
-  const double o = static_cast<double>(no), v = static_cast<double>(nv);
-  return opt.spill != Spill::Never && 16 * o * v * v * v > ccsd_base_budget(no, nv, opt);
+  return opt.spill != Spill::Never && ccsd_ovvv_bytes(no, nv) > ccsd_base_budget(no, nv, opt);
 }
 
 namespace {
@@ -1300,14 +1209,14 @@ ClosedShellAmplitudes closed_shell_solve(Tape& T, const Consts& c, const Vec& eo
   denominators(eo, ev, D1, D2);
   // the tape's buffer pool: half of what memory_mb leaves after the caller's holdings, the constants and denominators
   // and the residual's intermediates held at once
-  const double held = budget.held_bytes + held_extra + T.bytes() + 8.0 * double(D1.size() + D2.size());
+  const double held = budget.held_bytes + held_extra + T.bytes() + c.ovvv_bytes + 8.0 * double(D1.size() + D2.size());
   std::function<void(double)> planned;
   if (capped) planned = [&](double live) { tn::pool_budget(budget.memory_bytes, held + live); };
   Amplitudes a = solve_amplitudes(T, c, base, D1, D2, no, nv, opt, want_density, diis_dir, planned);
   ClosedShellAmplitudes r;
   if (want_t) tn::pool_trim();  // (T) does not use the tape
   if (want_t) {
-    // (ia|bc) on disk (per-block route): read whole for (T), as the in-memory constant would hold it
+    // (ia|bc) packed or on disk (per-block route): whole for (T)
     const Tensor ovvv_read = c.s_ovvv ? tn::read(*c.s_ovvv, 0, no) : Tensor{};
     const Tensor& ovvv = c.s_ovvv ? ovvv_read : T.v[c.ovvv];
     if (central) {
@@ -1442,7 +1351,7 @@ namespace {
 // reverse pass over a recorded residual with the integral leaves differentiable (the Lambda passes leave their values
 // out), dL/d(pq|rs) per block from those leaves (chemists' blocks, cc_relaxed.hpp ClosedShellGamma), dL/d(ac|bd) as its
 // two factors from the vvvv map's adjoint, then W from the integrals (q t|r s) with one general index t (MOBlock, on
-// disk when it does not fit what memory_mb leaves). (ia|bc) on disk is read whole for this pass (as for (T)).
+// disk when it does not fit what memory_mb leaves). (ia|bc) packed or on disk is made whole for this pass (as for (T)).
 // shortcut: the pass holds every intermediate of one residual and the o v^3 derivatives of (ia|bc), upgrade with a
 // stream_leaf gradient callback when (ia|bc) on disk is the regime that matters
 // tg (CCSD(T), AA4): L also holds E_(T); its derivatives with respect to the Fock blocks and the integrals (tg->ints)
@@ -1588,8 +1497,8 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt, ccrel
     Timer tm("cc_integrals");
     // While it fits memory_mb with everything else (AO tensor and first quarter transform, all nmo^4 twice while the
     // blocks are cut, the blocks, about 30 o^2 v^2 of working set): main's route, one transform of all nmo^4. Otherwise
-    // the blocks with occupied / virtual columns straight from the AO tensor or bite::mo_eri, never all nmo^4; (ac|bd)
-    // and (ia|bc) in memory when they fit what memory_mb leaves, else on disk (MOBlock), applied in rows / slices.
+    // the blocks with occupied / virtual columns straight from the AO tensor or bite, never all nmo^4; (ac|bd) and
+    // (ia|bc) packed in memory when they fit what memory_mb leaves, else on disk (MOBlock), applied in blocks / slices.
     const double nb = static_cast<double>(scf.basis().nbf()), nn = static_cast<double>(n);
     const double od = static_cast<double>(no), vd = static_cast<double>(nv);
     const double full_route = 8 * (2 * nb * nb * nb * nb + 2 * nn * nn * nn * nn + vd * vd * vd * vd + 2 * od * vd * vd * vd +
@@ -1620,7 +1529,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt, ccrel
   denominators(Vec(eps.begin() + nfc, eps.begin() + nocc), Vec(eps.begin() + nocc, eps.begin() + n), D1, D2);
   // the tape's buffer pool: half of what memory_mb leaves after the blocks, the read buffers, the denominators and the
   // residual's intermediates held at once (set when solve_amplitudes has planned the residual)
-  const double held = T.bytes() + read_buffers + 8.0 * double(D1.size() + D2.size());
+  const double held = T.bytes() + c.ovvv_bytes + read_buffers + 8.0 * double(D1.size() + D2.size());
 
   CCResult res;
   res.e_hf = hf.energy;
@@ -1645,7 +1554,7 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt, ccrel
     // without them (measured: CH3CHO def2-TZVP, memory_mb 8000, kept triples: peak 9.8 GB without the trim)
     ccrelax::trim_heap();
     const Vec eo(eps.begin() + nfc, eps.begin() + nocc), ev(eps.begin() + nocc, eps.end());
-    // (ia|bc) on disk (per-block route): read whole for the derivatives, as for the relaxed pieces
+    // (ia|bc) packed or on disk (per-block route): whole for the derivatives, as for the relaxed pieces
     const Tensor ovvv_read = c.s_ovvv ? tn::read(*c.s_ovvv, 0, no) : Tensor{};
     const Tensor& ovvv = c.s_ovvv ? ovvv_read : T.v[c.ovvv];
     tg.fock_blocks = opt.triples_semicanonical;
@@ -1655,21 +1564,34 @@ CCResult cc_closed_shell(SCF& scf, const Result& hf, const CCOptions& opt, ccrel
     // shortcut: the SCF's own holdings (stored integrals) are not counted, as in cc()
     auto bytes = [](const Tensor& x) { return 8.0 * double(x.d.size()); };
     // (the converged amplitudes t1, t2 are held beside the tape, as the DIIS solver returns them)
-    tg.keep_bytes = scf.options().memory_mb * 1048576.0 - (T.bytes() + c.vvvv_bytes + read_buffers + 8.0 * double(D1.size() + D2.size()) +
+    tg.keep_bytes = scf.options().memory_mb * 1048576.0 - (T.bytes() + c.vvvv_bytes + c.ovvv_bytes + read_buffers + 8.0 * double(D1.size() + D2.size()) +
                                                            bytes(ovvv_read) + bytes(t1) + bytes(t2));
     res.e_triples = ccdetail::triples_closed_shell_grad(t1, t2, ovvv, T.v[c.ovoo], T.v[c.ovov], eo, ev, scf.options().threads, tg);
     res.e_total += res.e_triples;
     res.triples_kept = tg.kept;
   } else if (opt.triples) {
     Timer tm("cc_triples");
+    if (!opt.density) T.reset(base), c.vvvv = nullptr, c.vvvv_bytes = 0;  // the iterations' data and (ac|bd) are done with
     tn::pool_trim();  // (T) does not use the tape: its memory is what memory_mb leaves, not the pool's
     const Vec eo(eps.begin() + nfc, eps.begin() + nocc), ev(eps.begin() + nocc, eps.end());
+    Tensor whole;
     OvvvRows rows{c.s_ovvv ? nullptr : &T.v[c.ovvv], {}, c.s_ovvv ? c.s_ovvv->batch : 1};
     if (c.s_ovvv)
       rows.rows = [s = c.s_ovvv](std::size_t k0, std::size_t nk, double* dst) {
         const Tensor t = s->slices(k0, nk);
         std::copy(t.d.begin(), t.d.end(), dst);
       };
+    if (c.ovvv_bytes > 0) {  // packed in memory: unpacked whole when that fits, else three blocks of rows at a time
+      const double o = static_cast<double>(no), v = static_cast<double>(nv), row = 8 * v * v * v;
+      const double nt = scf.options().threads > 0 ? scf.options().threads : omp_get_max_threads();
+      const double left = copt.memory_mb * 1048576.0 - held - c.vvvv_bytes - 8 * (2 * o * v + 2 * o * o * v * v + o * o * o * v) - 2 * nt * row;
+      if (o * row <= left || scf.options().spill == Spill::Never) {
+        whole = tn::read(*c.s_ovvv, 0, no);
+        rows.mem = &whole;
+      } else {
+        rows.block = std::clamp<std::size_t>(static_cast<std::size_t>(std::max(left, 0.0) / (3 * row)), 1, no);
+      }
+    }
     res.e_triples = triples(t1, t2, rows, T.v[c.ovoo], T.v[c.ovov], eo, ev, scf.options().threads);
     res.e_total += res.e_triples;
   }

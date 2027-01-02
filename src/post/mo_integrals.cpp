@@ -394,6 +394,9 @@ MOBlock::MOBlock(std::size_t rows, std::size_t row, std::vector<double> data)
   if (mem_.size() != rows_ * row_) throw std::logic_error("MOBlock: data size is not rows x row");
 }
 
+MOBlock::MOBlock(std::size_t rows, std::size_t row, std::function<void(std::size_t, std::size_t, double*)> make)
+    : rows_(rows), row_(row), make_(std::move(make)) {}
+
 MOSource::MOSource(const bite::Basis& basis, const Options& opt, double blocks_bytes, bool enabled) : basis_(basis), opt_(opt) {
   if (enabled && dusk::ao_route(basis.nbf(), 3, blocks_bytes, opt)) ao_ = ao_eri(basis);
 }
@@ -415,13 +418,56 @@ std::vector<double> MOSource::operator()(const Matrix& C1, const Matrix& C2, con
   return direct_block(basis_, opt_, C1, C2, C3, C4);
 }
 
+void MOSource::half(const Matrix& C2, const Matrix& C3, const std::function<void(std::size_t, std::size_t, const double*)>& sink) const {
+  Timer tm("post_mo_half");
+  const std::size_t nbf = basis_.nbf(), nq = C2.cols, nr = C3.cols;
+  if (ao_.empty()) {
+    auto mo = [](const Matrix& C) { return bite::MOCoefficients{C.cols, C.a}; };
+    bite::ExecOptions e;  // the screening of ao_eri / mo_eri, so every route agrees
+    e.nthreads = opt_.threads;
+    bite::mo_eri_half(basis_, mo(C2), mo(C3), mo(C3),
+                      [&](std::size_t mu0, std::size_t n, std::span<const double> X) { sink(mu0, n, X.data()); }, e);
+    return;
+  }
+  const std::size_t nb2 = nbf * nbf, batch = std::min<std::size_t>(16, nbf);
+  RawVec Y(batch * nq * nb2), X(batch * nq * nr * nr);
+  for (std::size_t m0 = 0; m0 < nbf; m0 += batch) {
+    const std::size_t n = std::min(batch, nbf - m0);
+    for (std::size_t m = 0; m < n; ++m)  // [q][la si] = sum_nu C2[nu][q] (mu nu|la si)
+      cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)nq, (int)nb2, (int)nbf, 1.0, C2.data(), (int)nq,
+                  ao_.data() + (m0 + m) * nbf * nb2, (int)nb2, 0.0, Y.data() + m * nq * nb2, (int)nb2);
+    OmpExceptions ex;
+    blas::ThreadScope serial_blas(1);  // BLAS sequential in our region
+#pragma omp parallel
+    {
+      const int saved = blas::set_num_threads_local(1);
+      std::vector<double> Z;
+      ex.run([&] { Z.resize(nbf * nr); });
+#pragma omp for schedule(static)
+      for (std::ptrdiff_t k = 0; k < static_cast<std::ptrdiff_t>(n * nq); ++k) ex.run([&] {
+        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, (int)nbf, (int)nr, (int)nbf, 1.0, Y.data() + k * nb2, (int)nbf,
+                    C3.data(), (int)nr, 0.0, Z.data(), (int)nr);
+        cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, (int)nr, (int)nr, (int)nbf, 1.0, C3.data(), (int)nr, Z.data(), (int)nr,
+                    0.0, X.data() + k * nr * nr, (int)nr);
+      });
+      blas::set_num_threads_local(saved);
+    }
+    ex.rethrow();
+    sink(m0, n, X.data());
+  }
+}
+
 MOBlock::~MOBlock() = default;
 MOBlock::MOBlock(MOBlock&&) noexcept = default;
 MOBlock& MOBlock::operator=(MOBlock&&) noexcept = default;
 
 const double* MOBlock::rows_at(std::size_t p0, std::size_t np) {
-  if (!file_) return mem_.data() + p0 * row_;
+  if (!file_ && !make_) return mem_.data() + p0 * row_;
   buf_.resize(np * row_);
+  if (make_) {
+    make_(p0, np, buf_.data());
+    return buf_.data();
+  }
   if (!tri_) {
     file_->read(p0 * row_, buf_.data(), buf_.size());
     return buf_.data();

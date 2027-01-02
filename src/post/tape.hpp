@@ -1171,6 +1171,7 @@ struct Tape {
           return made[S] = std::move(d);
         };
         for (std::size_t w = 0; w < C.size(); ++w) streamed_add(spec[w], get(C[w]), k0, *X[w], res[w], order[w]);
+        for (auto& [S, t] : made) give(std::move(t.d));  // the next batch's slices take them from the pool
       }
       for (std::size_t w = 0; w < C.size(); ++w) streamed_finish(spec[w], res[w], order[w]);
     };

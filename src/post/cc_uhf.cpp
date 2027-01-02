@@ -10,8 +10,8 @@
 //     pair; the other order is the permuted block with the opposite sign;
 //   - a contracted pair that is antisymmetric in both operands is summed over (alpha, alpha), (beta, beta) and
 //     2 x (alpha, beta).
-// Stored: t1 (a, b), t2 (aaaa, bbbb, abab), the integral blocks per spin pattern (v^4: aaaa, bbbb, abab). The o^2 v^4
-// ladder is three dgemm calls, one per t2 block.
+// Stored: t1 (a, b), t2 (aaaa, bbbb, abab), the integral blocks per spin pattern. The o^2 v^4 ladder is one linear map
+// per t2 block from (ac|bd) with every value once (cc_ladder.hpp).
 // The products are recorded on the same tape as in cc.cpp (tape.hpp), so the Lambda equations and the density are
 // again one reverse pass: L = E + sum lam_ia Omega_ia (both spins) + 1/4 sum lam_ijab Omega_ijab (aaaa, bbbb)
 // + sum lam_iJaB Omega_iJaB (abab; it stands for the four mixed blocks of the spin-orbital sum).
@@ -36,6 +36,7 @@
 #include "core/omp_exceptions.hpp"
 #include "core/timer.hpp"
 #include "post/cc_internal.hpp"
+#include "post/cc_ladder.hpp"
 #include "post/cc_relaxed.hpp"
 #include "post/mo_integrals.hpp"
 #include "post/tape.hpp"
@@ -96,6 +97,13 @@ class Blocks {
     s.push_back(std::move(x));
     return static_cast<int>(s.size()) - 1;
   }
+  /// A linear map of a given per spin block (each its own adjoint), with the antisymmetric pairs of a.
+  int map(int a, const std::map<std::string, ladder::Map>& f) {
+    Sym x;
+    x.kind = Sym::Map, x.a = a, x.rank = s[a].rank, x.asym = s[a].asym, x.maps = &f;
+    s.push_back(std::move(x));
+    return static_cast<int>(s.size()) - 1;
+  }
   /// States that variable v is antisymmetric in these index pairs, where the rules above cannot see it.
   void antisymmetric(int v, Pairs pairs) { s[v].asym = std::move(pairs); }
 
@@ -111,12 +119,13 @@ class Blocks {
 
  private:
   struct Sym {
-    enum Kind { Leaf, Ein, Add } kind = Leaf;
+    enum Kind { Leaf, Ein, Add, Map } kind = Leaf;
     int rank = 0;
     std::string spec, sa, sb, sc;  // Ein; b < 0: a permutation
     int a = -1, b = -1;
     double alpha = 1.0;
     std::vector<Pair> terms;  // Add
+    const std::map<std::string, ladder::Map>* maps = nullptr;  // Map
     Pairs asym;
     std::map<std::string, int> block;  // spins -> tape variable or -1 (stored blocks of a leaf; otherwise what get made)
   };
@@ -147,6 +156,11 @@ class Blocks {
       }
     const Sym::Kind kind = s[v].kind;
     if (kind == Sym::Leaf) return -1;
+    if (kind == Sym::Map) {
+      const auto f = s[v].maps->find(spins);
+      const int id = get(s[v].a, spins);
+      return f == s[v].maps->end() || id < 0 ? -1 : T.lin(id, f->second, f->second);
+    }
     if (kind == Sym::Add) {
       const std::vector<Pair> terms = s[v].terms;
       std::vector<Pair> list;
@@ -210,8 +224,9 @@ struct Res {
   int E, Om1, Om2;
 };
 
-// The spin-orbital residual of cc.cpp (the version without the v^4 intermediate), noted on `B`.
-Res residual(Blocks& B, const int* c, int t1, int t2) {
+// The spin-orbital residual of cc.cpp (the version without the v^4 intermediate), noted on `B`. vvvv: 1/2 sum_ef <ab||ef>
+// tau_ijef per spin block; empty: from the leaf c[VVVV].
+Res residual(Blocks& B, const int* c, int t1, int t2, const std::map<std::string, ladder::Map>& vvvv) {
   auto ei = [&](const char* s, int a, int b, double al = 1.0) { return B.ein(s, a, b, al); };
   auto pm = [&](const char* s, int a) { return B.perm(s, a); };
   auto ad = [&](std::initializer_list<Pair> l) { return B.add(l); };
@@ -234,7 +249,8 @@ Res residual(Blocks& B, const int* c, int t1, int t2) {
   }();
   const int ladder = [&] {
     const int N = ei("mb,amij->ijab", t1, ei("ijef,amef->amij", tau, c[VOVV]));
-    return ad({{ei("ijef,abef->ijab", tau, c[VVVV]), 0.5}, {N, -0.5}, {pm("ijab->ijba", N), 0.5}});
+    const Pair V = vvvv.empty() ? Pair{ei("ijef,abef->ijab", tau, c[VVVV]), 0.5} : Pair{B.map(tau, vvvv), 1.0};
+    return ad({V, {N, -0.5}, {pm("ijab->ijba", N), 0.5}});
   }();
   const int Wmbej = [&] {
     const int Z = ad({{ei("jf,nb->jnfb", t1, t1), 1}, {t2, 0.5}});
@@ -534,13 +550,67 @@ void add_w(const Tensor& G, const int* sp, const std::size_t* dim, const std::si
   }
 }
 
+// (ia|bc) of every spin pair packed in memory ([i][a][b <= c], one half transform each) and from it, on request, the rows
+// of the 16 blocks with one occupied column set that the streamed constants read: rows[{C1, C2, C3, C4}] = (C1 C2|C3 C4).
+// Cs[spin][0 occupied, 1 virtual].
+void packed_ovvv_rows(const MOSource& source, const std::array<std::array<Matrix, 2>, 2>& Cs, double stage_bytes,
+                      std::map<std::array<const Matrix*, 4>, std::shared_ptr<MOBlock>>& rows) {
+  using ladder::tri;
+  for (int s = 0; s < 2; ++s)
+    for (int t = 0; t < 2; ++t) {  // i a of spin s, b c of spin t
+      const Matrix &O = Cs[s][0], &V = Cs[s][1], &W = Cs[t][1];
+      const std::size_t o = O.cols, v = V.cols, w = W.cols, np = tri(w);
+      const auto P = std::make_shared<Vec>(o * v * np, 0.0);
+      std::vector<ladder::HalfTarget> to;
+      for (std::size_t i = 0; i < o; ++i) to.push_back({w, {{&V, v, P->data() + i * v * np}}});
+      ladder::half_packed(source, O, W, to, stage_bytes);
+      // rows of i or of a: [i][a] or [a][i], each the whole [b][c]
+      auto pair_first = [P, o, v, w, np](bool occ_first) {
+        return [=](std::size_t k0, std::size_t nk, double* out) {
+          const std::size_t m = occ_first ? v : o;
+#pragma omp parallel for schedule(static)
+          for (std::ptrdiff_t km = 0; km < (std::ptrdiff_t)(nk * m); ++km) {
+            const std::size_t k = k0 + (std::size_t)km / m, x = (std::size_t)km % m;
+            ladder::unpack_pairs(P->data() + (occ_first ? k * v + x : x * v + k) * np, w, out + (std::size_t)km * w * w, w);
+          }
+        };
+      };
+      // rows of b: [b][c][i][a] or [b][c][a][i]
+      auto pair_last = [P, o, v, w, np](bool occ_first) {
+        return [=](std::size_t k0, std::size_t nk, double* out) {
+#pragma omp parallel for collapse(2) schedule(static)
+          for (std::size_t k = 0; k < nk; ++k)
+            for (std::size_t ia = 0; ia < o * v; ++ia) {
+              const double* p = P->data() + ia * np;
+              const std::size_t b = k0 + k, at = occ_first ? ia : (ia % v) * o + ia / v;
+              for (std::size_t c = 0; c < w; ++c)
+                out[(k * w + c) * o * v + at] = p[c <= b ? tri(b) + c : tri(c) + b];
+            }
+        };
+      };
+      rows[{&O, &V, &W, &W}] = std::make_shared<MOBlock>(o, v * w * w, pair_first(true));
+      rows[{&V, &O, &W, &W}] = std::make_shared<MOBlock>(v, o * w * w, pair_first(false));
+      rows[{&W, &W, &O, &V}] = std::make_shared<MOBlock>(w, w * o * v, pair_last(true));
+      rows[{&W, &W, &V, &O}] = std::make_shared<MOBlock>(w, w * o * v, pair_last(false));
+    }
+}
+
 }  // namespace
 
 namespace ccdetail {
+double ccsd_uhf_ovvv_bytes(const std::size_t* no, const std::size_t* nv) {
+  double d = 0;
+  for (int s = 0; s < 2; ++s)
+    for (int t = 0; t < 2; ++t) d += double(no[s]) * double(nv[s]) * double(ladder::tri(nv[t]));
+  return 8 * d;
+}
 double ccsd_uhf_vvvv_budget(const std::size_t* no, const std::size_t* nv, const Options& opt) {
   // spin-orbital counts; the other blocks about 3 O V^3 / 2 + 3 O^2 V^2 / 4 + O^3 V, the working set about 30 O^2 V^2 / 4
   const double O = static_cast<double>(no[0] + no[1]), V = static_cast<double>(nv[0] + nv[1]);
   return opt.memory_mb * 1048576.0 - 8 * (1.5 * O * V * V * V + 0.75 * O * O * V * V + O * O * O * V) - 8 * 7.5 * O * O * V * V;
+}
+double ccsd_uhf_vvvv_bytes(const std::size_t* nv) {
+  return ladder::UniqueVvvv::bytes(nv[0]) + ladder::UniqueVvvv::bytes(nv[1]) + ladder::PairVvvv::bytes(nv[0], nv[1]);
 }
 bool ccsd_uhf_ovvv_on_disk(const std::size_t* no, const std::size_t* nv, const Options& opt) {
   // the vvvv budget is memory_mb less these blocks and the rest: negative when they do not fit what the rest leaves
@@ -616,8 +686,11 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
   Tape T;
   std::array<LeafDef, NCONST> defs;
   TriplesBlocks tb;
-  bool ovvv_disk = false;  // ovvv, vovv and vvvo streamed from disk
+  bool ovvv_disk = false;  // ovvv, vovv and vvvo streamed (from disk, or see ovvv_packed)
   double read_buffers = 0;  // bytes the blocks on disk may take for their read buffers
+  bool ovvv_packed = false;  // streamed, but from (ia|bc) packed in memory
+  std::map<std::string, ladder::Map> vvvv_maps;  // the ladder from (ac|bd) in memory; empty: <ab||cd> is a leaf (see below)
+  double vvvv_bytes = 0, ovvv_bytes = 0;         // what they and the packed (ia|bc) hold
   {
     Timer tm("cc_integrals");
     // the chemists' blocks with active occupied / virtual columns of the right spins straight from the AO tensor or
@@ -696,6 +769,8 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
         defs[k].block[kSpin1[s]] = T.leaf(std::move(f));
       }
     }
+    // (ac|bd) in memory with every value once, for the ladder's maps; <ab||cd> itself (a leaf) only for the relaxed
+    // density, which needs its derivative, or from disk.
     // On disk when they do not fit (per-block route only): <ab||cd> first, then also the three blocks with one occupied
     // index (ovvv, vovv, vvvo). Every spin block of such a constant that is not zero by spin is a streamed leaf
     // (Tape::stream_leaf), each slice of its first index made from the rows of (pr|qs) and (ps|qr) (MOBlock).
@@ -703,14 +778,49 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
     ovvv_disk = !mo && ccdetail::ccsd_uhf_ovvv_on_disk(no, nvs, block_opt);
     const double O = static_cast<double>(no[0] + no[1]), V = static_cast<double>(nv[0] + nv[1]);
     // read buffers: what the blocks on disk leave of memory_mb
-    const double vb = ccdetail::ccsd_uhf_vvvv_budget(no, nvs, block_opt) + (ovvv_disk ? 8 * 1.5 * O * V * V * V : 0.0);
+    double vb = ccdetail::ccsd_uhf_vvvv_budget(no, nvs, block_opt) + (ovvv_disk ? 8 * 1.5 * O * V * V * V : 0.0);
+    std::map<std::array<const Matrix*, 4>, std::shared_ptr<MOBlock>> rows;  // (C1 C2|C3 C4) -> its rows of C1
+    // the three blocks not in memory as they are: still (ia|bc) packed in b <= c, when it leaves a third of the room to the
+    // slices made from it (and to (ac|bd)); all rows streamed() asks for are then unpacked from it
+    if (ovvv_disk && 1.5 * ccdetail::ccsd_uhf_ovvv_bytes(no, nvs) <= vb) {
+      ovvv_packed = true;
+      ovvv_bytes = ccdetail::ccsd_uhf_ovvv_bytes(no, nvs);
+      vb -= ovvv_bytes;
+      packed_ovvv_rows(source, Cs, vb, rows);
+    }
     const bool vvvv_disk = !mo && scf.options().spill != Spill::Never &&
-                           8.0 * (std::pow(nv[0], 4.0) + std::pow(nv[1], 4.0) + std::pow(nv[0] * nv[1], 2.0)) > vb;
+                           ccdetail::ccsd_uhf_vvvv_bytes(nvs) > vb;
+    if (!relaxed && !vvvv_disk) {
+      const Matrix &Va = Cs[0][1], &Vb = Cs[1][1];
+      auto A = std::make_shared<ladder::UniqueVvvv>(nv[0]), B = std::make_shared<ladder::UniqueVvvv>(nv[1]);
+      const auto AB = std::make_shared<ladder::PairVvvv>(nv[0], nv[1]);
+      vvvv_bytes = ccdetail::ccsd_uhf_vvvv_bytes(nvs);
+      if (mo) {
+        auto at = [&](int s1, int s2) {
+          const Vec& g = mo->v[mo->restricted ? 0 : s1 != s2 ? 2 : s1];
+          return [&g, n, o1 = nocc[s1], o2 = nocc[s2]](std::size_t p, std::size_t q) {
+            return &g[(((o1 + p) * n + o1 + q) * n + o2) * n + o2];
+          };
+        };
+        A->fill(at(0, 0), n), B->fill(at(1, 1), n), AB->fill(at(0, 1), n);
+      } else {
+        const double stage = vb - vvvv_bytes;
+        ladder::half_packed(source, Va, Va, A->targets(Va), stage);
+        ladder::half_packed(source, Vb, Vb, B->targets(Vb), stage);
+        ladder::half_packed(source, Va, Vb, AB->targets(Va), stage);
+      }
+      // with room for both forms the same-spin ladders keep their blocks instead of the unique values
+      const double kept = ladder::kept_bytes(nv[0], true) + ladder::kept_bytes(nv[1], true);
+      const bool keep = !ovvv_disk && vvvv_bytes + kept <= vb;
+      if (keep) vvvv_bytes += kept - ladder::UniqueVvvv::bytes(nv[0]) - ladder::UniqueVvvv::bytes(nv[1]);
+      vvvv_maps = {{"aaaa", ladder::antisymmetric_map(std::move(A), keep)},
+                   {"bbbb", ladder::antisymmetric_map(std::move(B), keep)},
+                   {"abab", ladder::pair_map(AB)}};
+    }
     // each of the row blocks (4 for vvvv, 16 for the other three) gets an equal share of vb: in memory if it fits that
     // share, and its read buffer (which it keeps) of that share
     const double share = std::max(vb, 0.0) / ((vvvv_disk ? 4 : 0) + (ovvv_disk ? 16 : 0) + 1e-300);
     if (vvvv_disk || ovvv_disk) read_buffers = std::max(vb, 0.0);
-    std::map<std::array<const Matrix*, 4>, std::shared_ptr<MOBlock>> rows;  // (C1 C2|C3 C4) -> its rows of C1
     auto rows_of = [&](const Matrix* C1, const Matrix* C2, const Matrix* C3, const Matrix* C4) {
       auto& p = rows[{C1, C2, C3, C4}];
       if (!p) p = std::make_shared<MOBlock>(scf.basis(), scf.options(), share / 2, *C1, *C2, *C3, *C4);
@@ -776,7 +886,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
           const Matrix* C[4];
           for (int x = 0; x < 4; ++x) C[x] = &Cs[sp[x]][types[x] == 'o' ? 0 : 1];
           auto want = [&](const std::array<const Matrix*, 4>& key) {
-            if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            if (!rows.count(key) && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
           };
           if (sp[0] == sp[2] && sp[1] == sp[3]) want({C[0], C[2], C[1], C[3]});  // direct, as in streamed()
           if (sp[0] == sp[3] && sp[1] == sp[2]) want({C[0], C[3], C[1], C[2]});  // exchange
@@ -799,6 +909,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
       }
     }
     for (const auto& [k, types] : kTypes) {
+      if (k == VVVV && !vvvv_maps.empty()) continue;
       LeafDef& d = defs[k];
       d.rank = 4;
       if (types[0] == types[1]) d.asym.push_back({0, 1});
@@ -869,7 +980,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
   }
   double held = 0;
   {  // the tape's buffer pool gets half of what memory_mb leaves after the blocks, (T) blocks, amplitudes, denominators
-    held = T.bytes() + read_buffers;
+    held = T.bytes() + vvvv_bytes + ovvv_bytes + read_buffers;
     for (const auto* a : {&tb.t2, &tb.vovv, &tb.ovoo, &tb.oovv})
       for (const Tensor& x : *a) held += 8.0 * double(x.d.size());
     for (const Tensor& x : t1) held += 8.0 * double(x.d.size());
@@ -906,7 +1017,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
   {
     Timer tm("cc_amplitudes");
     ccdetail::Diis diis;
-    if (ovvv_disk) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
+    if (ovvv_disk && !ovvv_packed) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
     double eprev = 0;
     bool ok = false;
     // one residual: the amplitude leaves, the spin blocks of the residual and its outputs
@@ -918,7 +1029,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
       Blocks B(T);
       int c[NCONST];
       for (int k = 0; k < NCONST; ++k) c[k] = B.leaf(defs[k]);
-      const Res out = residual(B, c, B.leaf(d1), B.leaf(d2));
+      const Res out = residual(B, c, B.leaf(d1), B.leaf(d2), vvvv_maps);
       vE = B.get(out.E, "");
       for (int s = 0; s < 2; ++s) vO1[s] = B.get(out.Om1, kSpin1[s]);
       for (int k = 0; k < 3; ++k) vO2[k] = B.get(out.Om2, kSpin2[k]);
@@ -982,7 +1093,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
         tb.vovv[m] = tn::permute(whole, "exqr", "xeqr");
       }
     if (opt.triples_density) {
-      double held_now = T.bytes() + read_buffers;
+      double held_now = T.bytes() + vvvv_bytes + ovvv_bytes + read_buffers;
       for (const Tensor& x : t1) held_now += 8.0 * double(x.d.size());
       for (const Tensor& x : t2) held_now += 8.0 * double(x.d.size());
       for (const Vec& x : D1) held_now += 8.0 * double(x.size());
@@ -1049,7 +1160,7 @@ CCResult cc_spin_blocked(SCF& scf, const Result& hf, const CCOptions& opt, ccdet
   {
     Timer tm("cc_lambda");
     ccdetail::Diis diis;
-    if (ovvv_disk) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
+    if (ovvv_disk && !ovvv_packed) diis.disk_dir = scf.options().scratch_dir;  // memory this tight: the history on disk too
     bool ok = false;
     for (int it = 1; it <= opt.max_iter; ++it) {
       for (int s = 0; s < 2; ++s) T.v[vl1[s]] = l1[s];

@@ -15,6 +15,7 @@
 #include "core/timer.hpp"
 #include "dusk/cc.hpp"
 #include "post/cc_internal.hpp"
+#include "post/cc_ladder.hpp"
 
 using namespace dusk;
 using namespace testing_dusk;
@@ -154,8 +155,14 @@ TEST_CASE("cc: DIIS steps of long vectors are the same on one thread, on several
   std::filesystem::remove_all(dir);
 }
 
-// (ac|bd) on disk (MOBlock) and applied row by row in the residual and in the Lambda pass: the same CCSD, (T) and density
-// as with it in memory. Water def2-SVP, o = 5, v = 19: (ac|bd) 1.04 MB; memory_mb 4 leaves less (asserted). Tolerances
+// The memory_mb that leaves half of what (ac|bd) needs in memory, with (ia|bc) in memory
+static double vvvv_on_disk_mb(std::size_t no, std::size_t nv, Options o) {
+  o.memory_mb = 0;
+  return (ccdetail::ccsd_vvvv_bytes(nv) / 2 - ccdetail::ccsd_vvvv_budget(no, nv, o)) / 1048576.0;
+}
+
+// (ac|bd) on disk (MOBlock) and applied block by block in the residual and in the Lambda pass: the same CCSD, (T) and density
+// as with it in memory. Water def2-SVP, o = 5, v = 19; memory_mb leaves half of what (ac|bd) needs (asserted). Tolerances
 // fixed before the run: energies 1e-10, density elements 1e-9 (those of this file).
 TEST_CASE("cc: closed-shell CCSD(T) and density with (ac|bd) on disk equal the in-memory run") {
   const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water.xyz", 0, 1);
@@ -167,9 +174,10 @@ TEST_CASE("cc: closed-shell CCSD(T) and density with (ac|bd) on disk equal the i
   const CCOptions co{.conv_energy = 1e-13, .conv_residual = 1e-12};
   const CCResult a = cc(scf, hf, co);
   const std::size_t no = static_cast<std::size_t>(hf.wfn.nalpha), nv = hf.wfn.nmo - no;
-  REQUIRE(8.0 * nv * nv * nv * nv <= ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));  // default: in memory
-  scf.options().memory_mb = 4;
-  REQUIRE(8.0 * nv * nv * nv * nv > ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));   // now on disk
+  REQUIRE(ccdetail::ccsd_vvvv_bytes(nv) <= ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));  // default: in memory
+  scf.options().memory_mb = vvvv_on_disk_mb(no, nv, scf.options());
+  REQUIRE_FALSE(ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options()));
+  REQUIRE(ccdetail::ccsd_vvvv_bytes(nv) > ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));   // now on disk
   const CCResult b = cc(scf, hf, co);
   double dd = 0;
   for (int s = 0; s < 2; ++s)
@@ -182,7 +190,7 @@ TEST_CASE("cc: closed-shell CCSD(T) and density with (ac|bd) on disk equal the i
 }
 
 // (ia|bc) on disk too: read in slices of i in the residual, the Lambda pass and (T) (occupied blocks); the same CCSD,
-// (T) and density. Water def2-SVP: memory_mb 2.8 leaves less than ovvv and its 2A - A form (asserted). Tolerances of
+// (T) and density. Water def2-SVP: memory_mb 2.8 leaves less than the packed ovvv and its slices (asserted). Tolerances of
 // this file, fixed before the run.
 TEST_CASE("cc: closed-shell CCSD(T) and density with (ia|bc) and (ac|bd) on disk equal the in-memory run") {
   const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water.xyz", 0, 1);
@@ -211,9 +219,10 @@ TEST_CASE("cc: closed-shell CCSD(T) and density with (ia|bc) and (ac|bd) on disk
 
 // The per-block route (all nmo^4 does not fit memory_mb) cuts the blocks from grouped integral passes: the same CCSD,
 // (T) and density as the all-MO route. Water def2-SVP: memory_mb 6 is below the all-MO route (9.6 MB, no AO tensor
-// asserted below) with (ac|bd) and (ia|bc) in memory (asserted); 4 puts (ac|bd) on disk, 2.8 (ia|bc) too (the two tests
-// above). Counts the bite integral passes of each run: mo_eri (post_mo_eri) and half transforms to disk
-// (post_mo_block_disk). Tolerances of this file, fixed before the run.
+// asserted below) with (ac|bd) and (ia|bc) in memory (asserted), also with the ladder in several small blocks; 3.2 keeps
+// (ia|bc) packed and makes its slices; less
+// puts (ac|bd) on disk, 2.8 (ia|bc) too (the two tests above). Counts the bite integral passes of each run: mo_eri
+// (post_mo_eri), half transforms in memory (post_mo_half) and to disk (post_mo_block_disk). Tolerances of this file, fixed before the run.
 TEST_CASE("cc: grouped integral passes equal the in-memory blocks (closed shell, small memory_mb)") {
   const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/water.xyz", 0, 1);
   Options o = tight(false);
@@ -224,18 +233,20 @@ TEST_CASE("cc: grouped integral passes equal the in-memory blocks (closed shell,
   const CCOptions co{.conv_energy = 1e-13, .conv_residual = 1e-12, .triples = true, .density = true};
   const CCResult a = cc(scf, hf, co);
   const std::size_t no = static_cast<std::size_t>(hf.wfn.nalpha), nv = hf.wfn.nmo - no;
-  // passes: blocks in memory, (vv) and (oo) one mo_eri pass each (one per block, 7, before U4); (ac|bd) on disk: its
-  // half transform, (ov|vv) with (oo|vv) one mo_eri pass (before: 6 + 1); (ia|bc) on disk too: oovv, ovvv and vvvv one
-  // half transform (before: 5 + 2)
+  // passes: the (oo) blocks always one mo_eri; oovv, ovvv and vvvv in memory one half transform; (ac|bd) on disk a half
+  // transform of its own; (ia|bc) on disk too: all three from the one to disk
   struct Run {
     double mb;
-    long want_mo_eri, want_disk, mo_eri, disk, ao;
+    std::size_t pairs;  // the ladder's blocks
+    long want_half, want_disk, mo_eri, half, disk, ao;
   };
-  std::vector<Run> runs = {{6, 2, 0, 0, 0, 0}, {4, 2, 1, 0, 0, 0}, {2.8, 1, 1, 0, 0, 0}};
+  const double less = vvvv_on_disk_mb(no, nv, scf.options());
+  std::vector<Run> runs = {{6, 4096, 1, 0, 0, 0, 0, 0}, {6, 30, 1, 0, 0, 0, 0, 0}, {3.2, 4096, 1, 0, 0, 0, 0, 0}, {less, 4096, 1, 1, 0, 0, 0, 0}, {2.8, 4096, 0, 1, 0, 0, 0, 0}};
   for (Run& r : runs) {
     scf.options().memory_mb = r.mb;
+    ladder::block_pairs() = r.pairs;
     if (r.mb == 6) {
-      REQUIRE(8.0 * nv * nv * nv * nv <= ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));
+      REQUIRE(ccdetail::ccsd_vvvv_bytes(nv) <= ccdetail::ccsd_vvvv_budget(no, nv, scf.options()));
       REQUIRE_FALSE(ccdetail::ccsd_ovvv_on_disk(no, nv, scf.options()));
     }
     TimerTable tab;
@@ -244,19 +255,22 @@ TEST_CASE("cc: grouped integral passes equal the in-memory blocks (closed shell,
       TimerScope scope(tab);
       b = cc(scf, hf, co);
     }
+    ladder::block_pairs() = 4096;
     for (const TimerEntry& e : tab.entries()) {
       if (!std::strcmp(e.name, "post_mo_eri")) r.mo_eri = e.calls;
+      if (!std::strcmp(e.name, "post_mo_half")) r.half = e.calls;
       if (!std::strcmp(e.name, "post_mo_block_disk")) r.disk = e.calls;
       if (!std::strcmp(e.name, "post_ao_eri")) r.ao = e.calls;
     }
     double dd = 0;
     for (int s = 0; s < 2; ++s)
       for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
-    std::printf("cc PRINT grouped passes, memory_mb %g: bite passes mo_eri %ld, to disk %ld (AO tensor %ld); all-MO - "
+    std::printf("cc PRINT grouped passes, memory_mb %g: bite passes mo_eri %ld, half %ld, to disk %ld (AO tensor %ld); all-MO - "
                 "per-block route: CCSD %.2e, (T) %.2e, density %.2e\n",
-                r.mb, r.mo_eri, r.disk, r.ao, a.e_ccsd_corr - b.e_ccsd_corr, a.e_triples - b.e_triples, dd);
+                r.mb, r.mo_eri, r.half, r.disk, r.ao, a.e_ccsd_corr - b.e_ccsd_corr, a.e_triples - b.e_triples, dd);
     CHECK(r.ao == 0);  // the per-block route without the AO tensor
-    CHECK(r.mo_eri == r.want_mo_eri);
+    CHECK(r.mo_eri == 1);
+    CHECK(r.half == r.want_half);
     CHECK(r.disk == r.want_disk);
     CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kEnergyTol);
     CHECK(std::abs(a.e_triples - b.e_triples) < kEnergyTol);
@@ -265,12 +279,10 @@ TEST_CASE("cc: grouped integral passes equal the in-memory blocks (closed shell,
   scf.options().memory_mb = o.memory_mb;
 }
 
-// The fallback of the grouped passes: one pass per block when a group's pass and cut exceed both memory_mb and the
-// iterations' own need. LiH def2-SVP with a frozen core (o = 1, v = 12, v >> o): the (v v) group's pass over (a a|v v)
-// with the packed (ac|bd) needs more than the blocks and working set; Spill::Never keeps (ac|bd) and (ia|bc) in memory
-// at memory_mb 0.3 (below the all-MO route). Passes: oovv, ovvv, vvvv one each, (o o) group one = 4 mo_eri. The same
-// CCSD, (T) and density as the all-MO route. Tolerances of this file, fixed before the run.
-TEST_CASE("cc: grouped integral passes fall back to one pass per block (closed shell, frozen core)") {
+// Spill::Never keeps the packed (ac|bd) and (ia|bc) in memory at any memory_mb (0.3, below the all-MO route). LiH
+// def2-SVP with a frozen core (o = 1, v = 12, v >> o). Passes: the (v v) blocks one half transform, the (o o) group one
+// mo_eri. The same CCSD, (T) and density as the all-MO route. Tolerances of this file, fixed before the run.
+TEST_CASE("cc: packed integral blocks in memory with spill = Never (closed shell, frozen core)") {
   const Molecule mol = read_xyz(std::string(DUSK_TEST_DIR) + "/ref/geom/lih.xyz", 0, 1);
   Options o = tight(false);
   o.convergence = {1e-13, 1e-10, 1e-10, 1e-11, 1e-10};
@@ -287,20 +299,22 @@ TEST_CASE("cc: grouped integral passes fall back to one pass per block (closed s
     TimerScope scope(tab);
     b = cc(scf, hf, co);
   }
-  long mo_eri = 0, disk = 0, ao = 0;
+  long mo_eri = 0, half = 0, disk = 0, ao = 0;
   for (const TimerEntry& e : tab.entries()) {
     if (!std::strcmp(e.name, "post_mo_eri")) mo_eri = e.calls;
+    if (!std::strcmp(e.name, "post_mo_half")) half = e.calls;
     if (!std::strcmp(e.name, "post_mo_block_disk")) disk = e.calls;
     if (!std::strcmp(e.name, "post_ao_eri")) ao = e.calls;
   }
   double dd = 0;
   for (int s = 0; s < 2; ++s)
     for (std::size_t k = 0; k < a.D[s].a.size(); ++k) dd = std::max(dd, std::abs(a.D[s].a[k] - b.D[s].a[k]));
-  std::printf("cc PRINT grouped passes fallback (LiH, frozen core): bite passes mo_eri %ld, to disk %ld (AO tensor %ld); "
+  std::printf("cc PRINT packed blocks, spill Never (LiH, frozen core): bite passes mo_eri %ld, half %ld, to disk %ld (AO tensor %ld); "
               "all-MO - per-block route: CCSD %.2e, (T) %.2e, density %.2e\n",
-              mo_eri, disk, ao, a.e_ccsd_corr - b.e_ccsd_corr, a.e_triples - b.e_triples, dd);
+              mo_eri, half, disk, ao, a.e_ccsd_corr - b.e_ccsd_corr, a.e_triples - b.e_triples, dd);
   CHECK(ao == 0);
-  CHECK(mo_eri == 4);
+  CHECK(mo_eri == 1);
+  CHECK(half == 1);
   CHECK(disk == 0);
   CHECK(std::abs(a.e_ccsd_corr - b.e_ccsd_corr) < kEnergyTol);
   CHECK(std::abs(a.e_triples - b.e_triples) < kEnergyTol);

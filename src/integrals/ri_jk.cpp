@@ -32,6 +32,7 @@ bite::FitOptions fit_options(const Options& opt, double omega) {
   f.exec.nthreads = opt.threads;
   f.exec.omega = omega;
   f.exec.screening.threshold = opt.integral_threshold;
+  f.exec.far_field = std::min(1e3 * opt.integral_threshold, 1e-3);  // BITE refuses 1 and more
   return f;
 }
 

@@ -82,12 +82,13 @@ class FockModel {
   /// Without `terms` the perturbations are left out (term_response adds them).
   void response(const std::vector<Matrix>& D, const std::vector<Matrix>& dD, std::vector<Matrix>& dF, bool exact = false,
                 double xc_secant = 0, const std::vector<Matrix>* Co = nullptr, const std::vector<Matrix>* Y = nullptr, bool terms = true);
-  /// The J/K part of response() with a minimal auxiliary basis (an s and a p function per valence shell for J, the s function
-  /// for K, exponents from atomic radii: the "ris" model, doi:10.1021/acs.jpclett.2c03698), no XC kernel. A model Hessian for
-  /// preconditioning at about a hundredth of the cost of response(). dD[s] = Co[s] Y[s]^T + Y[s] Co[s]^T, dFCo[s] = dF[s] Co[s].
-  /// Only if has_model().
+  /// The J/K part of response() with a minimal auxiliary basis for J (an s and a p function per valence shell, exponents from
+  /// atomic radii: the "ris" model, doi:10.1021/acs.jpclett.2c03698) and zero differential overlap for K (and for J where
+  /// memory_mb does not hold the tensor), no XC kernel. A model Hessian for preconditioning at about a hundredth of the cost of
+  /// response(). dD[s] = Co[s] Y[s]^T + Y[s] Co[s]^T, dFCo[s] = dF[s] Co[s]. Only if has_model().
   void model_response(const std::vector<Matrix>& Co, const std::vector<Matrix>& Y, const std::vector<Matrix>& dD, std::vector<Matrix>& dFCo);
-  /// False with perturbations other than the solvent (their response is not in the model), ROHF, or without memory for its tensors
+  const Matrix* orthogonaliser = nullptr;  ///< the canonical one of the run, for model_response (null: it makes its own)
+  /// False with perturbations other than the solvent (their response is not in the model) and for ROHF
   bool has_model() const { return plan_.model > 0 && solvent_only(); }  // terms may have been added since
   /// G[s] = dF[s] Co[s] (nbf x nocc_s), the occupied-virtual elements of response()'s dF being G^T C_v, at the cost of K in
   /// the occupied columns only (JKBuilder::exchange_occupied; Y as there, or null). low: K in single precision; coarse: the
@@ -271,12 +272,12 @@ class FockModel {
   std::unique_ptr<JKBuilder> make_full(const bite::Basis* aux, const Options& opt, const Molecule* mol = nullptr, bool save = false) const;
   std::unique_ptr<JKBuilder> hjk_, hjk_sr_;
   void make_model(double bytes);
-  bool model_k_ = false;  // with its K
+  bool model_j_ = false;  // with a J of its own
   bool solvent_only() const;  // no term but the solvent
-  std::unique_ptr<bite::Basis> maux_j_, maux_k_;  // of model_response
+  std::unique_ptr<bite::Basis> maux_;  // of model_response
   std::unique_ptr<JKBuilder> mj_;
-  struct ModelK;
-  std::unique_ptr<ModelK> mk_, mk_sr_;
+  struct Zdo;
+  std::unique_ptr<Zdo> zdo_;
   Options cosx_options() const;
   /// Gives the coarse grid's potentials of cx what is left of memory_mb (CosxBuilder::set_store)
   void store_potentials(CosxBuilder& cx, bool whole);

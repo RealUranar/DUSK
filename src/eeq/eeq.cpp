@@ -44,6 +44,25 @@ double dist(const Molecule& mol, std::size_t i, std::size_t j) {
   return std::sqrt(r2);
 }
 
+// A of the linear system, with the row and column of the charge constraint
+Matrix eeq_matrix(const Molecule& mol) {
+  const std::size_t n = mol.atoms.size();
+  constexpr double sqrt_2_over_pi = 0.7978845608028654;
+  Matrix A(n + 1, n + 1, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const eeq::EEQParam& pi = checked(mol, i);
+    A(i, i) = pi.eta + sqrt_2_over_pi / pi.rad;
+    for (std::size_t j = 0; j < i; ++j) {
+      const eeq::EEQParam& pj = eeq::param(mol.atoms[j].Z);
+      const double r = dist(mol, i, j);
+      if (r < 1e-8) throw std::invalid_argument("eeq: atoms " + std::to_string(j) + " and " + std::to_string(i) + " coincide");
+      A(i, j) = A(j, i) = std::erf(r / std::sqrt(pi.rad * pi.rad + pj.rad * pj.rad)) / r;
+    }
+    A(i, n) = A(n, i) = 1.0;
+  }
+  return A;
+}
+
 }  // namespace
 
 std::vector<double> eeq_coordination_numbers(const Molecule& mol) {
@@ -67,29 +86,51 @@ std::vector<double> eeq_charges(const Molecule& mol, double total_charge) {
   const std::size_t n = mol.atoms.size();
   if (n == 0) return {};
   const std::vector<double> cn = eeq_coordination_numbers(mol);
-  constexpr double sqrt_2_over_pi = 0.7978845608028654;
-
-  Matrix A(n + 1, n + 1, 0.0);
   std::vector<double> b(n + 1);
   for (std::size_t i = 0; i < n; ++i) {
     const eeq::EEQParam& pi = eeq::param(mol.atoms[i].Z);
     b[i] = -pi.chi + pi.kcn * cn[i] / std::sqrt(cn[i] + kReg);
-    A(i, i) = pi.eta + sqrt_2_over_pi / pi.rad;
-    for (std::size_t j = 0; j < i; ++j) {
-      const eeq::EEQParam& pj = eeq::param(mol.atoms[j].Z);
-      const double r = dist(mol, i, j);
-      if (r < 1e-8) throw std::invalid_argument("eeq: atoms " + std::to_string(j) + " and " + std::to_string(i) + " coincide");
-      A(i, j) = A(j, i) = std::erf(r / std::sqrt(pi.rad * pi.rad + pj.rad * pj.rad)) / r;
-    }
-    A(i, n) = A(n, i) = 1.0;
   }
   b[n] = total_charge;
 
-  std::vector<double> x = la::lstsq(std::move(A), std::move(b));
+  std::vector<double> x = la::lstsq(eeq_matrix(mol), std::move(b));
   x.resize(n);  // drop the Lagrange multiplier
   return x;
 }
 
 std::vector<double> eeq_charges(const Molecule& mol) { return eeq_charges(mol, mol.charge); }
+
+// A q = b gives dE/dq . dq = y . (db - dA q) with A y = dE/dq (A is symmetric, the constraint row does not change)
+void eeq_add_gradient(const Molecule& mol, const std::vector<double>& q, const std::vector<double>& dEdq, Matrix& gradient) {
+  const std::size_t n = mol.atoms.size();
+  if (q.size() != n || dEdq.size() != n || gradient.rows != n || gradient.cols != 3)
+    throw std::invalid_argument("eeq_add_gradient: the sizes do not match the molecule");
+  if (n == 0) return;
+  std::vector<double> y = dEdq;
+  y.push_back(0.0);
+  y = la::lstsq(eeq_matrix(mol), std::move(y));
+  // y . db/dCN with the capped CN = ln(1 + e^8) - ln(1 + e^(8 - cn)) of the plain sum cn
+  const std::vector<double> cn = eeq_coordination_numbers(mol);
+  std::vector<double> dcn(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double c = cn[i] + kReg, ex = std::exp(std::log(1.0 + std::exp(kCnCap)) - cn[i]);  // 1 + e^(8 - cn)
+    dcn[i] = y[i] * eeq::param(mol.atoms[i].Z).kcn * (1.0 - 0.5 * cn[i] / c) / std::sqrt(c) * (1.0 - 1.0 / ex);
+  }
+  constexpr double two_over_sqrt_pi = 1.1283791670955126;
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < i; ++j) {
+      const eeq::EEQParam &pi = eeq::param(mol.atoms[i].Z), &pj = eeq::param(mol.atoms[j].Z);
+      const double r = dist(mol, i, j), g = 1.0 / std::sqrt(pi.rad * pi.rad + pj.rad * pj.rad);
+      double d = -(y[i] * q[j] + y[j] * q[i]) * (two_over_sqrt_pi * g * std::exp(-g * g * r * r) - std::erf(g * r) / r) / r;
+      if (r <= kCutoff) {
+        const double rc = kCovScale * kBohrPerAngstrom * (pi.rcov + pj.rcov), x = kErfSteepness * (r - rc) / rc;
+        d -= (dcn[i] + dcn[j]) * 0.5 * two_over_sqrt_pi * kErfSteepness / rc * std::exp(-x * x);
+      }
+      for (int k = 0; k < 3; ++k) {
+        const double t = d * (mol.atoms[i].position[k] - mol.atoms[j].position[k]) / r;
+        gradient(i, k) += t, gradient(j, k) -= t;
+      }
+    }
+}
 
 }  // namespace dusk

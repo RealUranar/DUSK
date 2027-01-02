@@ -28,6 +28,9 @@ void solve_fock(const Matrix& F, const Matrix& X, std::vector<double>& eps, Matr
 /// Minimum-norm least-squares solution of A x = b (dgelss, small singular values cut), A is m x n.
 std::vector<double> lstsq(Matrix A, std::vector<double> b);
 
+/// R += a A^T, in blocks: a column of a large row-major matrix costs a cache and a TLB miss per element.
+void add_transposed(Matrix& R, double a, const Matrix& A);
+
 inline void axpy(Matrix& A, double a, const Matrix& B) {
   for (std::size_t i = 0; i < A.a.size(); ++i) A.a[i] += a * B.a[i];
 }

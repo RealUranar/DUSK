@@ -27,16 +27,68 @@ namespace {
 
 // the definitions occ uses (occ/src/dft/dft_method.cpp), so that energies compare: lda/svwn is VWN3 like Gaussian's
 // SVWN, b3lyp is libxc's (VWN_RPA), pbe0 = PBEh
+// Keys in lower case without '-' and '_' (strip_dashes), as the names of libxc (pyscf's for the pairs). BP86 has P86 on PZ81 as Gaussian and
+// pyscf; ORCA's is gga_x_b88,gga_c_p86vwn. Names with a dispersion term of their own (wB97X-D, B97-D) are not here: libxc leaves it out
 const std::map<std::string, std::string> kAlias = {
-    {"lda", "lda_x,lda_c_vwn_3"},          {"svwn", "lda_x,lda_c_vwn_3"},       {"svwn5", "lda_x,lda_c_vwn"},
-    {"pbe", "gga_x_pbe,gga_c_pbe"},        {"blyp", "gga_x_b88,gga_c_lyp"},     {"b3lyp", "hyb_gga_xc_b3lyp"},
-    {"b3lyp5", "hyb_gga_xc_b3lyp5"},       {"pbe0", "hyb_gga_xc_pbeh"},         {"pbeh", "hyb_gga_xc_pbeh"},
-    {"tpss", "mgga_x_tpss,mgga_c_tpss"},   {"scan", "mgga_x_scan,mgga_c_scan"}, {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
+    {"lda", "lda_x,lda_c_vwn_3"},
+    {"svwn", "lda_x,lda_c_vwn_3"},
+    {"svwn5", "lda_x,lda_c_vwn"},
+    {"pbe", "gga_x_pbe,gga_c_pbe"},
+    {"blyp", "gga_x_b88,gga_c_lyp"},
+    {"bp86", "gga_x_b88,gga_c_p86"},
+    {"pw91", "gga_x_pw91,gga_c_pw91"},
+    {"revpbe", "gga_x_pbe_r,gga_c_pbe"},
+    {"rpbe", "gga_x_rpbe,gga_c_pbe"},
+    {"pbesol", "gga_x_pbe_sol,gga_c_pbe_sol"},
+    {"olyp", "gga_x_optx,gga_c_lyp"},
+    {"tpss", "mgga_x_tpss,mgga_c_tpss"},
+    {"revtpss", "mgga_x_revtpss,mgga_c_revtpss"},
+    {"scan", "mgga_x_scan,mgga_c_scan"},
+    {"rscan", "mgga_x_rscan,mgga_c_rscan"},
+    {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
+    {"m06l", "mgga_x_m06_l,mgga_c_m06_l"},
+    {"m11l", "mgga_x_m11_l,mgga_c_m11_l"},
+    {"mn15l", "mgga_x_mn15_l,mgga_c_mn15_l"},
+    {"b3lyp", "hyb_gga_xc_b3lyp"},
+    {"b3lyp5", "hyb_gga_xc_b3lyp5"},
+    {"pbe0", "hyb_gga_xc_pbeh"},
+    {"pbeh", "hyb_gga_xc_pbeh"},
+    {"b3pw91", "hyb_gga_xc_b3pw91"},
+    {"b3p86", "hyb_gga_xc_b3p86"},
+    {"x3lyp", "hyb_gga_xc_x3lyp"},
+    {"o3lyp", "hyb_gga_xc_o3lyp"},
+    {"bhandhlyp", "hyb_gga_xc_bhandhlyp"},
+    {"bhlyp", "hyb_gga_xc_bhandhlyp"},
+    {"b971", "hyb_gga_xc_b97_1"},
+    {"b972", "hyb_gga_xc_b97_2"},
+    {"b973", "hyb_gga_xc_b97_3"},
+    {"tpssh", "hyb_mgga_xc_tpssh"},
+    {"tpss0", "hyb_mgga_xc_tpss0"},
+    {"scan0", "hyb_mgga_x_scan0,mgga_c_scan"},
+    {"r2scanh", "hyb_mgga_xc_r2scanh"},
+    {"r2scan0", "hyb_mgga_xc_r2scan0"},
+    {"r2scan50", "hyb_mgga_xc_r2scan50"},
+    {"pw6b95", "hyb_mgga_xc_pw6b95"},
+    {"m05", "hyb_mgga_x_m05,mgga_c_m05"},
+    {"m052x", "hyb_mgga_x_m05_2x,mgga_c_m05_2x"},
+    {"m06", "hyb_mgga_x_m06,mgga_c_m06"},
+    {"m062x", "hyb_mgga_x_m06_2x,mgga_c_m06_2x"},
+    {"m06hf", "hyb_mgga_x_m06_hf,mgga_c_m06_hf"},
+    {"mn15", "hyb_mgga_x_mn15,mgga_c_mn15"},
+    {"camb3lyp", "hyb_gga_xc_cam_b3lyp"},
+    {"hse03", "hyb_gga_xc_hse03"},
+    {"hse06", "hyb_gga_xc_hse06"},
+    {"wb97", "hyb_gga_xc_wb97"},
     {"wb97x", "hyb_gga_xc_wb97x"},
+    {"m11", "hyb_mgga_x_m11,mgga_c_m11"},
     // VV10 non-local correlation (b and C from libxc) and laplacian-dependent (deorbitalised) meta-GGAs
-    {"vv10", "gga_xc_vv10"},               {"lc-vv10", "hyb_gga_xc_lc_vv10"},   {"wb97x-v", "hyb_gga_xc_wb97x_v"},
-    {"wb97m-v", "hyb_mgga_xc_wb97m_v"},    {"b97m-v", "mgga_xc_b97m_v"},        {"scan-l", "mgga_x_scanl,mgga_c_scanl"},
-    {"r2scan-l", "mgga_x_r2scanl,mgga_c_r2scanl"}};
+    {"vv10", "gga_xc_vv10"},
+    {"lcvv10", "hyb_gga_xc_lc_vv10"},
+    {"wb97xv", "hyb_gga_xc_wb97x_v"},
+    {"wb97mv", "hyb_mgga_xc_wb97m_v"},
+    {"b97mv", "mgga_xc_b97m_v"},
+    {"scanl", "mgga_x_scanl,mgga_c_scanl"},
+    {"r2scanl", "mgga_x_r2scanl,mgga_c_r2scanl"}};
 
 // VV10: points of the non-local grid whose total density is below this take no part in the double integral (the
 // threshold of pyscf's numint._vv10nlc)
@@ -185,7 +237,7 @@ Functional parse_functional(const std::string& method) {
   std::string m;
   for (char c : method)
     if (!std::isspace((unsigned char)c)) m += (char)std::tolower((unsigned char)c);
-  if (auto it = kAlias.find(m); it != kAlias.end()) m = it->second;
+  if (auto it = kAlias.find(strip_dashes(m)); it != kAlias.end()) m = it->second;
   Functional f;
   std::vector<double> weights;
   std::vector<std::vector<double>> ext;
@@ -204,7 +256,12 @@ Functional parse_functional(const std::string& method) {
     pos = end + 1;
     if (is_double_hybrid(name)) throw std::invalid_argument(name + " is a double hybrid (needs an MP2 part): not supported");
     const int id = xc_functional_get_number(name.c_str());
-    if (id <= 0) throw std::invalid_argument("unknown functional '" + name + "' in method '" + method + "'");
+    if (id <= 0) {
+      std::string known;
+      for (const auto& k : kAlias) known += " " + k.first;
+      throw std::invalid_argument("unknown functional '" + name + "' in method '" + method + "'; names of libxc, double hybrids (docs/double-hybrids.md) or" +
+                                  known + " ('-' and '_' do not matter)");
+    }
     xc_func_type p;
     if (xc_func_init(&p, id, XC_UNPOLARIZED) != 0) throw std::invalid_argument("libxc cannot initialise " + name);
     const int flags = p.info->flags, fam = family_of(p.info->family);
@@ -378,7 +435,7 @@ struct XC::Impl {
     }
     // tighter than the value threshold because gradients enter GGA and meta-GGA terms; with the laplacian the bound
     // covers the second derivatives themselves
-    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-12, lapl ? 2 : 0);
+    const std::vector<double> R = bite::ao_shell_radii(basis, 1e-9, lapl ? 2 : 0);
     block_lists(grid, R, shells, bfs);
     if (f.vv10_b != 0) {
       const int nll = nl_level > 0 ? nl_level : nl_grid_default(level);
@@ -632,58 +689,54 @@ void densities_factored(const Block& B, const std::vector<Matrix>& Co, const std
   }
 }
 
-// D ~= L L^T (L: nbf x r, row-major) by Cholesky with complete pivoting, right-looking (the whole remaining matrix is
-// updated, so what is left out is known): stops once the largest remaining diagonal is at most kLrStop max_i D_ii.
-// Returns r, or 0 with L empty when more than rcap columns would be needed or a remaining element exceeds kLrKeep
-// max_i D_ii (D not positive semidefinite to that tolerance) or D is not symmetric to it. An SCF density C_occ C_occ^T
-// gives r = nocc; a zero matrix r = 0 with L empty and true in `zero`.
+// D ~= L L^T (L: nbf x r, row-major) by Cholesky with complete pivoting: stops once the largest remaining diagonal is at
+// most kLrStop max_i D_ii. Returns r, or 0 with L empty when more than rcap columns would be needed or, checked last, a
+// remaining element exceeds kLrKeep max_i D_ii (D not positive semidefinite to that tolerance) or D is not symmetric to it.
+// Left-looking: a density of too high a rank (every one of a large molecule) costs n rcap^2 and no copy of D. An SCF
+// density C_occ C_occ^T gives r = nocc; a zero matrix r = 0 with L empty and true in `zero`.
 constexpr double kLrStop = 1e-14, kLrKeep = 1e-13;
 std::size_t low_rank_factor(const Matrix& D, std::size_t rcap, Matrix& L, bool& zero) {
-  const std::size_t n = D.rows;
+  const std::size_t n = D.rows, w = std::min(rcap, n);
   L = Matrix();
   zero = false;
-  double dmax = 0;
-  for (std::size_t i = 0; i < n; ++i) dmax = std::max(dmax, D(i, i));
+  std::vector<double> d(n);  // the remaining diagonal, 0 for the pivots
+  for (std::size_t i = 0; i < n; ++i) d[i] = D(i, i);
+  const double dmax = n ? *std::max_element(d.begin(), d.end()) : 0;
   if (!(dmax > 0)) {  // a zero (or not positive semidefinite) matrix: zero only if every element is
     zero = la::maxabs(D) == 0;
     return 0;
   }
-  const double stop = kLrStop * dmax, keep = kLrKeep * dmax;
-  // the elimination reads the pivot columns only: a D that is not symmetric (to keep) is left to the dense route
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; j < i; ++j)
-      if (std::abs(D(i, j) - D(j, i)) > keep) return 0;
-  std::vector<double> A(D.a), cols;  // cols: column k of L at [k * n + i]
+  const double keep = kLrKeep * dmax;
+  Matrix A(n, w);
   std::vector<char> used(n, 0);
+  const auto dot = [&](std::size_t i, std::size_t j, std::size_t r) {
+    const double *a = &A.a[i * w], *b = &A.a[j * w];
+    double v = 0;
+#pragma omp simd reduction(+ : v)
+    for (std::size_t k = 0; k < r; ++k) v += a[k] * b[k];
+    return v;
+  };
   std::size_t r = 0;
-  for (;;) {
-    std::size_t q = n;
-    double best = stop;
+  for (;; ++r) {
+    const std::size_t q = std::max_element(d.begin(), d.end()) - d.begin();
+    if (!(d[q] > kLrStop * dmax)) break;
+    if (r == w) return 0;
+    const double s = 1 / std::sqrt(d[q]);
+#pragma omp parallel for schedule(static) if (n * r >= 1 << 16)
+    for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i)
+      if (!used[i]) A(i, r) = (D(q, i) - dot(i, q, r)) * s;
     for (std::size_t i = 0; i < n; ++i)
-      if (!used[i] && A[i * n + i] > best) best = A[i * n + i], q = i;
-    if (q == n) break;
-    if (r == rcap) return 0;
-    used[q] = 1;
-    cols.resize((r + 1) * n);
-    double* l = &cols[r * n];
-    const double s = 1 / std::sqrt(best);
-    for (std::size_t i = 0; i < n; ++i) l[i] = used[i] && i != q ? 0.0 : A[i * n + q] * s;
-#pragma omp parallel for schedule(static) if (n >= 512)
-    for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i) {
-      if (used[i]) continue;
-      double* a = &A[i * n];
-      const double li = l[i];
-      for (std::size_t j = 0; j < n; ++j) a[j] -= li * l[j];
-    }
-    for (std::size_t i = 0; i < n; ++i) A[q * n + i] = A[i * n + q] = 0.0;
-    ++r;
+      if (!used[i]) d[i] -= A(i, r) * A(i, r);
+    used[q] = 1, d[q] = 0;
   }
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; !used[i] && j < n; ++j)
-      if (!used[j] && std::abs(A[i * n + j]) > keep) return 0;
+  bool ok = *std::min_element(d.begin(), d.end()) >= -keep;
+#pragma omp parallel for schedule(dynamic, 16) reduction(&& : ok)
+  for (std::ptrdiff_t i = 0; i < (std::ptrdiff_t)n; ++i)
+    for (std::size_t j = 0; ok && j < (std::size_t)i; ++j)
+      ok = std::abs(D(i, j) - D(j, i)) <= keep && (used[i] || used[j] || std::abs(D(i, j) - dot(i, j, r)) <= keep);
+  if (!ok) return 0;
   L = Matrix(n, r);
-  for (std::size_t k = 0; k < r; ++k)
-    for (std::size_t i = 0; i < n; ++i) L.a[i * r + k] = cols[k * n + i];
+  for (std::size_t i = 0; i < n; ++i) std::copy_n(&A.a[i * w], r, &L.a[i * r]);
   return r;
 }
 

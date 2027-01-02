@@ -76,7 +76,9 @@ Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::
     C = C_;
     return Outcome::GiveUp;
   }
-  Vec h, g = trah_.gradient(C, F, &h), kappa, down;
+  const bool reference = model_ && !rise;
+  if (reference) trah_.set_reference(C, D, F);
+  Vec h, g = reference ? trah_.gradient(h) : trah_.gradient(C, F, &h), kappa, down;
   gnorm_ = std::sqrt(dot(g, g));
   if (const std::vector<Matrix> dF = std::exchange(shift_, {}); stepped && !dF.empty()) {
     const Vec dg = trah_.gradient(C, dF);
@@ -100,7 +102,6 @@ Soscf::Outcome Soscf::step(double E, int it, std::vector<Matrix>& C, const std::
     else if (it - patience_it_ >= kPatience) return Outcome::GiveUp;  // C: the current, accepted orbitals
     if (rises_ == 0) trust_ = std::min(kTrustFirst, 2 * trust_);
     rises_ = 0;
-    if (model_) trah_.set_reference(C, D, F);
     C_ = C, g_ = std::move(g), h_ = std::move(h), E_ = E;
     kappa = direction(g_, h_);
     for (std::size_t k = 0; k < down.size(); ++k) kappa[k] += kFollow * down[k];

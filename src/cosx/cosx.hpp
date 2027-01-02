@@ -75,7 +75,8 @@ class CosxBuilder final : public JKBuilder {
     return b;
   }
   /// The plan, the J builder and the matrices of one batch of points (X, F, G).
-  std::size_t base_bytes() const { return plan_bytes() + (j_ ? j_->memory_bytes() : 0) + 24 * batch_ * basis_.nbf(); }
+  std::size_t memory_bytes(std::size_t = 0) const override { return base_bytes(); }  // the stored potentials get what this and the rest leave
+  std::size_t base_bytes() const { return plan_bytes() + (j_ ? j_->coulomb_bytes() : 0) + 24 * batch_ * basis_.nbf(); }
   std::shared_ptr<const bite::PointPotentialPlan> plan() const { return plan_; }
   /// The J builder (null for a short-range builder) and the operator of K (bite::ExecOptions::omega).
   JKBuilder* j_builder() const { return j_.get(); }

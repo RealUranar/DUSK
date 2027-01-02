@@ -32,6 +32,9 @@ class Soscf {
   Outcome step(double E, int it, std::vector<Matrix>& C, const std::vector<Matrix>& D, const std::vector<Matrix>& F, double slack = 0);
   /// The next energy and Fock matrices are of another grid, higher by dE and dF there
   void rebase(double dE, const std::vector<Matrix>& dF) { E_ += dE, shift_ = dF; }
+  /// The next energy and Fock matrices come from a full build after difference builds and do not compare with the last ones:
+  /// no judgement of the last step and no curvature pair from it
+  void renewed() { kappa_.clear(), rises_ = 0; }
   /// Energy change of the last step taken by its slope alone, slope / 2
   double predicted() const { return pred_; }
 

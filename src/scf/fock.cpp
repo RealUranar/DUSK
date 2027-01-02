@@ -56,6 +56,7 @@ constexpr std::size_t kLargeOrbit = 10, kHugeOrbit = 24;
 }  // namespace
 
 std::unique_ptr<JKBuilder> FockModel::make_full(const bite::Basis* aux, const Options& opt, const Molecule* mol, bool save) const {
+  if (cx_op_.sr != 0) return make_cosx(*mol, *basis_, aux, opt, 0.0, nullptr, nullptr, nullptr, nullptr, cx_op_);
   if (one_tensor_)
     return std::make_unique<RIBuilder>(*basis_, *aux, opt, 0.0, ri_single(opt), nullptr, bx_ / ax_, omega_);
   return make_jk(*basis_, aux, opt, 0.0, mol, save);
@@ -89,6 +90,10 @@ FockModel::FockModel(const Molecule& mol, const bite::Basis& basis, const bite::
   method_ = opt.jk;
   cosx_ = !hooked && opt.jk == JKMethod::COSX;
   omega_ = -fun.omega;
+  if (cosx_ && bx_ != 0 && !haux_ && opt.hessian_threshold <= opt.integral_threshold) {  // else the response has builders of its own
+    const double kx = ax_ != 0 ? ax_ : bx_;
+    cx_op_ = {ax_ / kx, bx_ / kx, fun.omega}, ax_ = kx, bx_ = 0;
+  }
   one_tensor_ = opt.ri_rsh_one_tensor && bx_ != 0 && ax_ > 0 && ax_ + bx_ > 0.05 * ax_ && aux && !hooked &&
                 resolve_jk_method(basis, true, opt, 0.0) == JKMethod::RI;
   // One budget for the SCF stage (MemoryPlan): the J/K builders within 3/4 of memory_mb - the K(1/r) builder first, as
@@ -467,7 +472,7 @@ JKBuilder* FockModel::cosx(std::unique_ptr<JKBuilder>& own, bool reduced, double
       o.cosx_grid_level = reduced_level(o.cosx_grid_level, true, omega == 0 ? "COSX" : "short-range COSX");
     }
     own = make_cosx(mol_, *basis_, aux_, o, omega, reduced ? red_group_.get() : nullptr, reduced ? red_sym_.get() : nullptr,
-                    j ? *j : nullptr, plan);
+                    j ? *j : nullptr, plan, omega == 0 ? cx_op_ : KOperator{});
     auto* made = static_cast<CosxBuilder*>(own.get());
     if (omega == 0 && ks_) made->set_share(ax_);
     plan = made->plan();
@@ -915,7 +920,7 @@ void FockModel::model_response(const std::vector<Matrix>& Co, const std::vector<
     if (!model_j_ || ax_ != 0 || bx_ != 0) {
       Matrix X(0, 0);
       if (!orthogonaliser) X = Matrix(basis_->nbf(), basis_->nbf()), X.a = bite::overlap(*basis_), X = la::orthogonalizer(X, opt_.linear_dependence);
-      zdo_ = std::make_unique<Zdo>(*basis_, orthogonaliser ? *orthogonaliser : X, ax_, bx_, std::abs(omega_), opt_.threads);
+      zdo_ = std::make_unique<Zdo>(*basis_, orthogonaliser ? *orthogonaliser : X, ks_ ? fun_.alpha : 1.0, ks_ ? fun_.beta : 0.0, std::abs(omega_), opt_.threads);
     }
   }
   Timer tm("model_response");

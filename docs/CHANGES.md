@@ -17,6 +17,10 @@ covers it. Commits and branches in brackets.
   [def2-qzvpp]
 - K of the final COSX grid is computed once more near convergence if it was first taken far from it: MnO4- HF/def2-TZVP was off by 4e-6 Eh. [exchange-gap]
 - `dusk_bench` writes its output unbuffered, so that a long run shows where it is. [exchange-gap]
+- Range-separated hybrids with COSX: both ranges of K in one pass, with the coarse grid, stored potentials and single precision of
+  the other hybrids (before: the short range in double precision on the final grid in every iteration). Sucrose wB97X/def2-SVP
+  141.5 -> 18.3 s, 100 atoms 2543 -> 69.5 s; energies within 1e-7 Eh, 4e-9 at `conv=tight`. Recompile everything (BITE's `ExecOptions` grew).
+  Test: test_cosx "cosx: range-separated exchange ...". [rsh]
 
 ## 2027-01-01
 

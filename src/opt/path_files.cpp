@@ -55,23 +55,6 @@ void write(const std::string& file, const std::string& text) {
   std::ofstream f(file, std::ios::binary);
   if (!(f << text)) throw std::runtime_error("write_path_files: cannot write '" + file + "'");
 }
-std::string molden(const Molecule& m, const Frequencies& f) {
-  std::string o = "[Molden Format]\n[FREQ]\n";
-  for (double v : f.frequencies) o += num(v, "%12.4f") + "\n";
-  const auto line = [](double a, double b, double c, const std::string& name) {
-    char t[100];
-    std::snprintf(t, sizeof t, "%-2s %14.8f %14.8f %14.8f\n", name.c_str(), a, b, c);
-    return std::string(t);
-  };
-  o += "[FR-COORD]\n";
-  for (const auto& a : m.atoms) o += line(a.position[0], a.position[1], a.position[2], std::string(bite::element_symbol(a.Z)));
-  o += "[FR-NORM-COORD]\n";
-  for (std::size_t k = 0; k < f.modes.cols; ++k) {
-    o += "vibration " + std::to_string(k + 1) + "\n";
-    for (std::size_t a = 0; a < m.atoms.size(); ++a) o += line(f.modes(3 * a, k), f.modes(3 * a + 1, k), f.modes(3 * a + 2, k), "");
-  }
-  return o;
-}
 std::string name(const std::string& stem, const char* kind, std::size_t k) { return stem + "." + kind + std::to_string(k) + ".freq.molden"; }
 /// The part of a path after the last separator
 std::string file(const std::string& path) { return path.substr(path.find_last_of("/\\") + 1); }
@@ -145,9 +128,9 @@ void write_path_files(const std::string& stem, const PathResult& r, const PathLa
   }
   if (!tops.empty()) write(stem + ".ts.xyz", tops);
   for (std::size_t k = 0; k < r.minima.size(); ++k)
-    if (r.minima[k].vibrations) write(name(stem, "min", k), molden(r.minima[k].molecule, r.minima[k].vibrations->frequencies));
+    if (r.minima[k].vibrations) write_molden(name(stem, "min", k), r.minima[k].molecule, r.minima[k].vibrations->frequencies);
   for (std::size_t k = 0; k < r.saddles.size(); ++k)
-    if (r.saddles[k].vibrations) write(name(stem, "ts", k), molden(r.saddles[k].molecule, r.saddles[k].vibrations->frequencies));
+    if (r.saddles[k].vibrations) write_molden(name(stem, "ts", k), r.saddles[k].molecule, r.saddles[k].vibrations->frequencies);
 }
 
 void write_scan_files(const std::string& stem, const RelaxedScan& r, const std::vector<int>& atoms) {

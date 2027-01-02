@@ -2178,6 +2178,7 @@ JSON: `"scan"` with `values`, `energies`, `forces` (hartree per bohr or radian) 
 | `freq_qrrho_freq0` | cm^-1 (100) | frequency where the quasi-RRHO weight is 1/2 |
 | `freq_qrrho_bav` | kg m^2 or `molecule` (1e-44) | B_av of the free-rotor entropy; `molecule`: its mean moment of inertia |
 | `freq_hessian` | true/false (false) | write the Hessian (3N x 3N, hartree/bohr^2) into the JSON |
+| `freq_molden` | path (none) | the vibrations as a Molden file, for viewers that show the motion (`dusk::write_molden(file, molecule, frequencies)`); `task=freq` and `opt+freq`, a search writes them with `path_files` |
 
 `task=freq` sets `convergence=tight` with `conv_commutator=1e-9`, `conv_gradient=1e-8`, `conv_density_rms=1e-10`,
 `conv_density_max=1e-9` unless `convergence` or a `conv_` key is given (docs/hessian.md: the step study); with

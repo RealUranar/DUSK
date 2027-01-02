@@ -545,6 +545,7 @@ int run(Keys& K) {
     if (!(to.qrrho_bav > 0)) fail("freq_qrrho_bav: molecule or a moment of inertia > 0 (kg m^2)");
   }
   const bool freq_hessian = K.b("freq_hessian", false);
+  const std::string freq_molden = K.s("freq_molden");
   // freq_method=analytic: dusk::hessian_analytic from the one SCF of the run (docs/hessian-analytic.md) instead of the
   // 6N displaced gradients; D3 is then added by differences of its own analytic gradient
   const bool freq_analytic = K.choice("freq_method", "fd", {"fd", "analytic"}) == "analytic";
@@ -598,6 +599,7 @@ int run(Keys& K) {
   if (searches && (!field.empty() || !pc_inline.empty() || !pc_file.empty())) fail("a search for transition states: no field or point charges");
   for (const auto& [k, v] : K.kv)
     if (k.rfind("freq_", 0) == 0 && !want_freq) fail("'" + k + "' needs task=freq, task=opt+freq or task=path+freq");
+  if (!freq_molden.empty() && searches) fail("freq_molden needs task=freq or opt+freq; a search writes the vibrations of every structure it finds with path_files=");
   if (want_freq && (!field.empty() || !pc_inline.empty() || !pc_file.empty()))
     fail("task=freq: no field or point charges (the frequencies project out translations and rotations of a free molecule)");
   for (const auto& [k, v] : K.kv)
@@ -720,7 +722,7 @@ int run(Keys& K) {
   const auto finish = [&](const std::string& verdict) {
     if (out.empty()) return;
     std::string files = out;
-    for (const char* k : {"opt_xyz", "opt_trajectory", "scan_xyz", "path_xyz", "path_saddles", "path_points", "molden", "density_file"})
+    for (const char* k : {"opt_xyz", "opt_trajectory", "scan_xyz", "path_xyz", "path_saddles", "path_points", "molden", "freq_molden", "density_file"})
       if (K.has(k)) files += ", " + K.kv[k];
     if (!path_files.empty()) files += ", " + path_files + ".*";
     summary.push_back({"files", files});
@@ -1177,7 +1179,8 @@ int run(Keys& K) {
       fo.push_back({"hessian", rows + "]"});
     }
     res.push_back({"frequencies", obj(fo)});
-    say("imaginary frequencies", "%d", f.imaginary);
+    if (!freq_molden.empty()) dusk::write_molden(freq_molden, h.molecule, f);
+    summary.push_back({"imaginary frequencies", num(f.imaginary) + (f.imaginary == 0 ? "" : ", which atoms move: " + (freq_molden.empty() ? "run again with freq_molden=" : "the first in " + freq_molden))});
     say("lowest frequencies", "%s cm^-1", lowest(f.frequencies).c_str());
     say("H and G at " + text("%g K", t.temperature), "%.6f and %.6f hartree", t.h, t.g);
     double gmax = 0;

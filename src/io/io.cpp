@@ -5,6 +5,8 @@
 #include <fstream>
 #include <stdexcept>
 
+#include "dusk/hessian.hpp"
+
 namespace dusk {
 namespace {
 
@@ -103,6 +105,28 @@ void write_molden(const std::filesystem::path& file, const Molecule& mol, const 
     }
   }
   if (!out) throw std::runtime_error("write failed: " + file.string());
+}
+
+void write_molden(const std::filesystem::path& file, const Molecule& m, const Frequencies& f) {
+  std::ofstream out(file, std::ios::binary);
+  char b[100];
+  const auto line = [&](const std::string& name, double x, double y, double z) {
+    std::snprintf(b, sizeof b, "%-2s %14.8f %14.8f %14.8f\n", name.c_str(), x, y, z);
+    out << b;
+  };
+  out << "[Molden Format]\n[FREQ]\n";
+  for (double v : f.frequencies) {
+    std::snprintf(b, sizeof b, "%12.4f\n", v);
+    out << b;
+  }
+  out << "[FR-COORD]\n";
+  for (const auto& a : m.atoms) line(std::string(bite::element_symbol(a.Z)), a.position[0], a.position[1], a.position[2]);
+  out << "[FR-NORM-COORD]\n";
+  for (std::size_t k = 0; k < f.modes.cols; ++k) {
+    out << "vibration " << k + 1 << "\n";
+    for (std::size_t a = 0; a < m.atoms.size(); ++a) line("", f.modes(3 * a, k), f.modes(3 * a + 1, k), f.modes(3 * a + 2, k));
+  }
+  if (!out.flush()) throw std::runtime_error("cannot write " + file.string());
 }
 
 void write_json(const std::filesystem::path& file, const Result& r, bool matrices) {

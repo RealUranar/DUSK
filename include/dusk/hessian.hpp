@@ -29,6 +29,7 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -180,6 +181,9 @@ struct Frequencies {
 /// point (elsewhere the projection removes the rotations' gradient terms only approximately). Throws
 /// std::invalid_argument for a Hessian that is not 3N x 3N or not finite, or masses of the wrong count or <= 0.
 Frequencies frequencies(const Molecule& m, const Matrix& hessian, const std::vector<double>& masses = {});
+
+/// Molden file of the vibrations ([FREQ], [FR-COORD], [FR-NORM-COORD]), for viewers that show the motion. Throws std::runtime_error if it cannot be written.
+void write_molden(const std::filesystem::path& file, const Molecule& m, const Frequencies& f);
 
 /// Default tolerance of rotational_symmetry_number, bohr: the largest displacement of an atom from its symmetric image
 /// that still counts as symmetric. Loose enough for geometries from dusk::optimize (default criteria: last step

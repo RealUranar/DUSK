@@ -331,6 +331,31 @@ TEST_CASE("cli: task=saddle+freq writes the vibrations of the transition state a
   }
 }
 
+TEST_CASE("cli: freq_molden writes the vibrations, and with an imaginary one the summary points to it") {
+  const std::string flat = (temp_dir() / "flat4.xyz").string(), file = (temp_dir() / "flat4.molden").string();
+  std::ofstream(flat) << "4\n\nN 0 0 0\nH 1 0 0\nH -0.5 0.866025 0\nH -0.5 -0.866025 0\n";
+  const std::vector<std::string> args = {"xyz=" + flat, "basis=sto-3g", "task=opt+freq", "freq_method=analytic"};
+  const Run c = cli(args, "modes"), m = cli({args[0], args[1], args[2], args[3], "freq_molden=" + file}, "modes");
+  CHECK(m.exit == 0);
+  CHECK(c.screen.find("imaginary frequencies 1, which atoms move: run again with freq_molden=") != std::string::npos);
+  CHECK(m.screen.find("imaginary frequencies 1, which atoms move: the first in " + file) != std::string::npos);
+  std::ifstream f(file);
+  std::string word, line;
+  double nu = 0, sum = 0, out_of_plane = 0;
+  while (std::getline(f, line) && line != "[FREQ]") {}
+  f >> nu;
+  CHECK(std::abs(nu - numbers(m.json, "\"imaginary\"", "frequencies", 1)[0]) < 1e-3);
+  while (std::getline(f, line) && line != "vibration 1") {}
+  for (int i = 0; i < 12; ++i) {  // the inversion: N up, H down
+    double d = 0;
+    f >> d;
+    sum += d * d, out_of_plane += i % 3 == 2 ? d * d : 0;
+  }
+  CHECK(std::abs(sum - 1) < 1e-6);
+  CHECK(out_of_plane > 0.999);
+  CHECK(cli({"xyz=" + flat, "basis=sto-3g", "task=saddle+freq", "freq_molden=" + file}, "modes").exit == 2);
+}
+
 TEST_CASE("cli: a search that finds nothing says so in the JSON and on the screen, path_files or not") {
   const Run c = cli({"xyz=" + geom_water(), "basis=sto-3g", "task=saddle", "path_max_evaluations=2", "path_files=" + (temp_dir() / "nothing").string()}, "nothing");
   CHECK(c.exit == 1);

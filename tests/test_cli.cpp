@@ -580,6 +580,7 @@ TEST_CASE("cli: df-mp2 and df-ccsd densities equal the library's") {
   auto args = base("hf", "sto-3g");
   args.push_back("corr_aux=def2-svp-rifit");
   args.push_back("post=df-mp2,df-ccsd");
+  args.push_back("frozen_core=0");
   args.push_back("density=unrelaxed");
   const Run c = cli(args, "dfdens");
   REQUIRE(c.exit == 0);
@@ -603,6 +604,7 @@ TEST_CASE("cli: df-mp2 and df-ccsd densities equal the library's") {
   auto rel = base("hf", "sto-3g");
   rel.push_back("corr_aux=def2-svp-rifit");
   rel.push_back("post=df-mp2");
+  rel.push_back("frozen_core=0");
   rel.push_back("density=relaxed");
   const Run cr = cli(rel, "dfrelax");
   REQUIRE(cr.exit == 0);
@@ -655,6 +657,26 @@ TEST_CASE("cli: density=relaxed with a double hybrid gives double_hybrid's relax
   const Run cu = cli(un, "dhunrelax");
   CHECK(cu.exit == 2);
   CHECK(cu.json.find("a double hybrid takes no post methods") != std::string::npos);
+}
+
+TEST_CASE("cli: frozen_core = auto freezes the chemical core and is the default of the post methods") {
+  const auto mp2 = [](const std::vector<std::string>& more) {
+    auto args = base("hf", "sto-3g");
+    args.push_back("post=mp2");
+    args.insert(args.end(), more.begin(), more.end());
+    const Run c = cli(args, "core");
+    REQUIRE(c.exit == 0);
+    return std::array{numbers(c.json, "\"mp2\"", "e_corr", 1)[0], numbers(c.json, "\"mp2\"", "frozen_core", 1)[0]};
+  };
+  const auto def = mp2({}), one = mp2({"frozen_core=1"}), none = mp2({"frozen_core=0"});  // water: the O 1s orbital
+  CHECK(def[1] == 1);
+  CHECK(def[0] == one[0]);
+  CHECK(mp2({"frozen_core=auto"})[0] == one[0]);
+  CHECK(none[1] == 0);
+  CHECK(none[0] < one[0]);
+  auto bad = base("hf", "sto-3g");
+  bad.insert(bad.end(), {"post=mp2", "frozen_core=-1"});
+  CHECK(cli(bad, "core").exit != 0);
 }
 
 TEST_CASE("cli: total_energy is the energy of the last method asked for, dispersion included") {

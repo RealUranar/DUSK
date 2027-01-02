@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -285,6 +286,24 @@ void light_core(bool slow) {
   }
 }
 }  // namespace
+
+TEST_CASE("dh: the automatic frozen core is that of each element where the lowest orbitals are not the core (ZnH2 and PH3)") {
+  const auto pt2 = [](int atoms, const std::string& text) {
+    const std::string file = (std::filesystem::temp_directory_path() / "dusk_dh_core.xyz").string();
+    std::ofstream(file) << atoms << "\n\n" << text;
+    const Molecule m = read_xyz(file);
+    Options o = tight();
+    o.method = "b2plyp";
+    SCF scf(m, load_basis(m, "def2-svp"), o);
+    const Result r = scf.run();
+    REQUIRE(r.converged);
+    return double_hybrid(scf, r).e_pt2;
+  };
+  const std::string zn = "Zn 0 0 0\nH 0 0 1.53\nH 0 0 -1.53\n";
+  const std::string near = "P 0 0 0\nH 1.19 0 0.77\nH -0.595 1.0306 0.77\nH -0.595 -1.0306 0.77\n";
+  const std::string far = "P 0 0 60\nH 1.19 0 60.77\nH -0.595 1.0306 60.77\nH -0.595 -1.0306 60.77\n";
+  CHECK(std::abs(pt2(7, zn + far) - pt2(3, zn) - pt2(4, near)) < 1e-6);  // by energy: 2e-3
+}
 
 TEST_CASE("dh: automatic frozen core of Li-Mg compounds against pyscf (LiH, NaH)") {
   // tools/gen_chemcore_refs.py -> tests/ref/dh_lightcore.inc (pyscf 2.15.1, 2026-12-19, AKL007): B2PLYP and DSD-PBEP86 (P86

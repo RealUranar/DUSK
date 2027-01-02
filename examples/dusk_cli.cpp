@@ -405,21 +405,21 @@ int run(Keys& K) {
       post.push_back(t);
     }
   }
-  // -1 (not given): no frozen core in post methods, the chemical core in the MP2 part of a double hybrid
-  const int frozen_core_in = K.i("frozen_core", -1), frozen_core = std::max(frozen_core_in, 0);
+  // auto (-1): the chemical core of the molecule, counted once the core potentials are known
+  const bool auto_core = lower(K.s("frozen_core", "auto")) == "auto";
+  const int frozen_core_in = auto_core ? -1 : K.i("frozen_core", 0);
+  if (!auto_core && frozen_core_in < 0) fail("frozen_core: auto, or the number of core orbitals of the whole molecule (0: none)");
   const std::string dh_aux = K.s("dh_aux", "none");
   const std::string dens = K.choice("density", "none", {"none", "unrelaxed", "relaxed", "both"});
   const bool want_unrelaxed = dens == "unrelaxed" || dens == "both", want_relaxed = dens == "relaxed" || dens == "both";
   const std::string corr_aux = K.s("corr_aux");
   dusk::CCOptions cco;
-  cco.frozen_core = frozen_core;
   cco.conv_energy = K.d("cc_conv_energy", cco.conv_energy);
   cco.conv_residual = K.d("cc_conv_residual", cco.conv_residual);
   cco.max_iter = K.i("cc_max_iter", cco.max_iter);
   cco.spin_adapted = K.b("cc_spin_adapted", cco.spin_adapted);
   cco.triples_semicanonical = K.b("triples_invariant", cco.triples_semicanonical);
   dusk::LocalCorrelationOptions lo;
-  lo.frozen_core = frozen_core;
   lo.lno_threshold = K.d("lno_threshold", lo.lno_threshold);
   lo.pair_threshold = K.d("pair_threshold", lo.pair_threshold);
   lo.domain_threshold = K.d("domain_threshold", lo.domain_threshold);
@@ -1082,7 +1082,7 @@ int run(Keys& K) {
   if (opt_wfn) scf.set_guess(*opt_wfn);
 
   // ---- SCF ----
-  const dusk::Result r = scf.run();
+  dusk::Result r = scf.run();
   const dusk::Molecule& m = scf.molecule();  // with the ECP cores
   if (!symmetry_ops.empty()) {
     std::fprintf(stderr, "dusk_cli: symmetry: order %d used in the SCF\n", r.symmetry_order);
@@ -1286,6 +1286,17 @@ int run(Keys& K) {
   std::unique_ptr<bite::Basis> caux;
   if (!corr_aux.empty()) caux = std::make_unique<bite::Basis>(aux_by_name(mol, basis, corr_aux));
   const bool open = r.wfn.unrestricted;
+  const int frozen_core = auto_core ? dusk::chemical_core(scf.molecule()) : frozen_core_in;
+  cco.frozen_core = lo.frozen_core = frozen_core;
+  if (!post.empty()) {
+    if (auto_core && frozen_core >= std::min(r.wfn.nalpha, r.wfn.nbeta) && std::min(r.wfn.nalpha, r.wfn.nbeta) > 0)
+      fail("frozen_core=auto leaves no electrons to correlate (" + std::to_string(frozen_core) + " core orbitals): set frozen_core=0");
+    const bool moved = auto_core && r.converged && dusk::core_first(scf, r.wfn);  // the lowest orbitals are not always the core (Zn 3s below Si 2p)
+    say("frozen core", "%d orbital%s%s", frozen_core, frozen_core == 1 ? "" : "s", !auto_core ? " (as given: the lowest)" : moved ? " (not the lowest: the core of each element)" : "");
+    const std::string set = lower(basis_name);
+    if (auto_core && frozen_core > 0 && (set.find("pcv") != std::string::npos || set.find("pwcv") != std::string::npos))
+      summary.push_back({"", "this basis has functions for the core: frozen_core=0 correlates it"});
+  }
   for (const auto& t : post) {
     Obj p;
     Obj dd;
@@ -1357,6 +1368,7 @@ int run(Keys& K) {
       if (want_unrelaxed) density("unrelaxed", t == "lmp2" ? x.D_mp2 : x.D_ccsd);
     }
     if (!dd.empty()) p.push_back({"densities", obj(dd)});
+    p.push_back({"frozen_core", num(frozen_core)});
     post_out.push_back({t, obj(p)});
   }
   if (!post.empty()) res.push_back({"post", obj(post_out)});

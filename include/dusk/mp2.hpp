@@ -75,7 +75,7 @@ MP2Result mp2(SCF& scf, const Result& hf, const MP2Options& options = {});
 struct DoubleHybridOptions {
   /// RI basis of the MP2 part (e.g. "def2-svp-rifit", the def2/C sets); nullptr: exact four-index integrals
   const bite::Basis* aux_basis = nullptr;
-  /// frozen core orbitals per spin; -1: chemical_core(scf.molecule()) (ECP cores taken into account)
+  /// frozen core orbitals per spin; -1: chemical_core(scf.molecule()) (ECP cores taken into account), put first by core_first
   int frozen_core = -1;
   /// also the relaxed one-particle density DoubleHybridResult::D_relaxed (an MP2 Lagrangian and a KS Z-vector solve:
   /// about the cost of a relaxed MP2 density, mp2 with relaxed = true); the energies are those without it
@@ -110,6 +110,13 @@ struct DoubleHybridResult {
 int chemical_core(int Z, int ecp_core_electrons = 0);
 int chemical_core(const Molecule& mol);
 int chemical_core(const Molecule& mol, std::span<const bite::EcpCenter> ecp);
+
+/// Puts the chemical core of each element in front of the other occupied orbitals of `w` (columns of C and entries of eps). The correlation methods
+/// freeze the first `frozen_core` orbitals, by energy the lowest ones, and these are not always the core: Zn 3s (-5.7 Eh, correlated) lies below
+/// Si 2p (-4.2) and P 2p (-5.4), Zn 3s and 3p below Al 2p (-3.2). Call it before a run with frozen_core = chemical_core(scf.molecule()). An orbital
+/// belongs to the element with its largest Mulliken population. Returns false and changes nothing if the lowest orbitals are the core. ROHF:
+/// std::invalid_argument where something would have to move (the semicanonical orbitals are made, and ordered by energy, inside the methods).
+bool core_first(const SCF& scf, Wavefunction& w);
 
 /// Options::method names one of the double hybrids above ("hf": false; std::invalid_argument for an unknown name).
 bool is_double_hybrid(const std::string& method);

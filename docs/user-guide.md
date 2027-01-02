@@ -708,7 +708,8 @@ double e = dh.e_total;   // = e_scf + c_os e_mp2_os + c_ss e_mp2_ss (+ e_dispers
   the functional's `c_os`, `c_ss`. Frozen core: by default `dusk::chemical_core(scf.molecule())`, the chemical core as
   pyscf freezes it (H-Be none, B-Mg 1s, Al-Zn [Ne], Ga-Sr [Ar], ... up to Rn; ECP cores subtracted; table in
   `include/dusk/mp2.hpp` and `docs/double-hybrids.md`); `frozen_core` sets the number per spin. The same function
-  gives the count for `mp2`, `cc`, `mpn`, `df_correlation` and `local_correlation`, whose default stays 0.
+  gives the count for `mp2`, `cc`, `mpn`, `df_correlation` and `local_correlation`, whose default stays 0. Call `dusk::core_first(scf, r.wfn)` before them:
+  they freeze the lowest orbitals, which are not the core where Cu or Zn meets Al, Si or P.
 - `revdsd-pbep86-d4` includes its D4 (`e_dispersion`); for the others add D4 yourself if wanted (`d4_parameters`
   knows `b2plyp`, `b2gpplyp`, `mpw2plyp`, `pwpb95`, `pbe0_dh` and ignores `-` and `_`, so the method names work too). `dsd-pbep86` is the set Kozuch and Martin fitted
   WITHOUT dispersion; their dispersion-corrected sets (DSD-PBEP86-D3BJ: 0.69 / 0.44 / 0.52 / 0.22) are other functionals
@@ -2222,7 +2223,7 @@ coordinates rounded as in a CIF) and `dusk_set_symmetry` (`dusk.h`, "POINT-GROUP
 | key | values (default) | |
 |---|---|---|
 | `post` | comma list (none) of `mp2`, `mp3`, `mp4sdq`, `mp4`, `ccsd`, `ccsd(t)`, `df-mp2`, `df-ccsd`, `df-ccsd(t)`, `lmp2`, `lccsd`, `lccsd(t)` | each runs on the same reference; `_t` may replace `(t)` (quote `(t)` in a shell) |
-| `frozen_core` | integer per spin (0; for a double hybrid the chemical core) | for every method and the MP2 part of a double hybrid |
+| `frozen_core` | `auto`, or the number of orbitals per spin (`auto`) | core orbitals left out of the correlation, for every method and the MP2 part of a double hybrid. `auto` counts the chemical core of each element (C 1, Cl 5, Fe 5, Br 9, I 18, Cm 34 orbitals; what a core potential replaces is taken off), as ORCA and pyscf do, and freezes those orbitals even where a correlated one lies below them (Zn 3s below Si 2p: `dusk::core_first`; ORCA does the same, pyscf does not); a number freezes the lowest orbitals; `0` correlates all electrons and needs a basis made for it |
 | `dh_aux` | `none` \| name \| `autoaux` (`none`) | `method` = a double hybrid only: RI basis of its MP2 part (e.g. `def2-svp-rifit`); `none`: exact integrals |
 | `density` | `none` \| `unrelaxed` \| `relaxed` \| `both` (`none`) | a double hybrid (no `post`): `relaxed` only (`double_hybrid.densities`); MP2: both; MP3/MP4: unrelaxed; CCSD and CCSD(T): both (for `ccsd(t)` the CCSD(T) density, `triples_density`); local: unrelaxed (closed shell); `df-mp2`: RI-MP2 (`MP2Options::aux_basis` = `corr_aux`) unrelaxed and relaxed on explicit request, `df-ccsd`: unrelaxed (`DFCorrelationOptions::density`, RHF/UHF) on explicit request; the other `df-*` and `reference=rohf`: none. A kind a listed method cannot give is an error |
 | `corr_aux` | name \| `autoaux` (none) | fitting basis of `df-*` (required) and of `l*` (optional: exact integrals without it) |

@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -570,6 +571,61 @@ int chemical_core(const Molecule& mol, std::span<const bite::EcpCenter> ecp) {
   return n;
 }
 
+bool core_first(const SCF& scf, Wavefunction& w) {
+  const Molecule& mol = scf.molecule();
+  const bite::Basis& basis = scf.basis();
+  std::map<std::pair<int, int>, int> index;  // (Z, electrons in the core potential) -> element
+  std::vector<int> need, of_atom, of_function(w.nbf, -1);
+  for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
+    const int Z = mol.atoms[a].Z, ncore = a < mol.ncore.size() ? mol.ncore[a] : 0;
+    const int e = index.try_emplace({Z, ncore}, static_cast<int>(index.size())).first->second;
+    if (e == static_cast<int>(need.size())) need.push_back(0);
+    need[e] += chemical_core(Z, ncore), of_atom.push_back(e);
+  }
+  int total = 0;
+  for (int k : need) total += k;
+  if (need.size() < 2 || total == 0) return false;
+  for (std::size_t s = 0; s < basis.nshell(); ++s) {
+    const bite::ShellView sh = basis.shell(s);
+    std::size_t near = 0;
+    double dmin = 1e300;
+    for (std::size_t a = 0; a < mol.atoms.size(); ++a) {
+      const auto& p = mol.atoms[a].position;
+      const double d = std::hypot(sh.center[0] - p[0], sh.center[1] - p[1], sh.center[2] - p[2]);
+      if (d < dmin) dmin = d, near = a;
+    }
+    for (int f = 0; f < sh.nfunc; ++f) of_function[sh.offset + f] = of_atom[near];
+  }
+  bool moved = false;
+  for (int s = 0; s < (w.unrestricted ? 2 : 1); ++s) {
+    const int no = s == 0 ? w.nalpha : w.nbeta;
+    if (total >= no) continue;
+    Matrix C(w.nbf, no);
+    for (std::size_t m = 0; m < w.nbf; ++m)
+      for (int i = 0; i < no; ++i) C(m, i) = w.C[s](m, i);
+    const Matrix SC = la::gemm(scf.overlap(), false, C, false);
+    std::vector<int> left = need, order, rest;
+    for (int i = 0; i < no; ++i) {
+      std::vector<double> q(need.size());
+      for (std::size_t m = 0; m < w.nbf; ++m) q[of_function[m]] += C(m, i) * SC(m, i);
+      int& k = left[std::max_element(q.begin(), q.end()) - q.begin()];
+      if (k > 0) --k, order.push_back(i);
+      else rest.push_back(i);
+    }
+    if (static_cast<int>(order.size()) != total || order.back() == total - 1) continue;
+    if (w.restricted_open)
+      throw std::invalid_argument("core_first: the lowest " + std::to_string(total) + " orbitals of this ROHF reference are not the chemical core: frozen_core = 0, or a UHF reference");
+    order.insert(order.end(), rest.begin(), rest.end());
+    const std::vector<double> eps = w.eps[s];
+    for (int i = 0; i < no; ++i) {
+      w.eps[s][i] = eps[order[i]];
+      for (std::size_t m = 0; m < w.nbf; ++m) w.C[s](m, i) = C(m, order[i]);
+    }
+    moved = true;
+  }
+  return moved;
+}
+
 bool is_double_hybrid(const std::string& method) { return dft::is_double_hybrid_method(method); }
 
 DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOptions& opt) {
@@ -579,9 +635,17 @@ DoubleHybridResult double_hybrid(SCF& scf, const Result& r, const DoubleHybridOp
   const dft::Functional f = dft::parse_functional(method);
   DoubleHybridResult res;
   res.frozen_core = opt.frozen_core;
-  if (res.frozen_core < 0) res.frozen_core = chemical_core(scf.molecule());
+  Result sorted;  // used where the lowest orbitals are not the core
+  const Result* ref = &r;
+  if (res.frozen_core < 0) {
+    res.frozen_core = chemical_core(scf.molecule());
+    if (r.converged && !r.wfn.restricted_open) {
+      Wavefunction w = r.wfn;
+      if (core_first(scf, w)) sorted = r, sorted.wfn = std::move(w), ref = &sorted;
+    }
+  }
   const MP2Result x = mp2_weighted(
-      scf, r, {.frozen_core = res.frozen_core, .relaxed = opt.relaxed_density, .density = opt.relaxed_density, .aux_basis = opt.aux_basis},
+      scf, *ref, {.frozen_core = res.frozen_core, .relaxed = opt.relaxed_density, .density = opt.relaxed_density, .aux_basis = opt.aux_basis},
       {f.pt2_ss, f.pt2_os});
   res.e_mp2_os = x.e_opposite_spin, res.e_mp2_ss = x.e_same_spin;
   res.D_relaxed = x.D_relaxed;

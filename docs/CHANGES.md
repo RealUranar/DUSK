@@ -5,6 +5,12 @@ covers it. Commits and branches in brackets.
 
 ## 2027-01-02
 
+- **Changed default in `dusk_cli`** (second digit of the version): `frozen_core = auto`. The post methods (`mp2` to `lccsd(t)`) leave the chemical core of each element out of the
+  correlation, as ORCA does, counted by `dusk::chemical_core`; before, nothing was frozen without the key. `frozen_core=0` gives the old energies. The JSON of each method names the number used.
+  The number equals ORCA 7's default for 27 atoms and ions from C to Cm, with and without core potentials. C++, C and Python: the options of the library stay at 0.
+  It is the core of each element also where a correlated orbital lies below it (Zn 3s and Si 2p), as in ORCA: `dusk::core_first`. **Correction:** double hybrids with the automatic core
+  froze the lowest orbitals instead; the energies of molecules with Cu or Zn and Al, Si or P change, by 6 to 32 kcal/mol in the correlation energy, all others stay.
+  Tests: test_cli "frozen_core = auto ...", test_mp2 "core_first ...", test_dh "the automatic frozen core ...". [frozen-core-auto]
 - `dusk_cli`: with `out=` a run ends with a summary on the screen (method, convergence, total energy, dipole moment, HOMO and LUMO, vibrations, barrier, files written) whose last
   line says how it went, e.g. "finished normally: this is a minimum". Without `out=` the screen has the JSON alone, as before. New JSON entry `total_energy`: always the energy to use,
   dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]

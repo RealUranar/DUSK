@@ -663,6 +663,34 @@ namespace {
 #include "ref/chemcore_counts.inc"
 }  // namespace
 
+TEST_CASE("mp2: core_first freezes the core of each element where the lowest orbitals are not the core (ZnH2 and SiH4)") {
+  // far apart, so the correlation energies must add up; frozen by energy they miss 6.4 kcal/mol (Zn 3s frozen, one Si 2p correlated)
+  const std::string zn = "Zn 0 0 0\nH 0 0 1.53\nH 0 0 -1.53\n";
+  const auto si = [](double z) {
+    std::string s;
+    const double x[5][3] = {{0, 0, 0}, {0.855, 0.855, 0.855}, {-0.855, -0.855, 0.855}, {-0.855, 0.855, -0.855}, {0.855, -0.855, -0.855}};
+    for (int a = 0; a < 5; ++a) s += std::string(a ? "H " : "Si ") + std::to_string(x[a][0]) + " " + std::to_string(x[a][1]) + " " + std::to_string(x[a][2] + z) + "\n";
+    return s;
+  };
+  const auto corr = [](int atoms, const std::string& text, Reference ref, bool sorted, bool expect) {
+    const std::string file = (std::filesystem::temp_directory_path() / "dusk_core_first.xyz").string();
+    std::ofstream(file) << atoms << "\n\n" << text;
+    const Molecule m = read_xyz(file);
+    Options o = tight();
+    o.reference = ref;
+    SCF scf(m, load_basis(m, "def2-svp"), o);
+    Result r = scf.run();
+    REQUIRE(r.converged);
+    if (sorted) CHECK(core_first(scf, r.wfn) == expect);
+    return mp2(scf, r, {.frozen_core = chemical_core(scf.molecule()), .relaxed = false}).e_corr;
+  };
+  for (const Reference ref : {Reference::Restricted, Reference::Unrestricted}) {
+    const double parts = corr(3, zn, ref, true, false) + corr(5, si(0), ref, true, false);
+    CHECK(std::abs(corr(8, zn + si(60), ref, true, true) - parts) < 1e-7);
+    CHECK(std::abs(corr(8, zn + si(60), ref, false, false) - parts) > 1e-4);
+  }
+}
+
 TEST_CASE("mp2: chemical_core counts against pyscf") {
   for (int z = 0; z <= 86; ++z) {
     CAPTURE(z);

@@ -1,11 +1,11 @@
-        "energy": -56.50070,
+  total energy          -56.500696 hartree (dispersion -0.000647 included)
 ...
-        "imaginary": 1,
-        "frequencies": [
-            -830.5,
+  lowest frequencies    -830.5, 1514.8, 1514.8 cm^-1
 ...
-        "energy": -56.51016,
+finished normally: this is not a minimum but a transition state (one imaginary frequency)
 ...
-        "imaginary": 0,
+  total energy          -56.510161 hartree (dispersion -0.000670 included)
 ...
-        "energy": -154.92967,
+finished normally: this is a minimum
+...
+  total energy          -154.929672 hartree (dispersion -0.005873 included)

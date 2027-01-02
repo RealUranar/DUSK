@@ -1,0 +1,12 @@
+xyz             = dimer.xyz               # two water molecules
+task            = opt+freq                # the minimum first, then the vibrations there
+method          = b3lyp                   # functional
+dispersion      = d4                      # adds the dispersion energy that b3lyp lacks
+basis           = def2-tzvp               # larger than usual: weak binding needs it
+aux_basis       = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence     = tight                   # accurate energies, so that the forces are accurate
+opt_convergence = tight                   # an exact minimum, for exact frequencies
+grid            = 4                       # finer integration, for the soft vibrations
+freq_method     = analytic                # faster than finite differences
+freq_qrrho      = true                    # better entropy of soft vibrations
+out             = dimer.json              # all results

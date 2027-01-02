@@ -1,0 +1,11 @@
+        "orbital_energies": {
+            "alpha": [
+...
+                -0.3171,
+                0.0144,
+...
+        "mulliken_charges": [
+            -0.627,
+            0.313,
+...
+    "total_energy": -76.462910

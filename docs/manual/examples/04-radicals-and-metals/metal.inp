@@ -1,0 +1,12 @@
+xyz          = mocl6.xyz               # the complex [MoCl6]3-
+charge       = -3                      # total charge of metal and ligands
+multiplicity = 4                       # Mo(III) has three d electrons, all with the same spin
+reference    = uhf                     # needed for every multiplicity above 1
+solvent_name = water                   # keeps the electrons of a highly charged ion at the ion
+task         = opt                     # optimise the structure
+method       = b3lyp                   # functional
+dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
+basis        = def2-svp                # brings the core potential of molybdenum with it
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+convergence  = tight                   # accurate energies, so that the forces are accurate
+out          = quartet.json            # all results

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Draws the pictures of the manual (docs/manual/pictures/*.svg) from the files and results of its examples.
+
+    python3 tools/check_manual.py --bin build/release --lib build/release/tests/libdusk_py.so --keep /tmp/manual
+    python3 tools/manual_pictures.py /tmp/manual
+
+Standard library only. The pictures are checked in; draw them again when an example changes.
+"""
+import json
+import math
+import os
+import sys
+
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "manual", "pictures")
+# element: covalent radius (angstrom), colour
+ELEMENTS = {"H": (0.31, "#f4f4f4"), "C": (0.76, "#6b6b6b"), "N": (0.71, "#4a6fe3"), "O": (0.66, "#e0483e"), "Cl": (1.02, "#4fbf4f"), "Mo": (1.54, "#54b5b5"),
+            "Ag": (1.45, "#b8b8c8"), "I": (1.39, "#8a3fa8")}
+FONT = 'font-family="Helvetica, Arial, sans-serif" fill="#222"'
+
+
+def read_xyz(path, frame=0):
+    lines = open(path).read().splitlines()
+    n = int(lines[0])
+    at = frame * (n + 2) if frame >= 0 else len(lines) - n - 2
+    return [(l.split()[0], [float(x) for x in l.split()[1:4]]) for l in lines[at + 2:at + 2 + n]]
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def axes(points):
+    """The principal axes of the points, the longest first (Jacobi)."""
+    A = [[sum(p[i] * p[j] for p in points) for j in range(3)] for i in range(3)]
+    V = [[float(i == j) for j in range(3)] for i in range(3)]
+    for _ in range(50):
+        for p, q in ((0, 1), (0, 2), (1, 2)):
+            if abs(A[p][q]) < 1e-12:
+                continue
+            t = 0.5 * math.atan2(2 * A[p][q], A[q][q] - A[p][p])
+            c, s = math.cos(t), math.sin(t)
+            for M in (A, V):
+                for k in range(3):
+                    M[k][p], M[k][q] = c * M[k][p] - s * M[k][q], s * M[k][p] + c * M[k][q]
+            for k in range(3):
+                A[p][k], A[q][k] = c * A[p][k] - s * A[q][k], s * A[p][k] + c * A[q][k]
+    return [[V[k][i] for k in range(3)] for i in sorted(range(3), key=lambda i: -A[i][i])]
+
+
+def view(points):
+    """Axes for the eye: flat on the page, the first atom on the left of the second, the third above it."""
+    x, y, _ = axes(points)
+    if dot(points[0], x) > dot(points[1 % len(points)], x):
+        x = [-c for c in x]
+    if dot(points[2 % len(points)], y) < dot(points[1 % len(points)], y):
+        y = [-c for c in y]
+    return [x, y, [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]]
+
+
+def molecule(atoms, x0, y0, width, height, scale, turn=(15, -20), numbers=False, partial=False, contacts=(), frame=None):
+    """Balls and sticks in the middle of a box; partial: bonds that are half formed are dashed; contacts: pairs of atoms with a thin dashed line."""
+    mid = [sum(a[1][k] for a in atoms) / len(atoms) for k in range(3)]
+    points = [[a[1][k] - mid[k] for k in range(3)] for a in atoms]
+    frame = frame or view(points)
+    ax, ay = (math.radians(t) for t in turn)
+    place = []
+    for p in points:
+        x, y, z = (dot(p, f) for f in frame)
+        x, z = x * math.cos(ay) + z * math.sin(ay), -x * math.sin(ay) + z * math.cos(ay)
+        y, z = y * math.cos(ax) - z * math.sin(ax), y * math.sin(ax) + z * math.cos(ax)
+        place.append((x0 + width / 2 + scale * x, y0 + height / 2 - scale * y, z))
+    things = []
+    for i, (el, p) in enumerate(atoms):
+        r, colour = ELEMENTS[el]
+        x, y, z = place[i]
+        radius = scale * (0.20 + 0.25 * r)
+        ball = '<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s" stroke="#333" stroke-width="1"/>' % (x, y, radius, colour)
+        ball += '<circle cx="%.1f" cy="%.1f" r="%.1f" fill="#fff" opacity="0.45"/>' % (x - 0.3 * radius, y - 0.3 * radius, 0.3 * radius)
+        if numbers:
+            ball += '<text x="%.1f" y="%.1f" font-size="12" text-anchor="middle" %s>%d</text>' % (x, y + 4, FONT, i + 1)
+        things.append((z, ball))
+        for j in range(i):
+            d, s = math.dist(p, atoms[j][1]), r + ELEMENTS[atoms[j][0]][0]
+            if d < (1.55 if partial else 1.25) * s and not (el == atoms[j][0] == "H"):
+                dash = ' stroke-dasharray="5,4"' if d > 1.2 * s else ""
+                things.append((min(z, place[j][2]) - 0.01, '<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#8c8c8c" stroke-width="%.1f"%s/>'
+                               % (x, y, place[j][0], place[j][1], 0.14 * scale, dash)))
+    for i, j in contacts:
+        things.append((-99, '<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#8c8c8c" stroke-width="2" stroke-dasharray="5,5"/>' % (*place[i][:2], *place[j][:2])))
+    return "\n".join(t for _, t in sorted(things, key=lambda t: t[0]))
+
+
+def text(x, y, s, size=14, anchor="middle", more=""):
+    return '<text x="%.1f" y="%.1f" font-size="%d" text-anchor="%s" %s %s>%s</text>' % (x, y, size, anchor, FONT, more, s)
+
+
+def plot(x0, y0, width, height, curves, xlabel, ylabel, xticks, yticks, sticks=False):
+    """Curves [(x values, y values, colour, name or None)] in a box with two axes."""
+    left, bottom, top = x0 + 55, y0 + height - 45, y0 + 15
+    right = x0 + width - 15
+    X = lambda v: left + (v - xticks[0]) / (xticks[-1] - xticks[0]) * (right - left)
+    Y = lambda v: bottom - (v - yticks[0]) / (yticks[-1] - yticks[0]) * (bottom - top)
+    s = ['<path d="M%.1f %.1f V%.1f H%.1f" fill="none" stroke="#333" stroke-width="1.5"/>' % (left, top, bottom, right)]
+    for v in xticks:
+        s.append('<path d="M%.1f %.1f v5" stroke="#333"/>' % (X(v), bottom) + text(X(v), bottom + 19, "%g" % v, 12))
+    for v in yticks:
+        s.append('<path d="M%.1f %.1f h-5" stroke="#333"/><path d="M%.1f %.1f H%.1f" stroke="#ddd"/>' % (left, Y(v), left, Y(v), right) + text(left - 9, Y(v) + 4, "%g" % v, 12, "end"))
+    s.append(text((left + right) / 2, bottom + 38, xlabel, 13))
+    s.append(text(x0 + 16, (top + bottom) / 2, ylabel, 13, more='transform="rotate(-90 %.1f %.1f)"' % (x0 + 16, (top + bottom) / 2)))
+    for k, (xs, ys, colour, name) in enumerate(curves):
+        if sticks:
+            s += ['<path d="M%.1f %.1f V%.1f" stroke="%s" stroke-width="3"/>' % (X(a), Y(0), Y(b), colour) for a, b in zip(xs, ys)]
+        else:
+            s.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>' % (" ".join("%.1f,%.1f" % (X(a), Y(b)) for a, b in zip(xs, ys)), colour))
+            s += ['<circle cx="%.1f" cy="%.1f" r="3.5" fill="%s"/>' % (X(a), Y(b), colour) for a, b in zip(xs, ys)]
+        if name:
+            s.append('<path d="M%.1f %.1f h22" stroke="%s" stroke-width="3"/>' % (right - 130, top + 8 + 18 * k, colour) + text(right - 102, top + 12 + 18 * k, name, 12, "start"))
+    return "\n".join(s)
+
+
+def save(name, width, height, *parts):
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, name + ".svg"), "w", newline="\n") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">\n<rect width="100%%" height="100%%" rx="8" fill="#fff"/>\n%s\n</svg>\n'
+                % (width, height, width, height, "\n".join(parts)))
+
+
+def kcal(energies, zero=None):
+    zero = min(energies) if zero is None else zero
+    return [627.5095 * (e - zero) for e in energies]
+
+
+def main(run):
+    at = lambda *p: os.path.join(run, *p)
+    result = lambda *p: json.load(open(at(*p)))
+
+    p = "02-choosing-a-method"
+    save("dimer", 300, 150, molecule(read_xyz(at(p, "dimer.xyz")), 0, 0, 300, 150, 48, contacts=[(2, 3)]))
+
+    p = "03-dft-and-hartree-fock"
+    wet = molecule(read_xyz(at(p, "zwitterion.opt.xyz")), 0, 0, 220, 170, 40)
+    dry = molecule(read_xyz(at(p, "gas.xyz")), 240, 0, 220, 170, 40)
+    save("glycine", 460, 200, wet, dry, text(110, 188, "optimised in water"), text(350, 188, "optimised in the gas"))
+
+    p = "04-radicals-and-metals"
+    save("mocl6", 220, 180, molecule(read_xyz(at(p, "mocl6.xyz")), 0, 0, 220, 180, 32, (25, -30), frame=[[1, 0, 0], [0, 0, 1], [0, -1, 0]]))
+
+    p = "05-geometry-optimisation"
+    start = molecule(read_xyz(at(p, "ethanol.xyz")), 0, 0, 220, 170, 42)
+    end = molecule(read_xyz(at(p, "final.xyz")), 250, 0, 220, 170, 42)
+    save("ethanol", 470, 200, start, end, text(110, 188, "drawn by hand"), text(360, 188, "optimised"), text(235, 92, "&#8594;", 26))
+
+    p = "08-reaction-paths"
+    parts = []
+    for k, (file, name) in enumerate((("start.xyz", "vinyl alcohol"), ("job.ts.xyz", "transition state"), ("end.xyz", "acetaldehyde"))):
+        parts += [molecule(read_xyz(at(p, file)), 210 * k, 0, 200, 160, 42, partial=k == 1), text(210 * k + 100, 178, name)]
+    save("path-structures", 620, 190, *parts)
+    images = result(p, "job.path.json")["images"]
+    ys = kcal([i["energy"] for i in images], images[0]["energy"])
+    save("path-energy", 460, 260, plot(0, 0, 460, 260, [([0.529177 * i["s"] for i in images], ys, "#2b6cb0", None)], "way along the path (angstrom)", "energy (kcal/mol)", range(0, 5), range(-20, 61, 20)))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

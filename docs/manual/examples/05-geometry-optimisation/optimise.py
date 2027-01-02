@@ -7,7 +7,7 @@ atoms = [Z[l[0]] for l in lines]
 xyz = [float(x) * dusk.ANGSTROM for l in lines for x in l[1:4]]
 lib = dusk.load()
 setup = dict(basis="def2-svp", aux="def2-universal-jkfit")
-tight = dict(conv_energy=1e-9, conv_commutator=1e-7, conv_gradient=1e-6, verbosity=0)
+tight = dict(conv_energy=1e-9, conv_commutator=1e-7, conv_gradient=1e-6)
 
 with dusk.Scf(lib, atoms, xyz, **setup) as scf:                # the minimum
     scf.run("b3lyp", **tight)

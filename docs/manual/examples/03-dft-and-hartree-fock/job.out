@@ -1,0 +1,7 @@
+  method                b3lyp with d4, basis def2-svp, solvent water
+  molecule              10 atoms, charge 0, multiplicity 1
+  optimisation          converged after 9 steps
+  total energy          -284.244894 hartree (dispersion -0.009563 included)
+  dipole moment         12.44 debye
+...
+energy          -3.28 kcal/mol

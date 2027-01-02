@@ -4,13 +4,13 @@
     python3 tools/check_manual.py --bin build/release [--lib build/release/tests/libdusk_py.so] [page.md ...]
 
 What the script expects of a page:
-- The page 05-name.md has its files in examples/05-name. Commands run there, in a copy, in the order of the page.
+- The page 05-name.md has its files in examples/05-name. Commands run there, in a copy of examples, in the order of the page.
 - A block below a paragraph that links to one of these files is that file, to the letter. Every file is linked on the page.
 - A block `sh` is run, line by line; a block `bash` is only shown. A command that fails fails the page.
 - A file *.out is what the block `sh` before it prints, shortened: a line "..." stands for any number of lines, "..."
   within a line for any text; the beginning and the end may be missing. Numbers are rounded; the computed one may differ by 5 in the last digit shown. Whole
   numbers have to be equal, from 100 on they may differ by 1.
-Without --lib the Python snippets that need the library are left out. Exit code 0: all pages pass.
+--keep DIR leaves the copies with all results in DIR, for tools/manual_pictures.py. Without --lib the Python snippets that need the library are left out. Exit code 0: all pages pass.
 """
 import argparse
 import os
@@ -57,7 +57,7 @@ def compare(shown, printed):
     return None
 
 
-def check(page, env, lib):
+def check(page, env, lib, keep):
     """Problems of one page."""
     name = os.path.basename(page)[:-3]
     folder = os.path.join(MANUAL, "examples", name)
@@ -69,9 +69,9 @@ def check(page, env, lib):
         if target.startswith("examples/"):
             linked.add(os.path.basename(target))
     with tempfile.TemporaryDirectory() as tmp:
-        wd = os.path.join(tmp, name)
+        wd = os.path.join(keep or tmp, name)
         if os.path.isdir(folder):
-            shutil.copytree(folder, wd)
+            shutil.copytree(os.path.join(MANUAL, "examples"), keep or tmp, dirs_exist_ok=True)
             bad += ["%s is not on the page" % f for f in sorted(set(os.listdir(folder)) - linked)]
         for m in re.finditer(r"(?ms)^```(\w*)\n(.*?)^```", text):
             language, block = m.groups()
@@ -106,6 +106,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--bin", required=True, help="directories of dusk_cli and of the compiled snippets, comma separated")
     ap.add_argument("--lib", default="", help="the shared library")
+    ap.add_argument("--keep", default="", help="leave the results in this folder")
     ap.add_argument("pages", nargs="*", help="default: all")
     args = ap.parse_args()
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "examples", "python_ctypes"), PYTHONDONTWRITEBYTECODE="1",
@@ -114,7 +115,7 @@ def main():
     pages = args.pages or [os.path.join(MANUAL, f) for f in sorted(os.listdir(MANUAL)) if f.endswith(".md")]
     failed = 0
     for page in pages:
-        bad = check(page, env, args.lib)
+        bad = check(page, env, args.lib, os.path.abspath(args.keep) if args.keep else "")
         failed += bool(bad)
         for b in bad:
             print("FAIL %s: %s" % (os.path.basename(page), b))

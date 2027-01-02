@@ -7,7 +7,6 @@ int main(int, char** argv) {
   const dusk::Molecule start = dusk::read_xyz(argv[1]);
   dusk::Options o;
   o.method = "b3lyp";
-  o.verbosity = 0;  // 1, the default, prints every SCF step
   o.convergence = dusk::Convergence::tight();
   const auto make = [&](const dusk::Molecule& m) {  // the calculation at one structure
     dusk::SCF scf(m, dusk::load_basis(m, "def2-svp"), o);

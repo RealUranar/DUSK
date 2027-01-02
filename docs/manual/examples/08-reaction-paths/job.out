@@ -1,6 +1,7 @@
-connected
-                E        G   (kcal/mol, relative to minimum 0)
-minimum  0     0.0      0.0
-minimum  1   -11.1    -12.2
-ts       0    57.2     53.1   between 0 and 1, -2156 cm^-1
-path: 0.0 1.0 4.5 11.2 22.3 40.4 57.3 36.1 7.7 -6.6 -10.5 -11.0 -11.2
+  method                b3lyp with d4, basis def2-svp
+  molecule              7 atoms, charge 0, multiplicity 1
+  barrier               57.2 kcal/mol, free energy 53.1 at 298 K
+  reaction energy       -11.1 kcal/mol, free energy -12.2 at 298 K
+  imaginary frequencies 1, lowest frequencies -2156.2, 571.7, 636.7 cm^-1
+  files                 job.json, job.*
+finished normally: the two structures are connected

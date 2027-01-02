@@ -49,13 +49,13 @@ dusk_cli xyz=drawing.xyz task=opt method=b3lyp dispersion=d4 basis=def2-svp aux_
   optimisation          converged after 6 steps
   total energy          -194.225164 hartree (dispersion -0.010401 included)
 ...
-  optimisation          converged after 26 steps
+  optimisation          converged after ... steps
   total energy          -194.025101 hartree (dispersion -0.010618 included)
 ...
 finished normally: the structure is optimised
 ```
 
-From the drawing it takes four times as many steps and falls apart into two flat pieces, 125 kcal/mol too high, because symmetry keeps every atom in the plane. The last line cannot know that. UFF pushes the atoms a little out of their places
+From the drawing it takes over 20 steps and falls apart into two flat pieces, 125 kcal/mol too high, because symmetry keeps every atom in the plane. The last line cannot know that. UFF pushes the atoms a little out of their places
 before it begins, and so leaves the plane.
 
 ![The drawing, the structure after UFF, and where the drawing leads without it](pictures/propanol.svg)

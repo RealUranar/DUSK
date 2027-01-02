@@ -91,6 +91,7 @@ xyz_end        = formaldehyde.xyz        # to there; without this line: everythi
 task           = explore                 # the best way, other ways, and what lies beside them
 ts_max_barrier = 40                      # kcal/mol above the start; higher ones are not looked for
 method         = pbe                     # no exact exchange: fast, for a first look
+grids          = DuskGrid2               # the normal grids
 basis          = def2-svp
 aux_basis      = def2-universal-jkfit
 convergence    = tight
@@ -102,21 +103,21 @@ out            = explore.json            # all results
 dusk_cli explore.inp
 ```
 
-[explore.out](examples/09-transition-states/explore.out), a table of all transition states found:
+[explore.out](examples/09-transition-states/explore.out), a table of the transition states found, shortened:
 
 ```text
-Minima: 6. Transition states below 40 kcal/mol: 3 (kcal/mol above minimum 0; G at 298 K)
+Minima: ... Transition states below 40 kcal/mol: ... (kcal/mol above minimum 0; G at 298 K)
   ts  from   to         E        G  E(from)    E(to)  imaginary/cm-1  what happens
-   1     1    3      23.2     18.4    -55.5    -41.4           -1785  forms H3-H4; breaks C1-H3, C1-H4
+   1     1  ...      23.2     18.4    -55.5    -41.4           -1785  forms H3-H4; breaks C1-H3, C1-H4
    0     0    1      26.5     22.9      0.0    -55.5           -1827  forms C1-H4; breaks O2-H4
-   4     0    4      31.9     29.1      0.0      5.3           -1548  conformer change
+ ...     0  ...      31.9     29.1      0.0      5.3             ...  conformer change
+...
 Route 1, barrier 26.5: 0 -(ts 0)- 1
-connected; ...
 ```
 
 ![The energies of all minima and transition states](pictures/explore.svg)
 
-One line per transition state: the two minima it joins, its energy and free energy, the energies of the two minima, and the bonds that change. `ts 0` is the way asked for. `ts 4` turns the O-H bond.
+One line per transition state: the two minima it joins, its energy and free energy, the energies of the two minima, and the bonds that change. `ts 0` is the way asked for. The last one turns the O-H bond.
 `ts 1` starts from the *product*: formaldehyde, at -55.5, falls apart into H2 and CO, and the barrier for that is 23.2 + 55.5 = 78.7 kcal/mol.
 
 ## Which settings matter

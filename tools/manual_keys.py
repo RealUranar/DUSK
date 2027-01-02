@@ -26,7 +26,7 @@ REFERENCE = {"driver": "user-guide.md#13-command-line-driver", "options": "user-
 
 # what the source cannot say about a default; {} is the one of the source
 DEFAULTS = {"xyz": "needed", "basis": "needed", "basis_dir": "that of DUSK", "d3_functional": "`method`", "d4_functional": "`method`", "scratch_dir": "working folder",
-            "frozen_core": "0; double hybrid: the chemical core", "threads": "all cores", "grid": "{}", "radial_points": "from `grid`",
+            "frozen_core": "0; double hybrid: the chemical core", "threads": "all cores", "grid": "{}", "grids": "`DuskGridClassic`", "grid_pruning": "`on`; `DuskGrid1` and `2`: `light`", "radial_points": "from `grid`",
             "nl_grid": "two below `grid`", "opt_coordinates": "`redundant`", "solvent_eps": "from `solvent_name`",
             "freq_cphf_grid": "`grid`", "freq_cphf_batch": "from `memory_mb`", "xc_coarse_level": "off", "xc_grid_final": "off", "ri_occ_k_from": "never",
             "out": "screen", "bonds": "from the distances", "scan_atoms": "needed", "scan_from": "needed", "scan_to": "needed", "xyz_end": "needed for `path`"}
@@ -68,7 +68,8 @@ eeq | 14 | also prints charges that need no wavefunction (those D4 uses)
 explore_depth | search | `task = explore`: so many reaction steps away from the start
 field | 3 | electric field `x,y,z` in atomic units
 freq_cphf_batch | frequencies | analytic frequencies: displacements treated together
-freq_cphf_grid | 5 | analytic frequencies: a coarser grid for the slowest part, 1 to 5. 3 saves much time with `grid = 5`
+freq_cphf_block | frequencies | analytic frequencies: all equations at once. `false`: one after the other, slower
+freq_cphf_grid | frequencies | analytic frequencies: a coarser grid for the slowest part, 1 to 5
 freq_cphf_max_iterations | frequencies | analytic frequencies: the largest number of steps
 freq_cphf_tolerance | frequencies | analytic frequencies: how exactly the equations are solved
 freq_hessian | 6 | also writes the second derivatives of the energy into the result
@@ -85,9 +86,10 @@ freq_symmetry_tolerance | frequencies | how exact the symmetry has to be for tha
 freq_temperature | 6 | temperature in kelvin
 frozen_core | 10 | so many orbitals, the lowest ones, are left out of the correlation
 gradient | 14 | also computes the forces on the atoms (the gradient)
-grid | 2 | accuracy of the numerical integration of the functional, 1 (coarse) to 5 (best)
+grid | 2 | the grid of the functional alone, 1 (coarse) to 5 (best). `grids` sets all grids with one name
 grid_pruning | options | fewer grid points near the nuclei and far out. `off` and `core` are more exact and slower
 grid_response | driver | forces include the change of the grid with the atoms
+grids | 2 | the integration grids: `DuskGrid1`, `DuskGrid2` (good choice), `DuskGrid3`, or `DuskGridClassic`. Use the same for everything you compare
 guess | 4 | the first orbitals: from atoms (`sad`), from bare nuclei (`core`), from a calculation in a small basis (`smallbasis`)
 guess_basis | options | the small basis of `guess = smallbasis`
 guess_rank_cut | fitting | density fitting: how much of the first density is used. No effect on the result
@@ -164,6 +166,7 @@ solvent_points | solvent | grid points on the sphere of every atom
 solvent_probe_radius | solvent | makes every sphere larger by this, in angstrom
 solvent_radii_scale | solvent | factor on the radii of the atoms
 soscf | options | other SCF steps near the end
+spill_write_seconds | options | longest time for writing integrals to the disk, in seconds. 0: no limit
 stability_check | 4 | tests whether the SCF found a real minimum, and goes on downhill if not
 symmetry | symmetry | `auto` uses the symmetry of the molecule to save time. It moves the atoms slightly
 symmetry_tolerance | symmetry | how exact the symmetry has to be, in bohr
@@ -204,6 +207,7 @@ first table. To look for something, search this page in the browser (Ctrl+F); to
 | `method` | `b3lyp` together with `dispersion = d4` |
 | `basis` | `def2-svp` for structures, `def2-tzvp` for energies |
 | `aux_basis` | `def2-universal-jkfit`: density fitting, faster |
+| `grids` | `DuskGrid2` |
 | `out` | a file for the results |
 
 Leave everything else alone until a page of this manual tells you otherwise. The defaults are meant to work.
@@ -225,8 +229,7 @@ A key of a task that you did not ask for is an error: `scan_points` needs `task 
 
 ## All @COUNT@ keys
 
-Write `true` or `false` for yes or no. *Reference* in the last column: a key for experts, described in the technical documentation. A page number without a link: that
-page is not written yet.
+Write `true` or `false` for yes or no. *Reference* in the last column: a key for experts, described in the technical documentation.
 
 | key | values | default | what it does | page |
 |---|---|---|---|---|
@@ -248,7 +251,7 @@ def keys_of_source():
             return "`%s`" % expression.strip('"')
         if re.fullmatch(r'[-+\d.e]+|"?"?', expression):
             return re.sub(r"\.0$", "", expression.strip('"'))
-        constant = re.search(r"\b%s = ([^;]+);" % re.escape(expression), headers)
+        constant = "." not in expression and re.search(r"\b%s = ([^;]+);" % re.escape(expression), headers)
         if constant:
             return value(constant.group(1))
         path = expression.replace("(int)", "").split(".")

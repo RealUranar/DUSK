@@ -20,6 +20,7 @@ method       = b3lyp                   # functional
 dispersion   = d4                      # adds the dispersion energy that b3lyp lacks
 basis        = def2-tzvp               # larger than for the optimisation
 aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+grids        = DuskGrid3               # fine grids, for final energies
 out          = dimer.json              # all results
 ```
 
@@ -104,7 +105,8 @@ distance between two electrons.
 |---|---|
 | `aux_basis = def2-universal-jkfit` | *density fitting*, also called RI: faster, almost the same energy. Leave it on for all of DFT |
 | `jk = cosx` | exchange on a grid. Faster for hybrids from about 60 atoms on, slower below. It changes energies by up to some tenths of a kcal/mol: use it for all structures you compare, or for none. Keep `aux_basis`. To move atoms it needs `cosx_overlap_fit = false` and `cosx_grid = 2` |
-| `grid` | points on which the functional is integrated: 1 (coarse) to 5 (reference). The default, 3, is enough for energies and structures. Take 4 or 5 for low vibrations |
+| `grids` | The functional is integrated on a *grid* of points. `DuskGrid2` is the normal choice, `DuskGrid3` the one for final energies and densities with hybrids and Hartree-Fock. `DuskGrid1` is for rough work only, and not for densities of ionic molecules. Without this key DUSK takes `DuskGridClassic`, as older versions did: use it to repeat their energies |
+| `grid` | the grid of the functional alone, 1 (coarse) to 5 (reference), for tests |
 
 ## Where it misleads
 

@@ -23,11 +23,11 @@ After the first page each page stands on its own.
 | 9 | [Transition states from one structure](09-transition-states.md) | Which reactions start from this molecule? |
 | 10 | [Correlated methods](10-correlated-methods.md) | MP2, double hybrids, CCSD(T): when, and at what cost? |
 | 11 | [CASCI and full CI](11-casci-and-full-ci.md) | What if one determinant is not enough? |
-| 12 | Excited states *(to come)* | Where does the molecule absorb? |
-| 13 | Force field and forces from outside *(to come)* | Clean up a rough structure, search with a cheap potential |
-| 14 | Densities and orbitals *(to come)* | Charges, dipoles, files for other programs |
-| 15 | Coming from ORCA *(to come)* | Which keyword is which? |
-| 16 | Troubleshooting *(to come)* | What does this message mean? |
+| 12 | [Excited states](12-excited-states.md) | Where does the molecule absorb? |
+| 13 | [Force field and forces from outside](13-force-field-and-outside-forces.md) | Clean up a rough structure, search with a cheap potential |
+| 14 | [Densities and orbitals](14-densities-and-orbitals.md) | Charges, dipoles, files for other programs |
+| 15 | [Coming from ORCA](15-coming-from-orca.md) | Which keyword is which? |
+| 16 | [Troubleshooting](16-troubleshooting.md) | What does this message mean? |
 
 ## How the pages are built
 

@@ -5,7 +5,7 @@
 
 What the script expects of a page:
 - The page 05-name.md has its files in examples/05-name. Commands run there, in a copy of examples, in the order of the page.
-- A block below a paragraph that links to one of these files is that file, to the letter. Every file is linked on the page.
+- A block below a paragraph that links to one of these files is that file, to the letter. Every file is linked on the page. A link leads to a file that is there, and to a heading that it has.
 - A block `sh` is run, line by line; a block `bash` is only shown. A command that fails fails the page.
 - A file *.out is what the block `sh` before it prints, shortened: a line "..." stands for any number of lines, "..."
   within a line for any text; the beginning and the end may be missing. Numbers are rounded; the computed one may differ by 5 in the last digit shown. Whole
@@ -57,15 +57,22 @@ def compare(shown, printed):
     return None
 
 
+def headings(path):
+    """The names GitHub gives to the headings of a Markdown file."""
+    return [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"(?m)^#+ (.+?)\s*$", open(path, encoding="utf-8").read())]
+
+
 def check(page, env, lib, keep):
     """Problems of one page."""
     name = os.path.basename(page)[:-3]
     folder = os.path.join(MANUAL, "examples", name)
     text = open(page, encoding="utf-8").read()
     bad, output, linked = [], "", set()
-    for target in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)", re.sub(r"(?ms)^```.*?^```", "", text)):
+    for target, part in re.findall(r"\]\(([^)#:]+)(?:#([^)]*))?\)", re.sub(r"(?ms)^```.*?^```", "", text)):
         if not os.path.exists(os.path.join(MANUAL, target)):
             bad.append("link to %s, which is not there" % target)
+        elif part and part not in headings(os.path.join(MANUAL, target)):
+            bad.append("link to the part '%s' of %s, which is not there" % (part, target))
         if target.startswith("examples/"):
             linked.add(os.path.basename(target))
     with tempfile.TemporaryDirectory() as tmp:

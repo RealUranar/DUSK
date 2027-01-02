@@ -11,6 +11,8 @@ import math
 import os
 import sys
 
+import molden_eval
+
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "manual", "pictures")
 # element: covalent radius (angstrom), colour
 ELEMENTS = {"H": (0.31, "#f4f4f4"), "C": (0.76, "#6b6b6b"), "N": (0.71, "#4a6fe3"), "O": (0.66, "#e0483e"), "Cl": (1.02, "#4fbf4f"), "Mo": (1.54, "#54b5b5"),
@@ -112,9 +114,31 @@ def plot(x0, y0, width, height, curves, xlabel, ylabel, xticks, yticks, sticks=F
             s += ['<path d="M%.1f %.1f V%.1f" stroke="%s" stroke-width="3"/>' % (X(a), Y(0), Y(b), colour) for a, b in zip(xs, ys)]
         else:
             s.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="2"/>' % (" ".join("%.1f,%.1f" % (X(a), Y(b)) for a, b in zip(xs, ys)), colour))
-            s += ['<circle cx="%.1f" cy="%.1f" r="3.5" fill="%s"/>' % (X(a), Y(b), colour) for a, b in zip(xs, ys)]
+            s += ['<circle cx="%.1f" cy="%.1f" r="3.5" fill="%s"/>' % (X(a), Y(b), colour) for a, b in zip(xs, ys)] if len(xs) < 50 else []
         if name:
             s.append('<path d="M%.1f %.1f h22" stroke="%s" stroke-width="3"/>' % (right - 130, top + 8 + 18 * k, colour) + text(right - 102, top + 12 + 18 * k, name, 12, "start"))
+    return "\n".join(s)
+
+
+def contours(f, x0, y0, width, height, scale, values, step=6):
+    """Lines of equal f(x, y) in angstrom, the origin in the middle of the box: marching squares, blue above and orange below zero."""
+    nx, ny = width // step, height // step
+    at = [[f((i * step - width / 2) / scale, (height / 2 - j * step) / scale) for i in range(nx + 1)] for j in range(ny + 1)]
+    s = []
+    for v in values:
+        path = ""
+        for j in range(ny):
+            for i in range(nx):
+                corner = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                cut = []
+                for (a, b), (c, d) in zip(corner, corner[1:] + corner[:1]):
+                    p, q = at[b][a] - v, at[d][c] - v
+                    if (p > 0) != (q > 0):
+                        w = p / (p - q)
+                        cut.append((x0 + step * (a + w * (c - a)), y0 + step * (b + w * (d - b))))
+                for (a, b), (c, d) in zip(cut[::2], cut[1::2]):
+                    path += "M%.1f %.1fL%.1f %.1f" % (a, b, c, d)
+        s.append('<path d="%s" fill="none" stroke="%s" stroke-width="1.5"/>' % (path, "#2b6cb0" if v > 0 else "#d9822b"))
     return "\n".join(s)
 
 
@@ -189,12 +213,47 @@ def main(run):
     r = result(p, "explore.json")["exploration"]
     minima, saddles = r["minima"], r["transition_states"]
     zero = minima[0]["energy"]
-    way = [("H2 + CO", minima[3], 0), ("ts 1", saddles[1], 1), ("formaldehyde", minima[1], 0), ("ts 0", saddles[0], 1), ("hydroxycarbene", minima[0], 0), ("ts 4", saddles[4], 1), ("its conformer", minima[4], 0)]
+    low = lambda *ends: min((s for s in saddles if (s["from"], s["to"])[:len(ends)] == ends), key=lambda s: s["energy"])  # the numbers differ from run to run
+    there, apart = low(0, 1), low(1)
+    turn = min((s for s in saddles if s["from"] == 0 and s["to"] > 1), key=lambda s: s["energy"])
+    way = [("H2 + CO", minima[apart["to"]], 0), ("ts 1", apart, 1), ("formaldehyde", minima[1], 0), ("ts 0", there, 1), ("hydroxycarbene", minima[0], 0),
+           ("O-H turned", turn, 1), ("its conformer", minima[turn["to"]], 0)]
     save("explore", 720, 300, levels(0, 0, 720, 300, [(name, kcal([state["energy"]], zero)[0], top) for name, state, top in way]))
 
     p = "11-casci-and-full-ci"
     axis = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
     save("ethylene", 460, 190, *[molecule(read_xyz(at(p, f + ".xyz")), 230 * k, 0, 230, 160, 42, (25, 25), frame=axis) + text(230 * k + 115, 178, f) for k, f in enumerate(("flat", "twisted"))])
+
+    p = "12-excited-states"
+    curves = []
+    for file, colour, name in (("job.json", "#2b6cb0", "TDA"), ("rpa.json", "#d9822b", "full TDDFT")):
+        states = [(s["energy_ev"], s["oscillator_strength"]) for s in result(p, file)["excited_states"]["states"]]
+        xs = [3 + 0.05 * k for k in range(101)]
+        curves.append((xs, [sum(f * math.exp(-4 * math.log(2) * ((x - e) / 0.4) ** 2) for e, f in states) for x in xs], colour, name))
+    save("acrolein", 720, 260, molecule(read_xyz(at(p, "acrolein.xyz")), 0, 30, 260, 180, 40),
+         plot(250, 0, 470, 260, curves, "energy (eV)", "absorption", range(3, 9), [0, 0.2, 0.4, 0.6, 0.8]))
+
+    p = "13-force-field-and-outside-forces"
+    parts = []
+    for k, (file, name, turn) in enumerate((("drawing.xyz", "the drawing", (20, -20)), ("good.xyz", "with UFF first", (20, -20)), ("bad.xyz", "without", (20, -20)))):
+        parts += [molecule(read_xyz(at(p, file)), 230 * k, 0, 220, 170, 34, turn), text(230 * k + 110, 188, name)]
+    save("propanol", 680, 200, *parts)
+
+    p = "14-densities-and-orbitals"
+    atoms = read_xyz(at(p, "formamide.xyz"))
+    mid = [sum(a[1][k] for a in atoms) / len(atoms) for k in range(3)]
+    nuclei, shells, orbitals = molden_eval.parse(at(p, "orbitals.molden"))
+    parts = []
+    for k, name in enumerate(("HOMO", "LUMO")):
+        mo = sum({"H": 1, "C": 6, "N": 7, "O": 8}[a[0]] for a in atoms) // 2 - 1 + k
+
+        def value(x, y):
+            ao = molden_eval.aos(nuclei, shells, [(x + mid[0]) / 0.529177, (y + mid[1]) / 0.529177, 0.8])
+            return sum(c * ao[i] for i, c in orbitals[mo])
+
+        parts += [contours(value, 300 * k, 0, 300, 240, 50, (-0.15, -0.1, -0.05, 0.05, 0.1, 0.15)),
+                  molecule(atoms, 300 * k, 0, 300, 240, 50, (0, 0), frame=[[1, 0, 0], [0, 1, 0], [0, 0, 1]]), text(300 * k + 150, 258, name)]
+    save("formamide", 600, 270, *parts)
 
 
 if __name__ == "__main__":

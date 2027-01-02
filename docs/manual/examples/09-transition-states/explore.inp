@@ -3,6 +3,7 @@ xyz_end        = formaldehyde.xyz        # to there; without this line: everythi
 task           = explore                 # the best way, other ways, and what lies beside them
 ts_max_barrier = 40                      # kcal/mol above the start; higher ones are not looked for
 method         = pbe                     # no exact exchange: fast, for a first look
+grids          = DuskGrid2               # the normal grids
 basis          = def2-svp
 aux_basis      = def2-universal-jkfit
 convergence    = tight

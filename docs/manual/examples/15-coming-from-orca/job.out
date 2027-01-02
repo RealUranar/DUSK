@@ -1,0 +1,8 @@
+  method                b3lyp5 with d4, basis def2-tzvp
+...
+  total energy          -76.426256 hartree (dispersion -0.000310 included)
+...
+  lowest frequencies    1616.5, 3781.3, 3886.4 cm^-1
+  H and G at 298.15 K   -76.401326 and -76.422751 hartree
+  files                 job.json
+finished normally: this is a minimum

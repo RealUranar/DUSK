@@ -2,8 +2,7 @@
 
 ## What for
 
-A scan changes one bond, one angle or one dihedral step by step and computes the energy at every step. It shows how a molecule turns, how stiff it is, where its conformers are, and roughly how
-high the barrier between them is. In a *relaxed* scan all other atoms find their best place at every step. In a *rigid* scan they keep their shape.
+A scan changes one bond, one angle or one dihedral step by step and computes the energy at every step. It shows how a molecule turns, how stiff it is, where its conformers are, and roughly how high the barrier between them is. In a *relaxed* scan all other atoms find their best place at every step. In a *rigid* scan they keep their shape.
 
 ## Example to copy
 
@@ -69,8 +68,7 @@ finished normally: every structure is converged
 | an angle | 3, the vertex in the middle: `scan_atoms = 3,1,2` | degrees |
 | a dihedral | 4, the axis in the middle: `scan_atoms = 3,1,2,4` | degrees |
 
-**Ammonia turned inside out.** The four atoms of a dihedral need not be a chain. In [ammonia.xyz](examples/07-scans/ammonia.xyz) the dihedral 2,1,3,4 (H-N-H-H) says how far the nitrogen is out of the plane of the
-hydrogen atoms: at 180 degrees the molecule is flat. `scan_saddle` goes on from the highest point to the exact transition state:
+**Ammonia turned inside out.** The four atoms of a dihedral need not be a chain. In [ammonia.xyz](examples/07-scans/ammonia.xyz) the dihedral 2,1,3,4 (H-N-H-H) says how far the nitrogen is out of the plane of the hydrogen atoms: at 180 degrees the molecule is flat. `scan_saddle` goes on from the highest point to the exact transition state:
 
 ```sh
 dusk_cli job.inp xyz=ammonia.xyz "scan_atoms=2,1,3,4" scan_from=115 scan_to=245 scan_points=11 scan_saddle=true scan_xyz=ammonia.scan.xyz out=ammonia.json
@@ -120,7 +118,8 @@ First the relaxed curve, then the rigid one, [biphenyl.out](examples/07-scans/bi
 
 ![Biphenyl, relaxed and rigid](pictures/biphenyl-scan.svg)
 
-The rigid scan costs a fraction of the time and is good enough here. Where parts of a molecule bump into each other, its hills come out far too high.
+The rigid scan costs a fraction of the time and is good enough here. Where parts of a molecule bump into each other, its hills come out far too high. Between two molecules it is the usual way: they move apart as rigid bodies, and the curve
+shows how strongly they hold each other.
 
 ## Which settings matter
 

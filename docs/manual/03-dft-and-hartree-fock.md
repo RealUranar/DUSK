@@ -115,7 +115,7 @@ dusk_cli xyz=agi.xyz task=opt+freq method=b3lyp dispersion=d4 basis=def2-tzvp au
 ```text
   total energy          -444.898297 hartree (dispersion -0.003034 included)
 ...
-  lowest frequencies    188.6 cm^-1
+  lowest frequencies    191.8 cm^-1
 ```
 
 ## Which settings matter

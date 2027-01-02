@@ -19,7 +19,7 @@ basis           = def2-tzvp               # larger than usual: weak binding need
 aux_basis       = def2-universal-jkfit    # density fitting: faster, the error is negligible
 convergence     = tight                   # accurate energies, so that the forces are accurate
 opt_convergence = tight                   # an exact minimum, for exact frequencies
-grid            = 4                       # finer integration, for the soft vibrations
+grids           = DuskGrid3               # fine grids, for weak binding
 freq_method     = analytic                # faster than finite differences
 freq_qrrho      = true                    # better entropy of soft vibrations
 out             = dimer.json              # all results
@@ -110,7 +110,7 @@ Run it with `freq_molden = modes.molden` and look at the first vibration in a vi
 |---|---|
 | one, and you were looking for a transition state | right: that is what it must have |
 | a large one, above about 100 cm⁻¹, in a minimum | the start was too symmetric. Move one atom by 0.1 angstrom out of the symmetry and optimise again |
-| a small one, below about 50 cm⁻¹ | often only noise. Optimise again with `opt_convergence = tight`, `grid = 5` and `freq_cphf_grid = 3`. If it stays, treat it as a large one |
+| a small one, below about 50 cm⁻¹ | often only noise. Optimise again with `opt_convergence = tight` and `grids = DuskGrid3`. If it stays, treat it as a large one |
 
 ## Which settings matter
 

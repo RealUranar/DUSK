@@ -4,7 +4,7 @@
   total energy          -154.929359 hartree (dispersion -0.005846 included)
 ...
   imaginary frequencies 0
-  lowest frequencies    258.5, 297.7, 418.6 cm^-1
-  H and G at 298.15 K   -154.844545 and -154.875120 hartree
+  lowest frequencies    258.6, 298.8, 419.2 cm^-1
+  H and G at 298.15 K   -154.844530 and -154.875100 hartree
   files                 job.json, final.xyz, steps.xyz
 finished normally: this is a minimum

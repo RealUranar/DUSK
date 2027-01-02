@@ -1,0 +1,9 @@
+  excitation energies   3.66, 6.77, 6.85 eV
+  files                 job.json
+finished normally
+state     eV     nm  strength
+    1   3.66    338     0.000
+    2   6.77    183     0.509
+    3   6.85    181     0.000
+    4   7.42    167     0.001
+...

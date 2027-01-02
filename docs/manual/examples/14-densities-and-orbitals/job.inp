@@ -1,0 +1,7 @@
+xyz          = formamide.xyz           # an optimised structure
+method       = b3lyp                   # functional
+basis        = def2-tzvp               # larger than for the optimisation
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+eeq          = true                    # also charges that need no wavefunction
+molden       = orbitals.molden         # all orbitals, for a viewer
+out          = job.json                # all results

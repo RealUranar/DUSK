@@ -1,0 +1,13 @@
+xyz          = water.xyz               # xyzfile
+charge       = 0                       # the 0 after xyzfile
+multiplicity = 1                       # the 1 after it
+method       = b3lyp5                  # B3LYP as ORCA defines it; b3lyp is that of Gaussian
+dispersion   = d4                      # D4
+basis        = def2-tzvp               # def2-TZVP
+aux_basis    = def2-universal-jkfit    # RIJK def2/JK
+convergence  = tight                   # TightSCF
+task         = opt+freq                # Opt Freq
+freq_method  = analytic                # as Freq; NumFreq is fd
+threads      = 4                       # %pal nprocs
+memory_mb    = 8000                    # %maxcore times nprocs: here it is the sum for all cores
+out          = job.json

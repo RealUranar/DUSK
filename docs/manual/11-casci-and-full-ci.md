@@ -107,4 +107,4 @@ In NoSpherA2 and in the GUI: (added later)
 - The barrier of ethylene: J. E. Douglas and others, [doi:10.1063/1.1741959](https://doi.org/10.1063/1.1741959)
 
 ---
-Previous: [Correlated methods](10-correlated-methods.md) | [Contents](README.md) | Next: 12 Excited states *(to come)*
+Previous: [Correlated methods](10-correlated-methods.md) | [Contents](README.md) | Next: [Excited states](12-excited-states.md)

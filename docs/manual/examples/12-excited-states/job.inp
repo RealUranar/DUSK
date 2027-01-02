@@ -1,0 +1,7 @@
+xyz          = acrolein.xyz            # an optimised structure
+td           = tda                     # excited states by time-dependent DFT, in the Tamm-Dancoff approximation
+td_roots     = 6                       # the six lowest
+method       = pbe0                    # a hybrid; the functional matters most
+basis        = def2-tzvp               # for states inside the molecule
+aux_basis    = def2-universal-jkfit    # density fitting: faster, the error is negligible
+out          = job.json                # all results

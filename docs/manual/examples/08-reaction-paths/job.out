@@ -2,6 +2,6 @@
   molecule              7 atoms, charge 0, multiplicity 1
   barrier               57.2 kcal/mol, free energy 53.1 at 298 K
   reaction energy       -11.1 kcal/mol, free energy -12.2 at 298 K
-  imaginary frequencies 1, lowest frequencies -2156.2, 571.7, 636.7 cm^-1
+  imaginary frequencies 1, lowest frequencies -2156.2, 570.6, 637.5 cm^-1
   files                 job.json, job.*
 finished normally: the two structures are connected

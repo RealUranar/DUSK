@@ -41,8 +41,8 @@ dusk_cli job.inp
   total energy          -154.929359 hartree (dispersion -0.005846 included)
 ...
   imaginary frequencies 0
-  lowest frequencies    258.5, 297.7, 418.6 cm^-1
-  H and G at 298.15 K   -154.844545 and -154.875120 hartree
+  lowest frequencies    258.6, 298.8, 419.2 cm^-1
+  H and G at 298.15 K   -154.844530 and -154.875100 hartree
   files                 job.json, final.xyz, steps.xyz
 finished normally: this is a minimum
 ```
@@ -64,7 +64,7 @@ python3 -m json.tool job.json
         "frequencies": [
             258.5,
 ...
-            "zpe": 0.079598,
+            "zpe": 0.079615,
 ...
     "total_energy": -154.929359
 ```
@@ -89,7 +89,7 @@ lowest: 258 cm^-1
 ## Larger molecules
 
 > [!TIP]
-> **From about 30 atoms on, start with `task = opt` alone.** The vibrations often cost more than the whole optimisation. Compute them afterwards, once the structure looks right:
+> **From about 30 atoms on, start with `task = opt` alone.** The vibrations often cost as much as the whole optimisation. Compute them afterwards, once the structure looks right:
 > the same input with `xyz = final.xyz` and `task = opt+freq` needs only a few more steps.
 
 With B3LYP a molecule of twice the size takes about seven times as long for every step, with PBE about four times. An optimisation needs 20 to 60 steps. For 60 atoms on four
@@ -102,7 +102,7 @@ processor cores expect about a minute per step with B3LYP and a third of that wi
 | `task` | `opt`: the structure only. `opt+freq`: also the vibrations |
 | `method`, `basis` | Structures need less than energies. Optimise in `def2-svp`, then compute the energy of `final.xyz` in `def2-tzvp`, see [Choosing a method](02-choosing-a-method.md) |
 | `opt_convergence` | `normal` is enough for energies, `tight` for frequencies and accurate distances, `loose` for a first look |
-| `grid` | accuracy of the numerical integration of the functional, 1 to 5 (3). For reliable low frequencies take `grid = 5` together with `freq_cphf_grid = 3`, which keeps the cost down |
+| `grids` | `DuskGrid2` is enough for structures and vibrations, see [Choosing a method](02-choosing-a-method.md) |
 | `freq_method` | leave out the line `analytic` with a solvent or a functional with VV10 (such as `wb97m-v`): only finite differences, `fd`, work there |
 
 ## Where it misleads

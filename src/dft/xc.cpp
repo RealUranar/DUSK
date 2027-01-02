@@ -27,16 +27,68 @@ namespace {
 
 // the definitions occ uses (occ/src/dft/dft_method.cpp), so that energies compare: lda/svwn is VWN3 like Gaussian's
 // SVWN, b3lyp is libxc's (VWN_RPA), pbe0 = PBEh
+// Keys in lower case without '-' and '_' (strip_dashes), as the names of libxc (pyscf's for the pairs). BP86 has P86 on PZ81 as Gaussian and
+// pyscf; ORCA's is gga_x_b88,gga_c_p86vwn. Names with a dispersion term of their own (wB97X-D, B97-D) are not here: libxc leaves it out
 const std::map<std::string, std::string> kAlias = {
-    {"lda", "lda_x,lda_c_vwn_3"},          {"svwn", "lda_x,lda_c_vwn_3"},       {"svwn5", "lda_x,lda_c_vwn"},
-    {"pbe", "gga_x_pbe,gga_c_pbe"},        {"blyp", "gga_x_b88,gga_c_lyp"},     {"b3lyp", "hyb_gga_xc_b3lyp"},
-    {"b3lyp5", "hyb_gga_xc_b3lyp5"},       {"pbe0", "hyb_gga_xc_pbeh"},         {"pbeh", "hyb_gga_xc_pbeh"},
-    {"tpss", "mgga_x_tpss,mgga_c_tpss"},   {"scan", "mgga_x_scan,mgga_c_scan"}, {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
+    {"lda", "lda_x,lda_c_vwn_3"},
+    {"svwn", "lda_x,lda_c_vwn_3"},
+    {"svwn5", "lda_x,lda_c_vwn"},
+    {"pbe", "gga_x_pbe,gga_c_pbe"},
+    {"blyp", "gga_x_b88,gga_c_lyp"},
+    {"bp86", "gga_x_b88,gga_c_p86"},
+    {"pw91", "gga_x_pw91,gga_c_pw91"},
+    {"revpbe", "gga_x_pbe_r,gga_c_pbe"},
+    {"rpbe", "gga_x_rpbe,gga_c_pbe"},
+    {"pbesol", "gga_x_pbe_sol,gga_c_pbe_sol"},
+    {"olyp", "gga_x_optx,gga_c_lyp"},
+    {"tpss", "mgga_x_tpss,mgga_c_tpss"},
+    {"revtpss", "mgga_x_revtpss,mgga_c_revtpss"},
+    {"scan", "mgga_x_scan,mgga_c_scan"},
+    {"rscan", "mgga_x_rscan,mgga_c_rscan"},
+    {"r2scan", "mgga_x_r2scan,mgga_c_r2scan"},
+    {"m06l", "mgga_x_m06_l,mgga_c_m06_l"},
+    {"m11l", "mgga_x_m11_l,mgga_c_m11_l"},
+    {"mn15l", "mgga_x_mn15_l,mgga_c_mn15_l"},
+    {"b3lyp", "hyb_gga_xc_b3lyp"},
+    {"b3lyp5", "hyb_gga_xc_b3lyp5"},
+    {"pbe0", "hyb_gga_xc_pbeh"},
+    {"pbeh", "hyb_gga_xc_pbeh"},
+    {"b3pw91", "hyb_gga_xc_b3pw91"},
+    {"b3p86", "hyb_gga_xc_b3p86"},
+    {"x3lyp", "hyb_gga_xc_x3lyp"},
+    {"o3lyp", "hyb_gga_xc_o3lyp"},
+    {"bhandhlyp", "hyb_gga_xc_bhandhlyp"},
+    {"bhlyp", "hyb_gga_xc_bhandhlyp"},
+    {"b971", "hyb_gga_xc_b97_1"},
+    {"b972", "hyb_gga_xc_b97_2"},
+    {"b973", "hyb_gga_xc_b97_3"},
+    {"tpssh", "hyb_mgga_xc_tpssh"},
+    {"tpss0", "hyb_mgga_xc_tpss0"},
+    {"scan0", "hyb_mgga_x_scan0,mgga_c_scan"},
+    {"r2scanh", "hyb_mgga_xc_r2scanh"},
+    {"r2scan0", "hyb_mgga_xc_r2scan0"},
+    {"r2scan50", "hyb_mgga_xc_r2scan50"},
+    {"pw6b95", "hyb_mgga_xc_pw6b95"},
+    {"m05", "hyb_mgga_x_m05,mgga_c_m05"},
+    {"m052x", "hyb_mgga_x_m05_2x,mgga_c_m05_2x"},
+    {"m06", "hyb_mgga_x_m06,mgga_c_m06"},
+    {"m062x", "hyb_mgga_x_m06_2x,mgga_c_m06_2x"},
+    {"m06hf", "hyb_mgga_x_m06_hf,mgga_c_m06_hf"},
+    {"mn15", "hyb_mgga_x_mn15,mgga_c_mn15"},
+    {"camb3lyp", "hyb_gga_xc_cam_b3lyp"},
+    {"hse03", "hyb_gga_xc_hse03"},
+    {"hse06", "hyb_gga_xc_hse06"},
+    {"wb97", "hyb_gga_xc_wb97"},
     {"wb97x", "hyb_gga_xc_wb97x"},
+    {"m11", "hyb_mgga_x_m11,mgga_c_m11"},
     // VV10 non-local correlation (b and C from libxc) and laplacian-dependent (deorbitalised) meta-GGAs
-    {"vv10", "gga_xc_vv10"},               {"lc-vv10", "hyb_gga_xc_lc_vv10"},   {"wb97x-v", "hyb_gga_xc_wb97x_v"},
-    {"wb97m-v", "hyb_mgga_xc_wb97m_v"},    {"b97m-v", "mgga_xc_b97m_v"},        {"scan-l", "mgga_x_scanl,mgga_c_scanl"},
-    {"r2scan-l", "mgga_x_r2scanl,mgga_c_r2scanl"}};
+    {"vv10", "gga_xc_vv10"},
+    {"lcvv10", "hyb_gga_xc_lc_vv10"},
+    {"wb97xv", "hyb_gga_xc_wb97x_v"},
+    {"wb97mv", "hyb_mgga_xc_wb97m_v"},
+    {"b97mv", "mgga_xc_b97m_v"},
+    {"scanl", "mgga_x_scanl,mgga_c_scanl"},
+    {"r2scanl", "mgga_x_r2scanl,mgga_c_r2scanl"}};
 
 // VV10: points of the non-local grid whose total density is below this take no part in the double integral (the
 // threshold of pyscf's numint._vv10nlc)
@@ -185,7 +237,7 @@ Functional parse_functional(const std::string& method) {
   std::string m;
   for (char c : method)
     if (!std::isspace((unsigned char)c)) m += (char)std::tolower((unsigned char)c);
-  if (auto it = kAlias.find(m); it != kAlias.end()) m = it->second;
+  if (auto it = kAlias.find(strip_dashes(m)); it != kAlias.end()) m = it->second;
   Functional f;
   std::vector<double> weights;
   std::vector<std::vector<double>> ext;
@@ -204,7 +256,12 @@ Functional parse_functional(const std::string& method) {
     pos = end + 1;
     if (is_double_hybrid(name)) throw std::invalid_argument(name + " is a double hybrid (needs an MP2 part): not supported");
     const int id = xc_functional_get_number(name.c_str());
-    if (id <= 0) throw std::invalid_argument("unknown functional '" + name + "' in method '" + method + "'");
+    if (id <= 0) {
+      std::string known;
+      for (const auto& k : kAlias) known += " " + k.first;
+      throw std::invalid_argument("unknown functional '" + name + "' in method '" + method + "'; names of libxc, double hybrids (docs/double-hybrids.md) or" +
+                                  known + " ('-' and '_' do not matter)");
+    }
     xc_func_type p;
     if (xc_func_init(&p, id, XC_UNPOLARIZED) != 0) throw std::invalid_argument("libxc cannot initialise " + name);
     const int flags = p.info->flags, fam = family_of(p.info->family);

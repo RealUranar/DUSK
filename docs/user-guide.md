@@ -524,9 +524,20 @@ correlation on an ECP reference (MP2 only is tested); double hybrid with COSX in
 
 ## 4. Density functionals
 
-`method` takes an alias (`lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `b3lyp`, `b3lyp5`, `pbe0`, `tpss`, `scan`,
-`r2scan`, `wb97x`, `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v`, `scan-l`, `r2scan-l`) or libxc names,
-comma-separated for exchange and correlation:
+`method` takes a usual name or libxc names, comma-separated for exchange and correlation. Case, `-` and `_` in a usual name do not
+matter (`M06-2X`, `m062x`):
+
+| | |
+| --- | --- |
+| LDA, GGA | `lda`/`svwn`, `svwn5`, `pbe`, `blyp`, `bp86`, `pw91`, `revpbe`, `rpbe`, `pbesol`, `olyp` |
+| meta-GGA | `tpss`, `revtpss`, `scan`, `rscan`, `r2scan`, `m06-l`, `m11-l`, `mn15-l`, `scan-l`, `r2scan-l` |
+| hybrids | `b3lyp`, `b3lyp5`, `pbe0`, `b3pw91`, `b3p86`, `x3lyp`, `o3lyp`, `bhandhlyp`, `b97-1`, `b97-2`, `b97-3`, `tpssh`, `tpss0`, `scan0`, `r2scanh`, `r2scan0`, `r2scan50`, `pw6b95`, `m05`, `m05-2x`, `m06`, `m06-2x`, `m06-hf`, `mn15` |
+| range-separated | `cam-b3lyp`, `hse03`, `hse06`, `wb97`, `wb97x`, `m11` |
+| with VV10 | `vv10`, `lc-vv10`, `wb97x-v`, `wb97m-v`, `b97m-v` |
+
+`b3lyp` has VWN3 as in Gaussian, `b3lyp5` has VWN5 as in ORCA. `bp86` has P86 on the local correlation of Perdew and Zunger as in Gaussian;
+ORCA's BP86 is `gga_x_b88,gga_c_p86vwn`. Functionals with an empirical dispersion term of their own (wB97X-D, B97-D) have no usual name here,
+because libxc leaves that term out.
 
 ```cpp
 opt.method = "pbe";

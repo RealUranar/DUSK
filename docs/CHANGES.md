@@ -3,6 +3,12 @@
 Newest first. One entry per change that a user of the library or of the NoSpherA2 coupling would notice, with the test that
 covers it. Commits and branches in brackets.
 
+## 2027-01-02
+
+- `method` knows the usual names of many more functionals (M06-2X, M06, M06-L, CAM-B3LYP, HSE06, BP86, TPSSh, r2SCAN0, PW6B95, ...); case, `-` and
+  `_` do not matter, also for the D3 parameters. The message for an unknown name lists them. Test: test_dft "functional names mean what
+  pyscf 2.11 means by them". [functional-names]
+
 ## 2026-12-31
 
 - UFF force field as an energy for the geometry optimiser, new header `dusk/uff.hpp`: `uff`, `optimize_uff`, `parse_bonds`, `guess_bonds`;

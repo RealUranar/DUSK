@@ -7,12 +7,12 @@ covers it. Commits and branches in brackets.
 
 - `dusk_cli`: with `out=` a run ends with a summary on the screen (method, convergence, total energy, dipole moment, HOMO and LUMO, vibrations, barrier, files written) whose last
   line says how it went, e.g. "finished normally: this is a minimum". Without `out=` the screen has the JSON alone, as before. New JSON entry `total_energy`: always the energy to use,
-  dispersion included, or that of the last method of `post=`; `energy` is unchanged. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
+  dispersion included, or that of the last method of `post=`; `energy` is unchanged. ROHF shows the right LUMO. Tests: test_cli "with out= the screen has a summary ...", "total_energy is ...". [cli-summary]
 - `task=path+freq`, `saddle+freq`, `ts+freq` and `explore`: the JSON holds the vibrations and free energies of every minimum and transition state; before, only the files of `path_files` did.
   Test: test_cli "task=saddle+freq writes ...". [cli-summary]
 - A search for paths or transition states that finds nothing at all ended with "path_json: an empty result" and no JSON if `path_files` was set; now as without it: exit code 1,
   `connected` false and the reason in `message`. Test: test_cli "a search that finds nothing ...". [cli-summary]
-- New feature: key `freq_molden = file` for `task=freq` and `opt+freq`: the vibrations for viewers that show the motion, as `path_files` writes them for a search; C++: `dusk::write_molden(file, molecule, frequencies)`. With an
+- New feature: key `freq_molden = file` for `task=freq` and `opt+freq`: the vibrations for viewers that show the motion, as `path_files` writes them for a search; checked before the run; C++: `dusk::write_molden(file, molecule, frequencies)`. With an
   imaginary frequency the summary points to it. Test: test_cli "freq_molden ...". [freq-molden]
 - `Options::verbosity` is 0 by default, in C and Python too: the library prints nothing unless asked for. **A program that relied on the lines of the SCF iterations sets it to 1.**
   Test: test_capi "nothing is printed unless asked for". [cli-summary]

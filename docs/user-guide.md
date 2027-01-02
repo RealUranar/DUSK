@@ -1697,7 +1697,7 @@ Keys that are read:
 | Key | Type | Goes to | Remarks |
 |---|---|---|---|
 | `threads` (top level) | integer | `Options::threads` | absent: DUSK's default (OpenMP's count), not occ's 1 |
-| `verbosity` (top level) | string | `Options::verbosity` | `silent`, `minimal`: 0; `normal`: 1; `verbose`, `debug`: 2; another word is taken as `normal` (as occ does), with a note |
+| `verbosity` (top level) | string | `Options::verbosity` | absent: 0 (occ: normal); `silent`, `minimal`: 0; `normal`: 1; `verbose`, `debug`: 2; another word is taken as `normal` (as occ does), with a note |
 | `scf.input` | string | atoms and positions | an XYZ file (angstrom); other formats are refused. `geometry_filename`, which occ's example files use, is taken as the same key |
 | `scf.method` | string | `Options::method`, `reference` | `hf`, `rhf`; `uhf` (unrestricted); anything else is passed on as a functional name (section 4) and refused by the SCF if unknown. Absent: `rhf` |
 | `scf.basis` | string | `Input::basis`, `Input::ecp` | a name or a Gaussian94 file, looked up as in section 1 (a file relative to the input is tried first). An ECP in that file is applied to its elements, with a note. Absent: occ's default `3-21G`, which is not bundled |

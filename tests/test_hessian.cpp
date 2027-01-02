@@ -1135,6 +1135,7 @@ TEST_CASE("hessian: XC response of the CPHF from occupied-orbital factors agains
     dusk::HessianAnalyticOptions ho;
     ho.cphf_tolerance = 1e-9, ho.cphf_batch = c.batch, ho.cphf_xc_screening = c.screening;
     ho.cphf_grid_level = c.kernel;
+    ho.grid_response = false;  // the same in all of them, and most of the time on grid 5
     ho.cphf_block = false;  // the conjugate gradients first
     const dusk::HessianResult occ = dusk::hessian_analytic(scf, r, ho);
     ho.cphf_block = true;  // the block solver tightens the screening itself, up to none

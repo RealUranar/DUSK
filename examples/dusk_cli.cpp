@@ -1293,6 +1293,9 @@ int run(Keys& K) {
       fail("frozen_core=auto leaves no electrons to correlate (" + std::to_string(frozen_core) + " core orbitals): set frozen_core=0");
     const bool moved = auto_core && r.converged && dusk::core_first(scf, r.wfn);  // the lowest orbitals are not always the core (Zn 3s below Si 2p)
     say("frozen core", "%d orbital%s%s", frozen_core, frozen_core == 1 ? "" : "s", !auto_core ? " (as given: the lowest)" : moved ? " (not the lowest: the core of each element)" : "");
+    const std::string set = lower(basis_name);
+    if (auto_core && frozen_core > 0 && (set.find("pcv") != std::string::npos || set.find("pwcv") != std::string::npos))
+      summary.push_back({"", "this basis has functions for the core: frozen_core=0 correlates it"});
   }
   for (const auto& t : post) {
     Obj p;

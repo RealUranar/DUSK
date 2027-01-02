@@ -19,7 +19,7 @@ macOS, Windows, and building it into your own program: [building.md](../building
 
 ## Example to copy
 
-The energy of one water molecule. You need two files. The structure, [water.xyz](examples/01-getting-started/water.xyz), has the
+The energy of one water molecule. Make a folder and save two files in it, with any text editor. The structure, [water.xyz](examples/01-getting-started/water.xyz), has the
 number of atoms, a comment, and one line per atom with x, y and z in angstrom:
 
 ```text
@@ -102,8 +102,7 @@ dusk_cli job.inp method=pbe out=pbe.json
 ```
 
 **For programmers.** The same energy in C++, [energy.cpp](examples/01-getting-started/energy.cpp), and in
-Python, [energy.py](examples/01-getting-started/energy.py). It needs DUSK as a shared library, see
-[python_ctypes](../../examples/python_ctypes/README.md).
+Python, [energy.py](examples/01-getting-started/energy.py), which needs DUSK as a [shared library](../../examples/python_ctypes/README.md).
 `cmake --build build/release --target manual_snippets` builds the C++ programs of this manual.
 
 ```sh
@@ -136,14 +135,15 @@ E = -76.462910 hartree, converged: 1
 - **The same name is not always the same method.** `b3lyp` is the form Gaussian uses; ORCA's B3LYP is called `b3lyp5` here.
 - **This run does not move the atoms.** It gives the energy of the structure you put in, however poor that is. See
   [Geometry optimisation](05-geometry-optimisation.md).
-- **Mulliken charges depend strongly on the basis set.** Compare them only between similar molecules in the same basis.
-- **A misspelt key is an error, not a warning.** Nothing is computed, and the file `out` holds `{"error": "..."}`.
+- **Mulliken charges depend strongly on the basis set.** Compare them only in the same basis.
+- **A misspelt key is an error.** Nothing is computed, and the file `out` holds `{"error": "..."}`.
 
 In NoSpherA2 and in the GUI: (added later)
 
 ## Further reading
 
-- User guide: [every key of dusk_cli](../user-guide.md#13-command-line-driver), [density functionals](../user-guide.md#4-density-functionals)
+- **Where to go from here:** [I want to ...](i-want-to.md) finds the page of your task, [All keys](keys.md) explains every setting
+- User guide: [density functionals](../user-guide.md#4-density-functionals)
 - B3LYP: A. D. Becke, [doi:10.1063/1.464913](https://doi.org/10.1063/1.464913); P. J. Stephens and others,
   [doi:10.1021/j100096a001](https://doi.org/10.1021/j100096a001)
 - def2 basis sets: F. Weigend, R. Ahlrichs, [doi:10.1039/b508541a](https://doi.org/10.1039/b508541a)

@@ -134,7 +134,7 @@ The energies and the imaginary frequencies of the three, [flat.out](examples/05-
         "energy": -154.92967,
 ```
 
-- **No convergence, exit code 1:** `final.xyz` then holds the last structure. Look at it. If it makes sense, start again from it.
+- **No convergence after `opt_max_steps` (100) steps, exit code 1:** `final.xyz` then holds the last structure. Look at it. If it makes sense, start again from it.
 - **Energies of different structures need the same settings**, the grid included. Do not compare an energy with D4 to one without.
 
 In NoSpherA2 and in the GUI: (added later)

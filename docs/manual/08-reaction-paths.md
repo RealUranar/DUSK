@@ -131,7 +131,7 @@ that is 23.2 + 55.5 = 78.7 kcal/mol.
 ## Where it misleads
 
 - **The way found is not proven to be the lowest.** Other mechanisms may exist. Use `path_explore` or `explore`, and your chemical knowledge.
-- **Your end structures are optimised first.** If one falls into another conformer or reacts on the spot, the path belongs to the new structure. Look at it.
+- **Your end structures are optimised first** (not with `path_optimize_ends = false`). If one falls into another conformer or reacts on the spot, the path belongs to the new structure. Look at it.
 - **The order of the atoms decides the reaction.** If two hydrogen atoms have changed places between the two files, DUSK looks for a different reaction.
 - **Bonds that break into radicals** need unpaired electrons: a closed-shell calculation, the default, describes them wrongly. See page 4 *(to come)*.
 - **`connected` is false, exit code 1:** no complete way was found. `message` says why. What was found until then is in the files.

@@ -4,7 +4,11 @@ DUSK computes energies, structures, vibrations, reaction paths and spectra of mo
 Hartree-Fock and correlated methods. This manual is ordered by what you want to do. It is written for chemists: you should
 know what a functional and a basis set are, nothing more.
 
-New here? Read [Getting started](01-getting-started.md) first. After that each page stands on its own.
+- **New here?** [Getting started](01-getting-started.md) takes you to your first energy.
+- **You have a task:** [I want to ...](i-want-to.md) leads from the task to the keys and the page.
+- **You have a key:** [All keys](keys.md) has every setting with its default, from A to Z.
+
+After the first page each page stands on its own.
 
 | | page | the question it answers |
 |---|---|---|
@@ -39,4 +43,4 @@ it, then put in your own molecule. All examples are small: each takes less than 
 
 The examples are checked: [tools/check_manual.py](../../tools/check_manual.py) runs them as they are printed and compares the numbers.
 
-Every setting and every function is described in the reference, the [user guide](../user-guide.md).
+Every function of the library, and the details of every method, are in the reference, the [user guide](../user-guide.md).

@@ -1,5 +1,6 @@
 # ctest `manual-<page>` (label slow): runs the examples of docs/manual as the page prints them and compares the numbers
 # (tools/check_manual.py). The C++ snippets are built by the entry `manual-build` only, not by every build.
+# `manual-keys-up-to-date` (label fast): docs/manual/keys.md is that of examples/dusk_cli.cpp (tools/manual_keys.py).
 if(Python3_Interpreter_FOUND AND TARGET dusk_cli)
   set(_manual ${PROJECT_SOURCE_DIR}/docs/manual)
   add_custom_target(manual_snippets DEPENDS dusk_cli)
@@ -13,6 +14,8 @@ if(Python3_Interpreter_FOUND AND TARGET dusk_cli)
   endforeach()
   add_test(NAME manual-build COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target manual_snippets)
   set_tests_properties(manual-build PROPERTIES LABELS "slow;slow-manual" TIMEOUT 3600 PROCESSORS 4 FIXTURES_SETUP manual)
+  add_test(NAME manual-keys-up-to-date COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/manual_keys.py --check)
+  set_tests_properties(manual-keys-up-to-date PROPERTIES LABELS fast PROCESSORS 1)
   file(GLOB _pages CONFIGURE_DEPENDS ${_manual}/*.md)
   foreach(_page ${_pages})
     get_filename_component(_name ${_page} NAME_WE)
